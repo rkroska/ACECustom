@@ -1241,10 +1241,11 @@ namespace ACE.Server.Entity
 
             if (ZcCritRatio > 0.0f)
                 info += $"CritCompressed: {ZcCritRatio:F2}x a max normal hit (CriticalDamageResistanceRatingMod not used)\n";
-            if (IsCritical && CrushCritBonusMod != 1.0f)
-                info += $"CrushCritBonusMod: {CrushCritBonusMod:F4} (Crushing Blow, on the final crit)\n";
             else if (CriticalDamageResistanceRatingMod != 0.0f && CriticalDamageResistanceRatingMod != 1.0f)
                 info += $"CriticalDamageResistanceRatingMod: {CriticalDamageResistanceRatingMod}\n";
+
+            if (IsCritical && CrushCritBonusMod != 1.0f)
+                info += $"CrushCritBonusMod: {CrushCritBonusMod:F4} (Crushing Blow, on the final crit)\n";
 
             if (PkDamageResistanceMod != 0.0f && PkDamageResistanceMod != 1.0f)
                 info += $"PkDamageResistanceMod: {PkDamageResistanceMod}\n";
