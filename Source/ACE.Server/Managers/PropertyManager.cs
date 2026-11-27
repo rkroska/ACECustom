@@ -1295,6 +1295,10 @@ namespace ACE.Server.Managers
 
         // Discord Configuration
         public static ConfigProperty<bool> discord_mirror_enabled { get; private set; } = new(true, "Master toggle for mirroring in-game chat (General/Trade/LFG/Society) to Discord.");
+
+        // Connection History (portal page): why each connection ended, in plain words, for the player to look up
+        public static ConfigProperty<bool> connection_history_enabled { get; private set; } = new(true, "Record why each connection ended (and stuck-loading rescues and server starts) in the shard table connection_event, shown to players on the portal's Connection History page. Read at startup. Use /modifybool connection_history_enabled <true|false>.");
+        public static ConfigProperty<long> connection_history_retention_days { get; private set; } = new(14, "Connection History: days of connection_event rows kept; older rows are pruned once a day. Use /modifylong connection_history_retention_days <days>.");
         public static ConfigProperty<long> discord_audit_level { get; private set; } = new(1, "Controls Admin Audit logs. 0=None, 1=Info (Bans/Kicks), 2=Verbose (All commands).");
         public static ConfigProperty<long> discord_broadcast_level { get; private set; } = new(1, "Controls World Broadcasts. 0=None, 1=Info (@broadcast/@event), 2=Verbose.");
         public static ConfigProperty<long> discord_performance_level { get; private set; } = new(1, "Controls Performance Alerts. 0=None, 1=Info (Overload/Queue), 2=Verbose (ActionLag/SlowSave).");

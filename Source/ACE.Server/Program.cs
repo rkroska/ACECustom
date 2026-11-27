@@ -346,6 +346,9 @@ namespace ACE.Server
             log.Info("Initializing Character Tracker...");
             CharacterTracker.EnsureDatabaseMigrated();
 
+            log.Info("Initializing Connection History...");
+            ConnectionHistory.Initialize();
+
             log.Info("Initializing Patch Notes...");
             PatchNotesManager.EnsureDatabaseMigrated();
 

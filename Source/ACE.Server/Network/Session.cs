@@ -350,6 +350,10 @@ namespace ACE.Server.Network
                     log.Info($"Session {Network?.ClientId}\\{EndPoint} dropped. Account: {Account}, Player: {Player?.Name}{reas}");
                 else
                     log.Debug($"Session {Network?.ClientId}\\{EndPoint} dropped. Account: {Account}, Player: {Player?.Name}{reas}");
+
+                // why it ended, in plain words, for the player's Connection History page on the portal
+                ConnectionHistory.RecordSessionEnd(AccountId, Account, Player?.Name, EndPoint?.Address?.ToString(),
+                    reason.ToString(), PendingTermination.ExtraReason);
             }
 
             if (Player != null)
