@@ -29,6 +29,7 @@
 
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
 
@@ -425,8 +426,18 @@ namespace ACE.Server.Physics
             double[] times = new double[4];
             int numTimes = SolveQuartic(c0, c1, c2, c3, c4, out times[0], out times[1], out times[2], out times[3]);
 
-            // Sort so faster collision is found first
-            Array.Sort(times);
+            // SolveQuartic leaves the slots it didn't fill as NaN, and Array.Sort puts NaN FIRST. Sorting all four and then
+            // reading the first numTimes therefore read NaN instead of real roots whenever there were fewer than four, and a
+            // NaN time "passed" the t <= 0 check, giving a NaN velocity. That happens for fast targets (2026-11-23: 441 in
+            // 20,000 probe shots at targets up to 60 m/s, none at normal speeds) and destroyed ~128 split arrows a day.
+            // Keep only the real roots, then sort so the faster collision is found first.
+            var realTimes = new List<double>(4);
+            foreach (var root in times)
+            {
+                if (!double.IsNaN(root) && !double.IsInfinity(root))
+                    realTimes.Add(root);
+            }
+            realTimes.Sort();
 
             // Plug quartic solutions into base equations
             // There should never be more than 2 positive, real roots.
@@ -434,9 +445,9 @@ namespace ACE.Server.Physics
             int numSolutions = 0;
 
             time = 0.0f;
-            for (int i = 0; i < numTimes && numSolutions < 2; ++i)
+            for (int i = 0; i < realTimes.Count && numSolutions < 2; ++i)
             {
-                double t = times[i];
+                double t = realTimes[i];
                 if (t <= 0)
                     continue;
 

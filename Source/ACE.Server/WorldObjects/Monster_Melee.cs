@@ -227,6 +227,9 @@ namespace ACE.Server.WorldObjects
             return animLength;
         }
 
+        /// <summary>Creature types already noted as having no combat table (GetCombatManeuver).</summary>
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<uint, byte> NoCombatTableNoted = new();
+
         /// <summary>
         /// Selects a random combat maneuver for a monster's next attack
         /// </summary>
@@ -236,7 +239,12 @@ namespace ACE.Server.WorldObjects
 
             if (CombatTable == null)
             {
-                log.Error($"{Name} ({Guid}).GetCombatManeuver() - CombatTable is null");
+                // A creature with no combat table never melees; that is how spell-only creatures are built (e.g. the Sticky Bog
+                // Mud trap: immobile, unattackable, a 0.1% Mire Foot slow, never any damage). The AI still falls back to melee on
+                // turns it doesn't cast, so this used to log an error every such turn (~110 a day). Behavior is unchanged - no
+                // swing - and it is now noted once per creature type per server run.
+                if (NoCombatTableNoted.TryAdd(WeenieClassId, 0))
+                    log.Info($"{Name} (wcid {WeenieClassId}) has no combat table, so it never melees (spells only). Noted once per server run.");
                 return null;
             }
 
