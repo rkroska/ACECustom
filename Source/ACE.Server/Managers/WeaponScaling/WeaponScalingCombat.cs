@@ -429,8 +429,9 @@ namespace ACE.Server.Managers.WeaponScaling
 
         /// <summary>The crit-damage term: kc(quality) x melee_missile_aug_crit_modifier x
         /// min(matching combat augs, tier cap) — the aug-pegged crit floor. Composed via
-        /// Math.Max against the CriticalMultiplier/Crippling Blow path, so zone crit cards
-        /// stay the jackpot above it. 0 under the same gates as the flat term.</summary>
+        /// Math.Max against the CriticalMultiplier/Crippling Blow path. Since 2026-11-26 a Zone Control
+        /// Crushing Blow card is no longer in that max on the endgame path - it multiplies the final crit
+        /// instead (CrushCritBonus). 0 under the same gates as the flat term.</summary>
         public static float GetCritDamageBonus(WorldObject weapon, Creature wielder)
         {
             if (!(wielder is Player player) || weapon == null)
@@ -447,7 +448,8 @@ namespace ACE.Server.Managers.WeaponScaling
         /// <summary>The same aug-pegged crit floor for a Zone Control HAND-CAST war / void / life spell (owner 2026-10-04, "spell crits
         /// same as melee"): kc(wand quality) x melee_missile_aug_crit_modifier x min(the spell school's augs, tier cap). The
         /// caller (SpellProjectile / Player_Magic rings, gated by Creature.ZcSpellCritMirrorsMelee) composes it with Math.Max
-        /// against the wand's Crushing exactly as GetWeaponCritDamageMod does for melee. Without it a claw's crit mod read
+        /// against the wand's crit multiplier exactly as GetWeaponCritDamageMod does for melee (the wand's Crushing Blow card is
+        /// out of that max on this path since 2026-11-26 - a bonus on the final crit, CrushCritBonus). Without it a claw's crit mod read
         /// 3.1 (T11) .. 13.9 (T25) while the wand stayed on Crushing 2.9 .. 5.6, so spell crits landed at 2.8x .. 2.1x.</summary>
         public static float GetSpellCritDamageBonus(WorldObject caster, Creature wielder, long schoolAugs)
         {

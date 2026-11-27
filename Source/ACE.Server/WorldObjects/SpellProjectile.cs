@@ -574,9 +574,14 @@ namespace ACE.Server.WorldObjects
         /// DamageTarget (Creature.ZcCritResistMod). 0 = not a crit / unknown.</summary>
         private float zcCritBaseMult;
 
+        /// <summary>Crushing Blow as a crit-damage bonus (owner 2026-11-26, CrushCritBonus): the last crit's multiplier on its FINAL
+        /// damage, applied in DamageTarget after crit compression. 1 = none (not a crit, no card, or off the mirror path).</summary>
+        private float zcCrushCritMult = 1f;
+
         public float? CalculateDamage(WorldObject source, Creature target, ref bool criticalHit, ref bool critDefended, ref bool overpower)
         {
             zcCritBaseMult = 0f;
+            zcCrushCritMult = 1f;
             if (source == null || target == null)
                 return null;
             var sourcePlayer = source as Player;
@@ -738,7 +743,10 @@ namespace ACE.Server.WorldObjects
                 // derived below, once the base is final (life aug term, zone replacement, variance).
                 if (criticalHit)
                 {
-                    weaponCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, attackSkill, target);
+                    // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on the mirror path the wand's card leaves the race
+                    // against the floor and multiplies the final crit in DamageTarget instead
+                    weaponCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, attackSkill, target, zcCritMirror);
+                    zcCrushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, zcCritMirror);
                     // Zone Control spell crits mirror melee for LIFE projectiles too (owner 2026-10-04): the crit floor and the
                     // aug crit term with the caster's LIFE augs, as war / void take theirs below
                     if (zcCritMirror)
@@ -844,7 +852,10 @@ namespace ACE.Server.WorldObjects
                     // base (max roll + aug term + skill bonus) - computed AFTER the base is built,
                     // in the unified block below, so procs / zone bases / augs all crit in full.
                     // PvP keeps the retail halved-min rule, deliberately out of scope.
-                    weaponCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, attackSkill, target);
+                    // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on the mirror path (never PvP) the wand's card leaves the
+                    // race against the floor (the unified block below) and multiplies the final crit in DamageTarget instead
+                    weaponCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, attackSkill, target, zcCritMirror);
+                    zcCrushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, zcCritMirror);
 
                     if (isPVP) // PvP: 50% of the MIN damage added to normal damage roll
                         critDamageBonus = Spell.MinDamage * 0.5f * weaponCritDamageMod;
@@ -1515,6 +1526,11 @@ namespace ACE.Server.WorldObjects
                 // is a PRE-mitigation base replacement, so Damage Rating and the defender's Damage Resist
                 // Rating hit spells exactly like they hit melee. (Old WYSIWYG skip removed.)
                 damage *= damageRatingMod * damageResistRatingMod * critDamageOnTop;
+
+                // Crushing Blow as a crit-damage bonus (owner 2026-11-26): x (1 + bonus) on the final crit, after the compression
+                // folded into damageResistRatingMod above (1 unless CalculateDamage found a card on the mirror path)
+                if (critical)
+                    damage *= zcCrushCritMult;
 
                 // Apply enrage damage reduction for the defender
                 if (target.IsEnraged)

@@ -568,7 +568,10 @@ namespace ACE.Server.Tests
                 ZoneStat.BagMadnessNothingChance, ZoneStat.BagMadnessOverMaxChance, ZoneStat.BagMadnessShiftChance, ZoneStat.BagMadnessRemoveChance,
                 ZoneStat.BagMadnessOverMaxMin, ZoneStat.BagMadnessOverMaxMax, ZoneStat.BagMadnessShift,
             };
-            CollectionAssert.AreEqual(tail, ZoneStat.All.Skip(ZoneStat.All.Length - tail.Length).ToArray());
+            // appended after them (2026-11-26): the Crushing Blow crit bonus pair (CrushCritBonusTests) - APPEND-ONLY, so the bag
+            // block stays where it was, directly before it
+            var later = new[] { ZoneStat.WeaponCrushCritBonus, "weapon_crush_crit_bonus_t25" };
+            CollectionAssert.AreEqual(tail.Concat(later).ToArray(), ZoneStat.All.Skip(ZoneStat.All.Length - tail.Length - later.Length).ToArray());
             foreach (var s in tail)
                 Assert.AreEqual("Salvage bags", ZoneStatCatalog.GroupOf(s), s);
         }

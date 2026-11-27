@@ -90,7 +90,11 @@ namespace ACE.Server.WorldObjects
             // crit: the hand-cast rule (SpellProjectile) - on Zone Control gear the melee floor and aug term, and Crit Damage
             // Rating on top; otherwise the stock combine
             var mirror = ZcSpellCritMirrorsMelee(caster, wand, this, false);
-            var critMod = GetWeaponCritDamageMod(wand, caster, skill, this);
+            // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on the mirror path the wand's card leaves the race against
+            // the floor and multiplies the crit tick instead (crushMult on CritPre: every later step of the tick is a plain
+            // multiply, so it lands on the final tick; DoT ticks are not crit-compressed)
+            var critMod = GetWeaponCritDamageMod(wand, caster, skill, this, mirror);
+            var crushMult = CrushCritFinalMult(wand, caster, mirror);
             if (mirror)
             {
                 critMod = Math.Max(critMod, ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.GetSpellCritDamageBonus(wand, caster, augs));
@@ -111,7 +115,7 @@ namespace ACE.Server.WorldObjects
             {
                 SpellId = spell.Id,
                 NormalPre = common * damageRatingMod,
-                CritPre = common * (1.0f + critMod) * (mirror ? damageRatingMod * critDamageRatingMod : AdditiveCombine(damageRatingMod, critDamageRatingMod)),
+                CritPre = common * (1.0f + critMod) * (mirror ? damageRatingMod * critDamageRatingMod : AdditiveCombine(damageRatingMod, critDamageRatingMod)) * crushMult,
                 CritChance = GetWeaponMagicCritFrequency(wand, caster, skill, this),
                 RendMod = GetWeaponResistanceModifier(wand, caster, skill, spell.DamageType),
                 SpellArmorRend = ZcSpellArmorRendOf(wand, caster),

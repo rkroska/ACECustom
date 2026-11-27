@@ -2389,6 +2389,7 @@ namespace ACE.Server.WorldObjects
                     var skillBonus       = 0.0f;
                     var isPvP            = creature is Player;
                     float? lifeCritMod   = null;   // a PvE endgame Life ring's crit mod - applied once the base is final (see below)
+                    var crushCritMult    = 1.0f;   // Crushing Blow as a crit-damage bonus (CrushCritBonus): on the final crit, below
 
                     // Life projectiles (e.g. 3818 - Curse of Raven Fury) take their damage from the vital
                     // the caster drained at cast time, NOT from the spell's Min/Max — those are near-zero
@@ -2419,12 +2420,17 @@ namespace ACE.Server.WorldObjects
                             // halved-min rule (an endgame PvP Life ring still crits off the pre-aug base, as on master).
                             // only the life / PvP branches use the mod here; the war/void PvE crit reads it
                             // once in the unified block below (review 2026-09-04: it was computed twice)
+                            // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on a PvE Life ring that mirrors melee the wand's
+                            // card leaves the race against the floor and multiplies the final crit instead (crushCritMult, below)
+                            var lifeMirror = isLifeProjectile && !isPvP && Creature.ZcSpellCritMirrorsMelee(this, weapon, creature, fromProc);
                             var earlyMod = isLifeProjectile || isPvP
-                                ? GetWeaponCritDamageMod(HandCastParityWeapon(weapon, this), this as Creature, attackSkill, creature)
+                                ? GetWeaponCritDamageMod(HandCastParityWeapon(weapon, this), this as Creature, attackSkill, creature, lifeMirror)
                                 : 0f;
+                            if (lifeMirror)
+                                crushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, this), this as Creature, true);
                             // Zone Control spell crits mirror melee for LIFE rings too (owner 2026-10-04): the crit floor and the
                             // aug crit term with the caster's life augs (war / void rings take theirs in the block below)
-                            if (isLifeProjectile && !isPvP && Creature.ZcSpellCritMirrorsMelee(this, weapon, creature, fromProc))
+                            if (lifeMirror)
                             {
                                 earlyMod = Math.Max(earlyMod,
                                     ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.GetSpellCritDamageBonus(weapon, this, EffectiveLifeAugCount));
@@ -2582,7 +2588,10 @@ namespace ACE.Server.WorldObjects
                     var zcCritMirror = Creature.ZcSpellCritMirrorsMelee(this, weapon, creature, fromProc);
                     if (criticalHit && !isLifeProjectile && !isPvP)
                     {
-                        var ringCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, this), this as Creature, attackSkill, creature);
+                        // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on the mirror path the wand's card leaves the race
+                        // against the floor and multiplies the final crit instead (crushCritMult, below)
+                        var ringCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, this), this as Creature, attackSkill, creature, zcCritMirror);
+                        crushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, this), this as Creature, zcCritMirror);
                         if (zcCritMirror)
                         {
                             ringCritDamageMod = Math.Max(ringCritDamageMod,
@@ -2644,6 +2653,11 @@ namespace ACE.Server.WorldObjects
                         }
 
                         finalDamage *= damageRatingMod * damageResistRatingMod * critDamageOnTop;
+
+                        // Crushing Blow as a crit-damage bonus (owner 2026-11-26): x (1 + bonus) on the final crit, after the crit
+                        // compression folded into damageResistRatingMod above (1 off the mirror path)
+                        if (criticalHit)
+                            finalDamage *= crushCritMult;
 
                         // QB Deeds (3k-15k QB): the separate damage step (x1.02-x1.10) on war / void rings against monsters, as on the projectile path
                         if (spell.School == MagicSchool.WarMagic || spell.School == MagicSchool.VoidMagic)

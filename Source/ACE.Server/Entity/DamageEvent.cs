@@ -93,6 +93,9 @@ namespace ACE.Server.Entity
 
         public float CriticalDamageRatingMod;
         public float CriticalDamageResistanceRatingMod;
+        /// <summary>Crushing Blow as a crit-damage bonus (CrushCritBonus, owner 2026-11-26): the multiplier on a crit's final damage,
+        /// after crit compression. 1 = none (no card, not a crit, or off the endgame path).</summary>
+        public float CrushCritBonusMod = 1.0f;
         /// <summary>Crit compression (Creature.ZcCritResistMod) fired: the crit's final multiple of a max normal hit, which
         /// replaced CriticalDamageResistanceRatingMod. 0 = not compressed.</summary>
         public float ZcCritRatio;
@@ -542,6 +545,11 @@ namespace ACE.Server.Entity
                     // Pre-series baseline (9d128e912) was exactly the `else` branch below.
                     var endgameCrit = ACE.Server.Managers.ZoneControl.ZoneControlManager.EndgameRulesApply(attacker, Weapon);
 
+                    // Crushing Blow as a crit-damage bonus (owner 2026-11-26): the same gate under which GetWeaponCritDamageMod
+                    // took the card out of CritX (a player, ZC gear, not locked, not a caster); multiplies the FINAL crit damage
+                    // below, after crit compression
+                    CrushCritBonusMod = WorldObject.CrushCritFinalMult(Weapon, attacker, spellCrushAsBonus: false);
+
                     // the full non-crit ceiling, ALL flats included, normal rating chain
                     var maxNormalHit = endgameCrit
                         ? (BaseDamageMod.MaxDamage + DebugLuminanceFlatDamageBonus + WeaponScalingFlatBonus)
@@ -725,6 +733,11 @@ namespace ACE.Server.Entity
 
             // calculate final output damage
             Damage = DamageBeforeMitigation * ArmorMod * ShieldMod * ResistanceMod * DamageResistanceRatingMod;
+
+            // Crushing Blow as a crit-damage bonus (owner 2026-11-26): x (1 + bonus) on the crit's final damage, after the crit
+            // compression folded into DamageResistanceRatingMod above (1 off the endgame path)
+            if (IsCritical)
+                Damage *= CrushCritBonusMod;
 
             // Shield Arc charm (owner 2026-10-22): sword and shield's own damage bonus on a monster (1 when it does not apply)
             if (playerAttacker != null && playerDefender == null)
@@ -1228,6 +1241,8 @@ namespace ACE.Server.Entity
 
             if (ZcCritRatio > 0.0f)
                 info += $"CritCompressed: {ZcCritRatio:F2}x a max normal hit (CriticalDamageResistanceRatingMod not used)\n";
+            if (IsCritical && CrushCritBonusMod != 1.0f)
+                info += $"CrushCritBonusMod: {CrushCritBonusMod:F4} (Crushing Blow, on the final crit)\n";
             else if (CriticalDamageResistanceRatingMod != 0.0f && CriticalDamageResistanceRatingMod != 1.0f)
                 info += $"CriticalDamageResistanceRatingMod: {CriticalDamageResistanceRatingMod}\n";
 
