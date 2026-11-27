@@ -251,9 +251,17 @@ namespace ACE.Server.Network
             AccessLevel = accountAccesslevel;
         }
 
+        /// <summary>
+        /// The last character this session played. Kept after logoff clears Player (a shutdown logs everyone off
+        /// before their sessions drop), so Connection History can still say which character it was.
+        /// </summary>
+        public string LastCharacterName { get; private set; }
+
         public void SetPlayer(Player player)
         {
             Player = player;
+            if (player != null)
+                LastCharacterName = player.Name;
         }
 
 
@@ -352,7 +360,7 @@ namespace ACE.Server.Network
                     log.Debug($"Session {Network?.ClientId}\\{EndPoint} dropped. Account: {Account}, Player: {Player?.Name}{reas}");
 
                 // why it ended, in plain words, for the player's Connection History page on the portal
-                ConnectionHistory.RecordSessionEnd(AccountId, Account, Player?.Name, EndPoint?.Address?.ToString(),
+                ConnectionHistory.RecordSessionEnd(AccountId, Account, Player?.Name ?? LastCharacterName, EndPoint?.Address?.ToString(),
                     reason.ToString(), PendingTermination.ExtraReason);
             }
 
