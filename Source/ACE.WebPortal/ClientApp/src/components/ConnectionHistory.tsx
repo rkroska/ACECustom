@@ -12,6 +12,9 @@ interface Entry {
   ip: string | null
   beforeLogin: boolean
   serverWide: boolean
+  tip: string
+  othersDropped: number | null
+  crowdNote: string | null
 }
 
 interface HistoryResponse {
@@ -30,6 +33,28 @@ const SIDES: Record<Entry['side'], { label: string; className: string; Icon: typ
 }
 
 const RANGES = [1, 3, 7, 14]
+
+// one plain sentence over the whole period: how many of the player's own disconnects fell on each side
+function summarize(entries: Entry[], days: number) {
+  const own = entries.filter(e => !e.beforeLogin && !e.serverWide)
+  const restarts = entries.filter(e => e.serverWide).length
+  const period = days === 1 ? 'the last 24 hours' : `the last ${days} days`
+  if (own.length === 0 && restarts === 0) return null
+  const counts: Record<string, number> = {}
+  for (const e of own) counts[e.side] = (counts[e.side] ?? 0) + 1
+  const parts: string[] = []
+  const add = (n: number | undefined, label: string) => { if (n) parts.push(`${n} ${label}`) }
+  add(counts.connection, 'from your connection')
+  add(counts.game, 'from your game closing')
+  add(counts.account, 'about your account')
+  add(counts.server, 'from the server')
+  add(counts.unknown, 'with no known cause')
+  const total = `${own.length} disconnect${own.length === 1 ? '' : 's'}`
+  const restartText = restarts ? ` The server restarted ${restarts} time${restarts === 1 ? '' : 's'}.` : ''
+  const shared = own.filter(e => (e.othersDropped ?? 0) >= 5).length
+  const sharedText = shared ? ` ${shared} of your drops happened while many other players dropped too, which points at the server or the internet between you, not your home.` : ''
+  return `In ${period}: ${total}${parts.length ? ` (${parts.join(', ')})` : ''}.${restartText}${sharedText}`
+}
 
 function formatTime(iso: string) {
   const d = new Date(iso.endsWith('Z') ? iso : iso + 'Z')
@@ -54,6 +79,7 @@ export default function ConnectionHistory() {
   }, [days])
 
   const entries = data?.entries ?? []
+  const summary = data?.enabled ? summarize(entries, data.days ?? days) : null
 
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
@@ -94,6 +120,12 @@ export default function ConnectionHistory() {
           </div>
         )}
 
+        {!loading && summary && (
+          <div className="rounded-xl border border-sky-500/20 bg-sky-500/5 text-sky-200 text-sm p-4">
+            {summary}
+          </div>
+        )}
+
         {loading ? (
           <div className="flex flex-col items-center justify-center py-20 text-neutral-500 gap-3">
             <Loader className="w-8 h-8 animate-spin text-sky-400" />
@@ -122,6 +154,10 @@ export default function ConnectionHistory() {
                     <span className="text-xs text-neutral-500 tabular-nums">{formatTime(e.time)}</span>
                   </div>
                   <p className="text-sm text-neutral-300 mt-2">{e.explanation}</p>
+                  {e.crowdNote && (
+                    <p className={`text-sm mt-2 ${(e.othersDropped ?? 0) >= 5 ? 'text-red-300' : 'text-neutral-400'}`}>{e.crowdNote}</p>
+                  )}
+                  {e.tip && <p className="text-sm text-emerald-300/90 mt-2">What you can do: {e.tip}</p>}
                   <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-xs text-neutral-500">
                     {e.character && <span>Character: <span className="text-neutral-300">{e.character}</span></span>}
                     {e.ip && <span>From: <span className="text-neutral-300 tabular-nums">{e.ip}</span></span>}

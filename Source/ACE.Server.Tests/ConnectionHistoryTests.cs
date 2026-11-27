@@ -41,6 +41,40 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void TipsAndCrowdNotes_ArePlainAscii_AndEveryShownReasonHasATip()
+        {
+            var skip = new[] { SessionTerminationReason.None, SessionTerminationReason.PongSentClosingConnection };
+            var kinds = Enum.GetValues(typeof(SessionTerminationReason)).Cast<SessionTerminationReason>()
+                .Where(r => !skip.Contains(r)).Select(r => r.ToString())
+                .Concat(new[] { ConnectionHistory.KindRetransmitFlood, ConnectionHistory.KindStuckLoading, ConnectionHistory.KindServerStart });
+            foreach (var k in kinds)
+            {
+                var tip = ConnectionHistory.Tip(k);
+                Assert.IsFalse(string.IsNullOrWhiteSpace(tip), $"{k} has no tip");
+                Assert.IsTrue(tip.All(c => c < 128 && c != '\r'), k);
+            }
+            foreach (var n in new[] { 0, 1, 2, 4, 5, 40 })
+                Assert.IsTrue(ConnectionHistory.CrowdNote(n).All(c => c < 128 && c != '\r'), n.ToString());
+        }
+
+        [TestMethod]
+        public void DropKinds_AreAllConnectionSide()
+        {
+            foreach (var k in ConnectionHistory.ConnectionDropKinds)
+                Assert.AreEqual(ConnectionHistory.Side.YourConnection, ConnectionHistory.Explain(k).Side, k);
+            Assert.IsFalse(ConnectionHistory.ConnectionDropKinds.Contains("PacketHeaderDisconnect"), "a normal logout is not a drop");
+        }
+
+        [TestMethod]
+        public void CrowdNote_SaysWhoseProblem()
+        {
+            StringAssert.Contains(ConnectionHistory.CrowdNote(0), "your connection alone");
+            StringAssert.Contains(ConnectionHistory.CrowdNote(1), "1 other player also");
+            StringAssert.Contains(ConnectionHistory.CrowdNote(ConnectionHistory.CrowdSharedThreshold - 1), "most likely still your connection");
+            StringAssert.Contains(ConnectionHistory.CrowdNote(ConnectionHistory.CrowdSharedThreshold), "shared by many players");
+        }
+
+        [TestMethod]
         public void RetransmitFloodLogoff_IsPacketLoss_NotAStaffAction()
         {
             var kind = ConnectionHistory.ClassifyEnd("ForcedLogOffRequested", "Tenku Trade - disconnected to prevent retransmit flood (Requested sequence: 462452)");

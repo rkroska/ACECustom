@@ -37,6 +37,7 @@ namespace ACE.Server.Managers
 
         public sealed class Event
         {
+            public long Id { get; set; }
             public DateTime Utc { get; set; }
             public string Kind { get; set; }
             public uint? AccountId { get; set; }
@@ -137,6 +138,84 @@ namespace ACE.Server.Managers
                 default:
                     return ("Disconnected", "The connection ended.", Side.Unknown);
             }
+        }
+
+        /// <summary>
+        /// One thing the player can do about it. Plain ASCII; empty when there is nothing useful to say.
+        /// </summary>
+        public static string Tip(string kind)
+        {
+            switch (kind)
+            {
+                case KindRetransmitFlood:
+                case "AbnormalSequenceReceived":
+                    return "If it keeps happening: use a wired connection instead of Wi-Fi, turn off any VPN, and close downloads or streams while you play.";
+                case "NetworkTimeout":
+                case "StaleSessionSweeper":
+                case "ClientSentNetworkErrorDisconnect":
+                case "ClientConnectionFailure":
+                case "SendToSocketException":
+                    return "If it keeps happening: restart your router, try a wired connection, and check whether other games or video calls drop at the same times.";
+                case "BadHandshake":
+                    return "Close every game window (and the launcher) completely, then start it again.";
+                case "PacketHeaderDisconnect":
+                    return "Nothing to do if you closed the game yourself. If it crashed, update your graphics driver and check your plugins.";
+                case KindStuckLoading:
+                    return "If it happens often in one place, tell staff where. Recall or relog if you still see portal space.";
+                case "ClientVersionIncorrect":
+                case "DATsPatchingDisabled":
+                case "DATsNewerThanServer":
+                    return "Update or repair your game files, then start the game again.";
+                case "AccountBooted":
+                case "AccountLoggedIn":
+                case "AccountInUse":
+                    return "Check that no other game window or computer is logged in to this account. If it wasn't you, change your password.";
+                case "NotAuthorizedPasswordMismatch":
+                    return "Check the password in your launcher. If you didn't try to log in at this time, change your password.";
+                case "NotAuthorizedAccountNotFound":
+                case "AccountInformationInvalid":
+                case "NotAuthorizedNoPasswordOrGlsTicketIncludedInLoginReq":
+                case "NotAuthorizedGlsTicketNotImplementedToProcLoginReq":
+                    return "Check the account name and server settings in your launcher.";
+                case "AccountBanned":
+                    return "Contact staff if you think this is a mistake.";
+                case "ForcedLogOffRequested":
+                case "ServerShuttingDown":
+                case "WorldClosed":
+                case KindServerStart:
+                    return "Nothing to do on your side. Log back in once the server is up.";
+                case "CharacterSaveFailed":
+                case "BiotaSaveFailed":
+                case "AccountSelectCallbackException":
+                    return "Nothing to do on your side. If it happens again, tell staff the time shown here.";
+                default:
+                    return "";
+            }
+        }
+
+        /// <summary>The kinds that mean "the connection dropped": the ones worth comparing with other players at the same moment.</summary>
+        public static readonly string[] ConnectionDropKinds =
+        {
+            KindRetransmitFlood, "NetworkTimeout", "StaleSessionSweeper", "ClientSentNetworkErrorDisconnect",
+            "ClientConnectionFailure", "SendToSocketException", "AbnormalSequenceReceived",
+        };
+
+        /// <summary>How close in time another player's drop must be to count as "at the same time".</summary>
+        public const int CrowdWindowSeconds = 30;
+
+        /// <summary>From this many other players dropping at once, it reads as a shared problem rather than coincidence.</summary>
+        public const int CrowdSharedThreshold = 5;
+
+        /// <summary>
+        /// What the number of other players who dropped within CrowdWindowSeconds says about whose problem it was. Plain ASCII.
+        /// </summary>
+        public static string CrowdNote(int others)
+        {
+            if (others <= 0)
+                return "No other player lost their connection within 30 seconds of you, so this was most likely your connection alone.";
+            if (others < CrowdSharedThreshold)
+                return $"{others} other player{(others == 1 ? "" : "s")} also lost their connection within 30 seconds of you. A few at once is normal on a busy server, so this was most likely still your connection.";
+            return $"{others} other players lost their connection within 30 seconds of you, so this was probably a server or internet-route problem shared by many players, not your home connection.";
         }
 
         /// <summary>
@@ -311,7 +390,7 @@ namespace ACE.Server.Managers
             var conn = context.Database.GetDbConnection();
             conn.Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = @"SELECT EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail FROM connection_event
+            cmd.CommandText = @"SELECT Id, EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail FROM connection_event
                 WHERE EventTime >= @since AND (AccountId = @acct OR (AccountId IS NULL AND Ip = @ip AND Kind <> @serverStart) OR Kind = @serverStart)
                 ORDER BY EventTime DESC LIMIT @limit";
             AddParam(cmd, "@since", DateTime.UtcNow.AddDays(-Math.Max(1, days)));
@@ -324,16 +403,50 @@ namespace ACE.Server.Managers
             {
                 list.Add(new Event
                 {
-                    Utc = DateTime.SpecifyKind(reader.GetDateTime(0), DateTimeKind.Utc),
-                    Kind = reader.GetString(1),
-                    AccountId = reader.IsDBNull(2) ? null : Convert.ToUInt32(reader.GetValue(2)),
-                    AccountName = reader.IsDBNull(3) ? null : reader.GetString(3),
-                    CharacterName = reader.IsDBNull(4) ? null : reader.GetString(4),
-                    Ip = reader.IsDBNull(5) ? null : reader.GetString(5),
-                    Detail = reader.IsDBNull(6) ? null : reader.GetString(6),
+                    Id = Convert.ToInt64(reader.GetValue(0)),
+                    Utc = DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc),
+                    Kind = reader.GetString(2),
+                    AccountId = reader.IsDBNull(3) ? null : Convert.ToUInt32(reader.GetValue(3)),
+                    AccountName = reader.IsDBNull(4) ? null : reader.GetString(4),
+                    CharacterName = reader.IsDBNull(5) ? null : reader.GetString(5),
+                    Ip = reader.IsDBNull(6) ? null : reader.GetString(6),
+                    Detail = reader.IsDBNull(7) ? null : reader.GetString(7),
                 });
             }
             return list;
+        }
+
+        /// <summary>
+        /// For each of this account's connection drops in the last N days: how many OTHER accounts also dropped within
+        /// CrowdWindowSeconds. Only counts come back, never who. Keyed by row Id; a drop nobody else shared is absent.
+        /// </summary>
+        public static Dictionary<long, int> OthersDroppedNear(uint accountId, int days)
+        {
+            var result = new Dictionary<long, int>();
+            using var context = new ShardDbContext();
+            var conn = context.Database.GetDbConnection();
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+
+            var kindParams = new List<string>();
+            for (var i = 0; i < ConnectionDropKinds.Length; i++)
+            {
+                kindParams.Add("@k" + i);
+                AddParam(cmd, "@k" + i, ConnectionDropKinds[i]);
+            }
+            var kinds = string.Join(", ", kindParams);
+
+            cmd.CommandText = $@"SELECT a.Id, COUNT(DISTINCT b.AccountId) FROM connection_event a
+                JOIN connection_event b ON b.EventTime BETWEEN a.EventTime - INTERVAL {CrowdWindowSeconds} SECOND AND a.EventTime + INTERVAL {CrowdWindowSeconds} SECOND
+                    AND b.AccountId IS NOT NULL AND b.AccountId <> @acct AND b.Kind IN ({kinds})
+                WHERE a.AccountId = @acct AND a.EventTime >= @since AND a.Kind IN ({kinds})
+                GROUP BY a.Id";
+            AddParam(cmd, "@acct", accountId);
+            AddParam(cmd, "@since", DateTime.UtcNow.AddDays(-Math.Max(1, days)));
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                result[Convert.ToInt64(reader.GetValue(0))] = Convert.ToInt32(reader.GetValue(1));
+            return result;
         }
 
         private static void AddParam(DbCommand cmd, string name, object value)

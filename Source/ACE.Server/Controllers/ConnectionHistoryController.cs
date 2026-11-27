@@ -31,6 +31,12 @@ namespace ACE.Server.Controllers
             /// <summary>A failed connect before login from the visitor's current IP (no account, no names).</summary>
             public bool BeforeLogin { get; set; }
             public bool ServerWide { get; set; }
+            /// <summary>What the player can do about it; may be empty.</summary>
+            public string Tip { get; set; }
+            /// <summary>Own connection drops only: how many other players dropped within 30 seconds (a count, never who).</summary>
+            public int? OthersDropped { get; set; }
+            /// <summary>Own connection drops only: what that count means, in plain words.</summary>
+            public string CrowdNote { get; set; }
         }
 
         [HttpGet]
@@ -53,10 +59,19 @@ namespace ACE.Server.Controllers
             try
             {
                 var rows = ConnectionHistory.ForAccount(accountId.Value, visitorIp, days);
+
+                // a failed count only loses the extra line, never the page
+                System.Collections.Generic.Dictionary<long, int> crowd = null;
+                try { crowd = ConnectionHistory.OthersDroppedNear(accountId.Value, days); }
+                catch (Exception ex) { Log.Error($"[CONNECTION HISTORY] Nearby-drop count failed: {ex.Message}"); }
+
                 var entries = rows.Select(r =>
                 {
                     var (title, explanation, side) = ConnectionHistory.Explain(r.Kind);
                     var own = r.AccountId == accountId;
+                    int? others = null;
+                    if (own && crowd != null && ConnectionHistory.ConnectionDropKinds.Contains(r.Kind))
+                        others = crowd.TryGetValue(r.Id, out var n) ? n : 0;
                     return new EntryDto
                     {
                         Time = r.Utc,
@@ -68,6 +83,9 @@ namespace ACE.Server.Controllers
                         Ip = own ? r.Ip : null,
                         BeforeLogin = r.AccountId == null && r.Kind != ConnectionHistory.KindServerStart,
                         ServerWide = r.Kind == ConnectionHistory.KindServerStart,
+                        Tip = ConnectionHistory.Tip(r.Kind),
+                        OthersDropped = others,
+                        CrowdNote = others.HasValue ? ConnectionHistory.CrowdNote(others.Value) : null,
                     };
                 }).ToList();
 
