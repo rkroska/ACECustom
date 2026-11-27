@@ -341,13 +341,22 @@ namespace ACE.Server.Managers
             {
                 if (!queue.IsEmpty)
                 {
+                    // plain DbCommand, not ExecuteSqlRaw: EF Core can't map DBNull.Value as a raw-SQL argument
                     using var context = new ShardDbContext();
+                    var conn = context.Database.GetDbConnection();
+                    conn.Open();
                     while (queue.TryDequeue(out var e))
                     {
-                        context.Database.ExecuteSqlRaw(
-                            "INSERT INTO connection_event (EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail) VALUES ({0}, {1}, {2}, {3}, {4}, {5}, {6})",
-                            e.Utc, e.Kind, (object)e.AccountId ?? DBNull.Value, (object)e.AccountName ?? DBNull.Value,
-                            (object)e.CharacterName ?? DBNull.Value, (object)e.Ip ?? DBNull.Value, (object)e.Detail ?? DBNull.Value);
+                        using var cmd = conn.CreateCommand();
+                        cmd.CommandText = "INSERT INTO connection_event (EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail) VALUES (@t, @k, @a, @an, @c, @ip, @d)";
+                        AddParam(cmd, "@t", e.Utc);
+                        AddParam(cmd, "@k", e.Kind);
+                        AddParam(cmd, "@a", (object)e.AccountId ?? DBNull.Value);
+                        AddParam(cmd, "@an", (object)e.AccountName ?? DBNull.Value);
+                        AddParam(cmd, "@c", (object)e.CharacterName ?? DBNull.Value);
+                        AddParam(cmd, "@ip", (object)e.Ip ?? DBNull.Value);
+                        AddParam(cmd, "@d", (object)e.Detail ?? DBNull.Value);
+                        cmd.ExecuteNonQuery();
                     }
                 }
 
