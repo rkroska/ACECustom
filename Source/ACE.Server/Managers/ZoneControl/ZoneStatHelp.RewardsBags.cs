@@ -321,7 +321,7 @@ namespace ACE.Server.Managers.ZoneControl
                     + "A Bag of Vengeance remembers the type of monster that dropped it.",
                 Shape = "A denominator: 100 means 1 kill in 100. It is rounded to a whole number. Below 1 or not a real number is read as off.",
                 WhenUnset = "Off. Bags never drop.",
-                Raise = "Bags drop less often. Doubling the number halves the number of bags.",
+                Raise = "Bags drop less often. Doubling the number about halves the number of bags (not while a Fortunate weapon still keeps the roll at every kill).",
                 Lower = "Bags drop more often. At 1 every kill wins the roll (an Unlucky weapon still lowers that chance, and a bag still needs a weight above 0), and bag income goes up about x2 each time you halve the number (the number is rounded to a whole one), until every kill wins the roll.",
                 Range = "Any whole number from 1. Below 1 turns bags off.",
                 Timing = ZoneStatTiming.Loot,
