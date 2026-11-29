@@ -640,13 +640,24 @@ namespace ACE.Server.Managers.CommunityGoals
             _ => null,
         };
 
-        private static bool Set(string key, string type, object value) => type switch
+        /// <summary>
+        /// Sets a server setting and writes it to the database at once (ServerConfig.SaveNow), not at the 5-minute drain:
+        /// in game 2026-11-29 a bonus that had ended still read 2.0 in the database for minutes, so a restart or a tree switch
+        /// in that window would have started the server with the bonus value and no goal left to end it.
+        /// </summary>
+        private static bool Set(string key, string type, object value)
         {
-            "double" => ServerConfig.SetValue(key, (double)value),
-            "long" => ServerConfig.SetValue(key, (long)value),
-            "bool" => ServerConfig.SetValue(key, (bool)value),
-            _ => false,
-        };
+            var ok = type switch
+            {
+                "double" => ServerConfig.SetValue(key, (double)value),
+                "long" => ServerConfig.SetValue(key, (long)value),
+                "bool" => ServerConfig.SetValue(key, (bool)value),
+                _ => false,
+            };
+            if (ok && !ServerConfig.SaveNow(key))
+                log.Warn($"[CommunityGoal] {key} is set but not yet written to the database (another settings save was running); the 5-minute drain writes it");
+            return ok;
+        }
 
         // ================================================================== admin edits (CommunityGoalCommands)
 
