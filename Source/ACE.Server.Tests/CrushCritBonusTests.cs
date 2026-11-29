@@ -264,5 +264,65 @@ namespace ACE.Server.Tests
             // a melee weapon ignores the spell flag (its own rule decides)
             Assert.AreEqual(3.8f, WorldObject.GetWeaponCritDamageMod(Sword(15, 1000, 3.8), null, null, null, spellCrushAsBonus: true), 1e-6);
         }
+
+        // ---- CodeRabbit #632 ----
+
+        /// <summary>/wsforge crush= records a grade only for a value inside the tier's band: an out-of-band value clamped to a
+        /// grade would be rewritten to the band's edge by a later re-resolve (crush=2 on 3.25..4.00 became 3.25x).</summary>
+        [TestMethod]
+        public void ForgeGrade_OnlyInsideTheBand()
+        {
+            Assert.AreEqual(0, CrushCritBonus.ForgeGrade(3.25, 3.25, 4.00));
+            Assert.AreEqual(1000, CrushCritBonus.ForgeGrade(4.00, 3.25, 4.00));
+            Assert.AreEqual(500, CrushCritBonus.ForgeGrade(3.625, 3.25, 4.00));
+            Assert.AreEqual(333, CrushCritBonus.ForgeGrade(3.50, 3.25, 4.00));   // (3.50 - 3.25) / 0.75 = 0.3333
+            // outside: no grade, the forged multiplier stays as typed
+            Assert.IsNull(CrushCritBonus.ForgeGrade(2.0, 3.25, 4.00));
+            Assert.IsNull(CrushCritBonus.ForgeGrade(3.2499, 3.25, 4.00));
+            Assert.IsNull(CrushCritBonus.ForgeGrade(4.0001, 3.25, 4.00));
+            Assert.IsNull(CrushCritBonus.ForgeGrade(7.5, 3.25, 4.00));
+            // a value typed as the edge is in the band, whatever the float noise
+            Assert.AreEqual(1000, CrushCritBonus.ForgeGrade(4.00 + 1e-12, 3.25, 4.00));
+            Assert.AreEqual(0, CrushCritBonus.ForgeGrade(3.25 - 1e-12, 3.25, 4.00));
+            // a flat band: only its one value, at the top grade
+            Assert.AreEqual(1000, CrushCritBonus.ForgeGrade(2.0, 2.0, 2.0));
+            Assert.IsNull(CrushCritBonus.ForgeGrade(2.5, 2.0, 2.0));
+            // a band given upside down reads the same
+            Assert.AreEqual(500, CrushCritBonus.ForgeGrade(3.625, 4.00, 3.25));
+            // not a real number: no grade
+            Assert.IsNull(CrushCritBonus.ForgeGrade(double.NaN, 3.25, 4.00));
+            Assert.IsNull(CrushCritBonus.ForgeGrade(3.5, double.NaN, 4.00));
+            Assert.IsNull(CrushCritBonus.ForgeGrade(double.PositiveInfinity, 3.25, 4.00));
+            // the live default bands: every in-band value round-trips to a value inside the band
+            foreach (var tier in new[] { 11, 15, 25 })
+            {
+                var (lo, hi) = ZoneStatResolver.WeaponResolveBand(ZoneStatResolver.SpecCrush, tier, null, statsFetched: true);
+                for (var i = 0; i <= 20; i++)
+                {
+                    var value = lo + (hi - lo) * i / 20.0;
+                    var grade = CrushCritBonus.ForgeGrade(value, lo, hi);
+                    Assert.IsNotNull(grade, $"T{tier} {value}");
+                    Assert.AreEqual(value, ZoneStatResolver.CardValue(ZoneStatResolver.SpecCrush, lo, hi, grade.Value), (hi - lo) / 1000.0 + 1e-9, $"T{tier} {value}");
+                }
+            }
+        }
+
+        /// <summary>The appraisal shows the Crushing Blow line above a plain 2x crit, and for a recorded card whose bonus is
+        /// live even when its band is a flat 2x (stored 1.0). A cardless 2x weapon stays hidden.</summary>
+        [TestMethod]
+        public void ShowsLine_AboveTwoTimes_OrWithALiveBonus()
+        {
+            Assert.IsTrue(CrushCritBonus.ShowsLine(2.8, 0.0));      // a crafted or locked multiplier, no bonus
+            Assert.IsTrue(CrushCritBonus.ShowsLine(2.8, 0.14));
+            Assert.IsTrue(CrushCritBonus.ShowsLine(1.0, 0.14));     // a card on a flat 2x band: the bonus is real
+            Assert.IsTrue(CrushCritBonus.ShowsLine(null, 0.14));
+            Assert.IsFalse(CrushCritBonus.ShowsLine(1.0, 0.0));     // an ordinary 2x crit
+            Assert.IsFalse(CrushCritBonus.ShowsLine(null, 0.0));
+            Assert.IsFalse(CrushCritBonus.ShowsLine(0.5, 0.0));
+            // a card recorded on a flat 2x band does pay the bonus (so the line must show)
+            var flat = Sword(15, 1000, stored: 1.0);
+            Assert.IsTrue(CrushCritBonus.ForItem(flat, null, statsFetched: true) > 0.0);
+            Assert.IsTrue(CrushCritBonus.ShowsLine(1.0, CrushCritBonus.ForItem(flat, null, statsFetched: true)));
+        }
     }
 }

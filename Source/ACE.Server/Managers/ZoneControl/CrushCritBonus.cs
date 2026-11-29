@@ -117,6 +117,34 @@ namespace ACE.Server.Managers.ZoneControl
             => TryCardGrade(weapon, out var grade) ? ForGrade(ZoneStatResolver.TierOf(weapon), grade, stats, statsFetched) : 0.0;
 
         /// <summary>
+        /// The grade `/wsforge crush=` records for a forged multiplier (display space, 4.0 = crits deal 4x) on the tier's band
+        /// <paramref name="lo"/>..<paramref name="hi"/>: its place on the band, 0-1000. NULL when the value is outside the
+        /// band (CodeRabbit #632): clamping it to a grade would let a later re-resolve (a ladder version change; the no-nerf
+        /// guard allows a raise) rewrite the forged multiplier to the band's edge - crush=2 on a 3.25..4.00 band became
+        /// 3.25x. With no grade the weapon keeps the entered multiplier as a plain crafted one: no record, so no bonus,
+        /// exactly as a forged weapon behaved before the bonus existed. A flat band (lo = hi) takes the top grade.
+        /// </summary>
+        public static int? ForgeGrade(double value, double lo, double hi)
+        {
+            if (!double.IsFinite(value) || !double.IsFinite(lo) || !double.IsFinite(hi))
+                return null;
+            if (lo > hi) (lo, hi) = (hi, lo);
+            const double eps = 1e-9;   // a value typed as the band's edge is in the band
+            if (value < lo - eps || value > hi + eps)
+                return null;
+            if (hi <= lo)
+                return ZoneStatResolver.GradeMax;
+            return Math.Clamp((int)Math.Round((value - lo) / (hi - lo) * ZoneStatResolver.GradeMax), 0, ZoneStatResolver.GradeMax);
+        }
+
+        /// <summary>
+        /// True when the appraisal shows the Crushing Blow line: a stored multiplier above the plain 2x crit (stored 1.0), or
+        /// (CodeRabbit #632) a recorded card whose bonus is live - a tier whose band is a flat 2x stores 1.0 and still pays
+        /// the bonus. A cardless 2x weapon has no bonus and stays hidden.
+        /// </summary>
+        public static bool ShowsLine(double? storedMultiplier, double bonus) => storedMultiplier > 1.0 || bonus > 0.0;
+
+        /// <summary>
         /// The crit multiplier (stored space) the weapon starts the race with when its card is a bonus instead: the default 1.0,
         /// plus a Bandit Hilt's +0.175 (Compute adds that share on top of the card, so it is the weapon's own, not the card's).
         /// A weapon without a recorded card keeps its stored value - a crafted CriticalMultiplier is not a card.

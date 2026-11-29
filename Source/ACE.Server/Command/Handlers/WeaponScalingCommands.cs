@@ -930,13 +930,18 @@ namespace ACE.Server.Command.Handlers
                 // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on Zone Control gear the bonus reads the card's recorded
                 // GRADE (CrushCritBonus), so a T11+ forge records one - the value's place on the tier's band, held to 0-1000.
                 // Without it the forged card would race like a crafted multiplier and never show the bonus.
+                // Only a value INSIDE the tier's band gets a grade (CodeRabbit #632, CrushCritBonus.ForgeGrade): outside it the
+                // weapon keeps the entered multiplier as a plain crafted one, and the result line says so.
+                var crushNote = "";
                 if (tier >= 11)
                 {
                     var (lo, hi) = ZoneStatResolver.WeaponResolveBand(ZoneStatResolver.SpecCrush, tier);
-                    var grade = hi > lo ? (int)Math.Round((c.Crush.Value - lo) / (hi - lo) * ZoneStatResolver.GradeMax) : ZoneStatResolver.GradeMax;
-                    ZoneStatResolver.AddLine(wo, ZoneStatResolver.WeaponCrushKey, Math.Clamp(grade, 0, ZoneStatResolver.GradeMax));
+                    if (ACE.Server.Managers.ZoneControl.CrushCritBonus.ForgeGrade(c.Crush.Value, lo, hi) is int grade)
+                        ZoneStatResolver.AddLine(wo, ZoneStatResolver.WeaponCrushKey, grade);
+                    else
+                        crushNote = FormattableString.Invariant($" (outside tier {tier}'s {Math.Min(lo, hi):0.##}-{Math.Max(lo, hi):0.##}x band: no card grade recorded, so no crit bonus)");
                 }
-                applied.Add($"crush {c.Crush.Value:0.##}x");
+                applied.Add($"crush {c.Crush.Value:0.##}x{crushNote}");
             }
 
             if (c.ShieldCleave.HasValue) { wo.IgnoreShield = c.ShieldCleave.Value; applied.Add($"shieldcleave {c.ShieldCleave.Value:0.##}"); }
