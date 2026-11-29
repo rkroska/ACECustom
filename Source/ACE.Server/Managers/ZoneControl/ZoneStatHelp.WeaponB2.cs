@@ -33,7 +33,7 @@ namespace ACE.Server.Managers.ZoneControl
 
         private static readonly string[] WeaponB2CrushRelated =
         {
-            ZoneStat.WeaponCrushChance, ZoneStat.WeaponCrushMin, ZoneStat.WeaponCrushMax,
+            ZoneStat.WeaponCrushChance, ZoneStat.WeaponCrushMin, ZoneStat.WeaponCrushMax, ZoneStat.WeaponCrushCritBonus,
         };
 
         private static readonly string[] WeaponB2ArmorRendRelated =
@@ -137,9 +137,11 @@ namespace ACE.Server.Managers.ZoneControl
                 "Crits with the weapon hit harder.",
                 "Crits hit softer, to as little as 2x.",
                 "2 to 10 (values outside are clamped).",
-                "The number is the final crit multiplier, not a bonus on top: the server stores one less than the number you set and adds the one back at hit time. "
-                    + "The weapon scaling crit bonus only counts when it is higher than this number. "
-                    + "The lock's cap for Crushing Blow is 3.25x (a little more if the weapon carries a Bandit Hilt).",
+                "On Zone Control gear (Zone Control on, the zone lock not holding the weapon) the number no longer races the weapon scaling crit bonus: "
+                    + "where it sits in the band sets the card's crit damage bonus (weapon_crush_crit_bonus x this number / the band's max), "
+                    + "and the crit multiplier is what the weapon would have without the card. "
+                    + "Elsewhere (retail rules) the number is the final crit multiplier, not a bonus on top: the server stores one less than the number you set and adds the one back at hit time, and the weapon scaling crit bonus only counts when it is higher. "
+                    + "The lock's cap for Crushing Blow is 3.25x (a little more if the weapon carries a Bandit Hilt), with no crit damage bonus.",
                 WeaponB2CrushRelated));
             e.Add(WeaponB2BandEntry(ZoneStat.WeaponCrushMax, false, "Crushing Blow", "crit damage multiplier",
                 "The crit damage multiplier as a player reads it (4 = a crit does 4x the damage of a normal hit). Each end is clamped to 2 to 10.",
@@ -147,10 +149,34 @@ namespace ACE.Server.Managers.ZoneControl
                 "Crits with the weapon hit harder.",
                 "Crits hit softer, to as little as 2x.",
                 "2 to 10 (values outside are clamped).",
-                "The number is the final crit multiplier, not a bonus on top: the server stores one less than the number you set and adds the one back at hit time. "
-                    + "The weapon scaling crit bonus only counts when it is higher than this number. "
-                    + "The lock's cap for Crushing Blow is 3.25x (a little more if the weapon carries a Bandit Hilt).",
+                "On Zone Control gear (Zone Control on, the zone lock not holding the weapon) the number no longer races the weapon scaling crit bonus: "
+                    + "where it sits in the band sets the card's crit damage bonus (weapon_crush_crit_bonus x this number / the band's max), "
+                    + "and the crit multiplier is what the weapon would have without the card. "
+                    + "Elsewhere (retail rules) the number is the final crit multiplier, not a bonus on top: the server stores one less than the number you set and adds the one back at hit time, and the weapon scaling crit bonus only counts when it is higher. "
+                    + "The lock's cap for Crushing Blow is 3.25x (a little more if the weapon carries a Bandit Hilt), with no crit damage bonus.",
                 WeaponB2CrushRelated));
+
+            e.Add(new ZoneStatHelpEntry
+            {
+                Key = ZoneStat.WeaponCrushCritBonus,
+                Summary = "How much harder a Crushing Blow card makes a crit hit, at the best roll, for weapons of a tier.",
+                Details = "On Zone Control gear a Crushing Blow card multiplies the crit's final damage (after crit compression) by 1 + this x the card's value / the best value its tier's band can roll. "
+                    + "So a best-rolled card adds exactly this much, a worse roll less, and a Bag of Madness over-max card a little more. "
+                    + "Melee, missile, and spells cast with a wand that carries the card (hand casts on Zone Control monsters) all get it. "
+                    + "A Cast on Strike proc does not: from any weapon it keeps the card as its crit multiplier, as before. "
+                    + "It is read from the weapon tier's default row only (the tier the card's band uses); a zone's own value is not used. "
+                    + "The T11 value and its T25 twin set the line between them; with no T25 twin the T11 value applies at every tier, and a tier's own default row can set its own flat value.",
+                Shape = "A fraction added on top of the crit (0.14 = crits with a best-rolled card hit 14 percent harder). Below 0 is read as 0.",
+                WhenUnset = "The built-in line is used: 0.10 at T11, rising in a straight line to 0.25 at T25 (about 0.143 at T15, 0.196 at T20).",
+                Raise = "Crushing Blow cards add more to every crit, on weapons already owned too.",
+                Lower = "Crushing Blow cards add less. At 0 the card does nothing on Zone Control gear (it no longer counts toward the crit multiplier there).",
+                Range = "0 and up; about 0.05 to 0.40 is sensible. Not clamped above.",
+                Timing = ZoneStatTiming.Live,
+                Caution = "Set it on the tier's default row. It does nothing while the zonecontrol_enabled setting is off, while the zone lock holds the weapon (the lock's capped Crushing Blow races as before, with no bonus), "
+                    + "or for retail gear and the base world, where Crushing Blow is still the crit multiplier. A Bandit Hilt's share is not part of the card's value. "
+                    + "The appraisal shows the result after the card's value, as (crits +14.3%).",
+                Related = WeaponB2CrushRelated,
+            });
 
             // ---- Armor Rend ----
 

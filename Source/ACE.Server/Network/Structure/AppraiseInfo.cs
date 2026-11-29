@@ -1552,10 +1552,17 @@ namespace ACE.Server.Network.Structure
 
             // Crushing Blow: engine crit damage = 1 + CriticalMultiplier, so the true multiplier the
             // player actually deals is prop + 1 (a stored 1.0 = normal 2x crit).
-            if (ZcFloat(weapon, PropertyFloat.CriticalMultiplier) > 1.0f)
+            // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on Zone Control gear the card's real effect is the bonus
+            // on the final crit, appended AFTER the value text so the clients' parsers (first number after "Crushing Blow: ")
+            // keep reading the card value. Not while the lock holds (no bonus there), nor on retail gear.
+            var crushStored = ZcFloat(weapon, PropertyFloat.CriticalMultiplier);
+            var crushBonus = !zcLocked && ACE.Server.Managers.ZoneControl.ZoneControlManager.EndgameRulesApplyToPlayerGear(weapon)
+                ? ACE.Server.Managers.ZoneControl.CrushCritBonus.ForItem(weapon) : 0.0;
+            // shown above the plain 2x crit, and (CodeRabbit #632) for a recorded card whose bonus is live on a flat 2x band
+            if (ACE.Server.Managers.ZoneControl.CrushCritBonus.ShowsLine(crushStored, crushBonus))
             {
-                var val = zcLocked ? WorldObject.LockedCritDamageMultiplier(weapon, ZcFloat(weapon, PropertyFloat.CriticalMultiplier)) + 1.0 : ZcFloat(weapon, PropertyFloat.CriticalMultiplier).Value + 1.0;   // locked: the combat fallback (T10 cap, or a plain 2x crit with the master switch off)
-                effectDescriptions.Add($"- Crushing Blow: {val:0.##}x Crit Dmg{OverMax(PropertyFloat.CriticalMultiplier)}");
+                var val = zcLocked ? WorldObject.LockedCritDamageMultiplier(weapon, crushStored) + 1.0 : (crushStored ?? 1.0) + 1.0;   // locked: the combat fallback (T10 cap, or a plain 2x crit with the master switch off)
+                effectDescriptions.Add($"- Crushing Blow: {val:0.##}x Crit Dmg{OverMax(PropertyFloat.CriticalMultiplier)}{ACE.Server.Managers.ZoneControl.CrushCritBonus.Suffix(crushBonus)}");
             }
 
             // Crippling Blow - hidden only when it is actually inert on THIS weapon. An item panel
