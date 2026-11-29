@@ -170,7 +170,9 @@ namespace ACE.Server.Web
                 return null;
             var rootFull = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             var full = Path.GetFullPath(Path.Combine(rootFull, path));
-            if (!full.StartsWith(rootFull, StringComparison.OrdinalIgnoreCase) && !string.Equals(full + Path.DirectorySeparatorChar, rootFull, StringComparison.OrdinalIgnoreCase))
+            // The file system's own case rules: on Linux a sibling folder may differ from this one only by case.
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!full.StartsWith(rootFull, comparison) && !string.Equals(full + Path.DirectorySeparatorChar, rootFull, comparison))
                 return null;
             if (Directory.Exists(full))
                 full = Path.Combine(full, "index.html");

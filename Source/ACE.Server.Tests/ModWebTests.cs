@@ -3,8 +3,11 @@ using System.IO;
 using System.Linq;
 
 using ACE.Entity.Enum;
+using ACE.Server.Controllers;
 using ACE.Server.Web;
 
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace ACE.Server.Tests
@@ -103,6 +106,29 @@ namespace ACE.Server.Tests
             Assert.IsTrue(api.Methods.Contains("POST"));
             Assert.AreEqual(AccessLevel.Player, api.MinAccess);
             Assert.IsNotNull(ModWeb.FindApi("TESTMOD", "/SIGNUPS/LIST"));
+        }
+
+        [TestMethod]
+        public void ServeFile_RedirectsOnlyWithoutTheSlash()
+        {
+            ModWeb.RegisterFiles("testmod", root);
+
+            var redirect = Serve("/mods/testmod") as RedirectResult;
+            Assert.IsNotNull(redirect);
+            Assert.AreEqual("/mods/testmod/", redirect.Url);
+
+            // Routing sends the slash form to the same action: it must serve the index, not redirect to itself.
+            var index = Serve("/mods/testmod/") as PhysicalFileResult;
+            Assert.IsNotNull(index);
+            Assert.AreEqual(Path.Combine(root, "index.html"), index.FileName);
+        }
+
+        private static IActionResult Serve(string requestPath)
+        {
+            var http = new DefaultHttpContext();
+            http.Request.Path = requestPath;
+            var controller = new ModWebController { ControllerContext = new ControllerContext { HttpContext = http } };
+            return controller.ServeFile("testmod", null);
         }
 
         [TestMethod]

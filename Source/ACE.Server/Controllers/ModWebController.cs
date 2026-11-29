@@ -29,16 +29,16 @@ namespace ACE.Server.Controllers
         [HttpGet("/api/mods/pages")]
         public IActionResult Pages() => Ok(ModWeb.PagesFor(Caller()));
 
-        /// <summary>/mods/&lt;mod&gt; without the slash: send the browser to the folder, so the page's relative links work.</summary>
-        [AllowAnonymous]
-        [HttpGet("/mods/{mod}")]
-        public IActionResult ModRoot(string mod) => Redirect($"/mods/{Uri.EscapeDataString(mod)}/");
-
         /// <summary>A file from the mod's folder.</summary>
         [AllowAnonymous]
         [HttpGet("/mods/{mod}/{**path}")]
         public IActionResult ServeFile(string mod, string path)
         {
+            // /mods/<mod> without the slash: send the browser to the folder, so the page's relative links work.
+            // Checked on the request path because routing treats /mods/<mod> and /mods/<mod>/ as the same route.
+            if (string.IsNullOrEmpty(path) && Request.Path.Value?.EndsWith('/') != true)
+                return Redirect($"/mods/{Uri.EscapeDataString(mod)}/");
+
             var file = ModWeb.ResolveFile(mod, path, out var entry);
             if (file == null)
                 return NotFound();
@@ -72,12 +72,13 @@ namespace ACE.Server.Controllers
                 return StatusCode(413, new { message = "Too large." });
             if (!HttpMethods.IsGet(Request.Method))
             {
-                using var reader = new StreamReader(Request.Body, Encoding.UTF8);
-                var buffer = new char[MaxBodyBytes + 1];
-                var read = await reader.ReadBlockAsync(buffer, 0, buffer.Length);
+                // The limit is in bytes, so count the raw stream: a chunked body has no ContentLength to check.
+                var buffer = new byte[MaxBodyBytes + 1];
+                var read = await Request.Body.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false);
                 if (read > MaxBodyBytes)
                     return StatusCode(413, new { message = "Too large." });
-                body = new string(buffer, 0, read);
+                using var reader = new StreamReader(new MemoryStream(buffer, 0, read), Encoding.UTF8);
+                body = await reader.ReadToEndAsync();
             }
 
             var request = new ModWebRequest

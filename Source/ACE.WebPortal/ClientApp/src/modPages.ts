@@ -59,21 +59,27 @@ const MOD_PAGE_ICONS: Record<string, LucideIcon> = {
   shield: Shield,
 }
 
-export const modPageIcon = (name?: string | null): LucideIcon =>
-  (name && MOD_PAGE_ICONS[name.toLowerCase()]) || Puzzle
+export const modPageIcon = (name?: string | null): LucideIcon => {
+  const key = name?.toLowerCase() ?? ''
+  // Own keys only: a name like "__proto__" must not reach the object's inherited members.
+  return Object.prototype.hasOwnProperty.call(MOD_PAGE_ICONS, key) ? MOD_PAGE_ICONS[key] : Puzzle
+}
 
 export const modPagePath = (p: Pick<ModPage, 'mod' | 'key'>) => `/mod/${p.mod}/${p.key}`
 
 let cache: { forLevel: number | null; signedIn: boolean; pages: ModPage[] } | null = null
-let inflight: Promise<ModPage[]> | null = null
+let inflight: { login: string; request: Promise<ModPage[]> } | null = null
 
-async function fetchModPages(): Promise<ModPage[]> {
-  inflight ??= fetch('/api/mods/pages', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+// Requests are shared per login: one started before a sign-in or sign-out must not answer for the new login.
+function fetchModPages(login: string): Promise<ModPage[]> {
+  if (inflight?.login === login) return inflight.request
+  const request: Promise<ModPage[]> = fetch('/api/mods/pages', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
     .then(r => (r.ok ? r.json() : []))
     .then(d => (Array.isArray(d) ? (d as ModPage[]) : []))
     .catch(() => [])
-    .finally(() => { inflight = null })
-  return inflight
+    .finally(() => { if (inflight?.request === request) inflight = null })
+  inflight = { login, request }
+  return request
 }
 
 /** The mod pages this login may see; refetched when the login changes. */
@@ -85,9 +91,11 @@ export function useModPages(): { pages: ModPage[]; loaded: boolean } {
 
   useEffect(() => {
     let live = true
-    fetchModPages().then(list => {
+    fetchModPages(`${isAuthenticated}:${accessLevel}`).then(list => {
+      if (!live) return
       cache = { forLevel: accessLevel, signedIn: isAuthenticated, pages: list }
-      if (live) { setPages(list); setLoaded(true) }
+      setPages(list)
+      setLoaded(true)
     })
     return () => { live = false }
   }, [isAuthenticated, accessLevel])
