@@ -234,5 +234,10 @@ namespace ACE.Entity.Enum.Properties
         /// broadcasts still go out. Admin vision sees it always. Player_Tracking owns the rule; a quest
         /// stamp or erase, and the player heartbeat (timers running out), show or hide it. 59300, free in EVERY Property enum.</summary>
         VisibleWithQuest = 59300,
+
+        /// <summary>Community goals (2026-11-29), on an NPC: the id of the community goal it serves (CommunityGoalManager). Items
+        /// handed to it go to that goal (every item of a stack counted) instead of its Give emotes, and using it shows the
+        /// goal's progress before its Use emotes run. Server-only. 59400, free in EVERY Property enum.</summary>
+        CommunityGoalId = 59400,
     }
 }

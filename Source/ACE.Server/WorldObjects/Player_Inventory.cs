@@ -4072,6 +4072,15 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
+            // Community goal NPC: the client is told the give failed (the item stays put), then the goal takes as much of the
+            // stack as still counts (CommunityGoalManager.HandleGive) - every item of a stack, not one per hand-in.
+            if (!string.IsNullOrEmpty(target.GetProperty(PropertyString.CommunityGoalId)))
+            {
+                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
+                ACE.Server.Managers.CommunityGoals.CommunityGoalManager.HandleGive(this, target, item, itemWasEquipped, amount);
+                return;
+            }
+
             var acceptAll = target.AiAcceptEverything && !item.IsStickyAttunedOrContainsStickyAttuned;
 
             if (target.HasGiveOrRefuseEmoteForItem(Session, item, out var emoteResult) || acceptAll)

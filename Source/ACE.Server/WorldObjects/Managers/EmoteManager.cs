@@ -1045,7 +1045,14 @@ namespace ACE.Server.WorldObjects.Managers
                     questTarget = GetQuestTarget((EmoteType)emote.Type, targetCreature, creature);
 
                     if (questTarget != null)
+                    {
+                        // community goals: only a count that really went up counts (max solves stop it)
+                        var solvesBefore = questTarget is Player ? questTarget.QuestManager.GetCurrentSolves(emote.Message) : 0;
                         questTarget.QuestManager.Increment(emote.Message, emote.Amount ?? 1);
+                        if (questTarget is Player incrementedPlayer)
+                            ACE.Server.Managers.CommunityGoals.CommunityGoalManager.OnQuestStamped(incrementedPlayer, emote.Message,
+                                incrementedPlayer.QuestManager.GetCurrentSolves(emote.Message) - solvesBefore);
+                    }
 
                     break;
 
@@ -2059,7 +2066,13 @@ namespace ACE.Server.WorldObjects.Managers
                             log.Warn($"0x{WorldObject.Guid}:{WorldObject.Name} ({WorldObject.WeenieClassId}).EmoteManager.ExecuteEmote: EmoteType.StampQuest({questName}) is a depreciated kill task method.");
 
 
+                        // community goals: only a count that really went up counts (max solves stop it); StampMyQuest
+                        // stamps the NPC itself, never a player, so it never counts
+                        var stampSolvesBefore = questTarget is Player ? questTarget.QuestManager.GetCurrentSolves(emote.Message) : 0;
                         questTarget.QuestManager.Stamp(emote.Message);
+                        if (questTarget is Player stampedPlayer)
+                            ACE.Server.Managers.CommunityGoals.CommunityGoalManager.OnQuestStamped(stampedPlayer, emote.Message,
+                                stampedPlayer.QuestManager.GetCurrentSolves(emote.Message) - stampSolvesBefore);
                     }
                     break;
 
@@ -4775,6 +4788,10 @@ namespace ACE.Server.WorldObjects.Managers
 
         public void OnUse(Creature activator)
         {
+            // community goal NPC: the goal's progress first, then its own Use emotes (flavour)
+            if (activator is Player goalViewer && !string.IsNullOrEmpty(WorldObject.GetProperty(PropertyString.CommunityGoalId)))
+                ACE.Server.Managers.CommunityGoals.CommunityGoalManager.ShowProgress(goalViewer, WorldObject);
+
             ExecuteEmoteSet(EmoteCategory.Use, null, activator);
         }
 
