@@ -322,7 +322,7 @@ namespace ACE.Server.Managers.ZoneControl
                 Shape = "A denominator: 100 means 1 kill in 100. It is rounded to a whole number. Below 1 or not a real number is read as off.",
                 WhenUnset = "Off. Bags never drop.",
                 Raise = "Bags drop less often. Doubling the number halves the number of bags.",
-                Lower = "Bags drop more often. At 1 every kill wins the roll (an Unlucky weapon still lowers that chance, and a bag still needs a weight above 0), and bag income goes up x2 each time you halve the number, until every kill wins the roll.",
+                Lower = "Bags drop more often. At 1 every kill wins the roll (an Unlucky weapon still lowers that chance, and a bag still needs a weight above 0), and bag income goes up about x2 each time you halve the number (the number is rounded to a whole one), until every kill wins the roll.",
                 Range = "Any whole number from 1. Below 1 turns bags off.",
                 Timing = ZoneStatTiming.Loot,
                 Caution = BagGateNote + "This is the opposite of a multiplier: a LARGER number gives FEWER bags. A bag that cannot be made because its item is missing from the world database is logged and lost.",
@@ -526,7 +526,7 @@ namespace ACE.Server.Managers.ZoneControl
                     + "Unlucky, Feeble, Vulnerable, each equally likely); otherwise it is a filler picked by weight. A weapon that "
                     + "already has all four gets a filler, whatever the chance. A bane uses a "
                     + "property slot until a bag removes it (Forgetfulness, Exchange, Emptiness, Alteration, Reforging). Banes never "
-                    + "drop, are never the only thing a bag can give (a weapon with every filler is refused), and armor and jewelry "
+                    + "drop, are never the only thing a bag can give (a weapon with nothing else left to add is refused), and armor and jewelry "
                     + "have none. " + BagUseNote,
                 Shape = "A chance from 0 to 1: 0.33 means one add in three.",
                 WhenUnset = "One in three (0.3333).",
