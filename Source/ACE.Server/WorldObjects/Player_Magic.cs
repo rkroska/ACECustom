@@ -2243,6 +2243,11 @@ namespace ACE.Server.WorldObjects
             // same way.
             var weapon        = procWeapon ?? GetEquippedWand();
 
+            // Crushing Blow bonus: the REAL proc status. fromProc here is true only for a Zone Control proc (the caller's
+            // zcProc), so a retail proc ring reads as a hand cast on the crit mirror below. lowTierItem is the proccing
+            // item of every proc and null for a hand cast: a proc keeps the card as its crit multiplier and gets no bonus.
+            var ringRealProc  = lowTierItem != null;
+
             // THE canonical endgame gate (owner 2026-09-10). Rings are cast by a PLAYER, so this is the
             // GEAR half of the split: ZC-stamped caster = T11 rules anywhere, retail caster = retail
             // math anywhere. A ring's damage is applied by THIS method and never reaches
@@ -2377,7 +2382,7 @@ namespace ACE.Server.WorldObjects
                     // --- 1. Intercept Enchantment Projectiles (e.g., debuffs like Shroud of Darkness) ---
                     if (spell.MetaSpellType == ACE.Entity.Enum.SpellType.EnchantmentProjectile)
                     {
-                        CreateEnchantment(creature, this, weapon, spell, false, fromProc, zcHandCast: !fromProc);
+                        CreateEnchantment(creature, this, weapon, spell, false, fromProc, zcHandCast: !fromProc, zcRealProc: ringRealProc);
                         DoSpellEffects(spell, this, creature, true);
                         dbgHit++;
                         continue;
@@ -2423,10 +2428,11 @@ namespace ACE.Server.WorldObjects
                             // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on a PvE Life ring that mirrors melee the wand's
                             // card leaves the race against the floor and multiplies the final crit instead (crushCritMult, below)
                             var lifeMirror = isLifeProjectile && !isPvP && Creature.ZcSpellCritMirrorsMelee(this, weapon, creature, fromProc);
+                            var lifeCrushAsBonus = ACE.Server.Managers.ZoneControl.CrushCritBonus.SpellFlag(lifeMirror, ringRealProc);
                             var earlyMod = isLifeProjectile || isPvP
-                                ? GetWeaponCritDamageMod(HandCastParityWeapon(weapon, this), this as Creature, attackSkill, creature, lifeMirror)
+                                ? GetWeaponCritDamageMod(HandCastParityWeapon(weapon, this), this as Creature, attackSkill, creature, lifeCrushAsBonus)
                                 : 0f;
-                            if (lifeMirror)
+                            if (lifeCrushAsBonus)
                                 crushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, this), this as Creature, true);
                             // Zone Control spell crits mirror melee for LIFE rings too (owner 2026-10-04): the crit floor and the
                             // aug crit term with the caster's life augs (war / void rings take theirs in the block below)
@@ -2590,8 +2596,9 @@ namespace ACE.Server.WorldObjects
                     {
                         // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on the mirror path the wand's card leaves the race
                         // against the floor and multiplies the final crit instead (crushCritMult, below)
-                        var ringCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, this), this as Creature, attackSkill, creature, zcCritMirror);
-                        crushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, this), this as Creature, zcCritMirror);
+                        var ringCrushAsBonus = ACE.Server.Managers.ZoneControl.CrushCritBonus.SpellFlag(zcCritMirror, ringRealProc);
+                        var ringCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, this), this as Creature, attackSkill, creature, ringCrushAsBonus);
+                        crushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, this), this as Creature, ringCrushAsBonus);
                         if (zcCritMirror)
                         {
                             ringCritDamageMod = Math.Max(ringCritDamageMod,

@@ -92,9 +92,15 @@ namespace ACE.Server.WorldObjects
             var mirror = ZcSpellCritMirrorsMelee(caster, wand, this, false);
             // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on the mirror path the wand's card leaves the race against
             // the floor and multiplies the crit tick instead (crushMult on CritPre: every later step of the tick is a plain
-            // multiply, so it lands on the final tick; DoT ticks are not crit-compressed)
-            var critMod = GetWeaponCritDamageMod(wand, caster, skill, this, mirror);
-            var crushMult = CrushCritFinalMult(wand, caster, mirror);
+            // multiply, so it lands on the final tick; DoT ticks are not crit-compressed).
+            // The HAND CAST only: the mirror above is computed as a hand cast for every DoT, so the real proc status comes
+            // from the cast (EnchantmentManager.ZcDotFromProc, set by CreateEnchantment). A proc's DoT - a wand's own proc,
+            // or a jewelry proc with a wand equipped - keeps the card as its crit multiplier, like every other proc. The
+            // mirror itself, and with it the crit damage rating of those ticks, is unchanged.
+            var crushAsBonus = ACE.Server.Managers.ZoneControl.CrushCritBonus.SpellFlag(mirror,
+                ACE.Server.WorldObjects.Managers.EnchantmentManager.ZcDotFromProc);
+            var critMod = GetWeaponCritDamageMod(wand, caster, skill, this, crushAsBonus);
+            var crushMult = CrushCritFinalMult(wand, caster, crushAsBonus);
             if (mirror)
             {
                 critMod = Math.Max(critMod, ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.GetSpellCritDamageBonus(wand, caster, augs));

@@ -304,6 +304,28 @@ namespace ACE.Server.Tests
             }
         }
 
+        /// <summary>The spell paths whose crit mirror does not know the real proc status (the void DoT snapshot, a retail proc
+        /// ring) pass the mirror only for a hand cast: a proc never takes the bonus, and a wand's card stays in its race.</summary>
+        [TestMethod]
+        public void SpellFlag_AProcNeverTakesTheBonus_EvenWhereTheMirrorIsOn()
+        {
+            Assert.IsTrue(CrushCritBonus.SpellFlag(mirror: true, realProc: false));    // a hand cast on the mirror
+            Assert.IsFalse(CrushCritBonus.SpellFlag(mirror: true, realProc: true));    // a proc the mirror read as a hand cast
+            Assert.IsFalse(CrushCritBonus.SpellFlag(mirror: false, realProc: false));  // off the mirror (retail, PvP)
+            Assert.IsFalse(CrushCritBonus.SpellFlag(mirror: false, realProc: true));
+
+            var wand = Wand(15, 1000, 3.8);
+            // its hand cast on the mirror: the card leaves the race and is the bonus
+            var hand = CrushCritBonus.SpellFlag(mirror: true, realProc: false);
+            Assert.IsTrue(WorldObject.CrushCritIsBonus(wand, null, spellCrushAsBonus: hand));
+            Assert.AreEqual(1.0f, WorldObject.GetWeaponCritDamageMod(wand, null, null, null, spellCrushAsBonus: hand), 1e-6);
+            // its proc on the same mirror: the card is the multiplier and nothing multiplies the final crit
+            var proc = CrushCritBonus.SpellFlag(mirror: true, realProc: true);
+            Assert.IsFalse(WorldObject.CrushCritIsBonus(wand, null, spellCrushAsBonus: proc));
+            Assert.AreEqual(3.8f, WorldObject.GetWeaponCritDamageMod(wand, null, null, null, spellCrushAsBonus: proc), 1e-6);
+            Assert.AreEqual(1.0f, WorldObject.CrushCritFinalMult(wand, null, spellCrushAsBonus: proc));
+        }
+
         // ---- CodeRabbit #632 ----
 
         /// <summary>/wsforge crush= records a grade only for a value inside the tier's band: an out-of-band value clamped to a

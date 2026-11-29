@@ -193,6 +193,15 @@ namespace ACE.Server.Managers.ZoneControl
         public static bool IsBonus(bool locked, bool isCaster, bool? spellMirror, bool swingApplies)
             => !locked && (spellMirror.HasValue ? isCaster && spellMirror.Value : swingApplies);
 
+        /// <summary>
+        /// What a spell path passes as <c>spellMirror</c> when its Zone Control crit mirror does not know the REAL proc
+        /// status: the void DoT snapshot (its mirror is computed as a hand cast for every DoT) and a ring (its fromProc is
+        /// true only for a Zone Control proc, so a retail proc ring reads as a hand cast). The mirror, but never for a proc:
+        /// a proc keeps the card as its crit multiplier and gets no bonus on every path. Only the Crushing Blow decision
+        /// reads this - the mirror's own crit damage rating behaviour on those paths is unchanged. Pure.
+        /// </summary>
+        public static bool SpellFlag(bool mirror, bool realProc) => mirror && !realProc;
+
         /// <summary>The gate for a MELEE / MISSILE swing: <see cref="ZoneControlManager.EndgameRulesApply"/> for a player (Zone
         /// Control on, ZcTier 11+ gear, not locked). Never a caster: a wand's card follows the spell rule (the caller passes it).
         /// <paramref name="locked"/> = the caller's ZcPowerSuppressed answer, so the lock is read once.</summary>
