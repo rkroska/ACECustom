@@ -924,7 +924,25 @@ namespace ACE.Server.Command.Handlers
             if (c.Bite.HasValue) { wo.CriticalFrequency = c.Bite.Value; applied.Add($"bite {c.Bite.Value:0.##}"); }
 
             // Crushing Blow: card value IS the final crit multiplier; engine computes 1 + CriticalMultiplier.
-            if (c.Crush.HasValue) { wo.SetProperty(PropertyFloat.CriticalMultiplier, c.Crush.Value - 1.0); applied.Add($"crush {c.Crush.Value:0.##}x"); }
+            if (c.Crush.HasValue)
+            {
+                wo.SetProperty(PropertyFloat.CriticalMultiplier, c.Crush.Value - 1.0);
+                // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on Zone Control gear the bonus reads the card's recorded
+                // GRADE (CrushCritBonus), so a T11+ forge records one - the value's place on the tier's band, held to 0-1000.
+                // Without it the forged card would race like a crafted multiplier and never show the bonus.
+                // Only a value INSIDE the tier's band gets a grade (CodeRabbit #632, CrushCritBonus.ForgeGrade): outside it the
+                // weapon keeps the entered multiplier as a plain crafted one, and the result line says so.
+                var crushNote = "";
+                if (tier >= 11)
+                {
+                    var (lo, hi) = ZoneStatResolver.WeaponResolveBand(ZoneStatResolver.SpecCrush, tier);
+                    if (ACE.Server.Managers.ZoneControl.CrushCritBonus.ForgeGrade(c.Crush.Value, lo, hi) is int grade)
+                        ZoneStatResolver.AddLine(wo, ZoneStatResolver.WeaponCrushKey, grade);
+                    else
+                        crushNote = FormattableString.Invariant($" (outside tier {tier}'s {Math.Min(lo, hi):0.##}-{Math.Max(lo, hi):0.##}x band: no card grade recorded, so no crit bonus)");
+                }
+                applied.Add($"crush {c.Crush.Value:0.##}x{crushNote}");
+            }
 
             if (c.ShieldCleave.HasValue) { wo.IgnoreShield = c.ShieldCleave.Value; applied.Add($"shieldcleave {c.ShieldCleave.Value:0.##}"); }
 
@@ -1209,7 +1227,7 @@ namespace ACE.Server.Command.Handlers
             "Classes: sword sword_ms dagger dagger_ms axe mace spear staff ua cleaver spear2h bow crossbow atlatl wand\n" +
             "cards: proc (Cast on Strike, BOTH slots) procarc procring (one slot only) procrate=0-1 procdmg=<n> procspellcraft=<n> procaugcap=<n> procvariance=0-1 rend (matching rend imbue)\n" +
             "rendpower=1.5-10 cleave=1-10 (melee) split=1-10 splitrange=0-50 splitdmg=0-1 (bows) bite=0-1 (crit chance)\n" +
-            "crush=2-10 (crit damage mult) armorrend=0-1 shieldcleave=0-1 spellarmorrend=0-1 (wands) slayer=1.5-10 slayertype=<name|all>\n" +
+            "crush=2-10 (crit damage mult; tier 11+ also records its grade on the tier band, for the Crushing Blow crit bonus) armorrend=0-1 shieldcleave=0-1 spellarmorrend=0-1 (wands) slayer=1.5-10 slayertype=<name|all>\n" +
             "premade[=bis|avg] = the drop-equivalent set for the tier: Rending, Slayer (all creatures), Biting Strike, Crushing Blow; bis = band top, avg = drop roll; other card keys ignored\n" +
             "bag = mint into a 102-slot \"Weapon Pack\" instead of loose in the main pack (costs one pack slot, reused across runs)\n" +
             "force = mint even if you already hold that exact weapon at that tier (default is to skip it, so repeat presses cannot stack sets)")]

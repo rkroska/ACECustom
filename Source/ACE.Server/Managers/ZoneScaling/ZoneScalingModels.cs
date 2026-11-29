@@ -523,6 +523,9 @@ namespace ACE.Server.Managers.ZoneScaling
         public const string WeaponCrushChance = "weapon_crush_chance";     // Crushing Blow: crit damage multiplier override
         public const string WeaponCrushMin = "weapon_crush_min";           //   multiplier, clamp 1..10 (default 3)
         public const string WeaponCrushMax = "weapon_crush_max";
+        // Crushing Blow as a crit-damage bonus (owner 2026-11-26): the bonus on a crit's final damage at the BEST roll, read from
+        // the weapon tier's Default (T11 anchor; "_t25" = the T25 anchor). Unset = 0.10 at T11 .. 0.25 at T25. CrushCritBonus.
+        public const string WeaponCrushCritBonus = "weapon_crush_crit_bonus";
         public const string WeaponArmorRendChance = "weapon_armor_rend_chance"; // stamps the REAL ArmorRending imbue + tunable amount
         public const string WeaponArmorRendMin = "weapon_armor_rend_min";  //   fraction of armor ignored 0..1 (default 0.5; skill imbue caps at 0.6)
         public const string WeaponArmorRendMax = "weapon_armor_rend_max";
@@ -864,6 +867,8 @@ namespace ACE.Server.Managers.ZoneScaling
             // Bag of Madness redesign (2026-11-26) - APPEND-ONLY, name-matched wire
             BagMadnessNothingChance, BagMadnessOverMaxChance, BagMadnessShiftChance, BagMadnessRemoveChance,
             BagMadnessOverMaxMin, BagMadnessOverMaxMax, BagMadnessShift,
+            // Crushing Blow as a crit-damage bonus (owner 2026-11-26) - APPEND-ONLY, name-matched wire; anchored pair (GetT)
+            WeaponCrushCritBonus, "weapon_crush_crit_bonus_t25",
             // weapon crafting v2: the Bag of Sundering, banes and the bag-only fillers (2026-11-28) - APPEND-ONLY, name-matched wire
             BagWeightSundering, BagBaneChance,
             BagFillerWeightScholar, BagFillerWeightFortunate, BagFillerWeightChronicler,

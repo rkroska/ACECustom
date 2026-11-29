@@ -442,7 +442,10 @@ namespace ACE.Server.WorldObjects
         /// <param name="zcHandCast">True only from the paths that know this is the player's own hand cast (not a proc, not a
         /// weapon's or item's built-in spell): the Pandemic charm marks only those (review 2026-10-20 round 2 - an
         /// Enchantment-type proc such as a Destructive Curse gem proc never passed fromProc here and was marked).</param>
-        public void CreateEnchantment(WorldObject target, WorldObject caster, WorldObject weapon, Spell spell, bool equip = false, bool fromProc = false, bool zcHandCast = false)
+        /// <param name="zcRealProc">True when the caller knows the spell came from a proc although its fromProc / zcHandCast
+        /// say otherwise (a retail proc RING: fromProc there is true only for a Zone Control proc). Read only for the
+        /// Crushing Blow bonus of a void DoT (EnchantmentManager.ZcDotFromProc); the Pandemic mark keeps its own rule.</param>
+        public void CreateEnchantment(WorldObject target, WorldObject caster, WorldObject weapon, Spell spell, bool equip = false, bool fromProc = false, bool zcHandCast = false, bool zcRealProc = false)
         {
             // weird itemCaster -> caster collapsing going on here -- fixme
 
@@ -475,7 +478,19 @@ namespace ACE.Server.WorldObjects
             }
 
             // create enchantment
-            var addResult = target.EnchantmentManager.Add(spell, caster, weapon, equip);
+            // Crushing Blow bonus: a void DoT's snapshot is made inside Add and computes its crit mirror as a hand cast, so
+            // the real status goes with the cast - anything but the player's own hand cast keeps the wand's card as its
+            // crit multiplier and gets no bonus (Creature.ZcStoreDotSnapshot). Set and cleared around the one call.
+            ACE.Server.WorldObjects.Managers.EnchantmentManager.ZcDotFromProc = !zcHandCast || fromProc || aetheriaProc || cloakProc || zcRealProc;
+            AddEnchantmentResult addResult;
+            try
+            {
+                addResult = target.EnchantmentManager.Add(spell, caster, weapon, equip);
+            }
+            finally
+            {
+                ACE.Server.WorldObjects.Managers.EnchantmentManager.ZcDotFromProc = false;
+            }
 
             // PANDEMIC charm (owner 2026-10-13): a player's HAND-CAST void DoT is marked to spread while the charm is active
             // (never a proc's - the tick itself cannot tell them apart, so it is decided here, at the cast). Called for every

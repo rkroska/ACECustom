@@ -2611,7 +2611,10 @@ namespace ACE.Server.Entity
             // "(over max)" as the appraisal marks it (lab retest 2026-11-26) - only when the value really passed what grade 1000
             // gives: a card at its hard clamp (T25 Rend Power 5.0) keeps its value (CodeRabbit 2026-11-26)
             var overMax = grade > ZoneStatResolver.GradeMax && ZoneStatResolver.CardValue(card, lo, hi, grade) > ZoneStatResolver.CardValue(card, lo, hi, ZoneStatResolver.GradeMax) + 1e-9;
-            return DescribeCardValue(card, d) + (overMax ? ZoneStatResolver.OverMaxMarker : "");
+            // Crushing Blow as a crit-damage bonus (owner 2026-11-26): the same "(crits +N%)" the appraisal appends, at this grade
+            var crush = card == ZoneStatResolver.SpecCrush && ZoneControlManager.EndgameRulesApplyToPlayerGear(target)
+                ? CrushCritBonus.Suffix(CrushCritBonus.ForGrade(ZoneStatResolver.TierOf(target), grade)) : "";
+            return DescribeCardValue(card, d) + (overMax ? ZoneStatResolver.OverMaxMarker : "") + crush;
         }
 
         /// <summary>True when <paramref name="op"/> pushes a weapon card's grade past max but its hard clamp keeps the value where

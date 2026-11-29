@@ -932,7 +932,7 @@ namespace ACE.Server.Tests
             StringAssert.EndsWith(ZoneStat.BagBaneChanceT25, ZoneStatHelp.AnchorSuffix);
             Assert.AreEqual(ZoneStat.BagBaneChance, ZoneStat.BagBaneChanceT25.Substring(0, ZoneStat.BagBaneChanceT25.Length - ZoneStatHelp.AnchorSuffix.Length));
             Assert.IsNotNull(ZoneStatEditor.NormalizeStat(ZoneStat.BagBaneChanceT25));
-            Assert.AreEqual(ZoneStat.BagMadnessShift, ZoneStat.All[ZoneStat.All.Length - tail.Length - 1], "appended after the previous tail");
+            Assert.AreEqual("weapon_crush_crit_bonus_t25", ZoneStat.All[ZoneStat.All.Length - tail.Length - 1], "appended after the previous tail (the Crushing Blow crit bonus pair)");
             foreach (var s in tail)
             {
                 Assert.AreEqual(1, ZoneStat.All.Count(x => string.Equals(x, s, StringComparison.OrdinalIgnoreCase)), s);
