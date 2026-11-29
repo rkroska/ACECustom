@@ -578,7 +578,7 @@ namespace ACE.Server.Entity
                 EssenceKind.Change => SecondThoughtsConfirmText(target),
                 EssenceKind.Edge => TemperingConfirmText(target),
                 EssenceKind.Fortune => "One random property will be rerolled. If the new roll is no better, the old one stays.",
-                EssenceKind.Renewal => "Every property will be rerolled (a locked one stays). Each can go up or down.",
+                EssenceKind.Renewal => "Every property will be rerolled (a locked one stays). Each can go up or down." + TraitsStayNote(target),
                 EssenceKind.Keeping => LockedKey(target) != null
                     ? "One random property will be locked. Other bags will not change it. The lock it already has moves to the new one."
                     : "One random property will be locked. Other bags will not change it.",
@@ -603,6 +603,13 @@ namespace ACE.Server.Entity
             => IsWeapon(target)
                 ? " Its Rending, Slayer and armor rend stay, and so does a locked property."
                 : " A locked property and the rarest lines (Crit Chance, Max Health Pct, Life on Hit, Cast on Strike) stay.";
+
+        /// <summary>The Rebirth prompt's note for a weapon that carries a trait: a trait has no grade, so "every property"
+        /// does not cover it (review 2026-11-28).</summary>
+        private static string TraitsStayNote(WorldObject target)
+            => IsWeapon(target) && WeaponTraits.On(target).Count > 0
+                ? " Its traits and banes have no value to reroll and stay as they are."
+                : "";
 
         /// <summary>The prompt's warning that a weapon's new property may be a bane, with the live chance
         /// (<see cref="BaneNoteText"/>). <paramref name="replacing"/>: Alteration and Reforging.</summary>

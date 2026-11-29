@@ -29,9 +29,11 @@ by the ILT admins the same way (a clone of the Bag of Memory); without it `bag_w
   the forge are unchanged.
 - Banes are live at 1 in 3 from the first start: `bag_bane_chance` is a new setting, so it can only be changed once the
   build is running. `/zonecontrol default 11 set bag_bane_chance 0` right after the start launches without banes. Only
-  the tier Default is read (the T11 Default is the anchor every tier reads); a value on a zone row does nothing.
+  the tier Default is read (the T11 Default is the anchor every tier reads); a value on a zone row does nothing. A bag
+  used before the command runs can still add a bane, and setting 0 later does not take banes off: run it before players
+  are let in.
 - Check `weapon_imbue_chance` is 1 on the T11+ Defaults (`/zonecontrol default 11 show`): a bag puts a missing Rending
-  back only on a tier where every weapon drops with one. Below 1, a weapon that lost its Rending to an old Emptiness,
+  back only on a tier whose Default has it at 1 or more. Below 1, a weapon that lost its Rending to an old Emptiness,
   Forgetfulness, Exchange or Reforging can not get one from a bag.
 - The Use text (PropertyString 14) of Forgetfulness, Memory, Emptiness, Exchange, Genesis, Augmentation, Alteration and
   Reforging describes the old rules until the admins refresh it (world script for new drops, shard script for bags

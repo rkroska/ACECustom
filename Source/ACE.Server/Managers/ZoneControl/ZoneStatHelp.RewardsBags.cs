@@ -53,8 +53,8 @@ namespace ACE.Server.Managers.ZoneControl
         private const string AddNote =
             " On a weapon the new property is a filler (Biting Strike, Crushing Blow, Shield Cleaving, Scholar, Fortunate or "
             + "Chronicler) or, bag_bane_chance of the time, a bane (Impoverished, Unlucky, Feeble or Vulnerable); never a Slayer "
-            + "or an armor rend. A weapon that has lost its Rending can get it back, on a tier where every weapon drops with one "
-            + "(weapon_imbue_chance 1). A weapon that already has every filler is refused: a bane is never the only thing a bag "
+            + "or an armor rend. A weapon that has lost its Rending can get it back, on a tier whose Default has weapon_imbue_chance "
+            + "at 1 or more. A weapon that already has every filler is refused: a bane is never the only thing a bag "
             + "can give. On armor and jewelry the new property is never one of the rarest lines.";
 
         private static readonly string[] TraitRelated =
@@ -320,7 +320,7 @@ namespace ACE.Server.Managers.ZoneControl
                 Shape = "A denominator: 100 means 1 kill in 100. It is rounded to a whole number. Below 1 or not a real number is read as off.",
                 WhenUnset = "Off. Bags never drop.",
                 Raise = "Bags drop less often. Doubling the number halves the number of bags.",
-                Lower = "Bags drop more often. At 1 every kill drops a bag (unless the killer wields an Unlucky weapon), and bag income goes up x2 each time you halve the number.",
+                Lower = "Bags drop more often. At 1 every kill wins the roll (an Unlucky weapon still lowers that chance, and a bag still needs a weight above 0), and bag income goes up x2 each time you halve the number.",
                 Range = "Any whole number from 1. Below 1 turns bags off.",
                 Timing = ZoneStatTiming.Loot,
                 Caution = BagGateNote + "This is the opposite of a multiplier: a LARGER number gives FEWER bags. A bag that cannot be made because its item is missing from the world database is logged and lost.",
