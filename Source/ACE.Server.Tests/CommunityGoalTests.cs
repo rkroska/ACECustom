@@ -59,6 +59,18 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Milestones_NoRoundingDown()
+        {
+            // in game 2026-11-29: target 2, progress 0 -> 1 announced "75 percent" (2 * 75 / 100 = 1)
+            Assert.IsFalse(CommunityGoalRules.CrossedPercent(0, 1, 2, 75));
+            Assert.IsTrue(CommunityGoalRules.CrossedPercent(0, 1, 2, 50));
+            Assert.IsTrue(CommunityGoalRules.CrossedPercent(1, 2, 2, 75));
+            Assert.IsTrue(CommunityGoalRules.CrossedPercent(0, 100, 150, 50));
+            Assert.IsFalse(CommunityGoalRules.CrossedPercent(100, 120, 150, 50), "already past it");
+            Assert.IsFalse(CommunityGoalRules.CrossedPercent(0, 5, 0, 25));
+        }
+
+        [TestMethod]
         public void Window()
         {
             var start = new DateTime(2026, 11, 29, 0, 0, 0, DateTimeKind.Utc);

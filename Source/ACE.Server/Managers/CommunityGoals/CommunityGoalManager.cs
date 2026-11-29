@@ -402,8 +402,8 @@ namespace ACE.Server.Managers.CommunityGoals
                 return;
             foreach (var pct in new[] { 75, 50, 25 })
             {
-                var mark = goal.Target * pct / 100;
-                if (mark > 0 && before < mark && goal.Progress >= mark)
+                // compared as percentages, not a rounded-down mark: with a target of 2, the 75 percent mark is NOT 1
+                if (CommunityGoalRules.CrossedPercent(before, goal.Progress, goal.Target, pct))
                 {
                     messages.Add($"[Community Goal] {goal.Name} is {pct} percent done: {goal.Progress:N0} / {goal.Target:N0}.");
                     return;
@@ -455,6 +455,8 @@ namespace ACE.Server.Managers.CommunityGoals
 
             goal.Completions++;
             _dirty = true;
+            // logged before a reward-only goal's new round resets the count
+            log.Info($"[CommunityGoal] {goal.Id}: reached ({goal.Progress}/{goal.Target}, {goal.Contributors.Count} accounts), round {goal.Completions}");
 
             if (!wasWaiting)
                 PayContributors(goal, now);
@@ -473,8 +475,6 @@ namespace ACE.Server.Managers.CommunityGoals
                 messages.Add($"[Community Goal] {goal.Name} is reached! {goal.Progress:N0} / {goal.Target:N0}.");
                 EndBonus(goal, now, messages, null);
             }
-
-            log.Info($"[CommunityGoal] {goal.Id}: reached ({goal.Progress}/{goal.Target}, {goal.Contributors.Count} accounts), round {goal.Completions}");
 
             // settings were just switched: the record of what to put back must be stored now, not at the next batched save
             Save();

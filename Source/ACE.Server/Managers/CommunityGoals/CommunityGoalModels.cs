@@ -208,6 +208,10 @@ namespace ACE.Server.Managers.CommunityGoals
             return Math.Max(0, Math.Min(offered, room));
         }
 
+        /// <summary>True when progress went from below <paramref name="pct"/> percent of the target to at or above it.</summary>
+        public static bool CrossedPercent(long before, long after, long target, int pct)
+            => target > 0 && before * 100 < target * pct && after * 100 >= target * pct;
+
         /// <summary>True once a round has reached its target.</summary>
         public static bool IsReached(long progress, long target) => target > 0 && progress >= target;
 
