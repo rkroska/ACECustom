@@ -171,8 +171,8 @@ namespace ACE.Server.WorldObjects
         private bool dieEntered = false;
 
         /// <summary>Salvage Bag weapon traits: the killer's Fortunate / Unlucky multiplier on this creature's bag roll, read
-        /// in <see cref="Die(DamageHistoryInfo, DamageHistoryInfo)"/> at the kill and used when the corpse is made. 1 = the
-        /// plain roll.</summary>
+        /// for the kill in <see cref="Die(DamageHistoryInfo, DamageHistoryInfo)"/> and used when the corpse is made. 1 = the
+        /// plain roll. It can be written from the world loop and read on this creature's thread: Volatile on both sides.</summary>
         private double killerBagChanceMult = 1.0;
 
         /// <summary>
@@ -204,29 +204,26 @@ namespace ACE.Server.WorldObjects
                     }
                 }
 
-                // Salvage Bag weapon traits (owner 2026-11-28), read NOW, at the kill, while the killer still holds the
-                // weapon that made it: the corpse and its bag roll come a death animation later, and a weapon swapped in
-                // between must not change the kill it did not make. The kill is the top damager's, as for every other kill
-                // credit (a pet's kill counts for its owner); a player's death is nobody's.
+                // Salvage Bag weapon traits (owner 2026-11-28): the killer's wielded weapons are read for this kill - the
+                // Fortunate / Unlucky multiplier of its bag roll (the corpse rolls it a death animation later) and
+                // Chronicler's count. The kill is the top damager's, as for every other kill credit (a pet's kill counts
+                // for its owner); a player's death is nobody's.
                 if (!(this is Player) && topDamager.TryGetPetOwnerOrAttacker() is Player traitKiller)
                 {
-                    // the killer may stand on another landblock's thread: a failed read costs the kill nothing (the plain
-                    // roll, no count). Chronicler's weapons are captured here too, by the same kill-time rule.
-                    System.Collections.Generic.List<WorldObject> chroniclers = null;
-                    try
+                    // A player's EquippedObjects is a plain Dictionary that equip and unequip change, so it is read ONLY
+                    // where the killer may be written (review 2026-11-29: a read from this creature's thread could run
+                    // beside an equip on the killer's). RunOnThreadFor runs this now when this thread owns the killer -
+                    // the usual case, and then the weapons are the ones held at the kill - and otherwise on the world
+                    // queue between landblock ticks, long before the corpse is made.
+                    LandblockManager.RunOnThreadFor(traitKiller, ActionType.CreatureDeath_GrantKillXp, () =>
                     {
-                        killerBagChanceMult = ACE.Server.Entity.WeaponTraits.BagDropMultiplier(traitKiller);
-                        chroniclers = ACE.Server.Entity.WeaponTraits.ChroniclerWeapons(traitKiller);
-                    }
-                    catch (Exception ex) { log.Warn($"[WEAPON TRAITS] traits of {traitKiller.Name} could not be read, plain roll and no count: {ex.Message}"); }
-
-                    // the count is WRITTEN on the killer's own thread, like the kill XP - to the weapons held at the kill
-                    if (chroniclers != null)
-                        LandblockManager.RunOnThreadFor(traitKiller, ActionType.CreatureDeath_GrantKillXp, () =>
+                        try
                         {
-                            try { ACE.Server.Entity.WeaponTraits.CountKill(traitKiller, chroniclers); }
-                            catch (Exception ex) { log.Warn($"[WEAPON TRAITS] kill count for {traitKiller.Name} failed: {ex.Message}"); }
-                        });
+                            Volatile.Write(ref killerBagChanceMult, ACE.Server.Entity.WeaponTraits.BagDropMultiplier(traitKiller));
+                            ACE.Server.Entity.WeaponTraits.CountKill(traitKiller, ACE.Server.Entity.WeaponTraits.ChroniclerWeapons(traitKiller));
+                        }
+                        catch (Exception ex) { log.Warn($"[WEAPON TRAITS] traits of {traitKiller.Name} could not be read, plain roll and no count: {ex.Message}"); }
+                    });
                 }
             }
 
@@ -1472,7 +1469,7 @@ namespace ACE.Server.WorldObjects
                     // weapon traits (owner 2026-11-28): the killer's Fortunate / Unlucky multiplier on the 1-in-bag_odds
                     // chance, as read at the kill (Die) - 1 when nobody's weapon changes it
                     WorldObject essence = null;
-                    try { essence = GearEssences.TryRollDrop(zoneLoot, killer?.Name, this, killerBagChanceMult); }
+                    try { essence = GearEssences.TryRollDrop(zoneLoot, killer?.Name, this, Volatile.Read(ref killerBagChanceMult)); }
                     catch (Exception ex) { log.Error($"[ZONELOOT] SALVAGE BAG: roll failed for {Name} ({WeenieClassId}): {ex}"); }
                     if (essence != null)
                     {

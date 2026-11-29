@@ -384,10 +384,9 @@ namespace ACE.Server.Entity
             return weapons == null ? 1.0f : VulnerableMod(weapons);
         }
 
-        /// <summary>Chronicler: the wielded weapons that count a kill made NOW - they carry the trait and their Zone power is
-        /// on. Read at the kill, like the bag multiplier, so a weapon swapped in before the count runs on the killer's
-        /// thread takes no kill it did not make (reviews 2026-11-28). Null when there is none - the usual case, and then
-        /// nothing is queued.</summary>
+        /// <summary>Chronicler: the wielded weapons that count a kill - they carry the trait and their Zone power is on.
+        /// Call it only where the killer may be written (Creature.Die does, through LandblockManager.RunOnThreadFor):
+        /// EquippedObjects is a plain Dictionary. Null when there is none - the usual case.</summary>
         public static List<WorldObject> ChroniclerWeapons(Player killer)
         {
             if (killer == null)
@@ -399,9 +398,9 @@ namespace ACE.Server.Entity
             return list;
         }
 
-        /// <summary>Chronicler: one more kill on each weapon captured at the kill (<see cref="ChroniclerWeapons"/>). Called on
-        /// the killer's own thread. A weapon that has left the killer since - traded, dropped, destroyed - is skipped: it is
-        /// no longer this thread's to write. One that only went back into the pack still counts its kill.</summary>
+        /// <summary>Chronicler: one more kill on each of <paramref name="weapons"/> (<see cref="ChroniclerWeapons"/>). Called
+        /// where the killer may be written. A weapon that is no longer the killer's - traded, dropped, destroyed - is
+        /// skipped: it is not this thread's to write.</summary>
         public static void CountKill(Player killer, List<WorldObject> weapons)
         {
             if (killer == null || weapons == null)
