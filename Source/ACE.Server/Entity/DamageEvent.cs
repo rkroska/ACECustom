@@ -889,7 +889,9 @@ namespace ACE.Server.Entity
                     playerAttacker == null ? ACE.Server.Managers.ZoneControl.ZoneControlManager.ZcAttackKind.None
                     : CombatType == CombatType.Missile ? ACE.Server.Managers.ZoneControl.ZoneControlManager.ZcAttackKind.Missile
                     : ACE.Server.Managers.ZoneControl.ZoneControlManager.ZcAttackKind.Melee) : 1f;
-            DamageBeforeZoneTaken = Damage;
+            // An Explosive Arrow's splash starts from this value. The defender's own Vulnerable factor is taken out of it:
+            // it belongs to this target only, and each splash target takes its own (Player.ApplyRingSpellAreaDamage).
+            DamageBeforeZoneTaken = WeaponTraitTakenMod > 0f && WeaponTraitTakenMod != 1.0f ? Damage / WeaponTraitTakenMod : Damage;
             Damage = Damage * takenMult + pctHpAdd * Math.Min(takenMult, 1f);
 
             //Console.WriteLine($"[DEBUG] Final Damage: {Damage}");

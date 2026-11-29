@@ -53,8 +53,9 @@ namespace ACE.Server.Managers.ZoneControl
         private const string AddNote =
             " On a weapon the new property is a filler (Biting Strike, Crushing Blow, Shield Cleaving, Scholar, Fortunate or "
             + "Chronicler) or, bag_bane_chance of the time, a bane (Impoverished, Unlucky, Feeble or Vulnerable); never a Slayer "
-            + "or an armor rend. A weapon that has lost its Rending can get it back, on a tier whose Default has weapon_imbue_chance "
-            + "at 1 or more. A weapon that already has every filler is refused: a bane is never the only thing a bag "
+            + "or an armor rend. A missing Rending is one more thing a bag can add, where the tier Default has weapon_imbue_chance "
+            + "at 1 or more, the card is on, and the weapon is not a thrown one and carries no imbue of the player's own. "
+            + "A weapon with none of these left to add is refused: a bane is never the only thing a bag "
             + "can give. On armor and jewelry the new property is never one of the rarest lines.";
 
         private static readonly string[] TraitRelated =
@@ -64,7 +65,8 @@ namespace ACE.Server.Managers.ZoneControl
 
         private const string TraitNote =
             "A weapon trait is put on by a Salvage Bag and never drops. It only works while the weapon is wielded, and not where the "
-            + "weapon's Zone power is off. With two weapons wielded it counts once (the larger value). "
+            + "weapon's Zone power is off. With two weapons wielded it counts once (the larger value); Feeble is the exception: "
+            + "a hit takes the Feeble of the weapon that made it. "
             + "Read from the tier Default of the weapon's own tier; the game keeps the value for up to 10 seconds, so a change "
             + "is in full effect within that. ";
 
@@ -320,7 +322,7 @@ namespace ACE.Server.Managers.ZoneControl
                 Shape = "A denominator: 100 means 1 kill in 100. It is rounded to a whole number. Below 1 or not a real number is read as off.",
                 WhenUnset = "Off. Bags never drop.",
                 Raise = "Bags drop less often. Doubling the number halves the number of bags.",
-                Lower = "Bags drop more often. At 1 every kill wins the roll (an Unlucky weapon still lowers that chance, and a bag still needs a weight above 0), and bag income goes up x2 each time you halve the number.",
+                Lower = "Bags drop more often. At 1 every kill wins the roll (an Unlucky weapon still lowers that chance, and a bag still needs a weight above 0), and bag income goes up x2 each time you halve the number, until every kill wins the roll.",
                 Range = "Any whole number from 1. Below 1 turns bags off.",
                 Timing = ZoneStatTiming.Loot,
                 Caution = BagGateNote + "This is the opposite of a multiplier: a LARGER number gives FEWER bags. A bag that cannot be made because its item is missing from the world database is logged and lost.",
@@ -346,7 +348,7 @@ namespace ACE.Server.Managers.ZoneControl
                 "one random property is rerolled, and if the new roll is no better the old one stays.", false, "",
                 BagRelated));
             e.Add(BagWeightEntry(ZoneStat.BagWeightRebirth, "Bag of Rebirth",
-                "every property is rerolled (a locked one stays). Each can go up or down.", false, "",
+                "every property is rerolled (a locked one stays). Each can go up or down. A weapon's traits and banes have no value to reroll and stay as they are.", false, "",
                 BagRelated));
             e.Add(BagWeightEntry(ZoneStat.BagWeightLocking, "Bag of Locking",
                 "one random property is locked so that other bags will not change it. On a weapon it never locks a bane.", false, "",
@@ -510,7 +512,7 @@ namespace ACE.Server.Managers.ZoneControl
 
             e.Add(BagWeightEntry(ZoneStat.BagWeightSundering, "Bag of Sundering",
                 "a weapon gains its armor rend: Armor Rend on a melee weapon or a launcher, Spell Armor Rend on a caster. It is the only "
-                + "bag that gives one. It is refused on anything that is not a weapon, on a weapon that already has it or is at its "
+                + "bag that gives one. It is refused on anything else (armor, jewelry, a thrown weapon), on a weapon that already has it or is at its "
                 + "tier's limit, where the card is switched off or its chance is 0, and for Armor Rend on a weapon that carries an "
                 + "imbue of the player's own.", false, "",
                 BagRelated));
@@ -521,7 +523,8 @@ namespace ACE.Server.Managers.ZoneControl
                 Summary = "The chance that a property a bag adds to a WEAPON is a bane instead of a filler.",
                 Details = "Memory, Genesis, Augmentation, Alteration, Reforging and Exchange add properties. On a weapon each add rolls "
                     + "this chance first: on a hit the new property is one of the banes the weapon does not have yet (Impoverished, "
-                    + "Unlucky, Feeble, Vulnerable, each equally likely); otherwise it is a filler picked by weight. A bane uses a "
+                    + "Unlucky, Feeble, Vulnerable, each equally likely); otherwise it is a filler picked by weight. A weapon that "
+                    + "already has all four gets a filler, whatever the chance. A bane uses a "
                     + "property slot until a bag removes it (Forgetfulness, Exchange, Emptiness, Alteration, Reforging). Banes never "
                     + "drop, are never the only thing a bag can give (a weapon with every filler is refused), and armor and jewelry "
                     + "have none. " + BagUseNote,

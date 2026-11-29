@@ -178,15 +178,17 @@ namespace ACE.Server.Entity
 
         /// <summary>How long a hit, a kill or an appraisal reuses a tier's trait sizes. Building the tier profile is the
         /// expensive part and Feeble / Vulnerable are read per hit; an admin change lands within this.</summary>
-        private static readonly TimeSpan SettingsCacheFor = TimeSpan.FromSeconds(10);
+        private const long SettingsCacheForMs = 10_000;
 
-        private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, (TraitSettings Settings, DateTime At)> SettingsCache = new();
+        /// <summary>Tier -> its trait sizes and when they were read, in <see cref="Environment.TickCount64"/> milliseconds:
+        /// elapsed time, so a change of the host clock can not stretch the cache.</summary>
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, (TraitSettings Settings, long AtMs)> SettingsCache = new();
 
         /// <summary>The trait sizes of <paramref name="tier"/>'s Default, cached for a few seconds.</summary>
         public static TraitSettings SettingsAt(int tier)
         {
-            var now = DateTime.UtcNow;
-            if (SettingsCache.TryGetValue(tier, out var hit) && now - hit.At < SettingsCacheFor)
+            var now = Environment.TickCount64;
+            if (SettingsCache.TryGetValue(tier, out var hit) && now - hit.AtMs < SettingsCacheForMs)
                 return hit.Settings;
             var s = SettingsFrom(GearEssences.TierDefaultProfile(tier), tier);
             SettingsCache[tier] = (s, now);
