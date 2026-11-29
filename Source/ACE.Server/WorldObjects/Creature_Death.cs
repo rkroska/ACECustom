@@ -210,16 +210,23 @@ namespace ACE.Server.WorldObjects
                 // credit (a pet's kill counts for its owner); a player's death is nobody's.
                 if (!(this is Player) && topDamager.TryGetPetOwnerOrAttacker() is Player traitKiller)
                 {
-                    // the killer may stand on another landblock's thread: a failed read costs the kill nothing (the plain roll)
-                    try { killerBagChanceMult = ACE.Server.Entity.WeaponTraits.BagDropMultiplier(traitKiller); }
-                    catch (Exception ex) { log.Warn($"[WEAPON TRAITS] bag multiplier of {traitKiller.Name} could not be read, plain roll: {ex.Message}"); }
-
-                    // Chronicler writes to the killer's weapons: on the killer's own thread, like the kill XP
-                    LandblockManager.RunOnThreadFor(traitKiller, ActionType.CreatureDeath_GrantKillXp, () =>
+                    // the killer may stand on another landblock's thread: a failed read costs the kill nothing (the plain
+                    // roll, no count). Chronicler's weapons are captured here too, by the same kill-time rule.
+                    System.Collections.Generic.List<WorldObject> chroniclers = null;
+                    try
                     {
-                        try { ACE.Server.Entity.WeaponTraits.CountKill(traitKiller); }
-                        catch (Exception ex) { log.Warn($"[WEAPON TRAITS] kill count for {traitKiller.Name} failed: {ex.Message}"); }
-                    });
+                        killerBagChanceMult = ACE.Server.Entity.WeaponTraits.BagDropMultiplier(traitKiller);
+                        chroniclers = ACE.Server.Entity.WeaponTraits.ChroniclerWeapons(traitKiller);
+                    }
+                    catch (Exception ex) { log.Warn($"[WEAPON TRAITS] traits of {traitKiller.Name} could not be read, plain roll and no count: {ex.Message}"); }
+
+                    // the count is WRITTEN on the killer's own thread, like the kill XP - to the weapons held at the kill
+                    if (chroniclers != null)
+                        LandblockManager.RunOnThreadFor(traitKiller, ActionType.CreatureDeath_GrantKillXp, () =>
+                        {
+                            try { ACE.Server.Entity.WeaponTraits.CountKill(traitKiller, chroniclers); }
+                            catch (Exception ex) { log.Warn($"[WEAPON TRAITS] kill count for {traitKiller.Name} failed: {ex.Message}"); }
+                        });
                 }
             }
 

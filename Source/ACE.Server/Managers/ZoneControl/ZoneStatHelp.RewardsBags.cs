@@ -48,7 +48,7 @@ namespace ACE.Server.Managers.ZoneControl
         private const string StepCountNote =
             " The count is of properties a bag can change: on a weapon its fillers and banes (not its Rending, Slayer, armor rend, "
             + "Cast on Strike, Cleave or Split Arrows, nor Biting Strike or Crushing Blow under a Bandit Hilt); on armor and jewelry "
-            + "its lines other than the rarest ones and Reinforced.";
+            + "its lines other than the rarest ones, Reinforced and the resists every piece rolls (those are protected).";
 
         private const string AddNote =
             " On a weapon the new property is a filler (Biting Strike, Crushing Blow, Shield Cleaving, Scholar, Fortunate or "
@@ -322,7 +322,7 @@ namespace ACE.Server.Managers.ZoneControl
                 Shape = "A denominator: 100 means 1 kill in 100. It is rounded to a whole number. Below 1 or not a real number is read as off.",
                 WhenUnset = "Off. Bags never drop.",
                 Raise = "Bags drop less often. Doubling the number about halves the number of bags (not while a Fortunate weapon still keeps the roll at every kill).",
-                Lower = "Bags drop more often. At 1 every kill wins the roll (an Unlucky weapon still lowers that chance, and a bag still needs a weight above 0), and bag income goes up about x2 each time you halve the number (the number is rounded to a whole one), until every kill wins the roll.",
+                Lower = "Bags drop more often. At 1 every kill wins the roll (a net Unlucky penalty still lowers that chance, and a bag still needs a weight above 0), and bag income goes up about x2 each time you halve the number (the number is rounded to a whole one), until every kill wins the roll.",
                 Range = "Any whole number from 1. Below 1 turns bags off.",
                 Timing = ZoneStatTiming.Loot,
                 Caution = BagGateNote + "This is the opposite of a multiplier: a LARGER number gives FEWER bags. A bag that cannot be made because its item is missing from the world database is logged and lost.",
@@ -543,7 +543,7 @@ namespace ACE.Server.Managers.ZoneControl
 
             e.Add(FillerWeightEntry(ZoneStat.BagFillerWeightScholar, "Scholar", "more kill XP while the weapon is wielded (bag_trait_scholar_xp)."));
             e.Add(FillerWeightEntry(ZoneStat.BagFillerWeightFortunate, "Fortunate", "a better Salvage Bag drop chance while the weapon is wielded (bag_trait_fortunate_bags)."));
-            e.Add(FillerWeightEntry(ZoneStat.BagFillerWeightChronicler, "Chronicler", "the weapon counts the kills its wielder makes and shows them when examined."));
+            e.Add(FillerWeightEntry(ZoneStat.BagFillerWeightChronicler, "Chronicler", "the weapon counts the kills its wielder makes as the kill's top damager, and shows them when examined."));
 
             e.Add(TraitSizeEntry(ZoneStat.BagTraitScholarXp, "Scholar", false,
                 "raises the kill XP its wielder receives, their share of a fellowship or Zone Share kill included (never quest XP, luminance or a pet's bond XP)",

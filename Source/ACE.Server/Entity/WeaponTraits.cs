@@ -384,20 +384,38 @@ namespace ACE.Server.Entity
             return weapons == null ? 1.0f : VulnerableMod(weapons);
         }
 
-        /// <summary>Chronicler: one more kill on every wielded weapon that carries it (and whose Zone power is on). Stops at
-        /// int.MaxValue. Called on the killer's own thread.</summary>
-        public static void CountKill(Player killer)
+        /// <summary>Chronicler: the wielded weapons that count a kill made NOW - they carry the trait and their Zone power is
+        /// on. Read at the kill, like the bag multiplier, so a weapon swapped in before the count runs on the killer's
+        /// thread takes no kill it did not make (reviews 2026-11-28). Null when there is none - the usual case, and then
+        /// nothing is queued.</summary>
+        public static List<WorldObject> ChroniclerWeapons(Player killer)
         {
             if (killer == null)
-                return;
+                return null;
+            List<WorldObject> list = null;
             foreach (var wo in killer.EquippedObjects.Values)
+                if (GearEssences.IsWeapon(wo) && (FlagsOf(wo) & WeaponTraitFlags.Chronicler) != 0 && !WorldObject.ZcPowerSuppressed(wo, killer))
+                    (list ??= new List<WorldObject>()).Add(wo);
+            return list;
+        }
+
+        /// <summary>Chronicler: one more kill on each weapon captured at the kill (<see cref="ChroniclerWeapons"/>). Called on
+        /// the killer's own thread. A weapon that has left the killer since - traded, dropped, destroyed - is skipped: it is
+        /// no longer this thread's to write. One that only went back into the pack still counts its kill.</summary>
+        public static void CountKill(Player killer, List<WorldObject> weapons)
+        {
+            if (killer == null || weapons == null)
+                return;
+            foreach (var wo in weapons)
             {
-                if (!GearEssences.IsWeapon(wo) || (FlagsOf(wo) & WeaponTraitFlags.Chronicler) == 0 || WorldObject.ZcPowerSuppressed(wo, killer))
+                if (wo == null || killer.FindObject(wo.Guid.Full, Player.SearchLocations.MyInventory | Player.SearchLocations.MyEquippedItems) == null)
                     continue;
-                var kills = wo.GetProperty(PropertyInt.ZcWeaponKills) ?? 0;
-                if (kills < int.MaxValue)
-                    wo.SetProperty(PropertyInt.ZcWeaponKills, kills + 1);
+                wo.SetProperty(PropertyInt.ZcWeaponKills, NextKillCount(wo.GetProperty(PropertyInt.ZcWeaponKills)));
             }
         }
+
+        /// <summary>A weapon's kill count after one more kill: stops at int.MaxValue; a missing or negative count starts at 1. Pure.</summary>
+        internal static int NextKillCount(int? kills)
+            => kills is int k && k > 0 ? (k < int.MaxValue ? k + 1 : int.MaxValue) : 1;
     }
 }

@@ -242,7 +242,9 @@ namespace ACE.Server.Managers.ZoneControl
         /// code only sees a card through its role, so a card nobody classified is never touched.
         ///   Key    - what makes a weapon worth using: the element Rending, the Slayer, Armor Rend / Spell Armor Rend. Only
         ///            a drop or the card's own bag puts one on (Vengeance, Sundering; Transmutation moves the Rending's
-        ///            element). No other bag adds or removes one; a Bag of Madness keeps its gamble.
+        ///            element). No other bag adds or removes one; a Bag of Madness keeps its gamble. ONE exception, by
+        ///            the card's <see cref="WeaponSpecial.BagsRestore"/> flag: a common bag puts a MISSING Rending back
+        ///            (GearEssences.WeaponAddPool) - keep that flag when changing the allowlist.
         ///   Filler - nice to have: the common bags add, remove and replace these.
         ///   Bane   - unwanted: a bag's add can land one; the common bags remove them. Never on a drop. (Weapon traits
         ///            only - no graded card is a bane.)

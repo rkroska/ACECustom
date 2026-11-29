@@ -261,6 +261,14 @@ namespace ACE.Server.Tests
             foreach (var chaseKey in new[] { 33, 47, 48, 54 })
                 Assert.IsFalse(keys.Contains(chaseKey), $"Chase line {chaseKey} offered");
             Assert.IsTrue(keys.Contains(28), "an ordinary line is offered");
+            // jewelry is the piece that can roll Life on Hit and Cast on Strike at drop (a helm can not): the same answer
+            var ring = Helm("");
+            ring.SetProperty(PropertyInt.ItemType, (int)ItemType.Jewelry);
+            Assert.AreEqual(ZoneModifiers.SlotMask.Jewelry, ZoneModifiers.PieceMask(ring));
+            var ringKeys = GearEssences.LineCandidateKeys(ring, Profile(stats), 15);
+            foreach (var chaseKey in new[] { 33, 47, 48, 54 })
+                Assert.IsFalse(ringKeys.Contains(chaseKey), $"Chase line {chaseKey} offered on jewelry");
+            Assert.IsTrue(ringKeys.Contains(28), "an ordinary line is offered on jewelry");
             // and with ONLY Chase lines having a chance, nothing is offered: a bag refuses instead of forcing one
             var onlyChase = new[] { 33, 47, 48, 54 }.Select(k => (ZoneModifiers.LineChanceStat(k), 1.0)).ToArray();
             Assert.AreEqual(0, GearEssences.LineCandidateKeys(Helm(""), Profile(onlyChase), 15).Count);
@@ -281,6 +289,20 @@ namespace ACE.Server.Tests
             // armour: one line is the last one, two are not
             Assert.IsTrue(GearEssences.OnlyOnePropertyLeft(Helm("28:500")));
             Assert.IsFalse(GearEssences.OnlyOnePropertyLeft(Helm("28:500;19:500")));
+        }
+
+        [TestMethod]
+        public void Chronicler_TheCountGoesUpByOne_AndStopsAtTheTop()
+        {
+            Assert.AreEqual(1, WeaponTraits.NextKillCount(null));
+            Assert.AreEqual(1, WeaponTraits.NextKillCount(0));
+            Assert.AreEqual(1, WeaponTraits.NextKillCount(-5));
+            Assert.AreEqual(6, WeaponTraits.NextKillCount(5));
+            Assert.AreEqual(int.MaxValue, WeaponTraits.NextKillCount(int.MaxValue - 1));
+            Assert.AreEqual(int.MaxValue, WeaponTraits.NextKillCount(int.MaxValue));
+            // nobody, or nothing captured at the kill: nothing to count and nothing thrown
+            Assert.IsNull(WeaponTraits.ChroniclerWeapons(null));
+            WeaponTraits.CountKill(null, null);
         }
 
         // ---- the prompts' bane warning ----
