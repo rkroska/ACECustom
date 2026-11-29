@@ -38,6 +38,14 @@ namespace ACE.Server.Tests
             return w;
         }
 
+        private static MissileLauncher Bow(int tier, int? crushGrade, double? stored)
+        {
+            var weenie = new Weenie { WeenieClassId = 424263, ClassName = "TestCrushBow", WeenieType = WeenieType.MissileLauncher };
+            var w = new MissileLauncher(weenie, new ObjectGuid(0xF0004263));
+            Stamp(w, tier, crushGrade, stored);
+            return w;
+        }
+
         private static void Stamp(WorldObject w, int tier, int? crushGrade, double? stored)
         {
             w.SetProperty(PropertyInt.ZcTier, tier);
@@ -222,9 +230,9 @@ namespace ACE.Server.Tests
             // the real method: a non-player wielder (a monster swing, a test dummy) never takes the endgame rule
             var sword = Sword(15, 1000, stored: 3.8);
             Assert.AreEqual(3.8f, WorldObject.GetWeaponCritDamageMod(sword, null, null, null), 1e-6);
-            Assert.IsFalse(WorldObject.CrushCritIsBonus(sword, null, spellCrushAsBonus: false));
+            Assert.IsFalse(WorldObject.CrushCritIsBonus(sword, null, spellCrushAsBonus: null));   // null = a swing
             Assert.IsFalse(CrushCritBonus.MeleeApplies(sword, null, locked: false));
-            Assert.AreEqual(1.0f, WorldObject.CrushCritFinalMult(sword, null, spellCrushAsBonus: false));
+            Assert.AreEqual(1.0f, WorldObject.CrushCritFinalMult(sword, null, spellCrushAsBonus: null));
             // a retail weapon with no stamp: unchanged
             var retail = Sword(0, null, stored: 2.25);
             retail.RemoveProperty(PropertyInt.ZcTier);
@@ -261,8 +269,39 @@ namespace ACE.Server.Tests
             Assert.AreEqual(3.8f, WorldObject.GetWeaponCritDamageMod(wand, null, null, null), 1e-6);
             Assert.IsFalse(WorldObject.CrushCritIsBonus(wand, null, spellCrushAsBonus: false));
             Assert.AreEqual(1.0f, WorldObject.CrushCritFinalMult(wand, null, spellCrushAsBonus: false));
-            // a melee weapon ignores the spell flag (its own rule decides)
+            // a melee weapon on a spell path (its Cast on Strike) keeps the card whatever the flag says: only its SWING takes
+            // the bonus (the next test)
             Assert.AreEqual(3.8f, WorldObject.GetWeaponCritDamageMod(Sword(15, 1000, 3.8), null, null, null, spellCrushAsBonus: true), 1e-6);
+        }
+
+        /// <summary>CodeRabbit #632 (second review): a Cast on Strike proc keeps the card as its crit multiplier and gets no
+        /// bonus, from ANY weapon. A player's unlocked T11+ sword used to send its proc down the swing's gate.</summary>
+        [TestMethod]
+        public void Procs_KeepTheCardInTheRace_FromAnyWeapon()
+        {
+            // the rule, pure. spellMirror: null = a swing, a value = a spell (the caller's Zone Control crit mirror)
+            const bool swingWouldApply = true;   // a player, Zone Control gear, not locked
+            // a melee launcher: its swing takes the bonus...
+            Assert.IsTrue(CrushCritBonus.IsBonus(locked: false, isCaster: false, spellMirror: null, swingApplies: swingWouldApply));
+            // ...its Cast on Strike never does (a proc is never on the mirror; even a true flag changes nothing for a non-caster)
+            Assert.IsFalse(CrushCritBonus.IsBonus(locked: false, isCaster: false, spellMirror: false, swingApplies: swingWouldApply));
+            Assert.IsFalse(CrushCritBonus.IsBonus(locked: false, isCaster: false, spellMirror: true, swingApplies: swingWouldApply));
+            // a wand: its hand cast on the mirror takes it, its proc and every off-mirror cast do not
+            Assert.IsTrue(CrushCritBonus.IsBonus(locked: false, isCaster: true, spellMirror: true, swingApplies: false));
+            Assert.IsFalse(CrushCritBonus.IsBonus(locked: false, isCaster: true, spellMirror: false, swingApplies: false));
+            // a caster never takes the swing gate, and the zone lock switches every case off
+            Assert.IsFalse(CrushCritBonus.IsBonus(locked: false, isCaster: true, spellMirror: null, swingApplies: false));
+            Assert.IsFalse(CrushCritBonus.IsBonus(locked: true, isCaster: false, spellMirror: null, swingApplies: swingWouldApply));
+            Assert.IsFalse(CrushCritBonus.IsBonus(locked: true, isCaster: true, spellMirror: true, swingApplies: false));
+
+            // the real methods, a sword's and a bow's proc (spell callers pass the mirror, false for a proc): the card is the
+            // multiplier and nothing multiplies the final crit
+            foreach (var weapon in new WorldObject[] { Sword(15, 1000, 3.8), Bow(15, 1000, 3.8) })
+            {
+                Assert.IsFalse(WorldObject.CrushCritIsBonus(weapon, null, spellCrushAsBonus: false));
+                Assert.AreEqual(3.8f, WorldObject.GetWeaponCritDamageMod(weapon, null, null, null, spellCrushAsBonus: false), 1e-6);
+                Assert.AreEqual(1.0f, WorldObject.CrushCritFinalMult(weapon, null, spellCrushAsBonus: false));
+            }
         }
 
         // ---- CodeRabbit #632 ----

@@ -180,6 +180,19 @@ namespace ACE.Server.Managers.ZoneControl
         /// zone lock does not hold.</summary>
         public static bool Applies(bool isPlayer, bool endgameGear, bool locked) => isPlayer && endgameGear && !locked;
 
+        /// <summary>
+        /// The ONE rule for which attack takes the bonus (and loses the card from the race), pure.
+        /// <paramref name="spellMirror"/> says what kind of attack it is: NULL = a melee / missile SWING, which follows the
+        /// weapon's own gate (<paramref name="swingApplies"/> = <see cref="MeleeApplies"/>); a value = a SPELL, where only a
+        /// caster on the caller's Zone Control crit mirror takes it. So a Cast on Strike proc - mirror false, whatever fired
+        /// it: a wand, a sword, a bow, jewelry - keeps the card as its crit multiplier and gets no bonus, as procs did before
+        /// the bonus existed (their own tuning; Creature.ZcSpellCritMirrorsMelee). CodeRabbit #632: a melee launcher's proc
+        /// used to take the swing's gate, so its card left the race on a path the bonus was never meant for.
+        /// Never while the zone lock holds the weapon.
+        /// </summary>
+        public static bool IsBonus(bool locked, bool isCaster, bool? spellMirror, bool swingApplies)
+            => !locked && (spellMirror.HasValue ? isCaster && spellMirror.Value : swingApplies);
+
         /// <summary>The gate for a MELEE / MISSILE swing: <see cref="ZoneControlManager.EndgameRulesApply"/> for a player (Zone
         /// Control on, ZcTier 11+ gear, not locked). Never a caster: a wand's card follows the spell rule (the caller passes it).
         /// <paramref name="locked"/> = the caller's ZcPowerSuppressed answer, so the lock is read once.</summary>

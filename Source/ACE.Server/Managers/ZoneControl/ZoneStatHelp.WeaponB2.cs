@@ -163,6 +163,7 @@ namespace ACE.Server.Managers.ZoneControl
                 Details = "On Zone Control gear a Crushing Blow card multiplies the crit's final damage (after crit compression) by 1 + this x the card's value / the best value its tier's band can roll. "
                     + "So a best-rolled card adds exactly this much, a worse roll less, and a Bag of Madness over-max card a little more. "
                     + "Melee, missile, and spells cast with a wand that carries the card (hand casts on Zone Control monsters) all get it. "
+                    + "A Cast on Strike proc does not: from any weapon it keeps the card as its crit multiplier, as before. "
                     + "It is read from the weapon tier's default row only (the tier the card's band uses); a zone's own value is not used. "
                     + "The T11 value and its T25 twin set the line between them; with no T25 twin the T11 value applies at every tier, and a tier's own default row can set its own flat value.",
                 Shape = "A fraction added on top of the crit (0.14 = crits with a best-rolled card hit 14 percent harder). Below 0 is read as 0.",

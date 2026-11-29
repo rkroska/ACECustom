@@ -649,30 +649,33 @@ namespace ACE.Server.WorldObjects
         /// Returns the critical damage multiplier for the attack weapon
         /// </summary>
         public static float GetWeaponCritDamageMod(WorldObject weapon, Creature wielder, CreatureSkill skill, Creature target)
-            => GetWeaponCritDamageMod(weapon, wielder, skill, target, spellCrushAsBonus: false);
+            => GetWeaponCritDamageMod(weapon, wielder, skill, target, spellCrushAsBonus: null);   // a melee / missile swing
 
         /// <summary>Crushing Blow as a crit-damage bonus (owner 2026-11-26, CrushCritBonus): true when this attack's Crushing Blow
-        /// leaves the crit multiplier race and multiplies the final crit instead. Not while the zone lock holds the weapon; a
-        /// caster when the spell caller says so (<paramref name="spellCrushAsBonus"/> = its Zone Control crit mirror); a melee /
-        /// missile weapon on the endgame path (CrushCritBonus.MeleeApplies). ONE rule for the race and the bonus.</summary>
-        public static bool CrushCritIsBonus(WorldObject weapon, Creature wielder, bool spellCrushAsBonus)
+        /// leaves the crit multiplier race and multiplies the final crit instead. Not while the zone lock holds the weapon.
+        /// <paramref name="spellCrushAsBonus"/>: NULL = a melee / missile SWING, decided by the weapon's own gate
+        /// (CrushCritBonus.MeleeApplies); a value = a SPELL, the caller's Zone Control crit mirror - only a caster takes it, so
+        /// a Cast on Strike proc (mirror false, from a wand, a melee weapon, a launcher or jewelry) keeps the card in the
+        /// race. ONE rule for the race and the bonus: CrushCritBonus.IsBonus.</summary>
+        public static bool CrushCritIsBonus(WorldObject weapon, Creature wielder, bool? spellCrushAsBonus)
             => CrushCritIsBonus(weapon, wielder, spellCrushAsBonus, ZcPowerSuppressed(weapon, wielder));
 
-        private static bool CrushCritIsBonus(WorldObject weapon, Creature wielder, bool spellCrushAsBonus, bool zcSuppressed)
-            => !zcSuppressed && weapon != null
-                && (weapon is Caster ? spellCrushAsBonus : ACE.Server.Managers.ZoneControl.CrushCritBonus.MeleeApplies(weapon, wielder, zcSuppressed));
+        private static bool CrushCritIsBonus(WorldObject weapon, Creature wielder, bool? spellCrushAsBonus, bool zcSuppressed)
+            => weapon != null && ACE.Server.Managers.ZoneControl.CrushCritBonus.IsBonus(zcSuppressed, weapon is Caster, spellCrushAsBonus,
+                !spellCrushAsBonus.HasValue && ACE.Server.Managers.ZoneControl.CrushCritBonus.MeleeApplies(weapon, wielder, zcSuppressed));
 
         /// <summary>The multiplier on a crit's FINAL damage (after crit compression) for this attack: 1 + the card's bonus where
-        /// <see cref="CrushCritIsBonus(WorldObject, Creature, bool)"/>, else 1.</summary>
-        public static float CrushCritFinalMult(WorldObject weapon, Creature wielder, bool spellCrushAsBonus)
+        /// <see cref="CrushCritIsBonus(WorldObject, Creature, bool?)"/>, else 1.</summary>
+        public static float CrushCritFinalMult(WorldObject weapon, Creature wielder, bool? spellCrushAsBonus)
             => ACE.Server.Managers.ZoneControl.CrushCritBonus.FinalMult(weapon, CrushCritIsBonus(weapon, wielder, spellCrushAsBonus));
 
         /// <summary>
-        /// Returns the critical damage multiplier for the attack weapon. <paramref name="spellCrushAsBonus"/>: a CASTER's Crushing
-        /// Blow leaves the race (CrushCritBonus) - the spell callers pass their Zone Control crit mirror (the paths that compose
-        /// the wand against the spell floor); a melee / missile weapon decides it here (CrushCritBonus.MeleeApplies).
+        /// Returns the critical damage multiplier for the attack weapon. <paramref name="spellCrushAsBonus"/>: the SPELL callers
+        /// pass their Zone Control crit mirror (the paths that compose the wand against the spell floor) - on it a CASTER's
+        /// Crushing Blow leaves the race (CrushCritBonus); off it, and for any proc, the card stays the multiplier. NULL = a
+        /// melee / missile swing, decided here (CrushCritBonus.MeleeApplies).
         /// </summary>
-        public static float GetWeaponCritDamageMod(WorldObject weapon, Creature wielder, CreatureSkill skill, Creature target, bool spellCrushAsBonus)
+        public static float GetWeaponCritDamageMod(WorldObject weapon, Creature wielder, CreatureSkill skill, Creature target, bool? spellCrushAsBonus)
         {
             // zone lock: outside authored areas a ZC weapon's Crushing Blow reads at T10 level (LockedCritDamageMultiplier)
             // and its aug-scaling crit term is off

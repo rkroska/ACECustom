@@ -548,7 +548,7 @@ namespace ACE.Server.Entity
                     // Crushing Blow as a crit-damage bonus (owner 2026-11-26): the same gate under which GetWeaponCritDamageMod
                     // took the card out of CritX (a player, ZC gear, not locked, not a caster); multiplies the FINAL crit damage
                     // below, after crit compression
-                    CrushCritBonusMod = WorldObject.CrushCritFinalMult(Weapon, attacker, spellCrushAsBonus: false);
+                    CrushCritBonusMod = WorldObject.CrushCritFinalMult(Weapon, attacker, spellCrushAsBonus: null);   // null = a swing
 
                     // the full non-crit ceiling, ALL flats included, normal rating chain
                     var maxNormalHit = endgameCrit
