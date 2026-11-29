@@ -186,6 +186,7 @@ namespace ACE.Server.Entity
                 if (w.ZcGrades.ContainsKey(key))
                     w.PoolKeys.Add(key);
             w.FixedSlots = properties.FixedSlots;
+            w.TraitSlots = properties.TraitSlots;
             w.PropertyCap = properties.Cap;
             // a locked property is the main item's to keep, exactly as it is
             if (GearEssences.LockedKey(wo) is int locked && w.ZcGrades.ContainsKey(locked))

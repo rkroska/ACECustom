@@ -73,7 +73,8 @@ namespace ACE.Server.Tests
                 Assert.IsTrue(ids.Add(ZoneLootProps.WeaponGradeId(key)));
             }
             foreach (var id in new[] { ZoneLootProps.GearGradeId, ZoneLootProps.PropertiesUsedId, ZoneLootProps.PropertiesLimitId,
-                                       ZoneLootProps.SlayerAllCreaturesId, ZoneLootProps.CloakProcId, ZoneLootProps.VersionId })
+                                       ZoneLootProps.SlayerAllCreaturesId, ZoneLootProps.CloakProcId, ZoneLootProps.WeaponTraitsId,
+                                       ZoneLootProps.WeaponKillsId, ZoneLootProps.VersionId })
                 Assert.IsTrue(ids.Add(id));
             Assert.IsTrue(ids.All(id => id >= ZoneLootProps.BlockMin && id <= ZoneLootProps.BlockMax));
         }
@@ -114,6 +115,39 @@ namespace ACE.Server.Tests
             Assert.AreEqual(6, Int(ints, ZoneLootProps.PropertiesLimitId));
             Assert.AreEqual(1, Int(ints, ZoneLootProps.SlayerAllCreaturesId));
             Assert.IsFalse(HasInt(ints, ZoneLootProps.GearGradeId), "weapons show Weapon Grade (9060), not Gear Grade");
+        }
+
+        /// <summary>Salvage Bag weapon traits (2026-11-28): "Properties used" counts them, so the feed sends which they are.</summary>
+        [TestMethod]
+        public void Weapon_TraitsAreSentAsFlags_AndChroniclersCount()
+        {
+            var w = CreateWeapon();
+            w.SetProperty(PropertyInt.WeaponAugScaleTier, 15);
+            w.SetProperty(PropertyString.ZcModifiers, "-11:500");
+            var ints = new Dictionary<PropertyInt, int>();
+            var floats = new Dictionary<PropertyFloat, double>();
+            ZoneLootProps.Collect(w, null, (1, 6), false, ints, floats);
+            Assert.IsFalse(HasInt(ints, ZoneLootProps.WeaponTraitsId), "no traits: nothing sent");
+            Assert.IsFalse(HasInt(ints, ZoneLootProps.WeaponKillsId));
+
+            ACE.Server.Entity.WeaponTraits.Set(w, ACE.Server.Entity.WeaponTraits.Scholar, true);
+            ACE.Server.Entity.WeaponTraits.Set(w, ACE.Server.Entity.WeaponTraits.Feeble, true);
+            ints.Clear();
+            ZoneLootProps.Collect(w, null, (3, 6), false, ints, floats);
+            Assert.AreEqual(1 | 1024, Int(ints, ZoneLootProps.WeaponTraitsId));   // Scholar 1, Feeble 1024: the ids loot profiles read
+            Assert.IsFalse(HasInt(ints, ZoneLootProps.WeaponKillsId), "no Chronicler: no count");
+
+            ACE.Server.Entity.WeaponTraits.Set(w, ACE.Server.Entity.WeaponTraits.Chronicler, true);
+            w.SetProperty(PropertyInt.ZcWeaponKills, 48213);
+            ints.Clear();
+            ZoneLootProps.Collect(w, null, (4, 6), false, ints, floats);
+            Assert.AreEqual(1 | 4 | 1024, Int(ints, ZoneLootProps.WeaponTraitsId));
+            Assert.AreEqual(48213, Int(ints, ZoneLootProps.WeaponKillsId));
+            // a fresh Chronicler weapon reports 0, so a plugin can tell "has the trait" from the count
+            w.RemoveProperty(PropertyInt.ZcWeaponKills);
+            ints.Clear();
+            ZoneLootProps.Collect(w, null, (4, 6), false, ints, floats);
+            Assert.AreEqual(0, Int(ints, ZoneLootProps.WeaponKillsId));
         }
 
         [TestMethod]

@@ -187,7 +187,9 @@ namespace ACE.Server.Managers.ZoneControl
         // by Format, so they never appear as a bare negative token in a well-formed record).
         //
         // -5..-10 IS A DELIBERATE GAP so the core block can grow (a fifth core rating) without
-        // renumbering weapons. -11..-30 is the WEAPON block; only -11..-19 are defined today.
+        // renumbering weapons. -11..-30 is the WEAPON block; -11..-19 are the cards, and -20..-27 are the keys of the
+        // Salvage Bag weapon traits (WeaponTraits: never written to a record, but a Bag of Locking can lock one, so a new
+        // CARD must not take one of them).
         // NOTE for anyone touching the record format: a bare '-' in a ZcModifiers string means
         // "this record contains a weapon key" and NOTHING else - grades are 0..1250 and never
         // signed. HasWeaponKey below depends on that; keep it true.
@@ -224,45 +226,67 @@ namespace ACE.Server.Managers.ZoneControl
             public ZoneModifiers.WeaponBand Band;
             public PropertyFloat Prop;
             public bool DisplayIsMultiplier;
+            /// <summary>What Salvage Bags may do with this card. REQUIRED, with no default: a new card does not compile
+            /// until someone has decided it (owner 2026-11-28), and a bag only ever touches a card whose role allows it.</summary>
+            public required BagRole Role { get; init; }
+            /// <summary>A Key card the common adding bags may put BACK on a weapon that lost it. Only the element Rending:
+            /// where every weapon of the tier drops with it (weapon_imbue_chance 1 or more) restoring it prints nothing, and
+            /// without this a weapon that lost its Rending to a bag under the old rules (Emptiness, Forgetfulness, Exchange,
+            /// Reforging) could never get it back.</summary>
+            public bool BagsRestore { get; init; }
             public string Name => Band?.Name ?? "?";
         }
+
+        /// <summary>
+        /// What Salvage Bags may do with a weapon property (owner 2026-11-28, docs/SALVAGE_BAGS.md). An ALLOWLIST: the bag
+        /// code only sees a card through its role, so a card nobody classified is never touched.
+        ///   Key    - what makes a weapon worth using: the element Rending, the Slayer, Armor Rend / Spell Armor Rend. Only
+        ///            a drop or the card's own bag puts one on (Vengeance, Sundering; Transmutation moves the Rending's
+        ///            element). No other bag adds or removes one; a Bag of Madness keeps its gamble.
+        ///   Filler - nice to have: the common bags add, remove and replace these.
+        ///   Bane   - unwanted: a bag's add can land one; the common bags remove them. Never on a drop. (Weapon traits
+        ///            only - no graded card is a bane.)
+        ///   Fixed  - never touched by any bag; it only counts toward the tier's limit (Cast on Strike here; Cleave and
+        ///            Split Arrows are not cards at all - GearEssences.FixedWeaponProperties).
+        /// </summary>
+        public enum BagRole { Key, Filler, Bane, Fixed }
 
         // The six rows. NAMED, and the drop-time write sites reference them BY NAME - never by an index
         // into the array below. An index would silently re-point a card at the wrong property the day
         // someone reorders the table, and the only symptom would be Slayer weapons that ignore shields.
         public static readonly WeaponSpecial SpecBite = new WeaponSpecial
-        { Key = WeaponBiteKey, Band = ZoneModifiers.WeaponBite, Prop = PropertyFloat.CriticalFrequency };
+        { Key = WeaponBiteKey, Band = ZoneModifiers.WeaponBite, Prop = PropertyFloat.CriticalFrequency, Role = BagRole.Filler };
 
         public static readonly WeaponSpecial SpecArmorRend = new WeaponSpecial
-        { Key = WeaponArmorRendKey, Band = ZoneModifiers.WeaponArmorRend, Prop = (PropertyFloat)ZoneLootMutator.ArmorRendOverridePropId };
+        { Key = WeaponArmorRendKey, Band = ZoneModifiers.WeaponArmorRend, Prop = (PropertyFloat)ZoneLootMutator.ArmorRendOverridePropId, Role = BagRole.Key };
 
         public static readonly WeaponSpecial SpecRendPower = new WeaponSpecial
-        { Key = WeaponRendPowerKey, Band = ZoneModifiers.WeaponRendPower, Prop = (PropertyFloat)ZoneLootMutator.RendingModOverridePropId };
+        { Key = WeaponRendPowerKey, Band = ZoneModifiers.WeaponRendPower, Prop = (PropertyFloat)ZoneLootMutator.RendingModOverridePropId, Role = BagRole.Key, BagsRestore = true };
 
         public static readonly WeaponSpecial SpecSlayer = new WeaponSpecial
-        { Key = WeaponSlayerKey, Band = ZoneModifiers.WeaponSlayer, Prop = PropertyFloat.SlayerDamageBonus };
+        { Key = WeaponSlayerKey, Band = ZoneModifiers.WeaponSlayer, Prop = PropertyFloat.SlayerDamageBonus, Role = BagRole.Key };
 
         public static readonly WeaponSpecial SpecShieldCleave = new WeaponSpecial
-        { Key = WeaponShieldCleaveKey, Band = ZoneModifiers.WeaponShieldCleave, Prop = PropertyFloat.IgnoreShield };
+        { Key = WeaponShieldCleaveKey, Band = ZoneModifiers.WeaponShieldCleave, Prop = PropertyFloat.IgnoreShield, Role = BagRole.Filler };
 
         /// <summary>The ONLY row with DisplayIsMultiplier - see <see cref="EngineValue"/>.</summary>
         public static readonly WeaponSpecial SpecCrush = new WeaponSpecial
-        { Key = WeaponCrushKey, Band = ZoneModifiers.WeaponCrush, Prop = PropertyFloat.CriticalMultiplier, DisplayIsMultiplier = true };
+        { Key = WeaponCrushKey, Band = ZoneModifiers.WeaponCrush, Prop = PropertyFloat.CriticalMultiplier, DisplayIsMultiplier = true, Role = BagRole.Filler };
 
         /// <summary>The weapon block, in record-key order - for lookup and for the stable fold order
         /// <see cref="WeaponPinFingerprint"/> depends on.</summary>
         /// <summary>Cast on Strike. Unlike the other six this property is not read by the melee damage
         /// pipeline at all - SpellProjectile.CalculateDamage substitutes it for the rolled spell base.</summary>
         public static readonly WeaponSpecial SpecProcArcDamage = new WeaponSpecial
-        { Key = WeaponProcArcDamageKey, Band = ZoneModifiers.WeaponProcArcDamage, Prop = (PropertyFloat)ZoneLootMutator.ProcArcDamagePropId };
+        { Key = WeaponProcArcDamageKey, Band = ZoneModifiers.WeaponProcArcDamage, Prop = (PropertyFloat)ZoneLootMutator.ProcArcDamagePropId, Role = BagRole.Fixed };
 
         public static readonly WeaponSpecial SpecProcRingDamage = new WeaponSpecial
-        { Key = WeaponProcRingDamageKey, Band = ZoneModifiers.WeaponProcRingDamage, Prop = (PropertyFloat)ZoneLootMutator.ProcRingDamagePropId };
+        { Key = WeaponProcRingDamageKey, Band = ZoneModifiers.WeaponProcRingDamage, Prop = (PropertyFloat)ZoneLootMutator.ProcRingDamagePropId, Role = BagRole.Fixed };
 
         /// <summary>Spell Armor Rend (2026-10-12), casters only. Not read by the melee damage pipeline either -
         /// Creature.GetZcSpellArmorMod takes it off the monster's Spell Armor level.</summary>
         public static readonly WeaponSpecial SpecSpellArmorRend = new WeaponSpecial
-        { Key = WeaponSpellArmorRendKey, Band = ZoneModifiers.WeaponSpellArmorRend, Prop = PropertyFloat.ZcSpellArmorRend };
+        { Key = WeaponSpellArmorRendKey, Band = ZoneModifiers.WeaponSpellArmorRend, Prop = PropertyFloat.ZcSpellArmorRend, Role = BagRole.Key };
 
         public static readonly WeaponSpecial[] WeaponSpecials =
         {

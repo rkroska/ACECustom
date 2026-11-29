@@ -439,6 +439,26 @@ namespace ACE.Server.Managers.ZoneScaling
         public const string BagMadnessOverMaxMin = "bag_madness_overmax_min";         // default 0.10 (of the range, above max)
         public const string BagMadnessOverMaxMax = "bag_madness_overmax_max";         // default 0.25 (= the 1250 grade ceiling)
         public const string BagMadnessShift = "bag_madness_shift";                    // default 0.15 (either way)
+        // Weapon crafting v2 (owner 2026-11-28). The Bag of Sundering adds a weapon's armor rend (Armor Rend on melee and
+        // missile weapons, Spell Armor Rend on casters): an extra, default weight 0.
+        public const string BagWeightSundering = "bag_weight_sundering";
+        // A bag's add on a WEAPON lands a bane instead of a filler this often (GearEssences.WeaponAddPool). Default 1/3.
+        public const string BagBaneChance = "bag_bane_chance";
+        // Its T25 anchor (GetT: the straight line T11 -> T25). Registered like every "<stat>_t25": a name that is not in
+        // All can't be set (ZoneStatEditor.NormalizeStat), and the help promises a lower high-tier value.
+        public const string BagBaneChanceT25 = "bag_bane_chance_t25";
+        // The pick weights of the bag-only weapon fillers, next to Biting Strike / Crushing Blow's loot chances. Default 0.18.
+        public const string BagFillerWeightScholar = "bag_filler_weight_scholar";
+        public const string BagFillerWeightFortunate = "bag_filler_weight_fortunate";
+        public const string BagFillerWeightChronicler = "bag_filler_weight_chronicler";
+        // What the weapon traits do while the weapon is wielded (WeaponTraits.SettingsAt), as fractions. NOT named
+        // weapon_*_chance: that shape is a weapon card's drop chance (WeaponCardChances), and these never drop.
+        public const string BagTraitScholarXp = "bag_trait_scholar_xp";               // default 0.05: +5% kill XP
+        public const string BagTraitFortunateBags = "bag_trait_fortunate_bags";       // default 0.01: +1% Salvage Bag drops
+        public const string BagTraitImpoverishedXp = "bag_trait_impoverished_xp";     // default 0.10: -10% kill XP
+        public const string BagTraitUnluckyBags = "bag_trait_unlucky_bags";           // default 0.05: -5% Salvage Bag drops
+        public const string BagTraitFeebleDamage = "bag_trait_feeble_damage";         // default 0.03: -3% damage dealt
+        public const string BagTraitVulnerableDamage = "bag_trait_vulnerable_damage"; // default 0.03: +3% damage taken
         // Special behaviour knobs (read by the combat side)
         public const string BattleMendThreshold = "battlemend_threshold";  // HP fraction below which Battle Mending fires (default .25)
         public const string BattleMendCooldown = "battlemend_cooldown";    // seconds (default 60)
@@ -844,6 +864,12 @@ namespace ACE.Server.Managers.ZoneScaling
             // Bag of Madness redesign (2026-11-26) - APPEND-ONLY, name-matched wire
             BagMadnessNothingChance, BagMadnessOverMaxChance, BagMadnessShiftChance, BagMadnessRemoveChance,
             BagMadnessOverMaxMin, BagMadnessOverMaxMax, BagMadnessShift,
+            // weapon crafting v2: the Bag of Sundering, banes and the bag-only fillers (2026-11-28) - APPEND-ONLY, name-matched wire
+            BagWeightSundering, BagBaneChance,
+            BagFillerWeightScholar, BagFillerWeightFortunate, BagFillerWeightChronicler,
+            BagTraitScholarXp, BagTraitFortunateBags, BagTraitImpoverishedXp, BagTraitUnluckyBags,
+            BagTraitFeebleDamage, BagTraitVulnerableDamage,
+            BagBaneChanceT25,
         };
 
         /// <summary>

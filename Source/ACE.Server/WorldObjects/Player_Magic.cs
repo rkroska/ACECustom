@@ -2285,6 +2285,13 @@ namespace ACE.Server.WorldObjects
             var originIndoors = IsInteriorCell(sightOrigin);
             var sightObj      = losEnabled ? CreateRingSightObject() : null;
 
+            // Salvage Bag weapon traits (owner 2026-11-28): a ring's damage never reaches SpellProjectile.DamageTarget, so the
+            // Feeble bane is read here, once: on the item the ring came from - the proccing item of a Cast on Strike ring
+            // (lowTierItem: the real item for every proc, as SpellProjectile reads its launcher), else the wand of a hand
+            // cast. Not for an Explosive Arrow ring (flatDamage): its amount is the arrow's own hit, which already carries
+            // the bow's Feeble (DamageEvent).
+            var ringFeebleMod = flatDamage > 0f ? 1.0f : ACE.Server.Entity.WeaponTraits.DamageDealtMod(lowTierItem ?? weapon, this);
+
             foreach (var creature in visibleCreatures)
             {
                 if (creature == null || creature == this) continue;
@@ -2682,6 +2689,20 @@ namespace ACE.Server.WorldObjects
                             ACE.Server.Managers.ZoneControl.ZoneControlManager.AttackKindOfSpell(this, weapon, spell, fromProc));   // per attack type (2026-10-12)
                         if (ringTakenMult != 1f)
                             finalDamage *= ringTakenMult;
+                    }
+
+                    // Salvage Bag weapon traits (owner 2026-11-28, mirrors SpellProjectile / DamageEvent): Feeble on the ring's
+                    // weapon lowers it; Vulnerable on a weapon a player in the ring wields raises what that player takes.
+                    if (finalDamage > 0 && spell.IsHarmful)
+                    {
+                        if (ringFeebleMod != 1.0f)
+                            finalDamage *= ringFeebleMod;
+                        if (creature is Player ringTraitTarget)
+                        {
+                            var ringVulnerableMod = ACE.Server.Entity.WeaponTraits.DamageTakenMod(ringTraitTarget);
+                            if (ringVulnerableMod != 1.0f)
+                                finalDamage *= ringVulnerableMod;
+                        }
                     }
 
                     if (finalDamage <= 0) continue;

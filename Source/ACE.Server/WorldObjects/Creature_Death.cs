@@ -170,6 +170,11 @@ namespace ACE.Server.WorldObjects
 
         private bool dieEntered = false;
 
+        /// <summary>Salvage Bag weapon traits: the killer's Fortunate / Unlucky multiplier on this creature's bag roll, read
+        /// in <see cref="Die(DamageHistoryInfo, DamageHistoryInfo)"/> at the kill and used when the corpse is made. 1 = the
+        /// plain roll.</summary>
+        private double killerBagChanceMult = 1.0;
+
         /// <summary>
         /// Performs the full death sequence for non-Player creatures
         /// </summary>
@@ -197,6 +202,24 @@ namespace ACE.Server.WorldObjects
 
                         playerKiller.CreatureKills = (playerKiller.CreatureKills ?? 0) + 1;
                     }
+                }
+
+                // Salvage Bag weapon traits (owner 2026-11-28), read NOW, at the kill, while the killer still holds the
+                // weapon that made it: the corpse and its bag roll come a death animation later, and a weapon swapped in
+                // between must not change the kill it did not make. The kill is the top damager's, as for every other kill
+                // credit (a pet's kill counts for its owner); a player's death is nobody's.
+                if (!(this is Player) && topDamager.TryGetPetOwnerOrAttacker() is Player traitKiller)
+                {
+                    // the killer may stand on another landblock's thread: a failed read costs the kill nothing (the plain roll)
+                    try { killerBagChanceMult = ACE.Server.Entity.WeaponTraits.BagDropMultiplier(traitKiller); }
+                    catch (Exception ex) { log.Warn($"[WEAPON TRAITS] bag multiplier of {traitKiller.Name} could not be read, plain roll: {ex.Message}"); }
+
+                    // Chronicler writes to the killer's weapons: on the killer's own thread, like the kill XP
+                    LandblockManager.RunOnThreadFor(traitKiller, ActionType.CreatureDeath_GrantKillXp, () =>
+                    {
+                        try { ACE.Server.Entity.WeaponTraits.CountKill(traitKiller); }
+                        catch (Exception ex) { log.Warn($"[WEAPON TRAITS] kill count for {traitKiller.Name} failed: {ex.Message}"); }
+                    });
                 }
             }
 
@@ -1439,8 +1462,10 @@ namespace ACE.Server.WorldObjects
                     && effectiveTreasure.Tier >= LootGenerationFactory.ZoneLootSetMinTier)
                 {
                     // a bag roll never aborts the corpse: a bad stat must not stop every kill (and its respawn) in the zone
+                    // weapon traits (owner 2026-11-28): the killer's Fortunate / Unlucky multiplier on the 1-in-bag_odds
+                    // chance, as read at the kill (Die) - 1 when nobody's weapon changes it
                     WorldObject essence = null;
-                    try { essence = GearEssences.TryRollDrop(zoneLoot, killer?.Name, this); }
+                    try { essence = GearEssences.TryRollDrop(zoneLoot, killer?.Name, this, killerBagChanceMult); }
                     catch (Exception ex) { log.Error($"[ZONELOOT] SALVAGE BAG: roll failed for {Name} ({WeenieClassId}): {ex}"); }
                     if (essence != null)
                     {

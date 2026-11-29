@@ -630,7 +630,17 @@ namespace ACE.Server.Entity
                 var killMember = member;
                 // tier dip (off unless zc_tier_dip_xp_enabled): each member's own credit, read on the member's own thread
                 var dipTier = xpType == XpType.Kill ? killTier : 0;
-                GrantOnMemberThread(member, () => killMember.GrantXP(ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(killShare, killMember, dipTier), fellowXpType, shareType));
+                // weapon traits (2026-11-28): a fellow's share of a KILL takes that fellow's own Scholar / Impoverished here (it
+                // arrives as XpType.Fellowship, which GrantXP does not scale); the earner's own share is still kill XP and is
+                // scaled inside GrantXP - never both
+                var traitShare = xpType == XpType.Kill && fellowXpType != XpType.Kill;
+                GrantOnMemberThread(member, () =>
+                {
+                    var share = ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(killShare, killMember, dipTier);
+                    if (traitShare)
+                        share = WeaponTraits.ScaleKillXp(share, killMember);
+                    killMember.GrantXP(share, fellowXpType, shareType);
+                });
             }
         }
 

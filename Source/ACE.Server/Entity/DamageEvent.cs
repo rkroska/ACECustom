@@ -83,6 +83,10 @@ namespace ACE.Server.Entity
         public float SneakAttackMod;
         public float HeritageMod;
         public float PkDamageMod;
+        /// <summary>Salvage Bag weapon traits (2026-11-28): what the Feeble bane on the attacker's weapon did to this hit,
+        /// and what the Vulnerable bane on a weapon the defender wields did. 1 = nothing. For /debugdamage.</summary>
+        public float WeaponTraitDealtMod = 1.0f;
+        public float WeaponTraitTakenMod = 1.0f;
 
         public float DamageRatingMod;
 
@@ -821,6 +825,19 @@ namespace ACE.Server.Entity
                 }
             }
 
+            // Salvage Bag weapon traits (owner 2026-11-28): the Feeble bane lowers a hit made with that weapon. Applied to the
+            // finished hit like the pet multiplier above; the gauntlets' pct-HP amount below is never scaled by it. Health
+            // hits only, like True Damage below.
+            // Whether the hit landed is read BEFORE the trait: with bag_trait_feeble_damage at 1 the normal hit becomes 0,
+            // and key 44, Life on Hit and the zone's damage-taken multiplier below must not be switched off by a bane.
+            var landedBeforeTraits = Damage > 0;
+            if (Damage > 0 && playerAttacker != null && DamageType != DamageType.Stamina && DamageType != DamageType.Mana)
+            {
+                WeaponTraitDealtMod = WeaponTraits.DamageDealtMod(Weapon, playerAttacker);
+                if (WeaponTraitDealtMod != 1.0f)
+                    Damage *= WeaponTraitDealtMod;
+            }
+
             // TRUE DAMAGE (owner 2026-10-01, the main Zone Control monster damage): the zone's fixed amount on top of the
             // landed hit, after every defense step and after DamageMitigated is booked (same pattern as key 44 below).
             // Only life augs (incl. Triune) reduce it - inside GetTrueDamage. Health hits only, like the %HP floor.
@@ -840,12 +857,24 @@ namespace ACE.Server.Entity
                 }
             }
 
+            // Salvage Bag weapon traits (owner 2026-11-28): the Vulnerable bane on a weapon the defender wields raises the
+            // whole landed hit, normal part and True Damage. Health hits only: a stamina or mana hit is not scaled.
+            if (Damage > 0 && playerDefender != null && DamageType != DamageType.Stamina && DamageType != DamageType.Mana)
+            {
+                WeaponTraitTakenMod = WeaponTraits.DamageTakenMod(playerDefender);
+                if (WeaponTraitTakenMod != 1.0f)
+                {
+                    Damage *= WeaponTraitTakenMod;
+                    TrueDamage *= WeaponTraitTakenMod;
+                }
+            }
+
             // Zone Control pct-HP damage special (key 44, gauntlets): flat pct of the defender's max HP,
             // added AFTER DamageMitigated is booked so no crit/armor/DRR/pet mitigation touches it (and the
             // mitigation figure does not go negative). Player attacker vs a zone-profiled monster only;
             // the NO-KILL rule, immune bool and per-character cooldown live in Player.ZcTryPctHpDamage.
             var pctHpAdd = 0f;
-            if (Damage > 0 && playerAttacker != null && playerDefender == null)
+            if (landedBeforeTraits && playerAttacker != null && playerDefender == null)
             {
                 pctHpAdd = playerAttacker.ZcTryPctHpDamage(defender);
                 playerAttacker.ZcTryLifeOnHit(defender);            // key 48 Life on Hit (heals the attacker; cooldown inside)
@@ -854,7 +883,7 @@ namespace ACE.Server.Entity
             // zone / tier / rank DAMAGE TAKEN multiplier (owner 2026-10-05, stat monster_damage_taken_mult): the whole landed hit
             // on a Zone Control monster, key 44 included - the "more HP" knob. 1.0 unless set. Key 44 is only ever scaled DOWN
             // by it: above 1 its NO-KILL amount would become a killing blow.
-            var takenMult = Damage > 0 && playerDefender == null
+            var takenMult = landedBeforeTraits && playerDefender == null
                 ? ACE.Server.Managers.ZoneControl.ZoneControlManager.MonsterDamageTakenMultFor(defender,
                     // per attack type (owner 2026-10-12): a player's swing is melee, a shot is missile
                     playerAttacker == null ? ACE.Server.Managers.ZoneControl.ZoneControlManager.ZcAttackKind.None
@@ -1245,6 +1274,10 @@ namespace ACE.Server.Entity
             // final damage
             info += $"DamageBeforeMitigation: {DamageBeforeMitigation}\n";
             info += $"DamageMitigated: {DamageMitigated}\n";
+            if (WeaponTraitDealtMod != 1.0f)
+                info += $"WeaponTraitDealtMod: {WeaponTraitDealtMod:F4} (Feeble, on the finished hit)\n";
+            if (WeaponTraitTakenMod != 1.0f)
+                info += $"WeaponTraitTakenMod: {WeaponTraitTakenMod:F4} (Vulnerable, on the whole landed hit)\n";
             info += $"Damage: {Damage}\n";
 
             info += "----";
@@ -1355,6 +1388,8 @@ namespace ACE.Server.Entity
 
             sb.AppendLine(
                 $"final: prePetPhysicalMit={DebugDamagePrePetPhysicalMitigation:F4} petCritMult={DebugCombatPetCritDamageTakenMultiplier:F4} petPhysicalMult={DebugCombatPetPhysicalMitigationMultiplier:F4} Damage={Damage:F4} mitigated(from preArmor pipeline)={DamageMitigated:F4}");
+            if (WeaponTraitDealtMod != 1.0f || WeaponTraitTakenMod != 1.0f)   // Salvage Bag banes: Feeble (attacker's weapon), Vulnerable (defender's)
+                sb.AppendLine($"weaponTraits: dealtMod={WeaponTraitDealtMod:F4} takenMod={WeaponTraitTakenMod:F4} (in final Damage and trueDamage)");
             sb.AppendLine($"defenderHealth: current={defender.Health.Current} max={defender.Health.MaxValue}");
             // mob->player only (2026-09-02): the pct-of-max-HP floor, the pre-floor damage, and whether the floor won
             if (defender is Player)

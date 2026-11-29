@@ -1671,6 +1671,9 @@ namespace ACE.Server.Network.Structure
             // Option B: stanceMod = 1.0f, not exhausted
             uint emdVal = (uint)Math.Round(meleeSkill * meleeMod * burdenMod * 1.0f + meleeImbues + meleeLum);
 
+            // Salvage Bag weapon traits (owner 2026-11-28): the bag-only fillers and the banes, sorted in with the cards
+            effectDescriptions.AddRange(WeaponTraits.AppraisalLines(weapon, zcLocked));
+
             effectDescriptions.Sort();
 
             // Salvage Bags: a card locked by a Bag of Locking, and the Bag of Madness taint

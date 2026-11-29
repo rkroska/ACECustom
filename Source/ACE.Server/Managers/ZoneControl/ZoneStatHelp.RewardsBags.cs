@@ -40,6 +40,76 @@ namespace ACE.Server.Managers.ZoneControl
 
         private static readonly string[] BagRelated = { ZoneStat.BagOdds };
 
+        // Weapon crafting v2 (2026-11-28): what the common bags leave alone, what Genesis / Augmentation / Alteration count,
+        // and the bane a weapon's add can land.
+        private const string KeyNote =
+            " Key properties are never touched: a weapon's Rending, Slayer and armor rend, and on armor and jewelry the rarest lines (Crit Chance, Max Health Pct, Life on Hit, Cast on Strike).";
+
+        private const string StepCountNote =
+            " The count is of properties a bag can change: on a weapon its fillers and banes (not its Rending, Slayer, armor rend, "
+            + "Cast on Strike, Cleave or Split Arrows, nor Biting Strike or Crushing Blow under a Bandit Hilt); on armor and jewelry "
+            + "its lines other than the rarest ones and Reinforced.";
+
+        private const string AddNote =
+            " On a weapon the new property is a filler (Biting Strike, Crushing Blow, Shield Cleaving, Scholar, Fortunate or "
+            + "Chronicler) or, bag_bane_chance of the time, a bane (Impoverished, Unlucky, Feeble or Vulnerable); never a Slayer "
+            + "or an armor rend. A weapon that has lost its Rending can get it back, on a tier where every weapon drops with one "
+            + "(weapon_imbue_chance 1). A weapon that already has every filler is refused: a bane is never the only thing a bag "
+            + "can give. On armor and jewelry the new property is never one of the rarest lines.";
+
+        private static readonly string[] TraitRelated =
+        {
+            ZoneStat.BagBaneChance, ZoneStat.BagFillerWeightScholar, ZoneStat.BagFillerWeightFortunate, ZoneStat.BagFillerWeightChronicler,
+        };
+
+        private const string TraitNote =
+            "A weapon trait is put on by a Salvage Bag and never drops. It only works while the weapon is wielded, and not where the "
+            + "weapon's Zone power is off. With two weapons wielded it counts once (the larger value). "
+            + "Read from the tier Default of the weapon's own tier; the game keeps the value for up to 10 seconds, so a change "
+            + "is in full effect within that. ";
+
+        private static ZoneStatHelpEntry FillerWeightEntry(string key, string trait, string effect)
+        {
+            return new ZoneStatHelpEntry
+            {
+                Key = key,
+                Summary = "How often a bag's add on a weapon is the " + trait + " filler, compared to the other fillers.",
+                Details = "When a bag adds a property to a weapon and it is not a bane, one filler is picked by weight. Biting Strike, "
+                    + "Crushing Blow and Shield Cleaving use their loot chances as weights (weapon_bite_chance, weapon_crush_chance, "
+                    + "weapon_shield_cleave_chance: 0.18, 0.18 and 0.10 on live; a card with no chance set, or switched off, is never "
+                    + "added). This is the weight of " + trait + ": " + effect + " " + trait + " never drops on a weapon: only a bag adds "
+                    + "it, and it needs no card chance - on a tier that sets none, a bag still adds the bag-only fillers. " + BagUseNote,
+                Shape = "A relative weight, not a percent. Only its size next to the other fillers' weights matters.",
+                WhenUnset = "0.18, the same as Biting Strike's and Crushing Blow's loot chance on live.",
+                Raise = "More of a weapon's new fillers are " + trait + ".",
+                Lower = "Fewer are. At 0 a bag never adds it; weapons that have it keep it.",
+                Range = "0 to 1000. Below 0 is read as 0, above 1000 as 1000. A value that is not a real number is read as the default.",
+                Timing = ZoneStatTiming.Use,
+                Caution = "A weight changes the other fillers' shares too, because a share is a weight over the total.",
+                Related = TraitRelated,
+            };
+        }
+
+        private static ZoneStatHelpEntry TraitSizeEntry(string key, string trait, bool bane, string does, string unset, params string[] related)
+        {
+            return new ZoneStatHelpEntry
+            {
+                Key = key,
+                Summary = "How much the " + trait + (bane ? " bane " : " filler ") + does + ".",
+                Details = TraitNote + trait + (bane ? " is a bane: a bag's add on a weapon lands one bag_bane_chance of the time. " : " is a bag-only filler. ")
+                    + "This number is how much it " + does + ".",
+                Shape = "A fraction: 0.05 means 5%.",
+                WhenUnset = unset,
+                Raise = "The trait does more, on every weapon that has it.",
+                Lower = "The trait does less. At 0 it does nothing (the weapon still shows it).",
+                Range = "0 to 1. Below 0 is read as 0, above 1 as 1. A value that is not a real number is read as the default.",
+                Timing = ZoneStatTiming.Live,
+                Caution = "It changes weapons players already have: the value is not stored on the weapon. The game keeps it for up to "
+                    + "10 seconds, so hits and kills in the 10 seconds after a change may still use the old value.",
+                Related = related,
+            };
+        }
+
         private const string BagUseNote =
             "Read from the tier Default of the item the bag is used on (the item's own tier), when the bag is used: a zone row does not "
             + "change it. ";
@@ -95,7 +165,8 @@ namespace ACE.Server.Managers.ZoneControl
                 Summary = "The kill XP a monster is worth in this zone.",
                 Details = "When a monster dies, this number replaces the experience the monster would normally pay. It is the whole pot for the kill: "
                     + "each player who damaged it (their pets count for them) gets the pot times their share of the damage. "
-                    + "After that the player's own XP bonuses are applied on top (the server XP modifier, their enchantments, quest and enlightenment bonuses). "
+                    + "After that the player's own XP bonuses are applied on top (the server XP modifier, their enchantments, quest and enlightenment bonuses), "
+                    + "and last the Scholar or Impoverished trait of a weapon each receiving player wields (bag_trait_scholar_xp, bag_trait_impoverished_xp). "
                     + "A kill that pays no XP and no luminance also counts for nothing toward bounties and tier reward coins.",
                 Shape = "An absolute amount of XP per kill, rounded to a whole number. It replaces the monster's own value, it is not a multiplier. "
                     + "Doubling the number doubles the XP every player earns from that monster before their bonuses, so income from it goes up x2.",
@@ -241,13 +312,15 @@ namespace ACE.Server.Managers.ZoneControl
                 Key = ZoneStat.BagOdds,
                 Summary = "The chance a kill drops a Salvage Bag: 1 in this many.",
                 Details = "On each kill a single roll is made: 1 in this number. If it hits, one bag is added to the corpse and the bag weights choose which one. "
+                    + "A weapon trait on a weapon the kill's top damager wields scales this chance: Fortunate raises it (bag_trait_fortunate_bags), "
+                    + "Unlucky lowers it (bag_trait_unlucky_bags). "
                     + "A bag is an item a player uses on a T11+ item in their pack to change its properties. "
                     + "It is read from the killed monster's rank row, so Leader and Boss kills can have their own odds. "
                     + "A Bag of Vengeance remembers the type of monster that dropped it.",
                 Shape = "A denominator: 100 means 1 kill in 100. It is rounded to a whole number. Below 1 or not a real number is read as off.",
                 WhenUnset = "Off. Bags never drop.",
                 Raise = "Bags drop less often. Doubling the number halves the number of bags.",
-                Lower = "Bags drop more often. At 1 every kill drops a bag, and bag income goes up x2 each time you halve the number.",
+                Lower = "Bags drop more often. At 1 every kill drops a bag (unless the killer wields an Unlucky weapon), and bag income goes up x2 each time you halve the number.",
                 Range = "Any whole number from 1. Below 1 turns bags off.",
                 Timing = ZoneStatTiming.Loot,
                 Caution = BagGateNote + "This is the opposite of a multiplier: a LARGER number gives FEWER bags. A bag that cannot be made because its item is missing from the world database is logged and lost.",
@@ -255,10 +328,11 @@ namespace ACE.Server.Managers.ZoneControl
             });
 
             e.Add(BagWeightEntry(ZoneStat.BagWeightForgetfulness, "Bag of Forgetfulness",
-                "one random property is removed. It never takes an item's last property, and protected or locked lines stay.", true, "",
+                "one random property a bag can change is removed. It never takes an item's last property, and protected or locked lines stay."
+                + KeyNote, true, "",
                 BagRelated));
             e.Add(BagWeightEntry(ZoneStat.BagWeightMemory, "Bag of Memory",
-                "one random property is added, picked by each line's own loot chance.", true, "",
+                "one random property is added, picked by each line's own loot chance." + AddNote, true, "",
                 BagRelated));
             e.Add(BagWeightEntry(ZoneStat.BagWeightSecondThoughts, "Bag of Second Thoughts",
                 "the item's LOWEST property is rerolled at the tier's normal odds. It can go up or down. A locked property is never picked; when several are equally low, the first one listed is rerolled.", true, "",
@@ -275,10 +349,10 @@ namespace ACE.Server.Managers.ZoneControl
                 "every property is rerolled (a locked one stays). Each can go up or down.", false, "",
                 BagRelated));
             e.Add(BagWeightEntry(ZoneStat.BagWeightLocking, "Bag of Locking",
-                "one random property is locked so that other bags will not change it.", false, "",
+                "one random property is locked so that other bags will not change it. On a weapon it never locks a bane.", false, "",
                 BagRelated));
             e.Add(BagWeightEntry(ZoneStat.BagWeightVengeance, "Bag of Vengeance",
-                "a weapon's Slayer becomes the type of monster that dropped the bag.", false,
+                "a weapon's Slayer becomes the type of monster that dropped the bag. It is the only bag that gives a weapon a Slayer.", false,
                 " The bag can only be rolled when the killed monster has a known creature type; on a kill where it does not, this weight counts as 0 for that roll.",
                 BagRelated));
             e.Add(BagWeightEntry(ZoneStat.BagWeightMadness, "Bag of Madness",
@@ -291,10 +365,10 @@ namespace ACE.Server.Managers.ZoneControl
                 "a weapon's damage type changes to a random new one of the eight, and any rending, Cast on Strike and damage word in its name change to match.", false, "",
                 BagRelated));
             e.Add(BagWeightEntry(ZoneStat.BagWeightEmptiness, "Bag of Emptiness",
-                "every property that bags can change is removed.", false, "",
+                "every property that bags can change is removed." + KeyNote, false, "",
                 BagRelated));
             e.Add(BagWeightEntry(ZoneStat.BagWeightExchange, "Bag of Exchange",
-                "one random property is removed and another is added.", false, "",
+                "one random property a bag can change is removed and another is added." + KeyNote + AddNote, false, "",
                 BagRelated));
             // ---- Bag of Madness (2026-11-26 redesign) ----
 
@@ -418,17 +492,74 @@ namespace ACE.Server.Managers.ZoneControl
             });
 
             e.Add(BagWeightEntry(ZoneStat.BagWeightGenesis, "Bag of Genesis",
-                "one random property is added, picked by each line's own loot chance. It only works on an item with no properties (the item's \"Properties: N of cap\" line reads 0).", false, "",
+                "one random property is added, picked by each line's own loot chance. It only works on an item with no properties a bag can change." + StepCountNote + AddNote, false, "",
                 BagRelated));
             e.Add(BagWeightEntry(ZoneStat.BagWeightAugmentation, "Bag of Augmentation",
-                "one random property is added, picked by each line's own loot chance. It only works on an item with exactly one property.", false, "",
+                "one random property is added, picked by each line's own loot chance. It only works on an item with exactly one property a bag can change." + StepCountNote + AddNote, false, "",
                 BagRelated));
             e.Add(BagWeightEntry(ZoneStat.BagWeightAlteration, "Bag of Alteration",
-                "the properties a bag can change are removed and ONE new random property is added. It only works on an item with one or two properties. A locked property, a Slayer and built-in ones such as Reinforced or Split Arrows stay.", false, "",
+                "the properties a bag can change are removed and ONE new random property is added. It only works on an item with one or two properties a bag can change. A locked property and built-in ones such as Reinforced or Split Arrows stay."
+                + StepCountNote + KeyNote + AddNote, false, "",
                 BagRelated));
             e.Add(BagWeightEntry(ZoneStat.BagWeightReforging, "Bag of Reforging",
-                "every property a bag can change is replaced with a new random one and the item keeps how many it has (an item above its tier's limit comes down to it). A locked property, a Slayer and built-in ones such as Reinforced or Split Arrows stay.", false, "",
+                "every property a bag can change is replaced with a new random one and the item keeps how many it has (fewer when its tier's limit, or what a bag has left to add, does not allow that many). A locked property and built-in ones such as Reinforced or Split Arrows stay."
+                + KeyNote + AddNote, false, "",
                 BagRelated));
+
+            // ---- weapon crafting v2 (2026-11-28): the Bag of Sundering, banes, the bag-only fillers ----
+
+            e.Add(BagWeightEntry(ZoneStat.BagWeightSundering, "Bag of Sundering",
+                "a weapon gains its armor rend: Armor Rend on a melee weapon or a launcher, Spell Armor Rend on a caster. It is the only "
+                + "bag that gives one. It is refused on anything that is not a weapon, on a weapon that already has it or is at its "
+                + "tier's limit, where the card is switched off or its chance is 0, and for Armor Rend on a weapon that carries an "
+                + "imbue of the player's own.", false, "",
+                BagRelated));
+
+            e.Add(new ZoneStatHelpEntry
+            {
+                Key = ZoneStat.BagBaneChance,
+                Summary = "The chance that a property a bag adds to a WEAPON is a bane instead of a filler.",
+                Details = "Memory, Genesis, Augmentation, Alteration, Reforging and Exchange add properties. On a weapon each add rolls "
+                    + "this chance first: on a hit the new property is one of the banes the weapon does not have yet (Impoverished, "
+                    + "Unlucky, Feeble, Vulnerable, each equally likely); otherwise it is a filler picked by weight. A bane uses a "
+                    + "property slot until a bag removes it (Forgetfulness, Exchange, Emptiness, Alteration, Reforging). Banes never "
+                    + "drop, are never the only thing a bag can give (a weapon with every filler is refused), and armor and jewelry "
+                    + "have none. " + BagUseNote,
+                Shape = "A chance from 0 to 1: 0.33 means one add in three.",
+                WhenUnset = "One in three (0.3333).",
+                Raise = "More adds are banes, so polishing a weapon's fillers takes more bags.",
+                Lower = "Fewer adds are banes. At 0 a bag never adds one; banes already on weapons stay until removed.",
+                Range = "0 to 1. Below 0 is read as 0, above 1 as 1. A value that is not a real number is read as the default.",
+                Timing = ZoneStatTiming.Use,
+                Caution = "Each add rolls on its own, so an item with many free slots meets more banes. To keep high-tier weapons from "
+                    + "becoming a grind, set bag_bane_chance and a lower bag_bane_chance_t25 together: tiers 12 to 24 then sit on the "
+                    + "straight line between the two. The T25 value does nothing while bag_bane_chance itself is unset. Only the tier "
+                    + "Default is read (default 11 set bag_bane_chance ...), never a zone's own value.",
+                Related = TraitRelated,
+            });
+
+            e.Add(FillerWeightEntry(ZoneStat.BagFillerWeightScholar, "Scholar", "more kill XP while the weapon is wielded (bag_trait_scholar_xp)."));
+            e.Add(FillerWeightEntry(ZoneStat.BagFillerWeightFortunate, "Fortunate", "a better Salvage Bag drop chance while the weapon is wielded (bag_trait_fortunate_bags)."));
+            e.Add(FillerWeightEntry(ZoneStat.BagFillerWeightChronicler, "Chronicler", "the weapon counts the kills its wielder makes and shows them when examined."));
+
+            e.Add(TraitSizeEntry(ZoneStat.BagTraitScholarXp, "Scholar", false,
+                "raises the kill XP its wielder receives, their share of a fellowship or Zone Share kill included (never quest XP, luminance or a pet's bond XP)",
+                "0.05 (5%).", ZoneStat.BagTraitImpoverishedXp, ZoneStat.BagFillerWeightScholar, ZoneStat.XpKill));
+            e.Add(TraitSizeEntry(ZoneStat.BagTraitFortunateBags, "Fortunate", false,
+                "raises the chance that a kill drops a Salvage Bag, for the kill's top damager, with the weapon held at the kill",
+                "0.01 (1%: one bag per about 1,485 kills at bag_odds 1500).", ZoneStat.BagTraitUnluckyBags, ZoneStat.BagFillerWeightFortunate, ZoneStat.BagOdds));
+            e.Add(TraitSizeEntry(ZoneStat.BagTraitImpoverishedXp, "Impoverished", true,
+                "lowers the kill XP its wielder receives, their share of a fellowship or Zone Share kill included (never quest XP, luminance or a pet's bond XP)",
+                "0.10 (10%).", ZoneStat.BagTraitScholarXp, ZoneStat.BagBaneChance, ZoneStat.XpKill));
+            e.Add(TraitSizeEntry(ZoneStat.BagTraitUnluckyBags, "Unlucky", true,
+                "lowers the chance that a kill drops a Salvage Bag, for the kill's top damager, with the weapon held at the kill",
+                "0.05 (5%).", ZoneStat.BagTraitFortunateBags, ZoneStat.BagBaneChance, ZoneStat.BagOdds));
+            e.Add(TraitSizeEntry(ZoneStat.BagTraitFeebleDamage, "Feeble", true,
+                "lowers the health damage of what that weapon does: melee and missile hits, spell projectiles (its Cast on Strike arc included) and rings. Not Harm or Drain, not damage over time",
+                "0.03 (3%).", ZoneStat.BagTraitVulnerableDamage, ZoneStat.BagBaneChance));
+            e.Add(TraitSizeEntry(ZoneStat.BagTraitVulnerableDamage, "Vulnerable", true,
+                "raises the health damage its wielder takes from melee and missile hits, spell projectiles and rings. Not Harm or Drain, not damage over time",
+                "0.03 (3%).", ZoneStat.BagTraitFeebleDamage, ZoneStat.BagBaneChance));
         }
     }
 }
