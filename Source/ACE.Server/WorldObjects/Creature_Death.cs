@@ -214,7 +214,8 @@ namespace ACE.Server.WorldObjects
                     // where the killer may be written (review 2026-11-29: a read from this creature's thread could run
                     // beside an equip on the killer's). RunOnThreadFor runs this now when this thread owns the killer -
                     // the usual case, and then the weapons are the ones held at the kill - and otherwise on the world
-                    // queue between landblock ticks, long before the corpse is made.
+                    // queue between landblock ticks. Accepted for that case: a weapon swapped in that tick takes the
+                    // credit, and if the queue is backed up until the corpse rolls, the roll is the plain one (1.0).
                     LandblockManager.RunOnThreadFor(traitKiller, ActionType.CreatureDeath_GrantKillXp, () =>
                     {
                         try
