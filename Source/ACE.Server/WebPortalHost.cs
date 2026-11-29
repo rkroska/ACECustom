@@ -193,8 +193,9 @@ namespace ACE.Server.Web
                 // Diagnostic health check
                 app.MapGet("/api/health", () => "OK");
 
-                // Handle React routing - fallback to index.html for non-API routes
-                app.MapWhen(ctx => !ctx.Request.Path.StartsWithSegments("/api"), builder =>
+                // Handle React routing - fallback to index.html for non-API routes.
+                // /mods/<mod>/ is mod files (ModWebController), not a React route.
+                app.MapWhen(ctx => !ctx.Request.Path.StartsWithSegments("/api") && !ctx.Request.Path.StartsWithSegments("/mods"), builder =>
                 {
                     builder.UseStaticFiles();
                     builder.UseRouting();
