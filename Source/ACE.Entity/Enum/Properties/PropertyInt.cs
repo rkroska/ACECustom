@@ -976,12 +976,20 @@ namespace ACE.Entity.Enum.Properties
         /// 50606, free in EVERY Property enum.</summary>
         SkillCreditsFromGems = 50606,
 
-        /// <summary>Gear Essences (2026-10-02): the ZcModifiers record key a Bag of Locking locked on this item
-        /// (negative = a weapon card). Other essences skip it. Server-only - not an assessment property.</summary>
+        /// <summary>Gear Essences (2026-10-02): the key a Bag of Locking locked on this item - a ZcModifiers record key
+        /// (negative = a weapon card) or a weapon trait's key (-20..-27, never in the record). Other essences skip it.
+        /// Server-only - not an assessment property.</summary>
         GearEssenceLockedKey = 51000,
         /// <summary>Gear Essences: on a Bag of Vengeance, the CreatureType of the monster that dropped it -
         /// the Slayer type it gives. Server-only - not an assessment property.</summary>
         GearEssenceHuntCreatureType = 51001,
+        /// <summary>Salvage Bags, weapon crafting v2 (owner 2026-11-28): the traits a bag put on this weapon, as
+        /// (int)WeaponTraitFlags - the new fillers (Scholar, Fortunate, Chronicler) and the banes (Impoverished, Unlucky,
+        /// Feeble, Vulnerable). Never on a drop. Server-only - the appraisal text names them.</summary>
+        ZcWeaponTraits = 51002,
+        /// <summary>Salvage Bags, weapon crafting v2: the kills a weapon with the Chronicler trait has made while wielded.
+        /// Kept when the trait is removed (it only counts again once the trait is back). Server-only.</summary>
+        ZcWeaponKills = 51003,
 
         /// <summary>T11+ RARES (owner 2026-10-08): which rare this item is, as (int)ZoneRareTier - 1 Pristine, 2 Ascendant.
         /// Absent = an ordinary drop. Outside the 50200-50399 cantrip block on purpose - that block is summed on equip.</summary>

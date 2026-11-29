@@ -119,12 +119,14 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void StatName_IsAppendedAtTheEndOfAll_AndHasHelp()
+        public void StatName_StaysWhereItWasAppended_AndHasHelp()
         {
             var all = ZoneStat.All;
             Assert.AreEqual("weapon_crush_crit_bonus", ZoneStat.WeaponCrushCritBonus);
-            Assert.AreEqual(ZoneStat.WeaponCrushCritBonus, all[all.Length - 2]);
-            Assert.AreEqual("weapon_crush_crit_bonus_t25", all[all.Length - 1]);
+            // append-only: the pair stays where it was added, directly after the Bag of Madness block; later stats follow it
+            var at = System.Array.IndexOf(all, ZoneStat.WeaponCrushCritBonus);
+            Assert.AreEqual(ZoneStat.BagMadnessShift, all[at - 1], "appended after the previous tail");
+            Assert.AreEqual("weapon_crush_crit_bonus_t25", all[at + 1]);
             Assert.IsFalse(ZoneStat.IsWeaponCardChance(ZoneStat.WeaponCrushCritBonus), "not a card chance: the weaponcard verb must not list it");
             Assert.IsNotNull(ZoneStatHelp.For(ZoneStat.WeaponCrushCritBonus));
             Assert.IsNotNull(ZoneStatHelp.For("weapon_crush_crit_bonus_t25"));

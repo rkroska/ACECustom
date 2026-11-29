@@ -14,7 +14,7 @@ namespace ACE.Server.Tests
     public class GearEssencesTests
     {
         [TestMethod]
-        public void WcidRange_IsExactlyTheSixteenEssences()
+        public void WcidRange_IsExactlyTheSeventeenEssences()
         {
             Assert.IsFalse(GearEssences.IsGearEssence(78780309));
             Assert.IsTrue(GearEssences.IsGearEssence(GearEssences.LossWcid));
@@ -23,35 +23,39 @@ namespace ACE.Server.Tests
             // the crafting-step bags (2026-11-26) took the retired single-type ids 320-322 and 325
             foreach (var bag in new uint[] { 78780320, 78780321, 78780322, 78780325 })
                 Assert.IsTrue(GearEssences.IsGearEssence(bag));
-            foreach (var free in new uint[] { 78780326, 78780327, 78780328, 78780329 })
+            Assert.IsTrue(GearEssences.IsGearEssence(GearEssences.SunderingWcid));   // 326, the Bag of Sundering (2026-11-28)
+            foreach (var free in new uint[] { 78780327, 78780328, 78780329 })
                 Assert.IsFalse(GearEssences.IsGearEssence(free));
             var count = 0;
             for (var wcid = 78780300u; wcid < 78780340u; wcid++)
                 if (GearEssences.IsGearEssence(wcid)) count++;
-            Assert.AreEqual(16, count);
+            Assert.AreEqual(17, count);
         }
 
         [TestMethod]
         public void KindOf_MapsEveryEssenceAndRejectsOthers()
         {
             var kinds = new HashSet<GearEssences.EssenceKind>();
-            for (var wcid = GearEssences.LossWcid; wcid <= GearEssences.ReforgingWcid; wcid++)
+            for (var wcid = GearEssences.LossWcid; wcid <= GearEssences.SunderingWcid; wcid++)
                 if (GearEssences.IsGearEssence(wcid))
                     kinds.Add(GearEssences.KindOf(wcid));
-            Assert.AreEqual(16, kinds.Count);   // one kind per essence
+            Assert.AreEqual(17, kinds.Count);   // one kind per essence
+            Assert.AreEqual(GearEssences.EssenceKind.Sundering, GearEssences.KindOf(GearEssences.SunderingWcid));
             Assert.AreEqual(GearEssences.EssenceKind.Genesis, GearEssences.KindOf(GearEssences.GenesisWcid));
             Assert.AreEqual(GearEssences.EssenceKind.Augmentation, GearEssences.KindOf(GearEssences.AugmentationWcid));
             Assert.AreEqual(GearEssences.EssenceKind.Alteration, GearEssences.KindOf(GearEssences.AlterationWcid));
             Assert.AreEqual(GearEssences.EssenceKind.Reforging, GearEssences.KindOf(GearEssences.ReforgingWcid));
-            Assert.ThrowsExactly<System.ArgumentOutOfRangeException>(() => GearEssences.KindOf(78780326));
+            Assert.ThrowsExactly<System.ArgumentOutOfRangeException>(() => GearEssences.KindOf(78780327));
         }
 
         [TestMethod]
         public void CountRefusal_GenesisNeedsAnEmptyItem()
         {
             Assert.IsNull(GearEssences.CountRefusal(GearEssences.EssenceKind.Genesis, 0, "Ring"));
-            StringAssert.Contains(GearEssences.CountRefusal(GearEssences.EssenceKind.Genesis, 1, "Ring"), "has 1 property.");
-            StringAssert.Contains(GearEssences.CountRefusal(GearEssences.EssenceKind.Genesis, 3, "Ring"), "has 3 properties.");
+            // "N of them", never "N properties": the appraisal's "Properties: N" is a different count
+            StringAssert.EndsWith(GearEssences.CountRefusal(GearEssences.EssenceKind.Genesis, 1, "Ring"), "Your Ring has 1 of them.");
+            StringAssert.EndsWith(GearEssences.CountRefusal(GearEssences.EssenceKind.Genesis, 3, "Ring"), "Your Ring has 3 of them.");
+            StringAssert.EndsWith(GearEssences.CountRefusal(GearEssences.EssenceKind.Augmentation, 0, "Ring"), "Your Ring has none.");
         }
 
         [TestMethod]
@@ -103,26 +107,18 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void OnlyChaseLeft_TrueOnlyWhenNoOrdinaryLineRemains()
+        public void ReplacementCount_NeverMoreThanABagCanAdd()
         {
-            var chase = ZoneModifiers.Catalog.Values.Where(d => d.Class == ZoneModifiers.ModifierClass.Chase).ToList();
-            var ordinary = ZoneModifiers.Catalog.Values.First(d => d.Class != ZoneModifiers.ModifierClass.Chase && d.Class != ZoneModifiers.ModifierClass.None);
-            Assert.IsTrue(chase.Count > 0);
-            Assert.IsTrue(GearEssences.OnlyChaseLeft(chase));
-            Assert.IsFalse(GearEssences.OnlyChaseLeft(chase.Append(ordinary)));
-            Assert.IsFalse(GearEssences.OnlyChaseLeft(new[] { ordinary }));
-        }
-
-        [TestMethod]
-        public void CanFillWithoutChase_CountsOnlyOrdinaryLines()
-        {
-            var chase = ZoneModifiers.Catalog.Values.Where(d => d.Class == ZoneModifiers.ModifierClass.Chase).ToList();
-            var ordinary = ZoneModifiers.Catalog.Values.Where(d => d.Class != ZoneModifiers.ModifierClass.Chase && d.Class != ZoneModifiers.ModifierClass.None).Take(3).ToList();
-            var pool = ordinary.Concat(chase).ToList();
-            Assert.IsTrue(GearEssences.CanFillWithoutChase(pool, 3));
-            Assert.IsFalse(GearEssences.CanFillWithoutChase(pool, 4));   // the 4th slot would need a Chase line: refuse up front
-            Assert.IsFalse(GearEssences.CanFillWithoutChase(chase, 1));
-            Assert.IsTrue(GearEssences.CanFillWithoutChase(pool, 0));
+            // 2026-11-28: decided from the item alone, so every planned add finds a property
+            Assert.AreEqual(3, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, 5, 1, 10, 3));
+            Assert.AreEqual(5, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, 5, 1, 10, 9));
+            Assert.AreEqual(2, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, 5, 6, 8, 9));    // the cap still wins
+            Assert.AreEqual(0, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, 5, 1, 10, 0));
+            Assert.AreEqual(1, GearEssences.ReplacementCount(GearEssences.EssenceKind.Alteration, 2, 0, 10, 1));
+            Assert.AreEqual(0, GearEssences.ReplacementCount(GearEssences.EssenceKind.Alteration, 2, 0, 10, 0));
+            Assert.AreEqual(0, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, 3, 0, 10, -2));  // a negative count is none
+            // the four-argument form (no pool limit) is unchanged
+            Assert.AreEqual(4, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, 4, 0, int.MaxValue));
         }
 
         [TestMethod]

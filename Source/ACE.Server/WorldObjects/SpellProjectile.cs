@@ -1572,11 +1572,27 @@ namespace ACE.Server.WorldObjects
                     }
                 }
 
+                // Salvage Bag weapon traits (owner 2026-11-28, mirrors DamageEvent): the Feeble bane lowers a harmful spell
+                // PROJECTILE from that weapon - a bolt, streak or arc cast through the wand, or a weapon's own Cast on Strike
+                // arc (ProjectileLauncher is the weapon either way). In the default ring mode a player's RING never comes
+                // here: its damage is made in Player.ApplyRingSpellAreaDamage, which has the same two hooks (a Classic-mode
+                // ring's projectiles do come here, and take these). Before the pct-HP amount below, which it never scales.
+                // Health damage only, like the hooks around it.
+                // Whether the spell landed is read BEFORE the trait (mirrors DamageEvent): Feeble at 100% takes the damage
+                // to 0, and key 44, Life on Hit and the damage-taken multiplier below must not be switched off by a bane.
+                var landedBeforeFeeble = damage > 0;
+                if (damage > 0 && Spell.IsHarmful && sourcePlayer != null)
+                {
+                    var feebleMod = ACE.Server.Entity.WeaponTraits.DamageDealtMod(ProjectileLauncher, sourcePlayer);
+                    if (feebleMod != 1.0f)
+                        damage *= feebleMod;
+                }
+
                 // Zone Control pct-HP damage special (key 44): flat pct of the mob's max HP, added AFTER
                 // every rating/mitigation step so nothing scales it (mirrors DamageEvent.cs). Player
                 // caster vs a zone-profiled monster only; NO-KILL + cooldown inside.
                 var pctHpAdd = 0f;
-                if (damage > 0 && sourcePlayer != null && targetPlayer == null)
+                if (landedBeforeFeeble && sourcePlayer != null && targetPlayer == null)
                 {
                     pctHpAdd = sourcePlayer.ZcTryPctHpDamage(target);
                     sourcePlayer.ZcTryLifeOnHit(target);             // key 48 Life on Hit (heals the caster; cooldown inside)
@@ -1584,7 +1600,7 @@ namespace ACE.Server.WorldObjects
 
                 // DAMAGE TAKEN multiplier (owner 2026-10-05, mirrors DamageEvent): a harmful spell on a Zone Control monster. Key 44
                 // only ever scaled DOWN by it (its NO-KILL amount must never become a killing blow).
-                var spellTakenMult = damage > 0 && Spell.IsHarmful && targetPlayer == null
+                var spellTakenMult = landedBeforeFeeble && Spell.IsHarmful && targetPlayer == null
                     ? ACE.Server.Managers.ZoneControl.ZoneControlManager.MonsterDamageTakenMultFor(target,
                         // per attack type (owner 2026-10-12): the spell's school, a proc as the weapon that fired it
                         ACE.Server.Managers.ZoneControl.ZoneControlManager.AttackKindOfSpell(sourceCreature, ProjectileLauncher, Spell, FromProc)) : 1f;
@@ -1607,6 +1623,18 @@ namespace ACE.Server.WorldObjects
                     {
                         damage *= spellDamageMult;
                         spellTrueDamage *= spellDamageMult;
+                    }
+                }
+
+                // Salvage Bag weapon traits (owner 2026-11-28, mirrors DamageEvent): the Vulnerable bane on a weapon the
+                // target wields raises the whole harmful hit, normal part and True Damage.
+                if (Spell.IsHarmful && targetPlayer != null && damage + spellTrueDamage > 0)
+                {
+                    var vulnerableMod = ACE.Server.Entity.WeaponTraits.DamageTakenMod(targetPlayer);
+                    if (vulnerableMod != 1.0f)
+                    {
+                        damage *= vulnerableMod;
+                        spellTrueDamage *= vulnerableMod;
                     }
                 }
 

@@ -1381,6 +1381,10 @@ namespace ACE.Server.Command.Handlers
             session.Network.EnqueueSend(new GameMessageSystemChat($"[BONUS] Your XP multiplier from Equipment is: x{player.GetXPAndLuminanceModifier(XpType.Kill):N2}", ChatMessageType.System));
             session.Network.EnqueueSend(new GameMessageSystemChat($"[BONUS] Your XP multiplier from Enlightenment is: x{player.GetEnglightenmentXPBonus():N2}", ChatMessageType.System));
             session.Network.EnqueueSend(new GameMessageSystemChat($"[BONUS] Your Total XP multiplier is: x{player.GetTotalXPBonusMultiplier():N2}", ChatMessageType.System));
+            // Salvage Bag weapon traits (2026-11-28): Scholar / Impoverished on a wielded weapon scale KILL XP only, on top of the total
+            var traitXp = ACE.Server.Entity.WeaponTraits.KillXpMultiplier(player);
+            if (traitXp != 1.0)
+                session.Network.EnqueueSend(new GameMessageSystemChat($"[BONUS] Your kill XP multiplier from weapon traits is: x{traitXp:N2} (on top of the total, kill XP only)", ChatMessageType.System));
         }
 
         [CommandHandler("xp", AccessLevel.Player, CommandHandlerFlag.RequiresWorld, 0, "Handles Experience Checks", "Leave blank for level, pass first 3 letters of attribute for specific attribute cost")]
