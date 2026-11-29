@@ -154,9 +154,9 @@ namespace ACE.Server.Entity
         public readonly record struct TraitSettings(double ScholarXp, double FortunateBags, double ImpoverishedXp,
             double UnluckyBags, double FeebleDamage, double VulnerableDamage);
 
-        /// <summary>The owner's numbers (2026-11-28): +5% kill XP, +1% bags; -10% kill XP, -5% bags, -3% damage dealt,
-        /// +3% damage taken.</summary>
-        public static readonly TraitSettings Defaults = new(0.05, 0.01, 0.10, 0.05, 0.03, 0.03);
+        /// <summary>The owner's numbers: +5% kill XP, +10% bags; -10% kill XP, -5% bags, -3% damage dealt, +3% damage
+        /// taken. Fortunate was +1% until 2026-11-29: at one bag in 1,500 kills that was one extra bag in 150,000.</summary>
+        public static readonly TraitSettings Defaults = new(0.05, 0.10, 0.10, 0.05, 0.03, 0.03);
 
         /// <summary>The trait sizes from a tier Default (<paramref name="p"/>, null = none). Unset or not a real number =
         /// the default. Each is held to 0..1: a penalty can't pass 100%, and a bonus can't more than double.</summary>

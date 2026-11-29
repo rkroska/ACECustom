@@ -454,7 +454,7 @@ namespace ACE.Server.Managers.ZoneScaling
         // What the weapon traits do while the weapon is wielded (WeaponTraits.SettingsAt), as fractions. NOT named
         // weapon_*_chance: that shape is a weapon card's drop chance (WeaponCardChances), and these never drop.
         public const string BagTraitScholarXp = "bag_trait_scholar_xp";               // default 0.05: +5% kill XP
-        public const string BagTraitFortunateBags = "bag_trait_fortunate_bags";       // default 0.01: +1% Salvage Bag drops
+        public const string BagTraitFortunateBags = "bag_trait_fortunate_bags";       // default 0.10: +10% Salvage Bag drops
         public const string BagTraitImpoverishedXp = "bag_trait_impoverished_xp";     // default 0.10: -10% kill XP
         public const string BagTraitUnluckyBags = "bag_trait_unlucky_bags";           // default 0.05: -5% Salvage Bag drops
         public const string BagTraitFeebleDamage = "bag_trait_feeble_damage";         // default 0.03: -3% damage dealt

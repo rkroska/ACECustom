@@ -95,7 +95,7 @@ weapon property now has a role, and a bag only touches a property whose role all
   | Trait | Role | While wielded | Stat (unset) |
   |---|---|---|---|
   | Scholar | filler | + the kill XP its wielder receives | `bag_trait_scholar_xp` (0.05) |
-  | Fortunate | filler | + chance that a kill drops a Salvage Bag | `bag_trait_fortunate_bags` (0.01) |
+  | Fortunate | filler | + chance that a kill drops a Salvage Bag | `bag_trait_fortunate_bags` (0.10) |
   | Chronicler | filler | the weapon counts the kills its wielder makes; the appraisal shows "N slain" | - |
   | Impoverished | bane | - the kill XP its wielder receives | `bag_trait_impoverished_xp` (0.10) |
   | Unlucky | bane | - Salvage Bag drop chance | `bag_trait_unlucky_bags` (0.05) |
@@ -109,7 +109,7 @@ weapon property now has a role, and a bag only touches a property whose role all
     turn-in), never luminance, never a pet's bond XP. `/bonus` shows the multiplier.
   - **Fortunate / Unlucky and Chronicler:** the kill is the TOP DAMAGER's, as for every other kill credit (a pet's kill
     counts for its owner), read at the kill (`Creature.Die`): a weapon swapped in before the corpse appears changes
-    nothing. The bag roll's log line then ends ` x 1.01 (weapon traits)`.
+    nothing. The bag roll's log line then ends ` x 1.1 (weapon traits)`.
   - **Feeble / Vulnerable:** melee and missile hits (`DamageEvent`), spell projectiles - bolts, streaks, arcs, a weapon's
     Cast on Strike arc (`SpellProjectile`) - and rings, a Ring Cast on Strike included
     (`Player.ApplyRingSpellAreaDamage`). Feeble is the weapon the hit was made with; an Explosive Arrow ring carries its
@@ -330,7 +330,7 @@ One roll per kill, the same gate as the slot special (Zone Control on, a zone co
 
 A weapon the kill's top damager wields scales the 1-in-N chance: Fortunate raises it, Unlucky lowers it
 (`bag_trait_fortunate_bags`, `bag_trait_unlucky_bags`; a pet's kill counts for its owner; read at the kill). The log line
-then ends ` x 1.01 (weapon traits)`.
+then ends ` x 1.1 (weapon traits)`.
 
 Vengeance only drops from monsters with a creature type, and remembers it. To stop a core bag dropping, set its
 weight to 0; clearing the stat brings back the default of 1. Examples:

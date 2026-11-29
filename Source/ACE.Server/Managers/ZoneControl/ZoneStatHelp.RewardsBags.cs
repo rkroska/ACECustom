@@ -550,7 +550,7 @@ namespace ACE.Server.Managers.ZoneControl
                 "0.05 (5%).", ZoneStat.BagTraitImpoverishedXp, ZoneStat.BagFillerWeightScholar, ZoneStat.XpKill));
             e.Add(TraitSizeEntry(ZoneStat.BagTraitFortunateBags, "Fortunate", false,
                 "raises the chance that a kill drops a Salvage Bag, for the kill's top damager, with the weapon held at the kill",
-                "0.01 (1%: one bag per about 1,485 kills at bag_odds 1500).", ZoneStat.BagTraitUnluckyBags, ZoneStat.BagFillerWeightFortunate, ZoneStat.BagOdds));
+                "0.10 (10%).", ZoneStat.BagTraitUnluckyBags, ZoneStat.BagFillerWeightFortunate, ZoneStat.BagOdds));
             e.Add(TraitSizeEntry(ZoneStat.BagTraitImpoverishedXp, "Impoverished", true,
                 "lowers the kill XP its wielder receives, their share of a fellowship or Zone Share kill included (never quest XP, luminance or a pet's bond XP)",
                 "0.10 (10%).", ZoneStat.BagTraitScholarXp, ZoneStat.BagBaneChance, ZoneStat.XpKill));

@@ -774,7 +774,7 @@ namespace ACE.Server.Tests
         public void TraitSettings_DefaultsAndBounds()
         {
             Assert.AreEqual(WeaponTraits.Defaults, WeaponTraits.SettingsFrom(null, 15));
-            Assert.AreEqual(new WeaponTraits.TraitSettings(0.05, 0.01, 0.10, 0.05, 0.03, 0.03), WeaponTraits.Defaults);   // the owner's numbers
+            Assert.AreEqual(new WeaponTraits.TraitSettings(0.05, 0.10, 0.10, 0.05, 0.03, 0.03), WeaponTraits.Defaults);   // the owner's numbers
             var s = WeaponTraits.SettingsFrom(Profile(
                 (ZoneStat.BagTraitScholarXp, 0.2), (ZoneStat.BagTraitFortunateBags, -1.0), (ZoneStat.BagTraitImpoverishedXp, 5.0),
                 (ZoneStat.BagTraitUnluckyBags, double.NaN), (ZoneStat.BagTraitFeebleDamage, 0.0)), 15);
@@ -808,7 +808,7 @@ namespace ACE.Server.Tests
             sword.SetProperty(PropertyInt.ZcWeaponKills, 48213);
             CollectionAssert.AreEqual(new[]
             {
-                "- Scholar: +5% kill XP", "- Fortunate: +1% Salvage Bag drops", "- Chronicler: 48,213 slain",
+                "- Scholar: +5% kill XP", "- Fortunate: +10% Salvage Bag drops", "- Chronicler: 48,213 slain",
                 "- Bane, Impoverished: -10% kill XP", "- Bane, Unlucky: -5% Salvage Bag drops",
                 "- Bane, Feeble: -3% damage dealt", "- Bane, Vulnerable: +3% damage taken",
             }, WeaponTraits.AppraisalLines(sword, false, WeaponTraits.Defaults));
@@ -851,10 +851,10 @@ namespace ACE.Server.Tests
             Assert.AreEqual(1.05, WeaponTraits.KillXpMultiplier(new[] { Held(WeaponTraitFlags.Scholar) }), 1e-12);
             Assert.AreEqual(0.90, WeaponTraits.KillXpMultiplier(new[] { Held(WeaponTraitFlags.Impoverished) }), 1e-12);
             Assert.AreEqual(0.95, WeaponTraits.KillXpMultiplier(new[] { Held(WeaponTraitFlags.Scholar | WeaponTraitFlags.Impoverished) }), 1e-12);
-            // Fortunate +1%, Unlucky -5%
-            Assert.AreEqual(1.01, WeaponTraits.BagDropMultiplier(new[] { Held(WeaponTraitFlags.Fortunate) }), 1e-12);
+            // Fortunate +10%, Unlucky -5%
+            Assert.AreEqual(1.10, WeaponTraits.BagDropMultiplier(new[] { Held(WeaponTraitFlags.Fortunate) }), 1e-12);
             Assert.AreEqual(0.95, WeaponTraits.BagDropMultiplier(new[] { Held(WeaponTraitFlags.Unlucky) }), 1e-12);
-            Assert.AreEqual(0.96, WeaponTraits.BagDropMultiplier(new[] { Held(WeaponTraitFlags.Fortunate), Held(WeaponTraitFlags.Unlucky) }), 1e-12);
+            Assert.AreEqual(1.05, WeaponTraits.BagDropMultiplier(new[] { Held(WeaponTraitFlags.Fortunate), Held(WeaponTraitFlags.Unlucky) }), 1e-12);
             // a trait of the other pair changes nothing
             Assert.AreEqual(1.0, WeaponTraits.KillXpMultiplier(new[] { Held(WeaponTraitFlags.Fortunate | WeaponTraitFlags.Feeble | WeaponTraitFlags.Chronicler) }));
             Assert.AreEqual(1.0, WeaponTraits.BagDropMultiplier(new[] { Held(WeaponTraitFlags.Scholar | WeaponTraitFlags.Vulnerable) }));
