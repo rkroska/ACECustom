@@ -53,7 +53,10 @@ namespace ACE.Server.Controllers
             if (!ContentTypes.TryGetContentType(file, out var type))
                 type = "application/octet-stream";
             // Mods rewrite their data files while the server runs: make browsers ask every time.
-            Response.Headers.CacheControl = "no-cache";
+            // Files behind a login are not for shared caches.
+            Response.Headers.CacheControl = entry.MinAccess.HasValue ? "private, no-cache" : "no-cache";
+            // A data file can hold player text: the browser must not guess it is a page on the portal's own origin.
+            Response.Headers.XContentTypeOptions = "nosniff";
             return PhysicalFile(file, type, enableRangeProcessing: false);
         }
 

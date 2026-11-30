@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Security.Claims;
 
 using ACE.Entity.Enum;
 using ACE.Server.Controllers;
@@ -155,9 +156,29 @@ namespace ACE.Server.Tests
             Assert.IsInstanceOfType<PhysicalFileResult>(Serve("/mods/testmod/sub/index.html", "sub/index.html"));
         }
 
-        private static IActionResult Serve(string requestPath, string path = null, string query = null)
+        [TestMethod]
+        public void ServeFile_TellsTheBrowserNotToGuessTypesOrShareLoginFiles()
         {
-            var http = new DefaultHttpContext();
+            ModWeb.RegisterFiles("testmod", root);
+            var open = new DefaultHttpContext();
+            Assert.IsInstanceOfType<PhysicalFileResult>(Serve("/mods/testmod/data.json", "data.json", http: open));
+            Assert.AreEqual("nosniff", open.Response.Headers.XContentTypeOptions.ToString());
+            Assert.AreEqual("no-cache", open.Response.Headers.CacheControl.ToString());
+
+            ModWeb.RegisterFiles("testmod", root, AccessLevel.Player);
+            var signedIn = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.Role, "Player") }, "test")),
+            };
+            Assert.IsInstanceOfType<PhysicalFileResult>(Serve("/mods/testmod/data.json", "data.json", http: signedIn));
+            Assert.AreEqual("nosniff", signedIn.Response.Headers.XContentTypeOptions.ToString());
+            Assert.AreEqual("private, no-cache", signedIn.Response.Headers.CacheControl.ToString());
+        }
+
+        private static IActionResult Serve(string requestPath, string path = null, string query = null,
+            DefaultHttpContext http = null)
+        {
+            http ??= new DefaultHttpContext();
             http.Request.Path = requestPath;
             if (query != null)
                 http.Request.QueryString = new QueryString(query);

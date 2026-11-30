@@ -65,7 +65,9 @@ junctions) placed inside the folder are followed.
   (`/api/mods/mymod/...`).
 - Files are read from disk on every request and sent with `Cache-Control: no-cache`, so a rewritten file shows up
   without a restart. If the mod rewrites a file on a timer, write a temporary file and move it over the old one, so a
-  request never reads half a file.
+  request never reads half a file. Files in a folder with a `minAccess` are also marked `private`.
+- The content type comes from the file extension, and `X-Content-Type-Options: nosniff` stops the browser guessing
+  another. Give pages, scripts and styles their normal extensions; an unknown one is sent as a plain download type.
 - On Linux, file names are case-sensitive.
 
 ## Who can see what
