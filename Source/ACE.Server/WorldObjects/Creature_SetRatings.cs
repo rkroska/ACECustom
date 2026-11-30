@@ -134,7 +134,11 @@ namespace ACE.Server.WorldObjects
             {
                 var g = group.Value;
                 lines.Add($"{name} Set (T{g.Tier}): {g.Pieces} of {maxPieces} worn");
-                lines.Add(g.Bonus > 0 ? $"  Now: {SetRatings.Describe(set, g.Bonus)}" : "  Now: no bonus (2 pieces needed)");
+                // "Now" is what combat really gives, so it follows the true lock (not the mule-spot display exemption)
+                if (g.Bonus > 0 && ACE.Server.Managers.ZoneControl.ZoneControlManager.WornPowerSuppressed(examiner))
+                    lines.Add("  Now: none here (zone locked)");
+                else
+                    lines.Add(g.Bonus > 0 ? $"  Now: {SetRatings.Describe(set, g.Bonus)}" : "  Now: no bonus (2 pieces needed)");
             }
             else
                 lines.Add($"{name} Set (T{tier})");
