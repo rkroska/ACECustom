@@ -16,6 +16,22 @@ namespace ACE.Server.WorldObjects
 
         public static readonly float ArmorMod = 200.0f / 3.0f;
 
+        /// <summary>
+        /// An attribute x a server attribute multiplier, rounded to the int the attribute mod takes: Math.Round as before for
+        /// every value in range, but 0 for NaN or anything at or below 0 (the mod is 1 there either way) and int.MaxValue at
+        /// the top. Without it a large negative multiplier saturated the cast to int.MinValue and (attribute - 55) wrapped to a
+        /// huge positive bonus.
+        /// </summary>
+        /// <param name="raw">The attribute times its multiplier.</param>
+        /// <returns>The rounded attribute, 0 to int.MaxValue.</returns>
+        public static int AttributeValue(double raw)
+        {
+            if (double.IsNaN(raw) || raw <= 0)
+                return 0;
+            var rounded = Math.Round(raw);
+            return rounded >= int.MaxValue ? int.MaxValue : (int)rounded;
+        }
+
         /// <summary>The attribute damage mod at the retail factor: BowMod for a bow shot, DefaultMod for everything else.</summary>
         /// <param name="currentSkill">The attribute value the attack uses (already multiplied by any server attribute multiplier).</param>
         /// <param name="isBow">True for the bow factor (0.008), false for the default (0.011).</param>
@@ -69,7 +85,7 @@ namespace ACE.Server.WorldObjects
             return BowMod;
         }
 
-        /// <summary>The highest crossbow_attribute_mod_factor honoured (90x the 0.011 default). At any int attribute the mod stays
+        /// <summary>The highest crossbow_attribute_mod_factor honoured (about 91x the 0.011 default). At any int attribute the mod stays
         /// below 1 + 2^31 x 1.0, a finite float; a larger setting is treated as a typo and falls back to BowMod.</summary>
         public const double MaxCrossbowFactor = 1.0;
 

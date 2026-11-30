@@ -123,6 +123,28 @@ namespace ACE.Server.Tests
             Assert.IsFalse(ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.IsScaledLauncher(Crossbow(15, null), on));
             Assert.IsFalse(ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.IsScaledLauncher(Crossbow(99, 1000), on));
             Assert.IsFalse(ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.IsScaledLauncher(null, on));
+
+            // a stamped weapon that is not a launcher never counts
+            var sword = new ACE.Server.WorldObjects.MeleeWeapon(new ACE.Entity.Models.Weenie { WeenieClassId = 424271, ClassName = "TestScaledSword", WeenieType = ACE.Entity.Enum.WeenieType.MeleeWeapon }, new ACE.Entity.ObjectGuid(0xF0004271));
+            sword.SetProperty(ACE.Entity.Enum.Properties.PropertyInt.WeaponType, (int)ACE.Entity.Enum.WeaponType.Sword);
+            sword.SetProperty(ACE.Entity.Enum.Properties.PropertyInt.WeaponAugScaleTier, 15);
+            sword.SetProperty(ACE.Entity.Enum.Properties.PropertyInt.WeaponAugScaleQuality, 1000);
+            Assert.IsFalse(ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.IsScaledLauncher(sword, on));
+        }
+
+        /// <summary>AttributeValue: in range it is the old (int)Math.Round exactly; NaN and anything at or below 0 give 0;
+        /// the top saturates; a huge negative product no longer wraps into a huge attribute mod.</summary>
+        [TestMethod]
+        public void AttributeValue_RoundsInRangeAndClampsTheEnds()
+        {
+            foreach (var raw in new[] { 0.4, 0.5, 1.5, 54.5, 455.0, 8981.6, 8982.4, 1e9 })
+                Assert.AreEqual((int)Math.Round(raw), SkillFormula.AttributeValue(raw));
+            Assert.AreEqual(0, SkillFormula.AttributeValue(double.NaN));
+            Assert.AreEqual(0, SkillFormula.AttributeValue(-5.0));
+            Assert.AreEqual(0, SkillFormula.AttributeValue(-1e12));
+            Assert.AreEqual(int.MaxValue, SkillFormula.AttributeValue(1e12));
+            Assert.AreEqual(int.MaxValue, SkillFormula.AttributeValue(double.PositiveInfinity));
+            Assert.AreEqual(1.0f, SkillFormula.GetAttributeMod(SkillFormula.AttributeValue(-1e12), SkillFormula.DefaultMod));
         }
 
         /// <summary>Duplicate of combatCalc.ts computeChanceHit for cross-layer parity checks.</summary>

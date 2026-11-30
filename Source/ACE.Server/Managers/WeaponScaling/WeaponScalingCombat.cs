@@ -85,6 +85,11 @@ namespace ACE.Server.Managers.WeaponScaling
             => TryResolve(weapon, WeaponScalingManager.Current, out k, out tierRow);
 
         /// <summary>TryResolve against an explicit config (the live one above; tests pass their own).</summary>
+        /// <param name="weapon">The weapon.</param>
+        /// <param name="cfg">The weapon-scaling config.</param>
+        /// <param name="k">The resolved family k at the weapon's quality.</param>
+        /// <param name="tierRow">The weapon's tier row.</param>
+        /// <returns>True when the weapon is stamped and its family and tier resolve.</returns>
         private static bool TryResolve(WorldObject weapon, WeaponScalingConfig cfg, out double k, out WeaponScalingTier tierRow)
         {
             k = 0;

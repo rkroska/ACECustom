@@ -448,36 +448,39 @@ namespace ACE.Server.WorldObjects
                 // T11+ crossbows in T11+ zones (owner 2026-11-30): a player standing in an enabled v11+ Zone Control zone (Zone
                 // Control on; InEndgameZone, the Zone Share / zone bounty test), with a weapon-scaled crossbow whose power the
                 // weapon zone lock doesn't suppress, uses crossbow_attribute_mod_factor (default the atlatl's 0.011); bows and
-                // every other crossbow 0.008. The checks after the style test run only for a player's crossbow.
+                // every other crossbow 0.008. The checks after the style test run only for a player's crossbow, cheapest
+                // first. This deliberately departs from ZoneControlManager's RULING 2 (players gate by gear stamp, not
+                // location): the owner scoped this factor to "T11+ crossbows in T11+ zones", so with the weapon lock off a
+                // stamped crossbow's attribute term drops back to 0.008 when its wielder steps out of a v11+ zone.
                 var style = weapon.DefaultCombatStyle;
                 var player = this as Player;
                 var inScope = player != null && style == CombatStyle.Crossbow
-                    && ACE.Server.Managers.ZoneControl.ZoneControlManager.InEndgameZone(player)
                     && ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.IsScaledLauncher(weapon)
+                    && ACE.Server.Managers.ZoneControl.ZoneControlManager.InEndgameZone(player)
                     && !ACE.Server.Managers.ZoneControl.ZoneControlManager.WeaponPowerSuppressed(weapon, player);
                 var factor = SkillFormula.BowAttributeFactor(style, player != null, inScope, ServerConfig.crossbow_attribute_mod_factor.Value);
-                return SkillFormula.GetAttributeMod((int)Math.Round(Coordination.Current * attributeMultiplier), factor);
+                return SkillFormula.GetAttributeMod(SkillFormula.AttributeValue(Coordination.Current * attributeMultiplier), factor);
             }
 
             if (weapon?.WeaponSkill == Skill.FinesseWeapons)
             {
                 var attributeMultiplier = ServerConfig.finesse_attribute_multiplier.Value;
-                return SkillFormula.GetAttributeMod((int)Math.Round(Coordination.Current * attributeMultiplier), isBow);
+                return SkillFormula.GetAttributeMod(SkillFormula.AttributeValue(Coordination.Current * attributeMultiplier), isBow);
             }
             if (weapon?.WeaponSkill == Skill.TwoHandedCombat)
             {
                 var attributeMultiplier = ServerConfig.twohanded_attribute_multiplier.Value;
-                return SkillFormula.GetAttributeMod((int)Math.Round(Strength.Current * attributeMultiplier), isBow);
+                return SkillFormula.GetAttributeMod(SkillFormula.AttributeValue(Strength.Current * attributeMultiplier), isBow);
             }
             if (weapon?.WeaponSkill == Skill.LightWeapons)
             {
                 var attributeMultiplier = ServerConfig.light_attribute_multiplier.Value;
-                return SkillFormula.GetAttributeMod((int)Math.Round(Strength.Current * attributeMultiplier), isBow);
+                return SkillFormula.GetAttributeMod(SkillFormula.AttributeValue(Strength.Current * attributeMultiplier), isBow);
             }
             if (weapon?.WeaponSkill == Skill.HeavyWeapons)
             {
                 var attributeMultiplier = ServerConfig.heavy_attribute_multiplier.Value;
-                return SkillFormula.GetAttributeMod((int)Math.Round(Strength.Current * attributeMultiplier), isBow);
+                return SkillFormula.GetAttributeMod(SkillFormula.AttributeValue(Strength.Current * attributeMultiplier), isBow);
             }
 
             return SkillFormula.GetAttributeMod((int)Strength.Current, isBow);
