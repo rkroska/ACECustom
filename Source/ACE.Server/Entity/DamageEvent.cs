@@ -469,7 +469,7 @@ namespace ACE.Server.Entity
             SlayerMod = WorldObject.GetWeaponCreatureSlayerModifier(Weapon, attacker, defender);
 
             // ratings
-            DamageRatingBaseMod = Creature.GetPositiveRatingMod(attacker.GetDamageRating());
+            DamageRatingBaseMod = Creature.GetPositiveRatingMod(attacker.GetDamageRating(CombatType));   // + T11+ style set for this attack type
             RecklessnessMod = Creature.GetRecklessnessMod(attacker, defender);
             SneakAttackMod = attacker.GetSneakAttackMod(defender);
             HeritageMod = attacker.GetHeritageBonus(Weapon) ? 1.05f : 1.0f;
@@ -708,7 +708,7 @@ namespace ACE.Server.Entity
             DebugAppliedResistanceMod = ResistanceMod;
 
             // damage resistance rating
-            DamageResistanceRatingMod = DamageResistanceRatingBaseMod = defender.GetDamageResistRatingMod(CombatType);
+            DamageResistanceRatingMod = DamageResistanceRatingBaseMod = defender.GetDamageResistRatingMod(CombatType, true, DamageType);   // + T11+ proof set vs this element
 
             if (IsCritical)
             {

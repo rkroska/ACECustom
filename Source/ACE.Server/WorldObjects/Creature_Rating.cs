@@ -201,6 +201,10 @@ namespace ACE.Server.WorldObjects
             return GetRatingMod(totalRating);
         }
 
+        /// <summary>Damage Rating for an attack of this type: the plain rating plus the T11+ style set
+        /// (Soldier's melee / Archer's missile / Adept's spells) for that type only.</summary>
+        public int GetDamageRating(CombatType combatType) => GetDamageRating() + GetSetStyleDamageRating(combatType);
+
         public int GetDamageRating()
         {
             // get from base properties (monsters)?
@@ -292,14 +296,21 @@ namespace ACE.Server.WorldObjects
                 specBonus = GetSpecDefenseBonus(combatType);
             }
 
-            return damageResistRating + equipment + enchantments - netherDotDamageRating + augBonus + lumAugBonus + specBonus;
+            // T11+ armour set ratings (Defender's), outside the gear cap
+            var setBonus = GetSetRating(SetLine.DamageResist);
+
+            return damageResistRating + equipment + enchantments - netherDotDamageRating + augBonus + lumAugBonus + specBonus + setBonus;
         }
 
-        public float GetDamageResistRatingMod(CombatType? combatType = null, bool directDamage = true)
+        public float GetDamageResistRatingMod(CombatType? combatType = null, bool directDamage = true, DamageType damageType = DamageType.Undef)
         {
             // Zone Control DRR override is applied inside GetDamageResistRating (weenie-base replacement),
             // so appraisal and this mod both see the same zone value.
             var damageResistRating = GetDamageResistRating(combatType, directDamage);
+
+            // T11+ armour set ratings: the proof sets add Damage Resist against their own element only
+            // (callers that know the incoming damage type pass it: DamageEvent, SpellProjectile)
+            damageResistRating += GetSetElementResistRating(damageType);
 
             var allowBug = ServerConfig.allow_negative_rating_curve.Value;
 
@@ -352,7 +363,7 @@ namespace ACE.Server.WorldObjects
             if (this is Player player)
                 augBonus = player.AugmentationCriticalExpertise;
 
-            return critChanceRating + enchantments + equipment + augBonus;
+            return critChanceRating + enchantments + equipment + augBonus + GetSetRating(SetLine.Crit);   // + Swift set
         }
 
         public int GetCritDamageRating()
@@ -376,7 +387,7 @@ namespace ACE.Server.WorldObjects
                 lumAugBonus = player.LumAugCritDamageRating;
             }
 
-            return critDamageRating + equipment + enchantments + augBonus + lumAugBonus;
+            return critDamageRating + equipment + enchantments + augBonus + lumAugBonus + GetSetRating(SetLine.CritDamage);   // + Dexterous set
         }
 
         public int GetCritResistRating()
@@ -393,7 +404,7 @@ namespace ACE.Server.WorldObjects
             var equipment = GetEquippedItemsRatingSumCapped(PropertyInt.GearCritResist, ACE.Server.Managers.ZoneScaling.ZoneStat.GearCapCdr, 1500);
 
             // no augs / lum augs?
-            return critResistRating + enchantments + equipment;
+            return critResistRating + enchantments + equipment + GetSetRating(SetLine.CritResist);   // + Reinforced set
         }
 
         public int GetCritDamageResistRating()
@@ -411,7 +422,7 @@ namespace ACE.Server.WorldObjects
             if (this is Player player)
                 lumAugBonus = player.LumAugCritReductionRating;
 
-            return critDamageResistRating + equipment + enchantments + lumAugBonus;
+            return critDamageResistRating + equipment + enchantments + lumAugBonus + GetSetRating(SetLine.CritDamageResist);   // + Hardened set
         }
 
         public int GetHealingBoostRating()
@@ -429,7 +440,7 @@ namespace ACE.Server.WorldObjects
             if (this is Player player)
                 lumAugBonus = player.LumAugHealingRating;
 
-            return healBoostRating + equipment + enchantments + lumAugBonus;
+            return healBoostRating + equipment + enchantments + lumAugBonus + GetSetRating(SetLine.HealingBoost);   // + Wise set
         }
 
         public int GetHealingResistRating()
@@ -492,7 +503,7 @@ namespace ACE.Server.WorldObjects
             // equipment ratings
             var equipment = GetEquippedItemsRatingSumCapped(PropertyInt.GearNetherResist, ACE.Server.Managers.ZoneScaling.ZoneStat.GearCapCdr, 1500);
 
-            return netherResistRating + equipment + enchantments;
+            return netherResistRating + equipment + enchantments + GetSetRating(SetLine.NetherResist);   // + Interlocking set
         }
 
         public float GetNetherResistRatingMod()

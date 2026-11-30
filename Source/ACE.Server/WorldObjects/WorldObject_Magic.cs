@@ -2761,7 +2761,7 @@ namespace ACE.Server.WorldObjects
             if (creatureSource != null)
             {
                 // damage rating mod
-                var damageRating = creatureSource.GetDamageRating();
+                var damageRating = creatureSource.GetDamageRating(CombatType.Magic);   // + Adept's set
 
                 if (player != null)
                 {

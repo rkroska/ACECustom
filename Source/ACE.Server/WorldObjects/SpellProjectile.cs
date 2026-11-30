@@ -1480,10 +1480,10 @@ namespace ACE.Server.WorldObjects
                     heritageMod = sourcePlayer.GetHeritageBonus(sourcePlayer.GetEquippedWand()) ? 1.05f : 1.0f;
                 }
 
-                var damageRating = sourceCreature?.GetDamageRating() ?? 0;
+                var damageRating = sourceCreature?.GetDamageRating(CombatType.Magic) ?? 0;   // + Adept's set
                 damageRatingMod = Creature.AdditiveCombine(Creature.GetPositiveRatingMod(damageRating), heritageMod, sneakAttackMod);
 
-                damageResistRatingMod = target.GetDamageResistRatingMod(CombatType.Magic);
+                damageResistRatingMod = target.GetDamageResistRatingMod(CombatType.Magic, true, Spell.DamageType);   // + T11+ proof set vs this element
 
                 // Zone Control spell crits mirror melee (owner 2026-10-04): Crit Damage Rating multiplies the crit on its
                 // own, exactly as DamageEvent does (DamageBeforeMitigation *= crit DR mod), instead of folding into

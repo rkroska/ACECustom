@@ -108,7 +108,7 @@ namespace ACE.Server.WorldObjects
             }
 
             var heritageMod = caster.GetHeritageBonus(caster.GetEquippedWand()) ? 1.05f : 1.0f;
-            var damageRatingMod = AdditiveCombine(GetPositiveRatingMod(caster.GetDamageRating()), heritageMod);
+            var damageRatingMod = AdditiveCombine(GetPositiveRatingMod(caster.GetDamageRating(CombatType.Magic)), heritageMod);   // + Adept's set
             var critDamageRatingMod = GetPositiveRatingMod(caster.GetCritDamageRating());
 
             // Deeds damage steps (review 2026-10-24, steps 2026-11-10): the separate x1.02-x1.10 every other attack style gets against monsters. The ticks use

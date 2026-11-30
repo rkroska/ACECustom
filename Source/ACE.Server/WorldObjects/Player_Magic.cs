@@ -2263,7 +2263,7 @@ namespace ACE.Server.WorldObjects
 
             // Pre-calculate target-independent combat ratings for optimization.
             var heritageMod = GetHeritageBonus(weapon) ? 1.05f : 1.0f;
-            var baseDamageRatingMod = Creature.GetPositiveRatingMod(GetDamageRating());
+            var baseDamageRatingMod = Creature.GetPositiveRatingMod(GetDamageRating(CombatType.Magic));   // + Adept's set
             var critDamageRatingMod = Creature.GetPositiveRatingMod(GetCritDamageRating());
             var pkDamageRatingMod = Creature.GetPositiveRatingMod(GetPKDamageRating());
 
