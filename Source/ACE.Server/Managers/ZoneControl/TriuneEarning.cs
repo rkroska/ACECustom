@@ -662,6 +662,7 @@ namespace ACE.Server.Managers.ZoneControl
                     return;
 
                 var cfg = Current;
+                victim.TriuneConfigAtDeath = cfg;   // the corpse gem roll later on this death reads these same settings
                 if (!cfg.Enabled && !cfg.GemsEnabled && !cfg.DripEnabled)   // the weekly count also paces the school gems
                     return;
 
@@ -794,7 +795,8 @@ namespace ACE.Server.Managers.ZoneControl
                     // the T15+ kill roll: band 2 may be set faster or slower than band 1 - say its chance, not a direction
                     player.SendMessage(roll
                         ? $"Your kills here now have a 1 in {row.RollOdds2:N0} chance each until the week turns ({NextResetText(cfg, stored)})."
-                        : $"Your hunting now earns augmentations at a slower pace until the week turns ({NextResetText(cfg, stored)}).", ChatMessageType.Broadcast);
+                        : !(Rate2(row) > 0) ? $"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, stored)})."
+                        : $"Your hunting now earns augmentations at {PoolPace(Rate1(row), Rate2(row))} until the week turns ({NextResetText(cfg, stored)}).", ChatMessageType.Broadcast);
             }
             catch (Exception ex)
             {
@@ -971,8 +973,9 @@ namespace ACE.Server.Managers.ZoneControl
                 values[PropertyInt64.AugHuntKillsPerSchool2] = skillsGrow ? KillsPer(GemChance2(row)) : 0;
                 var stored = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
                 values[PropertyInt64.AugHuntWeekResetAt] = ToUnix(NextResetUtc(cfg, kills > 0 ? stored : 0, DateTime.UtcNow));
-                values[PropertyInt64.AugHuntBand1Kills] = on && !roll ? ToWire(Band1Kills(row)) : 0;
-                values[PropertyInt64.AugHuntBand2Kills] = on && !roll ? ToWire(Band1Kills(row) + Band2Kills(row)) : 0;
+                // whole kills: a band end of 5.25 means kill 6 is the last at that band's odds (OddsFor reads kills BEFORE < end)
+                values[PropertyInt64.AugHuntBand1Kills] = on && !roll ? ToWire(Math.Ceiling(Band1Kills(row))) : 0;
+                values[PropertyInt64.AugHuntBand2Kills] = on && !roll ? ToWire(Math.Ceiling(Band1Kills(row) + Band2Kills(row))) : 0;
                 // the random rolls are T15+ only: the pool tiers have none (the T11-T14 kill roll sends its 1 in N here)
                 // C/I/L full: no chance left (the card shows the tier done)
                 values[PropertyInt64.AugHuntKillsPerReward1] = tierDone ? 0 : rollAny ? (long)Math.Round(row.RollOdds) : on && !pool ? KillsPerReward(Rate1(row)) : 0;
@@ -1101,6 +1104,13 @@ namespace ACE.Server.Managers.ZoneControl
             }
 
             var pool = on && IsDripTier(own);
+            // a kill roll tier with Creature / Item / Life full (Enlightenment holds the player here): no chance left, no odds
+            if (on && AugRoll.IsOn(row) && AugRoll.TierDone(player, cfg, own))
+            {
+                lines.Add("Hunting rewards: none here - Creature, Item and Life are full for this tier.");
+                lines.Add($"  This tier so far: {string.Join(", ", AugPool.Counters.Select(c => SoFar(c.Name, c.Power(player), AugPool.Target(cfg, own, c))))}.");
+                return lines;
+            }
             // the T11-T14 kill roll (2026-11-28): one chance a kill, no week
             if (pool && AugRoll.IsOn(row))
             {
@@ -1114,8 +1124,8 @@ namespace ACE.Server.Managers.ZoneControl
             if (on && AugRoll.IsOn(row))
             {
                 var wk = WeekKills(player, cfg);
-                var r1 = Band1Kills(row);
-                var r2 = r1 + Band2Kills(row);
+                var r1 = Math.Ceiling(Band1Kills(row));   // whole kills (the same ends the card shows)
+                var r2 = Math.Ceiling(Band1Kills(row) + Band2Kills(row));
                 var second = row.RollOdds2 >= 1;
                 lines.Add("Hunting rewards this week:");
                 lines.Add($"  Each kill can add 1 to one of your seven augmentations{RollPickNote(cfg)}.");
@@ -1143,8 +1153,8 @@ namespace ACE.Server.Managers.ZoneControl
                 : "  " + schoolLine);
 
             var kills = WeekKills(player, cfg);
-            var b1 = Band1Kills(row);
-            var b2 = b1 + Band2Kills(row);
+            var b1 = Math.Ceiling(Band1Kills(row));   // whole kills (the same ends the card shows)
+            var b2 = Math.Ceiling(Band1Kills(row) + Band2Kills(row));
             lines.Add($"  Kills this week: {kills:N0}");
             if (pool)
             {

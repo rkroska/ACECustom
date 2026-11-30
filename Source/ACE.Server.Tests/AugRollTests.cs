@@ -14,6 +14,17 @@ namespace ACE.Server.Tests
     [TestClass]
     public class AugRollTests
     {
+        [TestMethod]
+        public void Hour_Cap_Survives_A_Clock_Put_Back_One_Hour_After_Another_Player_Rolled()
+        {
+            AugRoll.ClearHourCounts();
+            var h = new DateTime(2026, 11, 29, 10, 15, 0, DateTimeKind.Utc);
+            Assert.IsTrue(AugRoll.TakeHourSlot(1, 1, h), "A takes its one slot in hour H");
+            Assert.IsTrue(AugRoll.TakeHourSlot(2, 1, h.AddHours(1)), "B rolls in H+1 (the hourly clean-up runs)");
+            Assert.IsFalse(AugRoll.TakeHourSlot(1, 1, h), "the clock put back to H: A's slot is still taken");
+            AugRoll.ClearHourCounts();
+        }
+
         private static readonly AugPool.Counter[] Cs = AugPool.Counters;
 
         private static int Idx(string name) => Array.FindIndex(Cs, c => c.Name == name);

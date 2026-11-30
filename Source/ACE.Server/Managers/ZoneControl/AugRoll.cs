@@ -153,10 +153,11 @@ namespace ACE.Server.Managers.ZoneControl
             if (maxPerHour <= 0)
                 return true;
             var hour = HourOf(utcNow);
-            // once an hour: forget the characters that rolled in an older hour (logged off, moved on), so the map never grows
+            // once an hour: forget the characters that rolled two or more hours ago (logged off, moved on), so the map never
+            // grows. The previous hour stays: a clock put back one hour still finds its slots taken
             if (Interlocked.Exchange(ref _prunedHour, hour) != hour)
                 foreach (var kv in HourKills)
-                    if (kv.Value.Hour < hour)
+                    if (kv.Value.Hour < hour - 1)
                         HourKills.TryRemove(kv);   // only if unchanged since read: a slot taken this hour stays
             var allowed = false;
             HourKills.AddOrUpdate(guid,

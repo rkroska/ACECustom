@@ -144,7 +144,8 @@ namespace ACE.Server.Managers.ZoneControl
                 if (victim == null || corpse == null || victim is Player || corpse.KillerId == null)
                     return;
 
-                var cfg = TriuneEarning.Current;
+                // the settings the kill was credited with (a direct gain or a gem, never both, never neither)
+                var cfg = victim.TriuneConfigAtDeath ?? TriuneEarning.Current;
                 if (!cfg.GemsEnabled || !cfg.GemsAsLoot)
                     return;   // the default since 2026-11-25: the schools gain straight onto the aug (AutoGain), no gem
 

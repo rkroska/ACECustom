@@ -204,7 +204,9 @@ namespace ACE.Server.Managers.ZoneControl
                     counts[i]++;
                     gained[i]++;
                 }
-                carries[i] = counts[i] >= targets[i] ? 0.0 : carry;
+                // a kill worth more than the rest of the tier (MaxBuysPerKill stopped it) keeps only what the rest costs: the
+                // excess must not fund augs past a target an admin raises later
+                carries[i] = counts[i] >= targets[i] ? 0.0 : Math.Min(carry, Need(c, counts[i], targets[i]));
             }
             return gained;
         }

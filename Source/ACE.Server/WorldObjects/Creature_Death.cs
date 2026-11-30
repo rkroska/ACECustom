@@ -29,6 +29,11 @@ namespace ACE.Server.WorldObjects
         /// OnDeath ahead of its credit, for SchoolGems.AddToCorpse's roll later on the same death. Not saved; null = not taken.</summary>
         internal double? TriuneWeekKillsAtDeath;
 
+        /// <summary>The Triune settings TriuneEarning read at this death (null = not read): SchoolGems.AddToCorpse uses the same
+        /// ones, so a settings edit between the death and the corpse cannot give a kill both the direct gain and a corpse gem,
+        /// or neither.</summary>
+        internal ACE.Server.Managers.ZoneControl.TriuneEarning.Config TriuneConfigAtDeath;
+
         /// <summary>
         /// Called when a monster or player dies, in conjunction with Die()
         /// </summary>

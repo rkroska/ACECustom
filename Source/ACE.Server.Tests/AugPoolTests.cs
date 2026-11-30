@@ -15,6 +15,20 @@ namespace ACE.Server.Tests
     public class AugPoolTests
     {
         [TestMethod]
+        public void Spend_Keeps_No_More_Carry_Than_The_Rest_Of_The_Tier_Costs()
+        {
+            var counters = AugPool.Counters;
+            var counts = counters.Select(c => c.IsCreature ? 4000L : 2000L).ToArray();
+            var targets = counts.Select(n => n + 2 * AugPool.MaxBuysPerKill).ToArray();   // more than one kill may buy
+            var carries = new double[counters.Length];
+            // far more than the whole tier is worth in one kill: MaxBuysPerKill stops each counter, the carry must not bank the rest
+            AugPool.Spend(1e30, counts, carries, targets, counters);
+            for (var i = 0; i < counters.Length; i++)
+                Assert.IsTrue(carries[i] <= AugPool.Need(counters[i], counts[i], targets[i]) + 1e-6,
+                    $"{counters[i].Name}: carry {carries[i]:E3} over the rest of the tier {AugPool.Need(counters[i], counts[i], targets[i]):E3}");
+        }
+
+        [TestMethod]
         public void Pool_Pace_Says_Full_Only_When_The_Bands_Match()
         {
             Assert.AreEqual("full pace", TriuneEarning.PoolPace(10, 10));
