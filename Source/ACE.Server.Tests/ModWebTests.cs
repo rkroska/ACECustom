@@ -98,6 +98,20 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Unregister_AcceptsTheNameAsItWasRegistered()
+        {
+            ModWeb.RegisterFiles(" TestMod ", root);
+            ModWeb.RegisterPage(" TestMod ", "page", "Page");
+            ModWeb.RegisterApi(" TestMod ", "status", _ => ModWebResponse.Text("ok"));
+
+            ModWeb.Unregister(" TestMod ");
+
+            Assert.IsNull(ModWeb.ResolveFile("testmod", "", out _));
+            Assert.IsNull(ModWeb.FindApi("testmod", "status"));
+            Assert.IsFalse(ModWeb.PagesFor(AccessLevel.Admin).Any(p => p.Mod == "testmod"));
+        }
+
+        [TestMethod]
         public void Api_RoutesAreCaseAndSlashInsensitive()
         {
             ModWeb.RegisterApi("testmod", "/Signups/List/", _ => ModWebResponse.Json(new { n = 1 }), AccessLevel.Player, "get", "post");
@@ -123,12 +137,41 @@ namespace ACE.Server.Tests
             Assert.AreEqual(Path.Combine(root, "index.html"), index.FileName);
         }
 
-        private static IActionResult Serve(string requestPath)
+        [TestMethod]
+        public void ServeFile_RedirectsASubfolderToItsSlash()
+        {
+            ModWeb.RegisterFiles("testmod", root);
+
+            var redirect = Serve("/mods/testmod/sub", "sub", "?day=2") as RedirectResult;
+            Assert.IsNotNull(redirect);
+            Assert.AreEqual("/mods/testmod/sub/?day=2", redirect.Url);
+
+            var index = Serve("/mods/testmod/sub/", "sub/") as PhysicalFileResult;
+            Assert.IsNotNull(index);
+            Assert.AreEqual(Path.Combine(root, "sub", "index.html"), index.FileName);
+
+            // A file is served as asked, index.html included.
+            Assert.IsInstanceOfType<PhysicalFileResult>(Serve("/mods/testmod/data.json", "data.json"));
+            Assert.IsInstanceOfType<PhysicalFileResult>(Serve("/mods/testmod/sub/index.html", "sub/index.html"));
+        }
+
+        private static IActionResult Serve(string requestPath, string path = null, string query = null)
         {
             var http = new DefaultHttpContext();
             http.Request.Path = requestPath;
+            if (query != null)
+                http.Request.QueryString = new QueryString(query);
             var controller = new ModWebController { ControllerContext = new ControllerContext { HttpContext = http } };
-            return controller.ServeFile("testmod", null);
+            return controller.ServeFile("testmod", path);
+        }
+
+        [TestMethod]
+        public void Api_AcceptsEveryMethodAModCanRegister()
+        {
+            var verbs = typeof(ModWebController).GetMethod(nameof(ModWebController.Api))
+                .GetCustomAttributes(typeof(AcceptVerbsAttribute), false)
+                .Cast<AcceptVerbsAttribute>().Single().HttpMethods.ToList();
+            CollectionAssert.IsSubsetOf(new[] { "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS" }, verbs);
         }
 
         [TestMethod]

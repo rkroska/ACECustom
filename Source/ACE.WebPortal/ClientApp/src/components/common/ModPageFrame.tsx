@@ -9,7 +9,7 @@ import { useModPages } from '../../modPages'
  */
 const ModPageFrame: React.FC = () => {
   const { mod, key } = useParams()
-  const { pages, loaded } = useModPages()
+  const { pages, loaded, failed } = useModPages()
   const page = pages.find(p => p.mod === mod && p.key === key)
 
   if (!page) {
@@ -22,7 +22,10 @@ const ModPageFrame: React.FC = () => {
             <p className="text-neutral-500 text-sm">This page comes from a server mod that is not running right now, or your login cannot see it.</p>
           </div>
         ) : (
-          <Activity className="w-8 h-8 text-blue-500 animate-spin opacity-50" />
+          <div>
+            <Activity className="w-8 h-8 text-blue-500 animate-spin opacity-50 mx-auto" />
+            {failed && <p className="text-neutral-500 text-sm mt-4">Could not load the page list. Trying again...</p>}
+          </div>
         )}
       </div>
     )

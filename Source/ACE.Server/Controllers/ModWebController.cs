@@ -45,6 +45,11 @@ namespace ACE.Server.Controllers
             if (!ModWeb.Allowed(entry.MinAccess, Caller()))
                 return Caller().HasValue ? Forbid() : Unauthorized();
 
+            // The same for a folder inside it: without the slash, its index.html's relative links would resolve one
+            // level up.
+            if (Request.Path.Value?.EndsWith('/') != true && ModWeb.IsFolder(entry, path))
+                return Redirect(Request.PathBase.Add(Request.Path).ToUriComponent() + "/" + Request.QueryString);
+
             if (!ContentTypes.TryGetContentType(file, out var type))
                 type = "application/octet-stream";
             // Mods rewrite their data files while the server runs: make browsers ask every time.
@@ -54,7 +59,8 @@ namespace ACE.Server.Controllers
 
         /// <summary>A mod's API call.</summary>
         [AllowAnonymous]
-        [AcceptVerbs("GET", "POST", "PUT", "PATCH", "DELETE")]
+        // The method list only has to cover what a mod may register; the registration decides what a call answers.
+        [AcceptVerbs("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")]
         [Route("/api/mods/{mod}/{**route}")]
         public async Task<IActionResult> Api(string mod, string route)
         {

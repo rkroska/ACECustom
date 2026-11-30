@@ -130,6 +130,7 @@ namespace ACE.Server.Web
         {
             if (string.IsNullOrWhiteSpace(mod))
                 return;
+            mod = mod.Trim(); // registrations are stored under the trimmed name
             files.TryRemove(mod, out _);
             foreach (var k in pages.Keys.Where(k => k.StartsWith(mod + "/", StringComparison.OrdinalIgnoreCase)).ToList())
                 pages.TryRemove(k, out _);
@@ -160,7 +161,14 @@ namespace ACE.Server.Web
             return ResolveInside(entry.Folder, path);
         }
 
-        /// <summary>A path under root (no escaping it with .. or absolute paths), a folder meaning its index.html; null if none.</summary>
+        /// <summary>Whether a path that <see cref="ResolveFile"/> accepted names a folder (served as its index.html).</summary>
+        internal static bool IsFolder(ModFiles entry, string path) =>
+            Directory.Exists(Path.Combine(entry.Folder, (path ?? "").Replace('\\', '/').TrimStart('/')));
+
+        /// <summary>
+        /// A path under root (no escaping it with .. or absolute paths), a folder meaning its index.html; null if none.
+        /// The check is on the path as requested: a link that someone put inside the folder is followed.
+        /// </summary>
         public static string ResolveInside(string root, string path)
         {
             if (string.IsNullOrEmpty(root))
