@@ -431,9 +431,13 @@ namespace ACE.Server.WorldObjects
         }
 
         /// <summary>
-        /// Returns the attribute damage bonus for a physical attack
+        /// Returns the attribute damage bonus for a physical attack: bows and crossbows use Coordination (a player's crossbow
+        /// at crossbow_attribute_mod_factor, see SkillFormula.BowAttributeFactor), finesse Coordination x
+        /// finesse_attribute_multiplier, two-handed / light / heavy Strength x their own multipliers, everything else
+        /// (atlatls, thrown, unarmed) plain Strength at 0.011.
         /// </summary>
-        /// <param name="attackType">Uses strength for melee, coordination for missile</param>
+        /// <param name="weapon">The attacking weapon, or null for unarmed.</param>
+        /// <returns>The attribute mod (at least 1).</returns>
         public float GetAttributeMod(WorldObject weapon)
         {
             var isBow = weapon != null && weapon.IsBow;

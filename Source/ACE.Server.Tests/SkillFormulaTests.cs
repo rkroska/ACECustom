@@ -61,14 +61,19 @@ namespace ACE.Server.Tests
             Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, -0.01));
         }
 
-        /// <summary>The factor overload is the bool overload bit for bit at BowMod and DefaultMod, so bows and atlatls don't move.</summary>
+        /// <summary>Both overloads give exactly the pre-change expression (float maths at 0.008f / 0.011f), so bows and atlatls don't move.</summary>
         [TestMethod]
-        public void GetAttributeMod_FactorOverload_MatchesBoolOverload()
+        public void GetAttributeMod_Overloads_MatchThePreChangeExpressionExactly()
         {
             foreach (var attribute in new[] { 0, 54, 55, 56, 100, 455, 8982, 8914, 20000 })
             {
-                Assert.AreEqual(SkillFormula.GetAttributeMod(attribute, isBow: true), SkillFormula.GetAttributeMod(attribute, SkillFormula.BowMod));
-                Assert.AreEqual(SkillFormula.GetAttributeMod(attribute, isBow: false), SkillFormula.GetAttributeMod(attribute, SkillFormula.DefaultMod));
+                var oldBow = Math.Max(1.0f + (attribute - 55) * 0.008f, 1.0f);
+                var oldDefault = Math.Max(1.0f + (attribute - 55) * 0.011f, 1.0f);
+                Assert.AreEqual(oldBow, SkillFormula.GetAttributeMod(attribute, isBow: true));
+                Assert.AreEqual(oldBow, SkillFormula.GetAttributeMod(attribute, SkillFormula.BowMod));
+                Assert.AreEqual(oldBow, SkillFormula.GetAttributeMod(attribute, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Bow, isPlayer: true, 0.011)));
+                Assert.AreEqual(oldDefault, SkillFormula.GetAttributeMod(attribute, isBow: false));
+                Assert.AreEqual(oldDefault, SkillFormula.GetAttributeMod(attribute, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, 0.011)));
             }
         }
 
