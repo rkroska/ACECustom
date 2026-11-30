@@ -483,7 +483,7 @@ namespace ACE.Server.WorldObjects
                 return SkillFormula.GetAttributeMod(SkillFormula.AttributeValue(Strength.Current * attributeMultiplier), isBow);
             }
 
-            return SkillFormula.GetAttributeMod((int)Strength.Current, isBow);
+            return SkillFormula.GetAttributeMod(SkillFormula.AttributeValue(Strength.Current), isBow);
         }
 
         /// <summary>
