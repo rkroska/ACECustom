@@ -15,6 +15,7 @@ namespace ACE.Server.Managers.ZoneControl
         private sealed class PetTierGapReference
         {
             public long ReadAtMs;
+            public bool Missing;   // no tier 11 Default for this rank: remembered too, so a miss is not re-read under _lock on every hit
             public double TakenMult;
             public double DamageResistRating;
         }
@@ -29,6 +30,10 @@ namespace ACE.Server.Managers.ZoneControl
         {
             tier = 0;
             if (!ServerConfig.zonecontrol_enabled.Value || monster == null || monster is Player || monster is CombatPet)
+                return 1.0;
+
+            // An exempt monster is never re-priced by its zone, so it has no tier defenses for a pet to overcome.
+            if (IsZoneScalingExempt(monster))
                 return 1.0;
 
             var zr = FindZoneRef(monster);
@@ -60,20 +65,19 @@ namespace ACE.Server.Managers.ZoneControl
             var now = Environment.TickCount64;
             var cached = _petTierGapReference[index];
             if (cached != null && now - cached.ReadAtMs < PetTierGapCacheMs)
-                return cached;
+                return cached.Missing ? null : cached;
 
             var profile = EvaluateDefaultForDisplay(PetTierGapReferenceTier, rank);
-            if (profile == null)
-                return null;
-
-            var fresh = new PetTierGapReference
-            {
-                ReadAtMs = now,
-                TakenMult = TakenMultOf(profile),
-                DamageResistRating = DamageResistRatingOf(profile),
-            };
+            var fresh = profile == null
+                ? new PetTierGapReference { ReadAtMs = now, Missing = true }
+                : new PetTierGapReference
+                {
+                    ReadAtMs = now,
+                    TakenMult = TakenMultOf(profile),
+                    DamageResistRating = DamageResistRatingOf(profile),
+                };
             _petTierGapReference[index] = fresh;
-            return fresh;
+            return fresh.Missing ? null : fresh;
         }
 
         // Same bounds as MonsterDamageTakenMultFor: unset or out of range reads as x1.

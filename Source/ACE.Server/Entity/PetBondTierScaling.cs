@@ -16,11 +16,12 @@ namespace ACE.Server.Entity
     /// </summary>
     public static class PetBondTierScaling
     {
-        /// <summary>Bond needed to close the whole gap at this tier: the tier 12 value plus a step per tier above 12. Never below 1.</summary>
+        /// <summary>Bond needed to close the whole gap at this tier: the tier 12 value plus a step per tier above 12.
+        /// A result below 1 or not a number means the settings are wrong: returns infinity, so no pet is scaled.</summary>
         public static double BondNeeded(int tier, double bondAtFirstTier, double bondPerTier, int firstTier = 12)
         {
             var needed = bondAtFirstTier + bondPerTier * (tier - firstTier);
-            return double.IsFinite(needed) && needed >= 1.0 ? needed : 1.0;
+            return double.IsFinite(needed) && needed >= 1.0 ? needed : double.PositiveInfinity;
         }
 
         /// <summary>
@@ -41,15 +42,19 @@ namespace ACE.Server.Entity
             return double.IsFinite(gap) && gap > 1.0 ? gap : 1.0;
         }
 
-        /// <summary>The damage multiplier for a pet of this bond: gap ^ min(1, bond / bondNeeded), with the gap capped at maxGap.</summary>
+        /// <summary>The damage multiplier for a pet of this bond: gap ^ min(1, bond / bondNeeded), with the gap capped at maxGap.
+        /// 1 (no change) when maxGap is 1 or less, or bondNeeded is not a usable number.</summary>
         public static double Multiplier(double gap, int bond, double bondNeeded, double maxGap)
         {
             if (!double.IsFinite(gap) || gap <= 1.0 || bond <= 0)
                 return 1.0;
-            if (double.IsFinite(maxGap) && maxGap >= 1.0 && gap > maxGap)
+            if (!(bondNeeded >= 1.0) || double.IsInfinity(bondNeeded))
+                return 1.0;
+            // maxGap below 1 (or not a number) means no bonus at all, never "no limit"
+            if (!(maxGap > 1.0))
+                return 1.0;
+            if (gap > maxGap)
                 gap = maxGap;
-            if (!(bondNeeded >= 1.0))
-                bondNeeded = 1.0;
 
             var share = Math.Min(1.0, bond / bondNeeded);
             var mult = Math.Pow(gap, share);

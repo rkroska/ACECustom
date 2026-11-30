@@ -16,11 +16,13 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void BondNeeded_NeverBelowOne()
+        public void BondNeeded_BadSettings_ScaleNoPet()
         {
-            Assert.AreEqual(1.0, PetBondTierScaling.BondNeeded(12, 0.0, 0.0));
-            Assert.AreEqual(1.0, PetBondTierScaling.BondNeeded(25, -500.0, 1.0));
-            Assert.AreEqual(1.0, PetBondTierScaling.BondNeeded(12, double.NaN, 34.6));
+            Assert.IsTrue(double.IsPositiveInfinity(PetBondTierScaling.BondNeeded(12, 0.0, 0.0)));
+            Assert.IsTrue(double.IsPositiveInfinity(PetBondTierScaling.BondNeeded(25, -500.0, 1.0)));
+            Assert.IsTrue(double.IsPositiveInfinity(PetBondTierScaling.BondNeeded(12, double.NaN, 34.6)));
+            Assert.IsTrue(double.IsPositiveInfinity(PetBondTierScaling.BondNeeded(15, 1000.0, -346.0)));
+            Assert.AreEqual(1.0, PetBondTierScaling.Multiplier(5.9, 1450, PetBondTierScaling.BondNeeded(15, 1000.0, -346.0), 100));
         }
 
         [TestMethod]
@@ -59,7 +61,9 @@ namespace ACE.Server.Tests
             Assert.AreEqual(1.0, PetBondTierScaling.Multiplier(1.0, 1450, 1450, 100));
             Assert.AreEqual(1.0, PetBondTierScaling.Multiplier(0.5, 1450, 1450, 100));
             Assert.AreEqual(1.0, PetBondTierScaling.Multiplier(double.NaN, 1450, 1450, 100));
-            Assert.AreEqual(5.0, PetBondTierScaling.Multiplier(5.0, 10, 0, 100), 1e-9);      // needed below 1 reads as 1
+            Assert.AreEqual(1.0, PetBondTierScaling.Multiplier(5.0, 10, 0, 100));            // unusable threshold: no bonus
+            Assert.AreEqual(1.0, PetBondTierScaling.Multiplier(44.1, 1450, 1450, 0));       // max gap 0 means off, not unlimited
+            Assert.AreEqual(1.0, PetBondTierScaling.Multiplier(44.1, 1450, 1450, double.NaN));
         }
     }
 }
