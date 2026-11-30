@@ -31,6 +31,9 @@ namespace ACE.Server.Managers.ZoneControl
     ///   - picked up by the earner when the school + the carried earned gems of that school at that tier or lower already fill
     ///     that tier's ceiling: it crumbles at once.
     /// Off unless /zonecontrol triune gems on. Pace settings live in TriuneEarning's store.
+    /// Since 2026-11-25 (owner): T15+ only (the T11-T14 aug pool grows the schools there), and by default no gem drops at all -
+    /// the same roll adds +1 straight onto the school's aug (AutoGain) on the player's thread. '/zonecontrol triune gemloot on'
+    /// puts the corpse gems back. Gems already carried keep working as below.
     /// </summary>
     public static class SchoolGems
     {
@@ -71,9 +74,10 @@ namespace ACE.Server.Managers.ZoneControl
             _ => Total(p, s),
         };
 
-        /// <summary>Do gems drop at <paramref name="tier"/>? T11-T14 need the drip on as well as the gems.</summary>
+        /// <summary>Do attack schools gain (or gems drop) at <paramref name="tier"/>? T15+ only since 2026-11-25: the T11-T14 aug
+        /// pool grows the schools there.</summary>
         public static bool GemsDropAt(TriuneEarning.Config cfg, int tier) =>
-            cfg.GemsEnabled && tier >= TriuneEarning.DripMinTier && (!TriuneEarning.IsDripTier(tier) || cfg.DripEnabled);
+            cfg.GemsEnabled && tier >= TriuneEarning.MinTier && tier <= TriuneEarning.MaxTier;
 
         /// <summary>The earned stamp of a gem: (earner guid, tier), or null for a gem that was never earned (an old vendor gem).</summary>
         public static (uint Earner, int Tier)? Stamp(WorldObject gem)
@@ -141,8 +145,8 @@ namespace ACE.Server.Managers.ZoneControl
                     return;
 
                 var cfg = TriuneEarning.Current;
-                if (!cfg.GemsEnabled)
-                    return;
+                if (!cfg.GemsEnabled || !cfg.GemsAsLoot)
+                    return;   // the default since 2026-11-25: the schools gain straight onto the aug (AutoGain), no gem
 
                 var killTier = TierRewardScale.KillTier(victim);
                 if (!GemsDropAt(cfg, killTier))
@@ -150,6 +154,8 @@ namespace ACE.Server.Managers.ZoneControl
                 var row = cfg.Tiers.FirstOrDefault(r => r.Tier == killTier);   // the same settings read as the checks above
                 if (row == null || row.Points <= 0)
                     return;
+                if (TriuneEarning.RewardsOn(cfg, killTier) && AugRoll.IsOn(row))
+                    return;   // the T15+ kill roll grows the attack skills itself (2026-11-28 step 2): no gems beside it
                 if (!BountyManager.PaysBounty(victim))
                     return;
 
@@ -164,6 +170,8 @@ namespace ACE.Server.Managers.ZoneControl
                     return;   // old counters not moved yet: no gem on them (the move adds them later)
                 if (TierRewardScale.OwnTier(player) != killTier)
                     return;
+                if (AugRoll.TierDone(player, cfg, killTier))
+                    return;   // Creature / Item / Life at the tier's end: the tier is done, no attack-skill gem (owner 2026-11-29)
 
                 // the week's band, as it stood BEFORE this kill: the count TriuneEarning took at the death, ahead of its credit
                 // (the count itself is moved on the player's own thread); a kill it did not see reads the count as it is now
@@ -200,6 +208,37 @@ namespace ACE.Server.Managers.ZoneControl
             catch (Exception ex)
             {
                 log.Error($"[SchoolGems] AddToCorpse: {ex}");
+            }
+        }
+
+        // ---- the auto gain (the player's thread, from TriuneEarning.Credit) ---------------------------------------------
+
+        /// <summary>
+        /// The gem roll without the gem (owner 2026-11-25): each attack school at the tier's floor and under its ceiling rolls the
+        /// tier's gem chance for this kill (the week count BEFORE the kill) and, on a hit, gains +1 straight onto its aug with one
+        /// chat line. Same pace, floor and ceiling as the gems; nothing to loot.
+        /// </summary>
+        public static void AutoGain(Player player, TriuneEarning.Config cfg, int tier, TriuneTierRow row, double killsBefore)
+        {
+            if (player == null || row == null || row.Points <= 0 || cfg.GemsAsLoot || !GemsDropAt(cfg, tier))
+                return;
+            var chance = TriuneEarning.GemChance(row, killsBefore);
+            if (!(chance > 0))
+                return;
+
+            var ceiling = TriuneEarning.GemCeiling(cfg, tier);
+            var floor = TriuneEarning.GemFloor(cfg, tier);
+            foreach (var school in Schools)
+            {
+                if (!Qualifies(Power(player, school), floor, ceiling))
+                    continue;
+                if (ThreadSafeRandom.Next(0.0f, 1.0f) >= chance)
+                    continue;
+
+                var newCount = Total(player, school) + 1;   // the stored count (Power also adds a held charm: never written back)
+                player.SetProperty(school.AugCount, newCount);
+                AugPool.SendCount(player, school.AugCount, newCount);
+                player.SendMessage($"Your {school.Name} augmentations grow to {newCount:N0}.", ChatMessageType.Broadcast);
             }
         }
 
@@ -317,7 +356,7 @@ namespace ACE.Server.Managers.ZoneControl
             // +1 straight onto the school's count, at every tier (one stat, owner 2026-11-22)
             var newCount = Total(player, school) + 1;   // the stored count (Power also adds a held charm: never written back)
             player.SetProperty(school.AugCount, newCount);
-            player.Session?.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt64(player, school.AugCount, newCount));
+            AugPool.SendCount(player, school.AugCount, newCount);
             player.SendMessage($"Your {school.Name} augmentations grow to {newCount:N0}.", ChatMessageType.Broadcast);
             return true;
         }

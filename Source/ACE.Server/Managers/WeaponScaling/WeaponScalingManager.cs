@@ -47,20 +47,13 @@ namespace ACE.Server.Managers.WeaponScaling
         public int FoldedTriune { get; set; }
 
         /// <summary>
-        /// The ATTACK SCHOOL augmentation count the hit gate asks at T11-T25 (owner 2026-11-22): Melee for a swing, Missile for
-        /// a shot, War / Void for a spell - 2,000 at T11, +500/tier to 4,000 at T15, then 4,500 at T16 ... 9,000 at T25. 0 at
-        /// T11+ = unset (Normalize re-seeds it; the command refuses 0) - SchoolCheckOff is how a tier stops asking it. Until
-        /// 2026-11-22 this column held the retired school CHARM count (500 at T16); the fold adds the 4,000 base once.
+        /// The attack skills' (War / Void / Melee / Missile) aug count at the start of this tier - 2,000 at T11, +500/tier to
+        /// 4,000 at T15, then 4,500 at T16 ... 9,000 at T25: the ladder the school gems and the test presets follow. The hit gate
+        /// and the player's tier never ask it (owner 2026-11-29: Creature / Item / Life only). 0 at T11+ = unset (Normalize
+        /// re-seeds it; the command refuses 0). Until 2026-11-22 this column held the retired school CHARM count (500 at T16);
+        /// the fold adds the 4,000 base once.
         /// </summary>
         public int MinWieldSkillCharm { get; set; }
-
-        /// <summary>
-        /// The per-tier school check switch (owner 2026-11-22): true = this tier does NOT ask the attack school (MinWieldSkillCharm)
-        /// - neither to land a hit (TierHitGate.CanHit) nor to count the player as this tier (MeetsTier: own tier, reward tier).
-        /// Creature, Item and Life are still asked. False (the default, and every store saved before it) = asked.
-        /// /weaponscale tier &lt;t&gt; schoolcheck on|off. Only read at T11+.
-        /// </summary>
-        public bool SchoolCheckOff { get; set; }
     }
 
     /// <summary>Per-loot-script k roll range. A weapon's stored QUALITY (0-1000) lerps between
@@ -628,8 +621,6 @@ namespace ACE.Server.Managers.WeaponScaling
                 t.MinWieldLife = Math.Max(0, t.MinWieldLife);
                 t.MinWieldTriune = Math.Max(0, t.MinWieldTriune);
                 t.MinWieldSkillCharm = Math.Max(0, t.MinWieldSkillCharm);
-                if (t.Tier < 11)
-                    t.SchoolCheckOff = false;   // no hit gate below T11: nothing to switch
 
                 // Migration for stores saved before the charm gates existed (owner 2026-08-15), kept for the fold: an UNFOLDED T16+
                 // row with BOTH of those columns 0 predates them - seed the +500/tier Triune and charm ladders and pull the item
