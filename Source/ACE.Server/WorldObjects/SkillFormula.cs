@@ -49,8 +49,10 @@ namespace ACE.Server.WorldObjects
         /// Blood Drinker x the launcher mod. Owner 2026-11-30: T11+ crossbows in T11+ zones only (<paramref name="inScope"/>:
         /// weapon-scaled, Zone Control on, not suppressed by the weapon zone lock, the player in an enabled Zone Control
         /// zone), so the plain world, T10 / Valley of Death, unstamped launchers and zone-locked weapons keep retail
-        /// balance. Bows, every non-player crossbow and every other crossbow keep BowMod. PvP included. A setting that is not finite or is
-        /// negative falls back to BowMod. "Crossbow" is the weapon's combat style, the same classifier as WorldObject.IsBow
+        /// balance. Bows, every non-player crossbow and every other crossbow keep BowMod. PvP included. A setting outside
+        /// 0 to <see cref="MaxCrossbowFactor"/> (negative, above the ceiling, or not a number) falls back to BowMod: the
+        /// ceiling keeps the float factor and the final modifier finite at any attribute (CodeRabbit, fork #5: 1e39 narrowed
+        /// to +infinity). "Crossbow" is the weapon's combat style, the same classifier as WorldObject.IsBow
         /// (in the world data every WeaponType-9 launcher and every bolt-ammo launcher has it).
         /// </summary>
         /// <param name="style">The weapon's DefaultCombatStyle.</param>
@@ -60,11 +62,16 @@ namespace ACE.Server.WorldObjects
         /// <returns>The factor for <see cref="GetAttributeMod(int, float)"/>.</returns>
         public static float BowAttributeFactor(CombatStyle? style, bool isPlayer, bool inScope, double crossbowFactor)
         {
-            if (style == CombatStyle.Crossbow && isPlayer && inScope && double.IsFinite(crossbowFactor) && crossbowFactor >= 0)
+            if (style == CombatStyle.Crossbow && isPlayer && inScope && double.IsFinite(crossbowFactor)
+                && crossbowFactor >= 0 && crossbowFactor <= MaxCrossbowFactor)
                 return (float)crossbowFactor;
 
             return BowMod;
         }
+
+        /// <summary>The highest crossbow_attribute_mod_factor honoured (90x the 0.011 default). At any int attribute the mod stays
+        /// below 1 + 2^31 x 1.0, a finite float; a larger setting is treated as a typo and falls back to BowMod.</summary>
+        public const double MaxCrossbowFactor = 1.0;
 
         /// <summary>
         /// Converts AL from an additive linear value

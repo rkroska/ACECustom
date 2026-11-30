@@ -59,6 +59,13 @@ namespace ACE.Server.Tests
             Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(null, isPlayer: true, inScope: true, 0.011));
             Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, inScope: true, double.NaN));
             Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, inScope: true, -0.01));
+            // above the ceiling (CodeRabbit fork #5: 1e39 narrowed to +infinity): a typo, the bow factor; 0 and the ceiling itself are honoured
+            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, inScope: true, 1e39));
+            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, inScope: true, double.MaxValue));
+            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, inScope: true, 1.0001));
+            Assert.AreEqual(0f, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, inScope: true, 0.0));
+            Assert.AreEqual(1f, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, inScope: true, SkillFormula.MaxCrossbowFactor));
+            Assert.IsTrue(float.IsFinite(SkillFormula.GetAttributeMod(int.MaxValue, (float)SkillFormula.MaxCrossbowFactor)));
             // out of scope (plain world, T10 / VoD, unstamped, zone-locked, Zone Control off; owner 2026-11-30): the bow factor
             Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, inScope: false, 0.011));
         }
