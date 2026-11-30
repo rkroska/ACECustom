@@ -37,7 +37,7 @@ namespace ACE.Server.Controllers
             // /mods/<mod> without the slash: send the browser to the folder, so the page's relative links work.
             // Checked on the request path because routing treats /mods/<mod> and /mods/<mod>/ as the same route.
             if (string.IsNullOrEmpty(path) && Request.Path.Value?.EndsWith('/') != true)
-                return Redirect($"/mods/{Uri.EscapeDataString(mod)}/");
+                return Redirect($"/mods/{Uri.EscapeDataString(mod)}/" + Request.QueryString);
 
             var file = ModWeb.ResolveFile(mod, path, out var entry);
             if (file == null)

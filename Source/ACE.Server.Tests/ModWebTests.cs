@@ -132,6 +132,10 @@ namespace ACE.Server.Tests
             Assert.IsNotNull(redirect);
             Assert.AreEqual("/mods/testmod/", redirect.Url);
 
+            var withQuery = Serve("/mods/testmod", query: "?day=2") as RedirectResult;
+            Assert.IsNotNull(withQuery);
+            Assert.AreEqual("/mods/testmod/?day=2", withQuery.Url);
+
             // Routing sends the slash form to the same action: it must serve the index, not redirect to itself.
             var index = Serve("/mods/testmod/") as PhysicalFileResult;
             Assert.IsNotNull(index);

@@ -15,7 +15,8 @@ const ModPageFrame: React.FC = () => {
   if (!page) {
     return (
       <div className="flex-1 flex items-center justify-center p-8 text-center">
-        {loaded ? (
+        {/* While a refresh is failing, a missing page may only be missing from the old list. */}
+        {loaded && !failed ? (
           <div className="max-w-md">
             <Puzzle className="w-10 h-10 text-neutral-600 mx-auto mb-4" />
             <h2 className="text-white font-bold mb-2">Page not available</h2>
