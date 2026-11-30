@@ -48,6 +48,41 @@ namespace ACE.Server.Tests
             Assert.AreEqual(0.03f, SkillCheck.GetUnscaledCombatFactor("magic", playerAttacksMonster: false));
         }
 
+        /// <summary>A player's crossbow takes the setting; a player's bow, any monster's crossbow and a bad setting keep BowMod.</summary>
+        [TestMethod]
+        public void BowAttributeFactor_OnlyAPlayersCrossbowTakesTheSetting()
+        {
+            Assert.AreEqual(0.011f, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, 0.011));
+            Assert.AreEqual(0.009f, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, 0.009));
+            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Bow, isPlayer: true, 0.011));
+            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: false, 0.011));
+            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(null, isPlayer: true, 0.011));
+            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, double.NaN));
+            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, -0.01));
+        }
+
+        /// <summary>The factor overload is the bool overload bit for bit at BowMod and DefaultMod, so bows and atlatls don't move.</summary>
+        [TestMethod]
+        public void GetAttributeMod_FactorOverload_MatchesBoolOverload()
+        {
+            foreach (var attribute in new[] { 0, 54, 55, 56, 100, 455, 8982, 8914, 20000 })
+            {
+                Assert.AreEqual(SkillFormula.GetAttributeMod(attribute, isBow: true), SkillFormula.GetAttributeMod(attribute, SkillFormula.BowMod));
+                Assert.AreEqual(SkillFormula.GetAttributeMod(attribute, isBow: false), SkillFormula.GetAttributeMod(attribute, SkillFormula.DefaultMod));
+            }
+        }
+
+        /// <summary>Lab numbers (Og's twin, 2026-11-30): Coordination 8,982 gave bows 72.42; a crossbow at 0.011 gets 99.20 (x1.37).</summary>
+        [TestMethod]
+        public void GetAttributeMod_CrossbowAtTheAtlatlFactor()
+        {
+            var bow = SkillFormula.GetAttributeMod(8982, SkillFormula.BowMod);
+            var crossbow = SkillFormula.GetAttributeMod(8982, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, 0.011));
+            Assert.AreEqual(72.416f, bow, 0.001f);
+            Assert.AreEqual(99.197f, crossbow, 0.001f);
+            Assert.AreEqual(1.370f, crossbow / bow, 0.001f);
+        }
+
         /// <summary>Duplicate of combatCalc.ts computeChanceHit for cross-layer parity checks.</summary>
         private static double PortalComputeChanceHit(int attackSkill, int defenseSkill, double baseFactor, bool scalingEnabled, double aggression)
         {

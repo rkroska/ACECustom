@@ -441,7 +441,9 @@ namespace ACE.Server.WorldObjects
             if (isBow)
             {
                 var attributeMultiplier = ServerConfig.missile_attribute_multiplier.Value;
-                return SkillFormula.GetAttributeMod((int)Math.Round(Coordination.Current * attributeMultiplier), isBow);
+                // a player's crossbow at crossbow_attribute_mod_factor (default the atlatl's 0.011), bows at 0.008
+                var factor = SkillFormula.BowAttributeFactor(weapon.DefaultCombatStyle, this is Player, ServerConfig.crossbow_attribute_mod_factor.Value);
+                return SkillFormula.GetAttributeMod((int)Math.Round(Coordination.Current * attributeMultiplier), factor);
             }
 
             if (weapon?.WeaponSkill == Skill.FinesseWeapons)

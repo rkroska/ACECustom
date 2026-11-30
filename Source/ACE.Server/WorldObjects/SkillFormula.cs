@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text;
+using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 
 namespace ACE.Server.WorldObjects
@@ -19,7 +20,32 @@ namespace ACE.Server.WorldObjects
         {
             var factor = isBow ? BowMod : DefaultMod;
 
+            return GetAttributeMod(currentSkill, factor);
+        }
+
+        /// <summary>
+        /// The attribute damage mod at an explicit factor: max(1 + (attribute - 55) x factor, 1). The bool overload above
+        /// is this at BowMod / DefaultMod, bit for bit (the factor is applied as a float either way).
+        /// </summary>
+        public static float GetAttributeMod(int currentSkill, float factor)
+        {
             return Math.Max(1.0f + (currentSkill - 55) * factor, 1.0f);
+        }
+
+        /// <summary>
+        /// The attribute factor for a bow or crossbow shot (Coordination x missile_attribute_multiplier). ILT (owner
+        /// 2026-11-30): a PLAYER's crossbow uses <paramref name="crossbowFactor"/> (server setting
+        /// crossbow_attribute_mod_factor, default 0.011 = the atlatl's DefaultMod). Per shot a crossbow equals a bow
+        /// (same weapon-scaling grade table), but its Reload -> Ready link is 1.26 s against the bow's 0.74 s, so at the
+        /// bow factor it did 65-80% of a bow's damage per second while atlatls (Strength at 0.011) did 87-108%. Bows and
+        /// every non-player crossbow keep BowMod. A setting that is not finite or is negative falls back to BowMod.
+        /// </summary>
+        public static float BowAttributeFactor(CombatStyle? style, bool isPlayer, double crossbowFactor)
+        {
+            if (style == CombatStyle.Crossbow && isPlayer && double.IsFinite(crossbowFactor) && crossbowFactor >= 0)
+                return (float)crossbowFactor;
+
+            return BowMod;
         }
 
         /// <summary>
