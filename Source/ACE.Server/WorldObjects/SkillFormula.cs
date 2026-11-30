@@ -47,8 +47,8 @@ namespace ACE.Server.WorldObjects
         /// link is 1.26 s against the bow's 0.74 s, so at the bow factor it did 65-80% of a bow's damage per second while
         /// atlatls (Strength at 0.011) did 87-108%. The quiver ammo (quarrel 53 vs arrow 40) adds only ~0.5% per shot under
         /// Blood Drinker x the launcher mod. Owner 2026-11-30: T11+ crossbows in T11+ zones only (<paramref name="inScope"/>:
-        /// weapon-scaled, Zone Control on, not suppressed by the weapon zone lock, the player in an enabled Zone Control
-        /// zone), so the plain world, T10 / Valley of Death, unstamped launchers and zone-locked weapons keep retail
+        /// weapon-scaled, not suppressed by the weapon zone lock, the player in an enabled v11+ Zone Control zone with Zone
+        /// Control on: ZoneControlManager.InEndgameZone), so the plain world, T10 / Valley of Death, unstamped launchers and zone-locked weapons keep retail
         /// balance. Bows, every non-player crossbow and every other crossbow keep BowMod. PvP included. A setting outside
         /// 0 to <see cref="MaxCrossbowFactor"/> (negative, above the ceiling, or not a number) falls back to BowMod: the
         /// ceiling keeps the float factor and the final modifier finite at any attribute (CodeRabbit, fork #5: 1e39 narrowed

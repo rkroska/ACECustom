@@ -445,17 +445,16 @@ namespace ACE.Server.WorldObjects
             if (isBow)
             {
                 var attributeMultiplier = ServerConfig.missile_attribute_multiplier.Value;
-                // T11+ crossbows in T11+ zones (owner 2026-11-30): a player's weapon-scaled crossbow, Zone Control on, its power
-                // not suppressed by the weapon zone lock, the player standing in an enabled Zone Control zone, uses
-                // crossbow_attribute_mod_factor (default the atlatl's 0.011); bows and every other crossbow 0.008. The checks
-                // after the style test run only for a player's crossbow.
+                // T11+ crossbows in T11+ zones (owner 2026-11-30): a player standing in an enabled v11+ Zone Control zone (Zone
+                // Control on; InEndgameZone, the Zone Share / zone bounty test), with a weapon-scaled crossbow whose power the
+                // weapon zone lock doesn't suppress, uses crossbow_attribute_mod_factor (default the atlatl's 0.011); bows and
+                // every other crossbow 0.008. The checks after the style test run only for a player's crossbow.
                 var style = weapon.DefaultCombatStyle;
                 var player = this as Player;
                 var inScope = player != null && style == CombatStyle.Crossbow
-                    && ServerConfig.zonecontrol_enabled.Value
+                    && ACE.Server.Managers.ZoneControl.ZoneControlManager.InEndgameZone(player)
                     && ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.IsScaledLauncher(weapon)
-                    && !ACE.Server.Managers.ZoneControl.ZoneControlManager.WeaponPowerSuppressed(weapon, player)
-                    && ACE.Server.Managers.ZoneControl.ZoneControlManager.ResolveZoneDefaultForPlayer(player) != null;
+                    && !ACE.Server.Managers.ZoneControl.ZoneControlManager.WeaponPowerSuppressed(weapon, player);
                 var factor = SkillFormula.BowAttributeFactor(style, player != null, inScope, ServerConfig.crossbow_attribute_mod_factor.Value);
                 return SkillFormula.GetAttributeMod((int)Math.Round(Coordination.Current * attributeMultiplier), factor);
             }
