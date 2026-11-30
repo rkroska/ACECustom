@@ -163,6 +163,6 @@ T9 look like a shared starter suit; Dexterous is the weakest set at T9 (+4%), so
 
 ## Not checked yet
 
-- In game after the percent rework: everything (the T11+ rating version passed in game on 2026-11-30 at 02:10).
+- In game after the percent rework: Hearty, Defender's 1-5 pieces, zone lock, T10 pieces under the lock and the panel all passed 2026-11-30 10:44.
 - Proof sets and the style damage sets in game (unit tests only).
 - Where the 43 T9 Dexterous suits come from.
