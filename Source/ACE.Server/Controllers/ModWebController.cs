@@ -39,11 +39,15 @@ namespace ACE.Server.Controllers
             if (string.IsNullOrEmpty(path) && Request.Path.Value?.EndsWith('/') != true)
                 return Redirect($"/mods/{Uri.EscapeDataString(mod)}/" + Request.QueryString);
 
-            var file = ModWeb.ResolveFile(mod, path, out var entry);
-            if (file == null)
+            var entry = ModWeb.FindFiles(mod);
+            if (entry == null)
                 return NotFound();
+            // Before looking for the file: otherwise 401 against 404 tells a guest which files a closed folder has.
             if (!ModWeb.Allowed(entry.MinAccess, Caller()))
                 return Caller().HasValue ? Forbid() : Unauthorized();
+            var file = ModWeb.ResolveInside(entry.Folder, path);
+            if (file == null)
+                return NotFound();
 
             // The same for a folder inside it: without the slash, its index.html's relative links would resolve one
             // level up.

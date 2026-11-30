@@ -149,19 +149,11 @@ namespace ACE.Server.Web
         internal static ModApi FindApi(string mod, string route) =>
             apis.TryGetValue($"{mod}/{NormalizeRoute(route)}", out var api) ? api : null;
 
-        /// <summary>
-        /// The file to serve for /mods/&lt;mod&gt;/&lt;path&gt;, or null. Never outside the mod's folder; a folder means its
-        /// index.html.
-        /// </summary>
-        internal static string ResolveFile(string mod, string path, out ModFiles entry)
-        {
-            entry = null;
-            if (string.IsNullOrEmpty(mod) || !files.TryGetValue(mod, out entry))
-                return null;
-            return ResolveInside(entry.Folder, path);
-        }
+        /// <summary>The folder registered for /mods/&lt;mod&gt;/ and the login it needs, or null.</summary>
+        internal static ModFiles FindFiles(string mod) =>
+            !string.IsNullOrEmpty(mod) && files.TryGetValue(mod, out var entry) ? entry : null;
 
-        /// <summary>Whether a path that <see cref="ResolveFile"/> accepted names a folder (served as its index.html).</summary>
+        /// <summary>Whether a path that <see cref="ResolveInside"/> accepted names a folder (served as its index.html).</summary>
         internal static bool IsFolder(ModFiles entry, string path) =>
             Directory.Exists(Path.Combine(entry.Folder, (path ?? "").Replace('\\', '/').TrimStart('/')));
 

@@ -92,7 +92,7 @@ namespace ACE.Server.Tests
 
             ModWeb.Unregister("testmod");
 
-            Assert.IsNull(ModWeb.ResolveFile("testmod", "", out _));
+            Assert.IsNull(ModWeb.FindFiles("testmod"));
             Assert.IsNull(ModWeb.FindApi("testmod", "status"));
             Assert.IsFalse(ModWeb.PagesFor(AccessLevel.Admin).Any(p => p.Mod == "testmod"));
             Assert.IsTrue(ModWeb.PagesFor(AccessLevel.Admin).Any(p => p.Mod == "othermod"));
@@ -107,7 +107,7 @@ namespace ACE.Server.Tests
 
             ModWeb.Unregister(" TestMod ");
 
-            Assert.IsNull(ModWeb.ResolveFile("testmod", "", out _));
+            Assert.IsNull(ModWeb.FindFiles("testmod"));
             Assert.IsNull(ModWeb.FindApi("testmod", "status"));
             Assert.IsFalse(ModWeb.PagesFor(AccessLevel.Admin).Any(p => p.Mod == "testmod"));
         }
@@ -177,6 +177,15 @@ namespace ACE.Server.Tests
             Assert.IsInstanceOfType<PhysicalFileResult>(Serve("/mods/testmod/data.json", "data.json", http: signedIn));
             Assert.AreEqual("nosniff", signedIn.Response.Headers.XContentTypeOptions.ToString());
             Assert.AreEqual("private, no-cache", signedIn.Response.Headers.CacheControl.ToString());
+        }
+
+        [TestMethod]
+        public void ServeFile_DoesNotShowGuestsWhichRestrictedFilesExist()
+        {
+            ModWeb.RegisterFiles("testmod", root, AccessLevel.Player);
+
+            foreach (var path in new[] { "data.json", "missing.json", "sub", "sub/" })
+                Assert.IsInstanceOfType<UnauthorizedResult>(Serve("/mods/testmod/" + path, path), path);
         }
 
         private static IActionResult Serve(string requestPath, string path = null, string query = null,
