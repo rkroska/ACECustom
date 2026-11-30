@@ -48,17 +48,19 @@ namespace ACE.Server.Tests
             Assert.AreEqual(0.03f, SkillCheck.GetUnscaledCombatFactor("magic", playerAttacksMonster: false));
         }
 
-        /// <summary>A player's crossbow takes the setting; a player's bow, any monster's crossbow and a bad setting keep BowMod.</summary>
+        /// <summary>A player's T11+ crossbow in a T11+ zone takes the setting; a bow, a monster's crossbow, any out-of-scope crossbow and a bad setting keep BowMod.</summary>
         [TestMethod]
         public void BowAttributeFactor_OnlyAPlayersCrossbowTakesTheSetting()
         {
-            Assert.AreEqual(0.011f, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, 0.011));
-            Assert.AreEqual(0.009f, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, 0.009));
-            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Bow, isPlayer: true, 0.011));
-            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: false, 0.011));
-            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(null, isPlayer: true, 0.011));
-            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, double.NaN));
-            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, -0.01));
+            Assert.AreEqual(0.011f, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, inScope: true, 0.011));
+            Assert.AreEqual(0.009f, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, inScope: true, 0.009));
+            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Bow, isPlayer: true, inScope: true, 0.011));
+            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: false, inScope: true, 0.011));
+            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(null, isPlayer: true, inScope: true, 0.011));
+            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, inScope: true, double.NaN));
+            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, inScope: true, -0.01));
+            // out of scope (plain world, T10 / VoD, unstamped, zone-locked, Zone Control off; owner 2026-11-30): the bow factor
+            Assert.AreEqual(SkillFormula.BowMod, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, inScope: false, 0.011));
         }
 
         /// <summary>Both overloads give exactly the pre-change expression (float maths at 0.008f / 0.011f), so bows and atlatls don't move.</summary>
@@ -71,9 +73,9 @@ namespace ACE.Server.Tests
                 var oldDefault = Math.Max(1.0f + (attribute - 55) * 0.011f, 1.0f);
                 Assert.AreEqual(oldBow, SkillFormula.GetAttributeMod(attribute, isBow: true));
                 Assert.AreEqual(oldBow, SkillFormula.GetAttributeMod(attribute, SkillFormula.BowMod));
-                Assert.AreEqual(oldBow, SkillFormula.GetAttributeMod(attribute, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Bow, isPlayer: true, 0.011)));
+                Assert.AreEqual(oldBow, SkillFormula.GetAttributeMod(attribute, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Bow, isPlayer: true, inScope: true, 0.011)));
                 Assert.AreEqual(oldDefault, SkillFormula.GetAttributeMod(attribute, isBow: false));
-                Assert.AreEqual(oldDefault, SkillFormula.GetAttributeMod(attribute, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, 0.011)));
+                Assert.AreEqual(oldDefault, SkillFormula.GetAttributeMod(attribute, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, inScope: true, 0.011)));
             }
         }
 
@@ -82,10 +84,38 @@ namespace ACE.Server.Tests
         public void GetAttributeMod_CrossbowAtTheAtlatlFactor()
         {
             var bow = SkillFormula.GetAttributeMod(8982, SkillFormula.BowMod);
-            var crossbow = SkillFormula.GetAttributeMod(8982, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, 0.011));
+            var crossbow = SkillFormula.GetAttributeMod(8982, SkillFormula.BowAttributeFactor(ACE.Entity.Enum.CombatStyle.Crossbow, isPlayer: true, inScope: true, 0.011));
             Assert.AreEqual(72.416f, bow, 0.001f);
             Assert.AreEqual(99.197f, crossbow, 0.001f);
             Assert.AreEqual(1.370f, crossbow / bow, 0.001f);
+        }
+
+        private static ACE.Server.WorldObjects.MissileLauncher Crossbow(int? tier, int? quality)
+        {
+            var weenie = new ACE.Entity.Models.Weenie { WeenieClassId = 424270, ClassName = "TestScaledCrossbow", WeenieType = ACE.Entity.Enum.WeenieType.MissileLauncher };
+            var w = new ACE.Server.WorldObjects.MissileLauncher(weenie, new ACE.Entity.ObjectGuid(0xF0004270));
+            w.SetProperty(ACE.Entity.Enum.Properties.PropertyInt.AmmoType, (int)ACE.Entity.Enum.AmmoType.Bolt);
+            if (tier.HasValue) w.SetProperty(ACE.Entity.Enum.Properties.PropertyInt.WeaponAugScaleTier, tier.Value);
+            if (quality.HasValue) w.SetProperty(ACE.Entity.Enum.Properties.PropertyInt.WeaponAugScaleQuality, quality.Value);
+            return w;
+        }
+
+        /// <summary>IsScaledLauncher: a stamped crossbow under an enabled config is scaled; scaling off, no stamp, no quality
+        /// or an unknown tier is not, so the crossbow factor never reaches an unstamped launcher.</summary>
+        [TestMethod]
+        public void IsScaledLauncher_OnlyAStampedLauncherUnderEnabledScaling()
+        {
+            var on = ACE.Server.Managers.WeaponScaling.WeaponScalingManager.BuildDefaults();
+            on.Enabled = true;
+            var off = ACE.Server.Managers.WeaponScaling.WeaponScalingManager.BuildDefaults();
+            off.Enabled = false;
+
+            Assert.IsTrue(ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.IsScaledLauncher(Crossbow(15, 1000), on));
+            Assert.IsFalse(ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.IsScaledLauncher(Crossbow(15, 1000), off));
+            Assert.IsFalse(ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.IsScaledLauncher(Crossbow(null, null), on));
+            Assert.IsFalse(ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.IsScaledLauncher(Crossbow(15, null), on));
+            Assert.IsFalse(ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.IsScaledLauncher(Crossbow(99, 1000), on));
+            Assert.IsFalse(ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.IsScaledLauncher(null, on));
         }
 
         /// <summary>Duplicate of combatCalc.ts computeChanceHit for cross-layer parity checks.</summary>

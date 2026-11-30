@@ -45,17 +45,22 @@ namespace ACE.Server.WorldObjects
         /// crossbow_attribute_mod_factor, default 0.011 = the atlatl's DefaultMod). On weapon-scaled (T11+ Zone Control)
         /// launchers a crossbow shot equals a bow shot (one grade table for every launcher family), but its Reload -> Ready
         /// link is 1.26 s against the bow's 0.74 s, so at the bow factor it did 65-80% of a bow's damage per second while
-        /// atlatls (Strength at 0.011) did 87-108%. Bows and every non-player crossbow keep BowMod. A setting that is not
-        /// finite or is negative falls back to BowMod. "Crossbow" is the weapon's combat style, the same classifier as
-        /// WorldObject.IsBow (in the world data every WeaponType-9 launcher and every bolt-ammo launcher has it).
+        /// atlatls (Strength at 0.011) did 87-108%. The quiver ammo (quarrel 53 vs arrow 40) adds only ~0.5% per shot under
+        /// Blood Drinker x the launcher mod. Owner 2026-11-30: T11+ crossbows in T11+ zones only (<paramref name="inScope"/>:
+        /// weapon-scaled, Zone Control on, not suppressed by the weapon zone lock, the player in an enabled Zone Control
+        /// zone), so the plain world, T10 / Valley of Death, unstamped launchers and zone-locked weapons keep retail
+        /// balance. Bows, every non-player crossbow and every other crossbow keep BowMod. PvP included. A setting that is not finite or is
+        /// negative falls back to BowMod. "Crossbow" is the weapon's combat style, the same classifier as WorldObject.IsBow
+        /// (in the world data every WeaponType-9 launcher and every bolt-ammo launcher has it).
         /// </summary>
         /// <param name="style">The weapon's DefaultCombatStyle.</param>
         /// <param name="isPlayer">True when the attacker is a player.</param>
+        /// <param name="inScope">True for a weapon-scaled crossbow, Zone Control on, unlocked, in a Zone Control zone.</param>
         /// <param name="crossbowFactor">The crossbow_attribute_mod_factor setting.</param>
         /// <returns>The factor for <see cref="GetAttributeMod(int, float)"/>.</returns>
-        public static float BowAttributeFactor(CombatStyle? style, bool isPlayer, double crossbowFactor)
+        public static float BowAttributeFactor(CombatStyle? style, bool isPlayer, bool inScope, double crossbowFactor)
         {
-            if (style == CombatStyle.Crossbow && isPlayer && double.IsFinite(crossbowFactor) && crossbowFactor >= 0)
+            if (style == CombatStyle.Crossbow && isPlayer && inScope && double.IsFinite(crossbowFactor) && crossbowFactor >= 0)
                 return (float)crossbowFactor;
 
             return BowMod;
