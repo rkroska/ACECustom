@@ -377,7 +377,7 @@ namespace ACE.Server.Network.Structure
                 }
             }
 
-            // T11+ armour set ratings (owner 2026-11-30): what this piece's set gives the EXAMINER now and as a full set.
+            // T9+ armour set bonuses (owner 2026-11-30): what this piece's set gives the EXAMINER now and as a full set.
             // Appraisal output only; inserted above the provenance block like the weapon projection above.
             {
                 var setMsg = Creature.BuildSetRatingAppraisal(wo, examiner);

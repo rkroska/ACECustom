@@ -450,21 +450,38 @@ namespace ACE.Server.WorldObjects
         /// </summary>
         public int GetZoneModifierBonus(int propId)
         {
-            // T11+ armour set ratings: Hearty adds percentage points to Pct Max Health, outside the gear caps.
-            // Read here so the server's max health AND the character panel display (ZcGearDisplay) both see it.
-            // GetSetRating is 0 while the armor zone lock holds the gear, same as the lines below.
-            var setBonus = propId == ACE.Server.Managers.ZoneControl.ZoneModifiers.PctMaxHealthPct ? GetSetRating(SetLine.MaxHealthPct) : 0;
+            var v = GetZoneModifierBonusLines(propId);
+
+            // T9+ armour set bonus: Hearty is a percent of max health on top of everything else. Max health uses
+            // (1 + (Fortify + Pct Max Health) / 100), so +p% more needs p x (100 + Fortify + Pct) more points.
+            // Added here so the server's max health AND the character panel display (ZcGearDisplay) both see it.
+            // GetSetPct already drops T11+ pieces under the zone lock; T9/T10 pieces still count there.
+            if (propId == ACE.Server.Managers.ZoneControl.ZoneModifiers.PctMaxHealthPct)
+            {
+                var heartyPct = GetSetPct(SetLine.MaxHealthPct);
+                if (heartyPct > 0)
+                {
+                    var fortify = Math.Max(0, GetZoneModifierMax(ACE.Server.Managers.ZoneControl.ZoneModifiers.FortifyVitalsPct));
+                    v += SetRatings.ToRating(SetLine.MaxHealthPct, heartyPct, fortify + Math.Max(0, v));
+                }
+            }
+            return v;
+        }
+
+        /// <summary>The worn Zone Control lines alone (no set bonus): 0 under the armor zone lock, gear caps applied.</summary>
+        public int GetZoneModifierBonusLines(int propId)
+        {
             if (zoneModifierCache == null)
-                return setBonus;
+                return 0;
             // armor zone lock: the whole 50200 block is ZC-line-only (retail items never carry
             // these props), so outside authored areas the worn lines contribute nothing at all
             if (ACE.Server.Managers.ZoneControl.ZoneControlManager.WornPowerSuppressed(this))
                 return 0;
             if (!zoneModifierCache.TryGetValue(propId, out var v))
-                return setBonus;
+                return 0;
             if (v > 0 && IsGearCapLineProp(propId))
                 v = Math.Min(v, GetGearCap(ACE.Server.Managers.ZoneScaling.ZoneStat.GearCapLine, 2500));
-            return v + setBonus;
+            return v;
         }
 
         /// <summary>The 50200-block props that are anchored SET lines and read under gear_cap_line.</summary>

@@ -2025,8 +2025,8 @@ namespace ACE.Server.Command.Handlers
             var formula = AttributeFormula.GetFormula(p, hp.Vital, true);
             var fortify = p.GetZoneModifierMax(ACE.Server.Managers.ZoneControl.ZoneModifiers.FortifyVitalsPct);
             var pctHp = p.GetZoneModifierBonus(ACE.Server.Managers.ZoneControl.ZoneModifiers.PctMaxHealthPct);
-            // T11+ Hearty set bonus rides the same Pct line (outside the gear cap): take it out before comparing with the items
-            var setPct = p.GetSetRating(ACE.Server.Entity.SetLine.MaxHealthPct);
+            // T9+ Hearty set bonus rides the same Pct line (outside the gear cap): take it out before comparing with the items
+            var setPct = pctHp - p.GetZoneModifierBonusLines(ACE.Server.Managers.ZoneControl.ZoneModifiers.PctMaxHealthPct);
             var worn = 0; var wornWithRecord = 0; var rawFortifyMax = 0; var rawPct = 0; var rawGearHp = 0;
             foreach (var wo in p.EquippedObjects.Values)
             {

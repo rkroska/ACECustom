@@ -7,111 +7,130 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace ACE.Server.Tests
 {
-    /// <summary>T11+ armour set ratings (owner 2026-11-30, docs/T11_SET_RATINGS_DESIGN.md): the pure formula.</summary>
+    /// <summary>T9+ armour set bonuses (owner 2026-11-30, percent, docs/T11_SET_RATINGS_DESIGN.md): the pure formula.</summary>
     [TestClass]
     public class SetRatingsTests
     {
-        private static SetRatings.Settings Defaults()
-            => SetRatings.Settings.Parse(2.0, 2.0, "0.25,0.5,0.75,1.0", "Dexterous=1.0,Swift=1.0");
+        private static SetRatings.Settings Defaults() => SetRatings.Settings.Parse("0.25,0.5,0.75,1.0", "");
+
+        private static float Pos(int r) => (100 + r) / 100f;      // Creature.GetPositiveRatingMod
+        private static float Neg(int r) => 100f / (100 + r);      // Creature.GetNegativeRatingMod
 
         [TestMethod]
-        public void TierScale_RunsFromOneAtT11ToTwoAtT25_AndClamps()
-        {
-            Assert.AreEqual(1.0, SetRatings.TierScale(11), 1e-9);
-            Assert.AreEqual(2.0, SetRatings.TierScale(25), 1e-9);
-            Assert.AreEqual(1.5, SetRatings.TierScale(18), 1e-9);
-            Assert.AreEqual(1.0, SetRatings.TierScale(5), 1e-9);
-            Assert.AreEqual(2.0, SetRatings.TierScale(40), 1e-9);
-        }
-
-        [TestMethod]
-        public void CountFactor_UnderTwoIsZero_AboveListUsesLast()
-        {
-            var f = new[] { 0.25, 0.5, 0.75, 1.0 };
-            Assert.AreEqual(0.0, SetRatings.CountFactor(1, f));
-            Assert.AreEqual(0.25, SetRatings.CountFactor(2, f));
-            Assert.AreEqual(1.0, SetRatings.CountFactor(5, f));
-            Assert.AreEqual(1.0, SetRatings.CountFactor(9, f));
-            Assert.AreEqual(5, SetRatings.MaxCountedPieces(f));
-        }
-
-        [TestMethod]
-        public void Defenders_FullSet_MatchesTheDesignTable()
+        public void FullSetPercents_MatchTheOwnerTable()
         {
             var s = Defaults();
-            Assert.AreEqual(138, SetRatings.Bonus(EquipmentSet.Defenders, 5, 11, s));
-            Assert.AreEqual(276, SetRatings.Bonus(EquipmentSet.Defenders, 5, 25, s));
-            Assert.AreEqual(168, SetRatings.Bonus(EquipmentSet.Defenders, 5, 14, s));
-            Assert.AreEqual(84, SetRatings.Bonus(EquipmentSet.Defenders, 3, 14, s));
-            Assert.AreEqual(35, SetRatings.Bonus(EquipmentSet.Defenders, 2, 11, s));   // 34.5 rounds away from zero
+            Assert.AreEqual(10, SetRatings.Pct(EquipmentSet.Soldiers, 5, s));
+            Assert.AreEqual(10, SetRatings.Pct(EquipmentSet.Defenders, 5, s));
+            Assert.AreEqual(15, SetRatings.Pct(EquipmentSet.Dexterous, 5, s));
+            Assert.AreEqual(3, SetRatings.Pct(EquipmentSet.Swift, 5, s));
+            Assert.AreEqual(10, SetRatings.Pct(EquipmentSet.Hearty, 5, s));
+            Assert.AreEqual(20, SetRatings.Pct(EquipmentSet.Lightningproof, 5, s));
+            Assert.AreEqual(0, SetRatings.Pct(EquipmentSet.Tinkers, 5, s));
+            Assert.AreEqual(0, SetRatings.Pct(EquipmentSet.Crafters, 5, s));
         }
 
         [TestMethod]
-        public void ProofSets_GiveDouble_DexterousAndSwift_GiveHalf()
+        public void PieceCounts_GiveAQuarterPerPieceFromTwo()
         {
             var s = Defaults();
-            Assert.AreEqual(276, SetRatings.Bonus(EquipmentSet.Lightningproof, 5, 11, s));
-            Assert.AreEqual(69, SetRatings.Bonus(EquipmentSet.Dexterous, 5, 11, s));
-            Assert.AreEqual(3, SetRatings.Bonus(EquipmentSet.Swift, 5, 11, s));
-            Assert.AreEqual(6, SetRatings.Bonus(EquipmentSet.Swift, 5, 25, s));
-            Assert.AreEqual(6, SetRatings.Bonus(EquipmentSet.Hearty, 5, 11, s));
+            Assert.AreEqual(0, SetRatings.Pct(EquipmentSet.Defenders, 1, s));
+            Assert.AreEqual(2.5, SetRatings.Pct(EquipmentSet.Defenders, 2, s), 1e-9);
+            Assert.AreEqual(5, SetRatings.Pct(EquipmentSet.Defenders, 3, s), 1e-9);
+            Assert.AreEqual(7.5, SetRatings.Pct(EquipmentSet.Defenders, 4, s), 1e-9);
+            Assert.AreEqual(10, SetRatings.Pct(EquipmentSet.Defenders, 9, s), 1e-9);
+            Assert.AreEqual(5, SetRatings.MaxCountedPieces(s.CountFactors));
         }
 
         [TestMethod]
-        public void BelowT11_AndSetsWithNoLine_GiveNothing()
+        public void PositiveLines_GiveThePercentWhateverTheRatingAlreadyIs()
         {
-            var s = Defaults();
-            Assert.AreEqual(0, SetRatings.Bonus(EquipmentSet.Defenders, 5, 10, s));
-            Assert.AreEqual(0, SetRatings.Bonus(EquipmentSet.Tinkers, 5, 20, s));
-            Assert.AreEqual(0, SetRatings.Bonus(EquipmentSet.Crafters, 5, 20, s));
-            Assert.AreEqual(0, SetRatings.Bonus(EquipmentSet.Defenders, 1, 20, s));
+            foreach (var r in new[] { 0, 36, 134, 864, 1414 })   // T9 .. T13+ median damage ratings (2026-11-30 pull)
+            {
+                var x = SetRatings.ToRating(SetLine.DamageMelee, 10, r);
+                Assert.AreEqual(1.10, Pos(r + x) / Pos(r), 0.006, $"R={r}");
+            }
         }
 
         [TestMethod]
-        public void SetTier_IsLowestOfTheHighestCountedPieces()
+        public void NegativeLines_TakeThePercentOffWhateverTheRatingAlreadyIs()
         {
-            Assert.AreEqual(12, SetRatings.SetTier(new[] { 15, 12, 14 }, 5));
-            // six pieces worn, five count: the T11 straggler is dropped
-            Assert.AreEqual(14, SetRatings.SetTier(new[] { 15, 15, 14, 16, 14, 11 }, 5));
+            foreach (var r in new[] { 0, 50, 400, 1228 })
+            {
+                var x = SetRatings.ToRating(SetLine.DamageResist, 10, r);
+                Assert.AreEqual(0.90, Neg(r + x) / Neg(r), 0.005, $"R={r}");
+            }
+            // proof (20%) stacks multiplicatively on top of Defender's (10%): 0.9 x 0.8
+            var dr = 400;
+            var withDef = dr + SetRatings.ToRating(SetLine.DamageResist, 10, dr);
+            var withProof = withDef + SetRatings.ToRating(SetLine.ElementResist, 20, withDef);
+            Assert.AreEqual(0.72, Neg(withProof) / Neg(dr), 0.005);
         }
 
         [TestMethod]
-        public void Totals_GroupBySet_IgnorePreT11Pieces_AndSplitElements()
+        public void CritChance_IsPoints_AndReductionsAreHeldUnder90()
+        {
+            Assert.AreEqual(3, SetRatings.ToRating(SetLine.Crit, 3, 500));
+            Assert.AreEqual(900, SetRatings.ToRating(SetLine.DamageResist, 99, 0));   // held at 90% less
+            Assert.AreEqual(0, SetRatings.ToRating(SetLine.DamageResist, 0, 300));
+            Assert.AreEqual(0, SetRatings.ToRating(SetLine.DamageResist, 10, -500));  // deeply negative rating: basis floored at 1, never flips sign
+        }
+
+        [TestMethod]
+        public void PieceTier_ReadsT9AndT10FromWhatLootStamps()
+        {
+            Assert.AreEqual(14, SetRatings.PieceTier(14, 0, 0, 0));
+            Assert.AreEqual(10, SetRatings.PieceTier(0, 750, 0, 0));
+            Assert.AreEqual(10, SetRatings.PieceTier(0, 0, 725, 0));
+            Assert.AreEqual(10, SetRatings.PieceTier(0, 0, 0, 7));
+            Assert.AreEqual(9, SetRatings.PieceTier(0, 550, 0, 3));
+            Assert.AreEqual(9, SetRatings.PieceTier(0, 500, 0, 0));
+            Assert.AreEqual(9, SetRatings.PieceTier(0, 0, 0, 3));
+            Assert.AreEqual(0, SetRatings.PieceTier(0, 180, 0, 2));   // T8
+            Assert.AreEqual(0, SetRatings.PieceTier(0, 150, 0, 0));   // T7
+            Assert.AreEqual(0, SetRatings.PieceTier(0, 0, 0, 0));
+        }
+
+        [TestMethod]
+        public void Totals_GroupBySet_IgnoreBelowT9_AndSplitElements()
         {
             var worn = new List<(EquipmentSet, int)>
             {
-                (EquipmentSet.Defenders, 14), (EquipmentSet.Defenders, 14), (EquipmentSet.Defenders, 14),
-                (EquipmentSet.Defenders, 9),                                       // pre-T11: ignored
-                (EquipmentSet.Coldproof, 11), (EquipmentSet.Coldproof, 11),
+                (EquipmentSet.Defenders, 9), (EquipmentSet.Defenders, 14), (EquipmentSet.Defenders, 10),
+                (EquipmentSet.Defenders, 0),                                       // below T9: ignored
+                (EquipmentSet.Coldproof, 11), (EquipmentSet.Coldproof, 9),
                 (EquipmentSet.Soldiers, 12),                                       // one piece: group, no bonus
+                (EquipmentSet.Tinkers, 12), (EquipmentSet.Tinkers, 12),            // no line: ignored
             };
             var t = SetRatings.Totals.Build(worn, Defaults());
-            Assert.AreEqual(84, t.Get(SetLine.DamageResist));
-            Assert.AreEqual(69, t.GetElement(DamageType.Cold));                   // 2 pc: 69 x 1 x 2 x 0.25 x 2
+            Assert.AreEqual(5, t.Get(SetLine.DamageResist), 1e-9);
+            Assert.AreEqual(5, t.GetElement(DamageType.Cold), 1e-9);               // 2 pc of 20%
             Assert.AreEqual(0, t.GetElement(DamageType.Fire));
-            Assert.AreEqual(69, t.GetElement(DamageType.Cold | DamageType.Slash)); // mixed damage still matches
+            Assert.AreEqual(5, t.GetElement(DamageType.Cold | DamageType.Slash), 1e-9);
             Assert.AreEqual(0, t.Get(SetLine.DamageMelee));
             Assert.AreEqual(3, t.Groups.Count);
             Assert.AreEqual(3, t.Groups.Single(g => g.Set == EquipmentSet.Defenders).Pieces);
         }
 
         [TestMethod]
-        public void ParseOverrides_AcceptsNameVariants_AndSkipsJunk()
+        public void ParseOverrides_AcceptsNameVariantsAndPercentSigns_AndSkipsJunk()
         {
-            var m = SetRatings.ParseOverrides("Soldier's=1.5, defenders=0.5,  swift=1 ,Bogus=3, Hearty=x, Tinkers=2");
-            Assert.AreEqual(1.5, m[EquipmentSet.Soldiers]);
-            Assert.AreEqual(0.5, m[EquipmentSet.Defenders]);
-            Assert.AreEqual(1.0, m[EquipmentSet.Swift]);
+            var m = SetRatings.ParseOverrides("Soldier's=12, defenders=8%,  swift=4 ,Bogus=3, Hearty=x, Tinkers=2");
+            Assert.AreEqual(12, m[EquipmentSet.Soldiers]);
+            Assert.AreEqual(8, m[EquipmentSet.Defenders]);
+            Assert.AreEqual(4, m[EquipmentSet.Swift]);
             Assert.IsFalse(m.ContainsKey(EquipmentSet.Hearty));
-            Assert.IsFalse(m.ContainsKey(EquipmentSet.Tinkers));   // no line: not a set we size
+            Assert.IsFalse(m.ContainsKey(EquipmentSet.Tinkers));
             Assert.AreEqual(3, m.Count);
+            var s = SetRatings.Settings.Parse("0.25,0.5,0.75,1.0", "Hearty=8");
+            Assert.AreEqual(8, SetRatings.Pct(EquipmentSet.Hearty, 5, s));
         }
 
         [TestMethod]
         public void ParseFactors_EmptyMeansNoSetCounts()
         {
-            var s = SetRatings.Settings.Parse(2.0, 2.0, "", "");
-            Assert.AreEqual(0, SetRatings.Bonus(EquipmentSet.Defenders, 5, 20, s));
+            var s = SetRatings.Settings.Parse("", "");
+            Assert.AreEqual(0, SetRatings.Pct(EquipmentSet.Defenders, 5, s));
             CollectionAssert.AreEqual(new[] { 0.5, 1.0 }, SetRatings.ParseFactors("0.5; 1.0, -2, nope").ToArray());
         }
 
@@ -120,9 +139,11 @@ namespace ACE.Server.Tests
         {
             foreach (var set in SetRatings.Lines.Keys)
             {
-                var text = SetRatings.Describe(set, 123) + SetRatings.DisplayName(set);
+                var text = SetRatings.Describe(set, 7.5) + SetRatings.DisplayName(set);
                 Assert.IsTrue(text.All(c => c < 128), $"{set}: {text}");
             }
+            Assert.AreEqual("20% less lightning damage taken", SetRatings.Describe(EquipmentSet.Lightningproof, 20));
+            Assert.AreEqual("+2.5% damage with melee attacks", SetRatings.Describe(EquipmentSet.Soldiers, 2.5));
         }
     }
 }
