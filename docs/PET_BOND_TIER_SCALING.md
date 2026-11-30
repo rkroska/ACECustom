@@ -332,7 +332,21 @@ To turn on (all read on every hit, no restart, no resummon):
     /modifybool pet_bond_tier_scaling_enabled true
 
 To turn off: `/modifybool pet_bond_tier_scaling_enabled false`. With `pet_combat_outgoing_damage_event_debug_log` on,
-each pet hit logs `bondTierMult=`. Unit tests: PetBondTierScalingTests. Not yet tested in game.
+each pet hit logs `bondTierMult=`. Unit tests: PetBondTierScalingTests.
+
+Tested in game 2026-11-30 (local server, test merge test/armour-petbond, multiplier 5, regular monsters):
+
+| Pet bond | Tier | Multiplier expected | Multiplier logged |
+|---|---|---|---|
+| 1,100 | 11 | 1.00 | 1.00 |
+| 1,100 | 12 | 2.90 | 2.90 |
+| 1,100 | 13 | 2.62 | 2.62 |
+| 1,100 | 15 | 5.85 | 5.86 |
+| 500 | 12 | 1.70 | 1.70 |
+| 500 | 15 | 2.23 | 2.23 |
+
+At bond 1,100 a tier 12 hit keeps the same share of its damage as a tier 11 hit (0.00491 of the pre-protection hit on
+the same species). A bond change counts on the next hit, without a resummon. Leaders and bosses were not measured.
 
 ## 9. Settings (all new, live, off by default)
 
