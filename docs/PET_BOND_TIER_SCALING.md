@@ -348,18 +348,15 @@ Tested in game 2026-11-30 (local server, test merge test/armour-petbond, multipl
 At bond 1,100 a tier 12 hit keeps the same share of its damage as a tier 11 hit (0.00491 of the pre-protection hit on
 the same species). A bond change counts on the next hit, without a resummon. Leaders and bosses were not measured.
 
-## 9. Settings (all new, live, off by default)
+## 9. Settings
 
-| Setting | Start value | Meaning |
-|---|---|---|
-| `pet_bond_tier_scaling_enabled` | false | Master switch |
-| `pet_bond_tier_scaling_bond_t12` | 650 | Bond for full strength at tier 12 |
-| `pet_bond_tier_scaling_bond_per_tier` | 61.5 | Added per tier above 12 |
-| `pet_bond_tier_scaling_gap_overrides` | empty | Hand-set gap per tier, `tier:factor` pairs |
-| `pet_bond_xp_endgame_min_share` | 0 (proposed 0.25) | Share floor for bond XP on tier 11+ zone kills |
-| `pet_bond_xp_endgame_tier_step` | 1.0 (proposed 2.4) | Bond XP multiplier per tier above 11 |
+The settings that exist are the five in section 8d (`pet_bond_tier_scaling_enabled`, `_first_tier`,
+`_bond_first_tier` 1000, `_bond_per_tier` 34.6, `_max_gap`). Earlier drafts of this plan proposed others that were
+NOT built and are not valid keys: `pet_bond_tier_scaling_bond_t12`, `pet_bond_tier_scaling_gap_overrides`,
+`pet_bond_xp_endgame_min_share` and `pet_bond_xp_endgame_tier_step`. The two bond XP settings belong to the open
+question of how bond is earned at tier 11+ (section 7), which is still undecided.
 
-## 10. Order of work
+## 10. Order of work (as planned; steps 1-5 are done for tiers 11-15, see 8a-8d)
 
 1. Owner answers section 7.
 2. Survey owners' kill XP bonuses and set the hours per tier.
