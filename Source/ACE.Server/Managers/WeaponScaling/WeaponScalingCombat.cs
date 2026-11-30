@@ -82,14 +82,22 @@ namespace ACE.Server.Managers.WeaponScaling
         /// exclude BOTH launchers and casters, because those two lanes scale through a MOD
         /// instead.</summary>
         private static bool TryResolve(WorldObject weapon, out double k, out WeaponScalingTier tierRow)
+            => TryResolve(weapon, WeaponScalingManager.Current, out k, out tierRow);
+
+        /// <summary>TryResolve against an explicit config (the live one above; tests pass their own).</summary>
+        /// <param name="weapon">The weapon.</param>
+        /// <param name="cfg">The weapon-scaling config.</param>
+        /// <param name="k">The resolved family k at the weapon's quality.</param>
+        /// <param name="tierRow">The weapon's tier row.</param>
+        /// <returns>True when the weapon is stamped and its family and tier resolve.</returns>
+        private static bool TryResolve(WorldObject weapon, WeaponScalingConfig cfg, out double k, out WeaponScalingTier tierRow)
         {
             k = 0;
             tierRow = null;
 
-            if (weapon == null)
+            if (weapon == null || cfg == null)
                 return false;
 
-            var cfg = WeaponScalingManager.Current;
             if (!cfg.Enabled)
                 return false;
 
@@ -220,6 +228,22 @@ namespace ACE.Server.Managers.WeaponScaling
                 return 1f;
             return (float)WeaponScalingManager.EvNormalization(vEff);
         }
+
+        /// <summary>True when this launcher's damage modifier comes from weapon scaling (the system is on and the launcher is
+        /// stamped with a family, tier and quality), i.e. <see cref="TryGetLauncherDamageMod"/> would succeed. Cheap: no
+        /// holder, no tier steps. Used to keep the crossbow attribute factor (SkillFormula.BowAttributeFactor) to the
+        /// weapon-scaled launchers it was measured on.</summary>
+        /// <param name="weapon">The launcher.</param>
+        /// <returns>True for a weapon-scaled launcher.</returns>
+        public static bool IsScaledLauncher(WorldObject weapon)
+            => IsScaledLauncher(weapon, WeaponScalingManager.Current);
+
+        /// <summary><see cref="IsScaledLauncher(WorldObject)"/> against an explicit config (tests: no store needed).</summary>
+        /// <param name="weapon">The launcher.</param>
+        /// <param name="cfg">The weapon-scaling config to resolve against.</param>
+        /// <returns>True for a weapon-scaled launcher under <paramref name="cfg"/>.</returns>
+        internal static bool IsScaledLauncher(WorldObject weapon, WeaponScalingConfig cfg)
+            => weapon is MissileLauncher && TryResolve(weapon, cfg, out _, out _);
 
         /// <summary>Launcher grading (owner 2026-08-01): bows have ALWAYS scaled through their
         /// damage modifier — the multiplier applies to (ammo + Blood Drinker + elemental), and BD
