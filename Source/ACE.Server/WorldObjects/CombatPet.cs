@@ -176,6 +176,24 @@ namespace ACE.Server.WorldObjects
         }
 
         /// <summary>
+        /// This pet's bond level for bond scaling by tier (DamageEvent): the summoning essence's bond, read live so bond
+        /// gained during a fight counts at once. 0 when bond is off, the essence is gone, or it is not attuned.
+        /// </summary>
+        public int GetBondLevelForTierScaling()
+        {
+            if (!ServerConfig.pet_bond_enabled.Value)
+                return 0;
+
+            var device = TryGetSummoningDevice();
+            if (device == null || !device.IsCombatPetDevice() || !device.IsPetBondAttuned)
+                return 0;
+
+            var capRaw = (int)ServerConfig.pet_bond_level_cap.Value;
+            var cap = capRaw <= 0 ? int.MaxValue : Math.Max(1, capRaw);
+            return Math.Clamp(device.PetBondLevel ?? 0, 0, cap);
+        }
+
+        /// <summary>
         /// The GUID of the PetDevice that summoned this CombatPet.
         /// </summary>
         public ObjectGuid SummoningDeviceGuid => _summoningDeviceGuid;

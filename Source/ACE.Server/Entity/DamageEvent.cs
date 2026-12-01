@@ -177,6 +177,9 @@ namespace ACE.Server.Entity
         /// <summary>pet_combat_endgame_damage_dealt_multiplier applied when a CombatPet hits a v11+ zone monster (1 if not applicable).</summary>
         public float DebugCombatPetEndgameDamageDealtMultiplier = 1.0f;
 
+        /// <summary>Bond scaling by tier (pet_bond_tier_scaling_*) applied when a CombatPet hits a zone monster above tier 11 (1 if not applicable).</summary>
+        public float DebugCombatPetBondTierMultiplier = 1.0f;
+
         /// <summary>Owner resistance mod computed via Player.GetResistanceMod when defender is a CombatPet (NaN if not computed).</summary>
         public float DebugCombatPetOwnerResistanceMod = float.NaN;
 
@@ -827,6 +830,7 @@ namespace ACE.Server.Entity
             // rescale to a v11+ monster's defenses; this is the pet system's own knob for that gap. Applied to the
             // finished hit, after DamageMitigated is booked, and only against a zone-governed monster at v11+.
             DebugCombatPetEndgameDamageDealtMultiplier = 1.0f;
+            DebugCombatPetBondTierMultiplier = 1.0f;
             if (Damage > 0 && attacker is CombatPet && !(defender is Pet))
             {
                 var dealtMult = (float)ServerConfig.pet_combat_endgame_damage_dealt_multiplier.Value;
@@ -835,6 +839,26 @@ namespace ACE.Server.Entity
                 {
                     DebugCombatPetEndgameDamageDealtMultiplier = dealtMult;
                     Damage *= dealtMult;
+                }
+
+                // Bond scaling by tier (owner 2026-11-30): a monster's tier defenses cut pet damage more each tier above
+                // 11; a pet closes that gap in step with its bond (PetBondTierScaling). Every number is a live property.
+                if (ServerConfig.pet_bond_tier_scaling_enabled.Value && attacker is CombatPet bondPet)
+                {
+                    var gap = ACE.Server.Managers.ZoneControl.ZoneControlManager.PetTierGapFor(defender, out var monsterTier);
+                    var firstTier = (int)Math.Max(12, ServerConfig.pet_bond_tier_scaling_first_tier.Value);
+                    if (gap > 1.0 && monsterTier >= firstTier)
+                    {
+                        var needed = PetBondTierScaling.BondNeeded(monsterTier, ServerConfig.pet_bond_tier_scaling_bond_first_tier.Value,
+                            ServerConfig.pet_bond_tier_scaling_bond_per_tier.Value, firstTier);
+                        var bondMult = (float)PetBondTierScaling.Multiplier(gap, bondPet.GetBondLevelForTierScaling(), needed,
+                            ServerConfig.pet_bond_tier_scaling_max_gap.Value);
+                        if (bondMult > 1.0f && !float.IsNaN(bondMult) && !float.IsInfinity(bondMult))
+                        {
+                            DebugCombatPetBondTierMultiplier = bondMult;
+                            Damage *= bondMult;
+                        }
+                    }
                 }
             }
 
@@ -1348,7 +1372,7 @@ namespace ACE.Server.Entity
                 ? $"baseRolled={BaseDamage:F2} range={BaseDamageMod.Range} bonus={BaseDamageMod.DamageBonus} lumFlat={DebugLuminanceFlatDamageBonus}"
                 : $"baseRolled={BaseDamage:F2} lumFlat={DebugLuminanceFlatDamageBonus}";
             return
-                $"[CombatPetOutgoing] pet={pet.Name} petWcid={pet.WeenieClassId} tgt={defender.Name} tgtWcid={defender.WeenieClassId} {CombatType} {DamageType} evade={Evaded} crit={IsCritical} {baseLine} preMit={DamageBeforeMitigation:F2} endgameDealtMult={DebugCombatPetEndgameDamageDealtMultiplier:F2} final={Damage:F2}";
+                $"[CombatPetOutgoing] pet={pet.Name} petWcid={pet.WeenieClassId} tgt={defender.Name} tgtWcid={defender.WeenieClassId} {CombatType} {DamageType} evade={Evaded} crit={IsCritical} {baseLine} preMit={DamageBeforeMitigation:F2} endgameDealtMult={DebugCombatPetEndgameDamageDealtMultiplier:F2} final={Damage:F2} bondTierMult={DebugCombatPetBondTierMultiplier:F2}";
         }
 
         private string BuildExtensiveDebugLog(Creature attacker, Creature defender)
