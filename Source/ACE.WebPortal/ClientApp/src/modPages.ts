@@ -30,14 +30,28 @@ export interface ModPage {
   key: string
   title: string
   url: string
-  section?: string | null
+  /** Where the menu lists it: as the mod registered it, or as an admin placed it (Menu Layout). */
+  area: ModMenuArea
+  section: string
   icon?: string | null
   minAccess?: number | string | null
   order: number
 }
 
-/** The section mod pages go in when they don't name one. */
-export const MOD_PAGES_SECTION = 'Community'
+/** The player menu, or under Admin Tools. */
+export type ModMenuArea = 'player' | 'admin'
+
+/** The list arrives in menu order; this only splits it into headings (names ignore case), keeping that order. */
+export function groupByHeading<T>(pages: T[], headingOf: (page: T) => string): [string, T[]][] {
+  const groups = new Map<string, [string, T[]]>()
+  for (const page of pages) {
+    const heading = headingOf(page)
+    const id = heading.toLowerCase()
+    if (!groups.has(id)) groups.set(id, [heading, []])
+    groups.get(id)![1].push(page)
+  }
+  return Array.from(groups.values())
+}
 
 /** Icon names a mod can pass to ModWeb.RegisterPage (case-insensitive). Anything else gets the puzzle piece. */
 const MOD_PAGE_ICONS: Record<string, LucideIcon> = {
@@ -123,6 +137,13 @@ function discover(login: string, signedIn: boolean) {
       retryTimer = setTimeout(() => discover(login, signedIn), delay)
     },
   )
+}
+
+/** Fetch the list again, after the menu layout was saved. The old list stays up until the answer arrives. */
+export function reloadModPages() {
+  const { isAuthenticated, accessLevel } = useAuthStore.getState()
+  pending = null
+  discover(`${isAuthenticated}:${accessLevel}`, isAuthenticated)
 }
 
 /** The mod pages this login may see; refetched when the login changes, retried while a request fails. */
