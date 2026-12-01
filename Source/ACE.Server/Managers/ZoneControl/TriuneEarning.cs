@@ -130,6 +130,9 @@ namespace ACE.Server.Managers.ZoneControl
         // per player: the own tier's "Creature, Item and Life are full" as their client last got it in full - a kill that fills
         // the tier must send the zero skill rates at once, not on the next full push
         private static readonly ConditionalWeakTable<Player, StrongBox<bool>> SentTierDone = new();
+        // per player: "an attack skill can still grow here" as their client last got it in full - a skill reaching its ceiling
+        // (or bought up to the floor) must send the skill pace at once, not on the next full push
+        private static readonly ConditionalWeakTable<Player, StrongBox<bool>> SentSkillsGrow = new();
         // per player: the own tier their client last got in full - the first push after moving up (a kill, a settings edit,
         // a login) sends the whole new tier, not only the kill count
         private static readonly ConditionalWeakTable<Player, StrongBox<int>> SentOwnTier = new();
@@ -952,6 +955,13 @@ namespace ACE.Server.Managers.ZoneControl
             var kills = (long)Math.Floor(roll ? WeekRollKills(player, cfg) : WeekKills(player, cfg));
             var values = new Dictionary<PropertyInt64, long> { [PropertyInt64.AugHuntWeekKills] = kills };
             var schools = row != null && row.Points > 0 && SchoolGems.GemsDropAt(cfg, own) && !AugMove.AwaitsMove(player);
+            // the T15+ attack-skill pace: also with C/I/L full (owner 2026-11-30), only while a skill sits from the floor up to
+            // under the ceiling (what AutoGain can grow)
+            var skillsGrow = schools && !rollBands && SchoolGems.CanEarnAny(player, cfg, own);
+            var sentGrow = SentSkillsGrow.GetValue(player, _ => new StrongBox<bool>(skillsGrow));
+            if (sentGrow.Value != skillsGrow)
+                full = true;
+            sentGrow.Value = skillsGrow;
             // the pool's need moves with every kill (and every luminance buy): sent each time, like the kill count
             if (pool)
                 values[PropertyInt64.AugPoolNeed] = tierDone ? 0 : ToWire(AugPool.NeedLeft(player, cfg, own));   // C/I/L full: the tier is done
@@ -971,8 +981,6 @@ namespace ACE.Server.Managers.ZoneControl
                 // C/I/L full: the pool takes no more kills (no value a kill, no ETA on the card)
                 values[PropertyInt64.AugPoolValuePerKill1] = pool && !roll && !tierDone ? ToWire(AugPool.ValueOfRate(cfg, row, Rate1(row))) : 0;
                 values[PropertyInt64.AugPoolValuePerKill2] = pool && !roll && !tierDone ? ToWire(AugPool.ValueOfRate(cfg, row, Rate2(row))) : 0;
-                // the T15+ attack-skill pace: also with C/I/L full (owner 2026-11-30)
-                var skillsGrow = schools && !rollBands;
                 values[PropertyInt64.AugHuntKillsPerSchool1] = skillsGrow ? KillsPer(GemChance1(row)) : 0;
                 values[PropertyInt64.AugHuntKillsPerSchool2] = skillsGrow ? KillsPer(GemChance2(row)) : 0;
                 var stored = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
