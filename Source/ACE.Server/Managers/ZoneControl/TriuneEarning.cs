@@ -794,8 +794,11 @@ namespace ACE.Server.Managers.ZoneControl
                     player.SendMessage($"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, stored)}).", ChatMessageType.Broadcast);
                 else if (kills < b1 && after >= b1)
                     // the T15+ kill roll: band 2 may be set faster or slower than band 1 - say its chance, not a direction
+                    // only the attack skills can still gain (Creature / Item / Life full or their rewards used): their chances set the pace
                     player.SendMessage(roll
                         ? $"Your kills here now have a 1 in {row.RollOdds2:N0} chance each until the week turns ({NextResetText(cfg, stored)})."
+                        : !canStillEarn ? (!(GemChance2(row) > 0) ? $"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, stored)})."
+                            : $"Your hunting now earns augmentations at {PoolPace(GemChance1(row), GemChance2(row))} until the week turns ({NextResetText(cfg, stored)}).")
                         : !(Rate2(row) > 0) ? $"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, stored)})."
                         : $"Your hunting now earns augmentations at {PoolPace(Rate1(row), Rate2(row))} until the week turns ({NextResetText(cfg, stored)}).", ChatMessageType.Broadcast);
             }
@@ -1186,7 +1189,9 @@ namespace ACE.Server.Managers.ZoneControl
                 var floor = GemFloor(cfg, own);
                 var ceiling = GemCeiling(cfg, own);
                 lines.Add($"  Attack skills ({floor:N0} needed to grow here): {string.Join(", ", SchoolGems.Schools.Select(sc => SchoolSoFar(sc.Name, SchoolGems.Power(player, sc), floor, ceiling)))}."
-                    + (AugRoll.TierDone(player, cfg, own) ? " Creature, Item and Life are full for this tier; attack skills still grow here." : ""));
+                    + (!AugRoll.TierDone(player, cfg, own) ? ""
+                        : SchoolGems.CanEarnAny(player, cfg, own) ? " Creature, Item and Life are full for this tier; attack skills still grow here."
+                        : " Creature, Item and Life are full for this tier."));
             }
 
             return lines;
