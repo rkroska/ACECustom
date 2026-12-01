@@ -238,6 +238,7 @@ keep running the old copy of the mod until something replaces them.
 
 - `section` groups entries under a heading in the player menu. With none, they go under **Community**, between the
   player pages and the admin tools. Lower `order` comes first, then title.
+- A heading holds at most 40 characters: a longer `section` is cut, and control characters become spaces.
 - What a mod registers is only the default. An Admin can move any mod page on **Admin Tools > Server Management >
   Menu Layout**: to the player menu or Admin Tools, under an existing or new heading, in any order. The choice is
   saved on the server (`ace_auth.portal_mod_menu_layout`) and survives restarts and mod reloads; **Reset to mod

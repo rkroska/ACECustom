@@ -184,6 +184,22 @@ namespace ACE.Server.Web
             return clean;
         }
 
+        /// <summary>
+        /// A mod's section made into a heading the layout accepts (a page under any other could not be reordered or
+        /// saved): control characters become spaces and a long name is cut. Null when nothing is left.
+        /// </summary>
+        public static string FitHeading(string section)
+        {
+            var heading = new string((section ?? "").Select(c => char.IsControl(c) ? ' ' : c).ToArray()).Trim();
+            if (heading.Length > MaxHeadingLength)
+            {
+                // Don't leave half of a two-part character at the cut.
+                var length = char.IsHighSurrogate(heading[MaxHeadingLength - 1]) ? MaxHeadingLength - 1 : MaxHeadingLength;
+                heading = heading.Substring(0, length).TrimEnd();
+            }
+            return heading.Length == 0 ? null : heading;
+        }
+
         private static string CleanHeading(string heading)
         {
             heading = heading?.Trim();

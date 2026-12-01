@@ -208,9 +208,17 @@ namespace ACE.Server.Tests
             public ModMenuLayoutRecord Record;
             public bool FailReads;
             public bool FailWrites;
+            /// <summary>The write is kept, but the caller is told it failed.</summary>
+            public bool LoseWriteReplies;
             public ModMenuLayoutRecord Read() => FailReads ? throw new InvalidOperationException("down") : Record;
-            public void Write(ModMenuLayoutRecord record, string savedBy) =>
-                Record = FailWrites ? throw new InvalidOperationException("down") : record;
+            public void Write(ModMenuLayoutRecord record, string savedBy)
+            {
+                if (FailWrites)
+                    throw new InvalidOperationException("down");
+                Record = record;
+                if (LoseWriteReplies)
+                    throw new InvalidOperationException("connection lost");
+            }
         }
 
         [TestMethod]
@@ -252,6 +260,21 @@ namespace ACE.Server.Tests
 
             Assert.AreEqual(0, store.Current().Revision);
             Assert.AreEqual(0, store.Current().Layout.Pages.Count);
+        }
+
+        [TestMethod]
+        public void Store_AWriteThatWasKeptButReportedAsFailed_IsReadBackBeforeTheNextSave()
+        {
+            var storage = new MemoryStorage { LoseWriteReplies = true };
+            var store = new ModMenuLayoutStore(storage);
+
+            Assert.AreEqual(ModMenuSaveResult.Unavailable, store.Save(Change("menumod/a", At("admin", "Events", 2)), "admin", out _));
+            Assert.AreEqual(1, store.Current().Revision);
+            Assert.IsTrue(store.Current().Layout.Pages.ContainsKey("menumod/a"));
+
+            // A save from the page as it was loaded before must not overwrite what was kept.
+            storage.LoseWriteReplies = false;
+            Assert.AreEqual(ModMenuSaveResult.Stale, store.Save(Change("menumod/b", At("admin", "Events", 0)), "admin", out _));
         }
 
         [TestMethod]

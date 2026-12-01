@@ -152,6 +152,8 @@ const MenuLayout: React.FC = () => {
           <p className="text-sm text-neutral-500">No running mod has added a menu page.</p>
         )}
 
+        {/* No edits while a save is on its way: its answer replaces the draft. */}
+        <fieldset disabled={isSaving} className="min-w-0">
         {draft && draft.pages.length > 0 && AREAS.map(({ area, label }) => {
           const headings = arrange(draft, area);
           return (
@@ -200,6 +202,7 @@ const MenuLayout: React.FC = () => {
             </section>
           );
         })}
+        </fieldset>
       </div>
     </div>
   );

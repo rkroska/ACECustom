@@ -52,6 +52,8 @@ namespace ACE.Server.Web
         private readonly object gate = new object();
         private ModMenuLayout layout;
         private int revision;
+        /// <summary>A write failed, so the row may or may not hold it: read it again before saving.</summary>
+        private bool unsure;
         private DateTime failedAt = DateTime.MinValue;
 
         public ModMenuLayoutStore(IModMenuLayoutStorage storage, Func<DateTime> now = null)
@@ -65,7 +67,7 @@ namespace ACE.Server.Web
         {
             lock (gate)
             {
-                if (layout == null && now() - failedAt >= RetryAfter)
+                if ((layout == null || unsure) && now() - failedAt >= RetryAfter)
                     Load();
                 return layout != null ? (layout, revision, true) : (new ModMenuLayout(), 0, false);
             }
@@ -76,9 +78,9 @@ namespace ACE.Server.Web
             lock (gate)
             {
                 // An admin asking to save is worth another try right away.
-                if (layout == null)
+                if (layout == null || unsure)
                     Load();
-                if (layout == null)
+                if (layout == null || unsure)
                 {
                     error = "The saved layout cannot be read, so nothing was changed. Check the server log.";
                     return ModMenuSaveResult.Unavailable;
@@ -102,7 +104,10 @@ namespace ACE.Server.Web
                 catch (Exception ex)
                 {
                     log.Error("[MOD WEB] Saving the menu layout failed", ex);
-                    error = "The layout could not be saved. Check the server log.";
+                    // The database can keep a write it reported as failed (a connection lost during the commit).
+                    unsure = true;
+                    Load();
+                    error = "The layout may not have been saved. Reload the page to see what is stored, and check the server log.";
                     return ModMenuSaveResult.Unavailable;
                 }
                 layout = next;
@@ -121,6 +126,7 @@ namespace ACE.Server.Web
                 {
                     layout = new ModMenuLayout();
                     revision = 0;
+                    unsure = false;
                     return;
                 }
                 // Throws on text that is not a layout, which leaves it in place for someone to repair.
@@ -128,6 +134,7 @@ namespace ACE.Server.Web
                     ?? throw new JsonException("The saved menu layout is empty.");
                 layout = read.Cleaned();
                 revision = record.Revision;
+                unsure = false;
             }
             catch (Exception ex)
             {
@@ -169,7 +176,9 @@ namespace ACE.Server.Web
             {
                 if (tableReady)
                     return;
-                context.Database.ExecuteSqlRaw(@"
+                try
+                {
+                    context.Database.ExecuteSqlRaw(@"
                     CREATE TABLE IF NOT EXISTS `portal_mod_menu_layout` (
                       `id` TINYINT UNSIGNED NOT NULL,
                       `revision` INT NOT NULL,
@@ -178,7 +187,14 @@ namespace ACE.Server.Web
                       `updated_at` DATETIME NOT NULL,
                       PRIMARY KEY (`id`)
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-                tableReady = true;
+                    tableReady = true;
+                }
+                catch (Exception ex)
+                {
+                    // It needs CREATE permission even when the table is there (made from the SQL file), so go on: the
+                    // read or write that follows fails if the table really is missing.
+                    log.Warn($"[MOD WEB] Could not create the menu layout table: {ex.Message}");
+                }
             }
         }
     }
