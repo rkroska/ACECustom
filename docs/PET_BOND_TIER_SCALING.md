@@ -1,9 +1,12 @@
 # Pet endgame scaling by bond - design plan
 
-Status: design only, 2026-11-29. Nothing here is built. Owner ruling 2026-11-29: scale pets at tier 11+
-by their **bond level**, per tier, not by a new stat and not by one flat multiplier. (An earlier draft of
-this file proposed a separate "Tier Mastery" stat on the character; that was dropped as redundant with
-bond.)
+Status: built 2026-11-30. The feature as built, its properties and the commands that turn it on are in
+**section 8d**; section 9 lists the settings. Sections 1 to 8c are the design notes and research of
+2026-11-29, kept as history: where they differ from 8d, 8d is right.
+
+Owner ruling 2026-11-29: scale pets at tier 11+ by their **bond level**, per tier, not by a new stat and
+not by one flat multiplier. (An earlier draft of this file proposed a separate "Tier Mastery" stat on the
+character; that was dropped as redundant with bond.)
 
 Numbers marked (measured) come from in-game pet tests on local Schneenanigans; (zone data) from the Zone
 Control store; (prod copy) from the 2026-11-09 production copy.
