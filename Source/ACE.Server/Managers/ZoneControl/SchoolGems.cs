@@ -171,8 +171,7 @@ namespace ACE.Server.Managers.ZoneControl
                     return;   // old counters not moved yet: no gem on them (the move adds them later)
                 if (TierRewardScale.OwnTier(player) != killTier)
                     return;
-                if (AugRoll.TierDone(player, cfg, killTier))
-                    return;   // Creature / Item / Life at the tier's end: the tier is done, no attack-skill gem (owner 2026-11-29)
+                // full Creature / Item / Life do not stop the attack-skill gems (owner 2026-11-30): the floor and ceiling do
 
                 // the week's band, as it stood BEFORE this kill: the count TriuneEarning took at the death, ahead of its credit
                 // (the count itself is moved on the player's own thread); a kill it did not see reads the count as it is now
