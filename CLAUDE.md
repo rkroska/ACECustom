@@ -65,3 +65,8 @@ update any `bin/` directory, so it proves the code compiles but nothing more.
 startup, and stored values **override the defaults declared in code**. Changing a default in source
 has no effect on an existing server. Use `@showprops` to read effective values and
 `@modifybool` / `@modifylong` / `@modifydouble` / `@modifystring` to change them live.
+
+## Mod web pages
+
+Before adding a web page, menu entry or web API call for a server mod, read `docs/MOD_WEB_PAGES.md`.
+Mods register these with `ModWeb`; don't add portal code for a mod.

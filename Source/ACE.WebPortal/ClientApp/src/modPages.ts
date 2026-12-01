@@ -1,0 +1,144 @@
+import { useEffect } from 'react'
+import { create } from 'zustand'
+import {
+  LucideIcon,
+  Puzzle,
+  Calendar,
+  CalendarDays,
+  Trophy,
+  Gamepad2,
+  PartyPopper,
+  Map as MapIcon,
+  Star,
+  Swords,
+  Fish,
+  Gift,
+  Users,
+  BarChart3,
+  ScrollText,
+  Clock,
+  Shield,
+} from 'lucide-react'
+import { useAuthStore } from './store/useAuthStore'
+
+/**
+ * Pages added by server mods (ACE.Server.Web.ModWeb). The server lists the ones this login may see at
+ * /api/mods/pages; each opens its mod's file inside the portal at #/mod/<mod>/<key>.
+ */
+export interface ModPage {
+  mod: string
+  key: string
+  title: string
+  url: string
+  section?: string | null
+  icon?: string | null
+  minAccess?: number | string | null
+  order: number
+}
+
+/** The section mod pages go in when they don't name one. */
+export const MOD_PAGES_SECTION = 'Community'
+
+/** Icon names a mod can pass to ModWeb.RegisterPage (case-insensitive). Anything else gets the puzzle piece. */
+const MOD_PAGE_ICONS: Record<string, LucideIcon> = {
+  puzzle: Puzzle,
+  calendar: Calendar,
+  schedule: CalendarDays,
+  trophy: Trophy,
+  game: Gamepad2,
+  party: PartyPopper,
+  event: PartyPopper,
+  map: MapIcon,
+  star: Star,
+  swords: Swords,
+  fish: Fish,
+  gift: Gift,
+  users: Users,
+  chart: BarChart3,
+  scroll: ScrollText,
+  clock: Clock,
+  shield: Shield,
+}
+
+export const modPageIcon = (name?: string | null): LucideIcon => {
+  const key = name?.toLowerCase() ?? ''
+  // Own keys only: a name like "__proto__" must not reach the object's inherited members.
+  return Object.prototype.hasOwnProperty.call(MOD_PAGE_ICONS, key) ? MOD_PAGE_ICONS[key] : Puzzle
+}
+
+export const modPagePath = (p: Pick<ModPage, 'mod' | 'key'>) => `/mod/${p.mod}/${p.key}`
+
+// One list shared by every consumer, so a retry that succeeds updates the menu and an open mod page together.
+interface Discovery {
+  /** The login the rest of this describes. */
+  login: string | null
+  pages: ModPage[]
+  /** The server has answered for this login (an empty list is an answer). */
+  loaded: boolean
+  /** The last request failed; another one is scheduled. */
+  failed: boolean
+}
+
+const useDiscovery = create<Discovery>(() => ({ login: null, pages: [], loaded: false, failed: false }))
+
+const RETRY_DELAYS_MS = [2000, 5000, 15000, 60000]
+let pending: { login: string } | null = null
+let retryTimer: ReturnType<typeof setTimeout> | undefined
+let failures = 0
+
+async function requestModPages(): Promise<ModPage[]> {
+  const response = await fetch('/api/mods/pages', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+  if (!response.ok) throw new Error(`Mod pages: HTTP ${response.status}`)
+  const list: unknown = await response.json()
+  if (!Array.isArray(list)) throw new Error('Mod pages: not a list')
+  return list as ModPage[]
+}
+
+// Requests are shared per login: one started before a sign-in or sign-out must not answer for the new login.
+function discover(login: string, signedIn: boolean) {
+  if (pending?.login === login) return
+  clearTimeout(retryTimer)
+  const mine = { login }
+  pending = mine
+  if (useDiscovery.getState().login !== login) {
+    failures = 0
+    useDiscovery.setState({ login, pages: [], loaded: false, failed: false })
+  }
+  requestModPages().then(
+    list => {
+      if (pending !== mine) return
+      pending = null
+      failures = 0
+      // Signed out, keep only what a guest gets (pages that need no login): right after a sign-out the request can
+      // still carry the old cookie, so the server may have answered for the previous login.
+      const pages = signedIn ? list : list.filter(p => p.minAccess == null)
+      useDiscovery.setState({ pages, loaded: true, failed: false })
+    },
+    () => {
+      if (pending !== mine) return
+      pending = null
+      // A list already loaded for this login stays as it is.
+      useDiscovery.setState({ failed: true })
+      const delay = RETRY_DELAYS_MS[Math.min(failures++, RETRY_DELAYS_MS.length - 1)]
+      retryTimer = setTimeout(() => discover(login, signedIn), delay)
+    },
+  )
+}
+
+/** The mod pages this login may see; refetched when the login changes, retried while a request fails. */
+export function useModPages(): { pages: ModPage[]; loaded: boolean; failed: boolean } {
+  const { isAuthenticated, accessLevel } = useAuthStore()
+  const login = `${isAuthenticated}:${accessLevel}`
+  const discovery = useDiscovery()
+
+  useEffect(() => {
+    discover(login, isAuthenticated)
+  }, [login, isAuthenticated])
+
+  const current = discovery.login === login
+  return {
+    pages: current ? discovery.pages : [],
+    loaded: current && discovery.loaded,
+    failed: current && discovery.failed,
+  }
+}

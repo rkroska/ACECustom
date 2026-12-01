@@ -15,6 +15,11 @@ The project uses MySQL/MariaDB in Docker, with ace_auth, ace_shard, and
 ace_world databases on ace-db:3306. Configuration is in docker.env; never
 copy its credentials into instructions or committed files.
 
+## Mod web pages
+
+Before adding a web page, menu entry or web API call for a server mod, read `docs/MOD_WEB_PAGES.md`.
+Mods register these with `ModWeb`; don't add portal code for a mod.
+
 ## Shared agent instructions
 
 AGENTS.md is the shared source of project instructions. Read applicable nested
