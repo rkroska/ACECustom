@@ -26,6 +26,7 @@ import {
   Coins,
   Landmark,
   SlidersHorizontal,
+  Sparkles,
   Gauge,
   LayoutList,
   Wifi,
@@ -45,6 +46,7 @@ export interface PortalRouteDefinition {
 
 export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'characters', path: '/characters', label: 'Characters', icon: User },
+  { key: 'beyond-retail', path: '/beyond-retail', label: 'Beyond Retail', section: 'Player', icon: Sparkles },
   { key: 'leaderboards', path: '/leaderboards', label: 'Leaderboards', section: 'Player', icon: Trophy },
   { key: 'connection-history', path: '/connection-history', label: 'Connection History', section: 'Player', icon: Wifi },
   { key: 'pet-guide', path: '/pets', label: 'Pet Guide', section: 'Player', icon: PawPrint },
@@ -79,7 +81,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
 ]
 
 /** Entries the menu lists at the top, outside Admin Tools. */
-export const TOP_LEVEL_ROUTE_KEYS = ['characters', 'leaderboards', 'pet-guide', 'dressing-room']
+export const TOP_LEVEL_ROUTE_KEYS = ['characters', 'leaderboards', 'pet-guide', 'dressing-room', 'beyond-retail']
 
 /** The portal's own Admin Tools headings, in menu order. Mod pages can be placed under them. */
 export const ADMIN_HEADINGS = Array.from(

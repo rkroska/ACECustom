@@ -21,6 +21,7 @@ const Sidebar: React.FC = () => {
   const leaderboardsRoute = visibleRoutes.find(r => r.key === 'leaderboards');
   const petGuideRoute = visibleRoutes.find(r => r.key === 'pet-guide');
   const dressingRoomRoute = visibleRoutes.find(r => r.key === 'dressing-room');
+  const beyondRetailRoute = visibleRoutes.find(r => r.key === 'beyond-retail');
   const adminRoutes = visibleRoutes.filter(r => !TOP_LEVEL_ROUTE_KEYS.includes(r.key));
 
   // Pages added by server mods, already placed and ordered by the server (mod's registration, or Menu Layout).
@@ -59,6 +60,12 @@ const Sidebar: React.FC = () => {
       </div>
       
       <nav className="flex-1 p-4 space-y-2 overflow-y-auto custom-scrollbar">
+        {beyondRetailRoute && (
+          <SidebarItem to={beyondRetailRoute.path} icon={(() => {
+            const Icon = beyondRetailRoute.icon;
+            return Icon ? <Icon className="w-4 h-4" /> : null;
+          })()} label={beyondRetailRoute.label} />
+        )}
         {charactersRoute && (
           <SidebarItem to={charactersRoute.path} icon={<User className="w-4 h-4" />} label={charactersRoute.label} />
         )}
