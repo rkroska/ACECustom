@@ -211,20 +211,32 @@ namespace ACE.Server.Tests
             Assert.IsFalse(sword.Contains(DamageType.Slash) || sword.Contains(DamageType.Pierce));
         }
 
+        /// <summary>The weighted pick at chosen rolls: each weight owns its slice of [0, 1), a zero weight owns none (at the start,
+        /// at a slice edge, and in the floating-point tail just under 1), a roll outside [0, 1) is held inside it, and all
+        /// zero weights give -1.</summary>
         [TestMethod]
         public void WeightedIndex_NeverPicksAZeroWeight()
         {
-            var weights = new List<double> { 0, 0, 1, 0 };
-            for (var i = 0; i < 500; i++)
-                Assert.AreEqual(2, GearEssences.WeightedIndex(weights));
+            var single = new List<double> { 0, 0, 1, 0 };
+            Assert.AreEqual(2, GearEssences.WeightedIndex(single, 0.0));
+            Assert.AreEqual(2, GearEssences.WeightedIndex(single, System.Math.BitDecrement(1.0)));
 
-            var mixed = new List<double> { 1, 0, 3, 0 };
-            var picks = Enumerable.Range(0, 2000).Select(_ => GearEssences.WeightedIndex(mixed)).ToList();
-            Assert.IsFalse(picks.Contains(1));
-            Assert.IsFalse(picks.Contains(3));
-            Assert.IsTrue(picks.Count(p => p == 2) > picks.Count(p => p == 0));   // 3:1 weights
+            var mixed = new List<double> { 1, 0, 3, 0 };   // slices: [0, 0.25) index 0, [0.25, 1) index 2
+            Assert.AreEqual(0, GearEssences.WeightedIndex(mixed, 0.0));
+            Assert.AreEqual(0, GearEssences.WeightedIndex(mixed, 0.2499));
+            Assert.AreEqual(2, GearEssences.WeightedIndex(mixed, 0.25));   // the edge goes past the zero weight at index 1
+            Assert.AreEqual(2, GearEssences.WeightedIndex(mixed, System.Math.BitDecrement(1.0)));
 
-            Assert.AreEqual(-1, GearEssences.WeightedIndex(new List<double> { 0, 0 }));   // callers check the total first
+            // a roll outside [0, 1) is the caller's slip, never a zero-weight pick
+            Assert.AreEqual(1, GearEssences.WeightedIndex(new List<double> { 0, 1 }, -0.01));
+            Assert.AreEqual(1, GearEssences.WeightedIndex(new List<double> { 0, 1 }, double.NaN));
+            Assert.AreEqual(0, GearEssences.WeightedIndex(new List<double> { 1, 0 }, 1.5));
+
+            // the production overload draws its own roll and keeps the same rule
+            Assert.AreEqual(2, GearEssences.WeightedIndex(single));
+
+            Assert.AreEqual(-1, GearEssences.WeightedIndex(new List<double> { 0, 0 }, 0.5));   // callers check the total first
+            Assert.AreEqual(-1, GearEssences.WeightedIndex(new List<double> { 0, 0 }));
         }
     }
 }

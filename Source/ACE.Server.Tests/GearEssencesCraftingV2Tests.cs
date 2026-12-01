@@ -362,6 +362,8 @@ namespace ACE.Server.Tests
             StringAssert.Contains(GearEssences.SunderRefusal(sword, SunderProfile((ZoneStat.WeaponArmorRendChance, double.NaN)), 15), "can't be added");
         }
 
+        /// <summary>A huge filler weight is clamped to <see cref="GearEssences.MaxFillerWeight"/>, so the weights' sum stays finite
+        /// and two heavy fillers share the picks (checked at chosen, evenly spaced rolls).</summary>
         [TestMethod]
         public void Hardening_AFillerWeightIsHeldToASaneTop()
         {
@@ -377,7 +379,8 @@ namespace ACE.Server.Tests
             var picks = new Dictionary<int, int>();
             for (var i = 0; i < 4000; i++)
             {
-                var index = GearEssences.WeightedIndex(weights);   // the pick the bags make
+                // the pick the bags make, at evenly spaced chosen rolls: the same every run, so a failure replays
+                var index = GearEssences.WeightedIndex(weights, (i + 0.5) / 4000.0);
                 picks[pool.Fillers[index]] = picks.GetValueOrDefault(pool.Fillers[index]) + 1;
             }
             Assert.IsTrue(picks.GetValueOrDefault(WeaponTraits.ScholarKey) > 1500 && picks.GetValueOrDefault(WeaponTraits.FortunateKey) > 1500, "the two heavy fillers share the picks");
@@ -916,10 +919,14 @@ namespace ACE.Server.Tests
 
         // ---- the new stats ----
 
+        /// <summary>The crafting v2 stats sit in <see cref="ZoneStat.All"/> as one block right after the Crushing Blow pair, each
+        /// listed once and in the Salvage bags group; stats appended after the block do not fail it.</summary>
         [TestMethod]
-        public void NewStats_AreTheAppendOnlyTailOfAll_InTheBagGroup()
+        public void NewStats_AreOneAppendOnlyBlockOfAll_InTheBagGroup()
         {
-            var tail = new[]
+            // pinned by where the block STARTS (right after the Crushing Blow pair), not by being the last entries of All:
+            // the next stat appended after it must not fail this test
+            var block = new[]
             {
                 ZoneStat.BagWeightSundering, ZoneStat.BagBaneChance,
                 ZoneStat.BagFillerWeightScholar, ZoneStat.BagFillerWeightFortunate, ZoneStat.BagFillerWeightChronicler,
@@ -927,13 +934,15 @@ namespace ACE.Server.Tests
                 ZoneStat.BagTraitFeebleDamage, ZoneStat.BagTraitVulnerableDamage,
                 ZoneStat.BagBaneChanceT25,
             };
-            CollectionAssert.AreEqual(tail, ZoneStat.All.Skip(ZoneStat.All.Length - tail.Length).ToArray());
+            var start = Array.IndexOf(ZoneStat.All, block[0]);
+            Assert.IsTrue(start > 0, "the block is in All");
+            CollectionAssert.AreEqual(block, ZoneStat.All.Skip(start).Take(block.Length).ToArray());
             // the T25 anchor the help promises can be authored: a name that is not in All is refused as an unknown stat
             StringAssert.EndsWith(ZoneStat.BagBaneChanceT25, ZoneStatHelp.AnchorSuffix);
             Assert.AreEqual(ZoneStat.BagBaneChance, ZoneStat.BagBaneChanceT25.Substring(0, ZoneStat.BagBaneChanceT25.Length - ZoneStatHelp.AnchorSuffix.Length));
             Assert.IsNotNull(ZoneStatEditor.NormalizeStat(ZoneStat.BagBaneChanceT25));
-            Assert.AreEqual("weapon_crush_crit_bonus_t25", ZoneStat.All[ZoneStat.All.Length - tail.Length - 1], "appended after the previous tail (the Crushing Blow crit bonus pair)");
-            foreach (var s in tail)
+            Assert.AreEqual("weapon_crush_crit_bonus_t25", ZoneStat.All[start - 1], "appended after the previous block (the Crushing Blow crit bonus pair)");
+            foreach (var s in block)
             {
                 Assert.AreEqual(1, ZoneStat.All.Count(x => string.Equals(x, s, StringComparison.OrdinalIgnoreCase)), s);
                 Assert.AreEqual("Salvage bags", ZoneStatCatalog.GroupOf(s), s);

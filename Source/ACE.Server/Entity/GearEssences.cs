@@ -1493,9 +1493,16 @@ namespace ACE.Server.Entity
         /// <summary>A random index picked by weight. Never a zero-weight entry; -1 only when no weight is above 0
         /// (every caller checks the total first).</summary>
         internal static int WeightedIndex(List<double> weights)
+            => WeightedIndex(weights, ThreadSafeRandom.Next(0.0f, 1.0f));
+
+        /// <summary>The same pick for a chosen <paramref name="unitRoll"/> in [0, 1), read as a share of the total weight, so
+        /// a test can choose its rolls and a failure replays. A roll outside [0, 1) (or not a number) is held inside it, so
+        /// the "never a zero-weight entry" rule holds for every input.</summary>
+        internal static int WeightedIndex(List<double> weights, double unitRoll)
         {
+            unitRoll = double.IsFinite(unitRoll) ? Math.Clamp(unitRoll, 0.0, Math.BitDecrement(1.0)) : 0.0;
             var total = weights.Sum();
-            var roll = ThreadSafeRandom.Next(0.0f, 1.0f) * total;
+            var roll = unitRoll * total;
             for (int i = 0; i < weights.Count; i++)
             {
                 roll -= weights[i];
