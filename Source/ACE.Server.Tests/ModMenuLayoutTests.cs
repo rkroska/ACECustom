@@ -278,6 +278,32 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Store_UntilAFailedWriteIsReadBack_TheMenuKeepsTheOldLayout_ButItIsNotOfferedForEditing()
+        {
+            var time = new DateTime(2026, 1, 1);
+            var storage = new MemoryStorage();
+            var store = new ModMenuLayoutStore(storage, () => time);
+            Assert.AreEqual(ModMenuSaveResult.Saved, store.Save(Change("menumod/a", At("admin", "Events", 2)), "admin", out _));
+
+            storage.LoseWriteReplies = true;
+            storage.FailReads = true;
+            var next = Change("menumod/b", At("admin", "Events", 0));
+            next.Revision = 1;
+            Assert.AreEqual(ModMenuSaveResult.Unavailable, store.Save(next, "admin", out _));
+
+            var (kept, _, available) = store.Current();
+            Assert.IsFalse(available);
+            Assert.IsTrue(kept.Pages.ContainsKey("menumod/a"));
+
+            storage.FailReads = false;
+            time = time.AddMinutes(1);
+            var (read, revision, availableAgain) = store.Current();
+            Assert.IsTrue(availableAgain);
+            Assert.AreEqual(2, revision);
+            Assert.IsTrue(read.Pages.ContainsKey("menumod/b"));
+        }
+
+        [TestMethod]
         public void Store_WhenItCannotRead_ListsTheModsPlacement_RefusesToSave_AndTriesAgain()
         {
             var time = new DateTime(2026, 1, 1);

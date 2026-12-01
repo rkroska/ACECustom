@@ -62,14 +62,17 @@ namespace ACE.Server.Web
             this.now = now ?? (() => DateTime.UtcNow);
         }
 
-        /// <summary>The layout in use. <paramref name="available"/> is false when the saved one could not be read.</summary>
+        /// <summary>
+        /// The layout in use. <paramref name="available"/> is false when it is not known to be the saved one: it could not
+        /// be read, or not read again after a failed write. The menu still lists pages by it.
+        /// </summary>
         public (ModMenuLayout Layout, int Revision, bool Available) Current()
         {
             lock (gate)
             {
                 if ((layout == null || unsure) && now() - failedAt >= RetryAfter)
                     Load();
-                return layout != null ? (layout, revision, true) : (new ModMenuLayout(), 0, false);
+                return layout != null ? (layout, revision, !unsure) : (new ModMenuLayout(), 0, false);
             }
         }
 
