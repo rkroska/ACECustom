@@ -26,7 +26,7 @@ namespace ACE.Server.Web
         public const int MaxOrder = 10000;
 
         private static readonly Regex PageIdPattern =
-            new Regex("^[a-z0-9][a-z0-9-]{0,47}/[a-z0-9][a-z0-9-]{0,47}$", RegexOptions.Compiled);
+            new Regex(@"^[a-z0-9][a-z0-9-]{0,47}/[a-z0-9][a-z0-9-]{0,47}\z", RegexOptions.Compiled);
 
         /// <summary>The entries an admin placed, by "mod/key". An entry that is not here stays where its mod put it.</summary>
         public Dictionary<string, ModMenuPlacement> Pages { get; set; } =

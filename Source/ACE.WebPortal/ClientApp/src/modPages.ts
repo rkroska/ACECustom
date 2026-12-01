@@ -41,12 +41,22 @@ export interface ModPage {
 /** The player menu, or under Admin Tools. */
 export type ModMenuArea = 'player' | 'admin'
 
+/**
+ * What makes two heading names the same, like the server's OrdinalIgnoreCase: one character at a time, upper-cased,
+ * keeping a character whose upper case is longer.
+ */
+export const headingKey = (name: string) =>
+  Array.from(name, c => {
+    const upper = c.toUpperCase()
+    return upper.length === c.length ? upper : c
+  }).join('')
+
 /** The list arrives in menu order; this only splits it into headings (names ignore case), keeping that order. */
 export function groupByHeading<T>(pages: T[], headingOf: (page: T) => string): [string, T[]][] {
   const groups = new Map<string, [string, T[]]>()
   for (const page of pages) {
     const heading = headingOf(page)
-    const id = heading.toLowerCase()
+    const id = headingKey(heading)
     if (!groups.has(id)) groups.set(id, [heading, []])
     groups.get(id)![1].push(page)
   }

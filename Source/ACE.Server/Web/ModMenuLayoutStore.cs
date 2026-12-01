@@ -31,7 +31,9 @@ namespace ACE.Server.Web
         Invalid,
         /// <summary>Someone else saved since the caller loaded the layout.</summary>
         Stale,
-        /// <summary>Storage could not be read or written; nothing was changed.</summary>
+        /// <summary>
+        /// Storage could not be read or written. After a failed write it may still have been kept: reload before retrying.
+        /// </summary>
         Unavailable,
     }
 

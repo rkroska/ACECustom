@@ -2,11 +2,12 @@
  * The Menu Layout page's working copy. arrange() orders pages the way the server does (ModMenuLayout.Apply in
  * ACE.Server), so what the editor shows is what the menu will list after saving.
  */
-import { ModMenuArea, groupByHeading } from './modPages'
+import { ModMenuArea, groupByHeading, headingKey } from './modPages'
 import { ADMIN_HEADINGS, builtInAdminHeading } from './portalRoutes'
 
 export const MAX_HEADING_LENGTH = 40
 const MAX_ORDER = 10000
+const MAX_HEADINGS = 100
 
 export interface LayoutPage {
   id: string
@@ -46,12 +47,12 @@ export const draftFrom = (r: LayoutResponse): Draft => ({
   resetAll: false,
 })
 
-const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+const same = (a: string, b: string) => headingKey(a) === headingKey(b)
 
 // Compared by character code after upper-casing, like the server's OrdinalIgnoreCase.
 const compareText = (a: string, b: string) => {
-  const x = a.toUpperCase()
-  const y = b.toUpperCase()
+  const x = headingKey(a)
+  const y = headingKey(b)
   return x < y ? -1 : x > y ? 1 : 0
 }
 
@@ -92,11 +93,24 @@ export function movePage(draft: Draft, id: string, area: ModMenuArea, typed: str
   // An existing heading keeps its spelling.
   const name = headingChoices(draft, area).find(h => same(h, heading)) ?? heading
   if (page.area === area && same(page.heading, name)) return draft
-  const placed = draft.pages
-    .filter(p => p.id !== id && p.area === area && same(p.heading, name) && p.placedOrder !== null)
-    .map(p => p.placedOrder!)
-  const placedOrder = Math.min(MAX_ORDER, placed.length ? Math.max(...placed) + 1 : 0)
-  return { ...draft, pages: draft.pages.map(p => (p.id === id ? { ...p, area, heading: name, placedOrder } : p)) }
+  // The pages already placed there, in the order the menu lists them.
+  const placed = (arrange(draft, area).find(([h]) => same(h, name))?.[1] ?? [])
+    .filter(p => p.id !== id && p.placedOrder !== null)
+  let placedOrder = placed.length ? placed[placed.length - 1].placedOrder! + 1 : 0
+  // At the highest number the server takes, number them again from 0 so the moved page still goes after them.
+  const renumbered = new Map<string, number>()
+  if (placedOrder > MAX_ORDER) {
+    placed.forEach((p, i) => renumbered.set(p.id, i))
+    placedOrder = placed.length
+  }
+  return {
+    ...draft,
+    pages: draft.pages.map(p => {
+      if (p.id === id) return { ...p, area, heading: name, placedOrder }
+      const at = renumbered.get(p.id)
+      return at === undefined ? p : { ...p, placedOrder: at }
+    }),
+  }
 }
 
 /** Moves a page up or down inside its heading, which fixes the position of every page there. */
@@ -137,7 +151,8 @@ export function shiftHeading(draft: Draft, area: ModMenuArea, name: string, by: 
   ;[order[from], order[from + by]] = [order[from + by], order[from]]
   // Saved places of headings that are not on screen (their mod is not loaded) are kept at the end.
   const hidden = draft.headings[area].filter(h => !order.some(o => same(o, h)))
-  return { ...draft, headings: { ...draft.headings, [area]: [...order, ...hidden] } }
+  // The server takes a limited list, so the last of the unused places are dropped.
+  return { ...draft, headings: { ...draft.headings, [area]: [...order, ...hidden].slice(0, MAX_HEADINGS) } }
 }
 
 const asRegistered = (p: LayoutPage): LayoutPage => ({ ...p, area: 'player', heading: p.modHeading, placedOrder: null })

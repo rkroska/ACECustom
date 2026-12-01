@@ -179,6 +179,13 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void With_RefusesAPageIdWithATrailingLineBreak()
+        {
+            Assert.IsNull(new ModMenuLayout().With(Change("menumod/a" + (char)10, At("admin", "Events", 0)), out var error));
+            Assert.IsNotNull(error);
+        }
+
+        [TestMethod]
         public void With_ChangesOnlyWhatItNames_AndResetAllForgetsEverything()
         {
             var start = new ModMenuLayout { PlayerHeadings = new List<string> { "A" } };

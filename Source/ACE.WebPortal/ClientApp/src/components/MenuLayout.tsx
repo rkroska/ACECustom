@@ -31,6 +31,8 @@ const MenuLayout: React.FC = () => {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  // A failed reload leaves the draft on screen, but it can't be edited until a load succeeds.
+  const [loadFailed, setLoadFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -46,7 +48,9 @@ const MenuLayout: React.FC = () => {
     try {
       const data = await api.get<LayoutResponse>(ENDPOINT);
       if (data) apply(data);
+      setLoadFailed(false);
     } catch (err) {
+      setLoadFailed(true);
       setError(err instanceof Error ? err.message : 'Failed to load the menu layout.');
     } finally {
       setIsLoading(false);
@@ -99,13 +103,13 @@ const MenuLayout: React.FC = () => {
       <div className="max-w-4xl mx-auto">
         <PageHeader title="Menu Layout" icon={LayoutList}>
           <button type="button" className={buttonClass} onClick={load} disabled={isSaving}>
-            {change ? 'Discard changes' : 'Reload'}
+            {change && !loadFailed ? 'Discard changes' : 'Reload'}
           </button>
           <button
             type="button"
             className={buttonClass}
             onClick={() => edit(resetEverything)}
-            disabled={!draft || isSaving}
+            disabled={!draft || isSaving || loadFailed}
           >
             <RotateCcw className="w-3.5 h-3.5" /> Reset all
           </button>
@@ -113,7 +117,7 @@ const MenuLayout: React.FC = () => {
             type="button"
             className={`${buttonClass} !bg-blue-600 !border-blue-500 hover:!bg-blue-500`}
             onClick={save}
-            disabled={!change || isSaving}
+            disabled={!change || isSaving || loadFailed}
           >
             <Save className="w-3.5 h-3.5" /> {isSaving ? 'Saving...' : 'Save'}
           </button>
@@ -153,7 +157,7 @@ const MenuLayout: React.FC = () => {
         )}
 
         {/* No edits while a save is on its way: its answer replaces the draft. */}
-        <fieldset disabled={isSaving} className="min-w-0">
+        <fieldset disabled={isSaving || loadFailed} className="min-w-0">
         {draft && draft.pages.length > 0 && AREAS.map(({ area, label }) => {
           const headings = arrange(draft, area);
           return (
@@ -248,7 +252,7 @@ const PageRow: React.FC<{
     if (!name || name.toLowerCase() === page.heading.toLowerCase()) setTyped(page.heading);
   };
 
-  const listId = `headings-${page.id.replace('/', '-')}`;
+  const listId = `headings-${page.id}`;
   const openToPlayers = page.minAccess === null || page.minAccess <= 0;
 
   return (

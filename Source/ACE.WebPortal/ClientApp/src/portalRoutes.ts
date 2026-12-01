@@ -28,6 +28,7 @@ import {
   Gauge,
   LayoutList,
 } from 'lucide-react'
+import { headingKey } from './modPages'
 
 export interface PortalRouteDefinition {
   key: string
@@ -79,5 +80,5 @@ export const ADMIN_HEADINGS = Array.from(
 )
 
 export const builtInAdminHeading = (name: string) =>
-  ADMIN_HEADINGS.find(h => h.toLowerCase() === name.trim().toLowerCase())
+  ADMIN_HEADINGS.find(h => headingKey(h) === headingKey(name.trim()))
 
