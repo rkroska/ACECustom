@@ -113,7 +113,10 @@ export function movePage(draft: Draft, id: string, area: ModMenuArea, typed: str
   }
 }
 
-/** Moves a page up or down inside its heading, which fixes the position of every page there. */
+/**
+ * Moves a page up or down inside its heading. Placed pages are listed ahead of the others, so only as many from the
+ * top as the new order needs are given a position; the rest keep following their mod's order.
+ */
 export function shiftPage(draft: Draft, id: string, by: -1 | 1): Draft {
   const page = draft.pages.find(p => p.id === id)
   if (!page) return draft
@@ -123,11 +126,17 @@ export function shiftPage(draft: Draft, id: string, by: -1 | 1): Draft {
   const to = from + by
   if (to < 0 || to >= ids.length) return draft
   ;[ids[from], ids[to]] = [ids[to], ids[from]]
+  // Sorted from the draft's own order, so ties break as they do in arrange().
+  const inModOrder = draft.pages.filter(p => ids.includes(p.id)).sort(byMod).map(p => p.id)
+  const rank = ids.map(i => inModOrder.indexOf(i))
+  // Pages placed before stay placed, so the positions reach at least the last of them.
+  let count = 1 + Math.max(-1, ...group[1].filter(p => p.placedOrder !== null).map(p => ids.indexOf(p.id)))
+  while (rank.slice(count).some((r, i, rest) => i > 0 && r < rest[i - 1])) count++
   return {
     ...draft,
     pages: draft.pages.map(p => {
       const at = ids.indexOf(p.id)
-      return at < 0 ? p : { ...p, placedOrder: at }
+      return at < 0 || at >= count ? p : { ...p, placedOrder: at }
     }),
   }
 }
