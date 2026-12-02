@@ -68,12 +68,22 @@ namespace ACE.Server.Managers
             if (client == null || ReferenceEquals(_client, client))
                 return;
 
+            // a new client replaces the old one: stop listening to the old one
+            var old = _client;
+            if (old != null)
+            {
+                old.Ready -= OnReady;
+                old.SlashCommandExecuted -= OnSlashCommand;
+                old.ButtonExecuted -= OnButton;
+            }
+
             _client = client;
             client.Ready += OnReady;
             client.SlashCommandExecuted += OnSlashCommand;
             client.ButtonExecuted += OnButton;
 
             // /modifylong discord_event_role_id (or a database edit) changes the setting without the portal: follow it
+            _settingWatch?.Dispose();
             _settingWatch = new System.Threading.Timer(_ => FollowEventRoleSetting(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
         }
 
