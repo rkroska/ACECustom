@@ -108,13 +108,31 @@ namespace ACE.Server.Managers
         /// <summary>The role's raw Discord permission bits.</summary>
         public ulong Permissions { get; }
 
-        public DiscordRoleFacts(ulong id, string name, bool isEveryone, bool isManaged, ulong permissions)
+        /// <summary>What channel overwrites allow this role (a channel can give a role more than its own permissions do).</summary>
+        public IReadOnlyList<DiscordChannelAllow> ChannelAllows { get; }
+
+        public DiscordRoleFacts(ulong id, string name, bool isEveryone, bool isManaged, ulong permissions,
+            IEnumerable<DiscordChannelAllow> channelAllows = null)
         {
             Id = id;
             Name = name ?? "";
             IsEveryone = isEveryone;
             IsManaged = isManaged;
             Permissions = permissions;
+            ChannelAllows = channelAllows?.ToList() ?? new List<DiscordChannelAllow>();
+        }
+    }
+
+    /// <summary>One channel overwrite for a role: the channel's name and the permission bits it allows the role.</summary>
+    public sealed class DiscordChannelAllow
+    {
+        public string Channel { get; }
+        public ulong Allow { get; }
+
+        public DiscordChannelAllow(string channel, ulong allow)
+        {
+            Channel = channel ?? "";
+            Allow = allow;
         }
     }
 
@@ -182,6 +200,8 @@ namespace ACE.Server.Managers
             (1UL << 24, "Move Members"),
             (1UL << 17, "Mention @everyone"),
             (1UL << 7, "View Audit Log"),
+            (1UL << 51, "Pin Messages"),       // split from Manage Messages in 2025
+            (1UL << 52, "Bypass Slowmode"),    // split from Manage Messages / Channels / Threads in 2025
         };
 
         /// <summary>Reads a comma- or space-separated list of IDs; anything that isn't an ID is skipped, repeats dropped.</summary>
@@ -453,6 +473,14 @@ namespace ACE.Server.Managers
             return result;
         }
 
+        /// <summary>The channel overwrites that allow a role a risky permission, as "#name (Manage Messages, ...)".</summary>
+        public static IReadOnlyList<string> RiskyChannelAllows(IEnumerable<DiscordChannelAllow> allows) =>
+            (allows ?? Enumerable.Empty<DiscordChannelAllow>())
+                .Select(a => (a.Channel, Names: RiskyPermissionNames(a.Allow)))
+                .Where(a => a.Names.Count > 0)
+                .Select(a => $"#{a.Channel} ({string.Join(", ", a.Names)})")
+                .ToList();
+
         /// <summary>The names of the risky permissions in a role's permission bits (empty = fine for a role anyone can take).</summary>
         public static IReadOnlyList<string> RiskyPermissionNames(ulong permissions) =>
             RiskyPermissions.Where(p => (permissions & p.Bit) != 0).Select(p => p.Name).ToList();
@@ -496,6 +524,12 @@ namespace ACE.Server.Managers
                 var risky = RiskyPermissionNames(eventRole.Permissions);
                 if (risky.Count > 0)
                     errors.Add($"Players give themselves the Event role, so it can't carry moderator permissions ({string.Join(", ", risky)}). Take them off {eventRole.Name} in Discord first.");
+
+                // a channel overwrite gives the role its permissions in that channel just the same
+                var riskyChannels = RiskyChannelAllows(eventRole.ChannelAllows);
+                if (riskyChannels.Count > 0)
+                    errors.Add($"Players give themselves the Event role, so no channel may give it moderator permissions either: {JoinWithLimit(riskyChannels, 300)}. " +
+                               $"Take them off in Discord first (the channel's settings > Permissions > {eventRole.Name}).");
             }
 
             return errors;

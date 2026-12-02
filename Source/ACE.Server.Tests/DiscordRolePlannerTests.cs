@@ -266,6 +266,33 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void ValidateSettings_RefusesAnEventRoleThatAChannelGivesModeratorPermissions()
+        {
+            var roles = Roles(
+                new DiscordRoleFacts(EventRole, "Event", false, false, 0, new[]
+                {
+                    new DiscordChannelAllow("events", (1UL << 10) | (1UL << 11)),   // view and send: fine
+                    new DiscordChannelAllow("announcements", 1UL << 13),          // manage messages: not fine
+                }),
+                new DiscordRoleFacts(RetiredRole, "Retired Dev", false, false, 0),
+                new DiscordRoleFacts(DevRole, "Dev", false, false, 0),
+                new DiscordRoleFacts(LeadDevRole, "Lead Dev", false, false, 0));
+
+            var errors = DiscordRolePlanner.ValidateSettings(Settings, roles);
+
+            Assert.AreEqual(1, errors.Count, string.Join(" | ", errors));
+            StringAssert.Contains(errors[0], "#announcements (Manage Messages)");
+            Assert.IsFalse(errors[0].Contains("#events"), "seeing and writing in a channel is fine");
+        }
+
+        [TestMethod]
+        public void RiskyPermissionNames_IncludesPinMessagesAndBypassSlowmode()
+        {
+            CollectionAssert.AreEqual(new[] { "Pin Messages" }, DiscordRolePlanner.RiskyPermissionNames(1UL << 51).ToArray());
+            CollectionAssert.AreEqual(new[] { "Bypass Slowmode" }, DiscordRolePlanner.RiskyPermissionNames(1UL << 52).ToArray());
+        }
+
+        [TestMethod]
         public void ValidateSettings_RefusesMissingEveryoneManagedAndSharedRoles()
         {
             var roles = Roles(

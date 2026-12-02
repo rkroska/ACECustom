@@ -275,6 +275,11 @@ namespace ACE.Server.Managers
                 var risky = DiscordRolePlanner.RiskyPermissionNames(eventRole.Permissions.RawValue);
                 if (risky.Count > 0)
                     problems.Add($"The Event role ({eventRole.Name}) carries moderator permissions ({string.Join(", ", risky)}), so /event and the buttons won't hand it out. Take them off in Discord.");
+
+                var riskyChannels = DiscordRolePlanner.RiskyChannelAllows(ChannelAllows(guild, eventRole.Id));
+                if (riskyChannels.Count > 0)
+                    problems.Add($"Channel permissions give the Event role ({eventRole.Name}) moderator permissions: {DiscordRolePlanner.JoinWithLimit(riskyChannels, 300)}. " +
+                                 "/event and the buttons won't hand it out until those are taken off (the channel's settings > Permissions).");
             }
 
             if (settings.LogChannelId != 0 && guild.GetTextChannel(settings.LogChannelId) == null)
@@ -295,9 +300,11 @@ namespace ACE.Server.Managers
                 ParseIds(dto.ActiveDevRoleIds),
                 ParseId(dto.LogChannelId));
 
+            var allows = ChannelAllowsByRole(guild);
             var roles = guild.Roles.ToDictionary(
                 r => r.Id,
-                r => new DiscordRoleFacts(r.Id, r.Name, r.IsEveryone, r.IsManaged, r.Permissions.RawValue));
+                r => new DiscordRoleFacts(r.Id, r.Name, r.IsEveryone, r.IsManaged, r.Permissions.RawValue,
+                    allows.TryGetValue(r.Id, out var roleAllows) ? roleAllows : null));
 
             var errors = DiscordRolePlanner.ValidateSettings(settings, roles);
             if (settings.LogChannelId != 0 && guild.GetTextChannel(settings.LogChannelId) == null)
@@ -530,6 +537,11 @@ namespace ACE.Server.Managers
             var risky = DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue);
             if (risky.Count > 0)
                 return $"{role.Name} carries moderator permissions ({string.Join(", ", risky)})";
+
+            // a channel overwrite gives the role its permissions in that channel just the same
+            var riskyChannels = DiscordRolePlanner.RiskyChannelAllows(ChannelAllows(guild, role.Id));
+            if (riskyChannels.Count > 0)
+                return $"channel permissions give {role.Name} moderator permissions ({string.Join(", ", riskyChannels)})";
 
             var me = guild.CurrentUser;
             if (me == null || !me.GuildPermissions.ManageRoles)
@@ -934,6 +946,32 @@ namespace ACE.Server.Managers
             return new PreparedChange { Action = action, Settings = settings, RoleId = roleId };
         }
 
+        /// <summary>What channel overwrites allow one role.</summary>
+        private static List<DiscordChannelAllow> ChannelAllows(SocketGuild guild, ulong roleId) =>
+            ChannelAllowsByRole(guild, roleId).TryGetValue(roleId, out var allows) ? allows : new List<DiscordChannelAllow>();
+
+        /// <summary>What channel overwrites allow each role (or just onlyRoleId): permissions a role's own bits don't show.</summary>
+        private static Dictionary<ulong, List<DiscordChannelAllow>> ChannelAllowsByRole(SocketGuild guild, ulong onlyRoleId = 0)
+        {
+            var result = new Dictionary<ulong, List<DiscordChannelAllow>>();
+            foreach (var channel in guild.Channels)
+            {
+                foreach (var overwrite in channel.PermissionOverwrites)
+                {
+                    if (overwrite.TargetType != PermissionTarget.Role || overwrite.Permissions.AllowValue == 0)
+                        continue;
+                    if (onlyRoleId != 0 && overwrite.TargetId != onlyRoleId)
+                        continue;
+
+                    if (!result.TryGetValue(overwrite.TargetId, out var list))
+                        result[overwrite.TargetId] = list = new List<DiscordChannelAllow>();
+                    list.Add(new DiscordChannelAllow(channel.Name, overwrite.Permissions.AllowValue));
+                }
+            }
+
+            return result;
+        }
+
         private static bool IsAdministratorRole(SocketRole role) =>
             (role.Permissions.RawValue & DiscordRolePlanner.AdministratorPermission) != 0;
 
@@ -950,6 +988,10 @@ namespace ACE.Server.Managers
                 var risky = DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue);
                 if (risky.Count > 0)
                     warnings.Add($"{role.Name} carries moderator permissions ({string.Join(", ", risky)}): everyone listed below would get them.");
+
+                var riskyChannels = DiscordRolePlanner.RiskyChannelAllows(ChannelAllows(guild, role.Id));
+                if (riskyChannels.Count > 0)
+                    warnings.Add($"Channel permissions give {role.Name} moderator permissions in {DiscordRolePlanner.JoinWithLimit(riskyChannels, 300)}: everyone listed below would get them there.");
             }
 
             return warnings;
