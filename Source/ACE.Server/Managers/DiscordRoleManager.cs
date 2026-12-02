@@ -923,8 +923,12 @@ namespace ACE.Server.Managers
             foreach (var givenId in DiscordRolePlanner.RolesGiven(action, settings, roleId))
             {
                 var role = guild.GetRole(givenId);
-                if (role != null && IsAdministratorRole(role))
-                    throw new DiscordRolesException($"{role.Name} carries the Administrator permission, so it can't be given from the portal. Give it in Discord itself.");
+                if (role == null || !IsAdministratorRole(role))
+                    continue;
+
+                if (action == DiscordRoleAction.Retire)
+                    throw new DiscordRolesException($"The Retired Dev role ({role.Name}) carries the Administrator permission, so the portal won't give it. Take Administrator off it in Discord, or pick another Retired Dev role under Settings.");
+                throw new DiscordRolesException($"{role.Name} carries the Administrator permission, so it can't be given from the portal. Give it in Discord itself.");
             }
 
             return new PreparedChange { Action = action, Settings = settings, RoleId = roleId };
