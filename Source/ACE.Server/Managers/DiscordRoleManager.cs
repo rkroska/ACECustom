@@ -151,6 +151,7 @@ namespace ACE.Server.Managers
                 EventCommandActive = _eventCommandActive,
                 RunningJobId = _runningJobId,
                 AdminCharacters = DiscordRolesAccess.AllowedCharacters.Select(n => "+" + n).ToList(),
+                EveryAdminAccount = DiscordRolesAccess.EveryAdminAccount,
             };
 
             var guild = TryGetGuild();
@@ -178,8 +179,9 @@ namespace ACE.Server.Managers
                     Color = role.Color.RawValue == 0 ? null : "#" + role.Color.RawValue.ToString("x6", CultureInfo.InvariantCulture),
                     Position = role.Position,
                     Managed = role.IsManaged,
-                    BotCanAssign = !role.IsManaged && role.Position < botHierarchy,
+                    BotCanAssign = status.BotCanManageRoles && !role.IsManaged && role.Position < botHierarchy,
                     RiskyPermissions = DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue).ToList(),
+                    Administrator = IsAdministratorRole(role),
                 });
             }
 
@@ -628,7 +630,7 @@ namespace ACE.Server.Managers
                 {
                     var lookup = DiscordRolePlanner.ResolveLookup(request.Lookup, infos);
                     if (lookup.TooLong)
-                        throw new DiscordRolesException($"That list is longer than {DiscordRolePlanner.MaxLookupLength:N0} characters. Split it into smaller lists.");
+                        throw new DiscordRolesException($"That list is longer than {DiscordRolePlanner.MaxLookupLength.ToString("N0", CultureInfo.InvariantCulture)} characters. Split it into smaller lists.");
 
                     targetIds.AddRange(lookup.UserIds);
                     preview.NotFound.AddRange(lookup.NotFound);
@@ -844,12 +846,15 @@ namespace ACE.Server.Managers
             if (action is DiscordRoleAction.Activate or DiscordRoleAction.AddRole)
             {
                 var role = guild.GetRole(roleId);
-                if (role != null && (role.Permissions.RawValue & DiscordRolePlanner.AdministratorPermission) != 0)
+                if (role != null && IsAdministratorRole(role))
                     throw new DiscordRolesException($"{role.Name} carries the Administrator permission, so it can't be given from the portal. Give it in Discord itself.");
             }
 
             return new PreparedChange { Action = action, Settings = settings, RoleId = roleId };
         }
+
+        private static bool IsAdministratorRole(SocketRole role) =>
+            (role.Permissions.RawValue & DiscordRolePlanner.AdministratorPermission) != 0;
 
         /// <summary>What the admin should know before confirming: the role being given carries moderator permissions.</summary>
         private static List<string> WarningsFor(SocketGuild guild, PreparedChange plan)
@@ -860,7 +865,7 @@ namespace ACE.Server.Managers
                 var role = guild.GetRole(plan.RoleId);
                 var risky = role == null ? new List<string>() : DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue).ToList();
                 if (risky.Count > 0)
-                    warnings.Add($"{role.Name} carries moderator permissions ({string.Join(", ", risky)}). Everyone below gets them.");
+                    warnings.Add($"{role.Name} carries moderator permissions ({string.Join(", ", risky)}): everyone listed below would get them.");
             }
 
             return warnings;
@@ -878,8 +883,10 @@ namespace ACE.Server.Managers
             {
                 var role = guild.GetRole(roleId);
                 if (role == null)
-                    throw new DiscordRolesException($"The role with ID {roleId} no longer exists in Discord. Pick it again under Settings.");
-                if (role.IsManaged || role.IsEveryone)
+                    throw new DiscordRolesException($"The role with ID {roleId} no longer exists in Discord. Refresh the page and pick it again (under Settings if it's one of the roles set there).");
+                if (role.IsEveryone)
+                    throw new DiscordRolesException("@everyone isn't a role anyone can be given or lose.");
+                if (role.IsManaged)
                     throw new DiscordRolesException($"{role.Name} can't be handed out by anyone (it belongs to a bot or an integration).");
                 if (role.Position >= me.Hierarchy)
                     throw new DiscordRolesException($"The bot can't hand out {role.Name}: its highest role has to be above it. In Discord: Server Settings > Roles, drag {BotRoleName(me)} above {role.Name}.");

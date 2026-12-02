@@ -1,3 +1,5 @@
+using System.Linq;
+
 using ACE.Entity.Enum;
 using ACE.Server.Managers;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -51,12 +53,24 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void AnEmptyListMeansEveryAdminAccount()
+        public void AStarMeansEveryAdminAccount()
+        {
+            SetList(" * ");
+
+            Assert.IsTrue(DiscordRolesAccess.EveryAdminAccount);
+            Assert.AreEqual(0, DiscordRolesAccess.AllowedCharacters.Count);
+            Assert.IsTrue(DiscordRolesAccess.IsAllowed(8, AccessLevel.Admin));
+            Assert.IsFalse(DiscordRolesAccess.IsAllowed(8, AccessLevel.Envoy), "still Admin accounts only");
+        }
+
+        [TestMethod]
+        public void AnEmptyListLetsNobodyIn()
         {
             SetList("");
 
-            Assert.IsTrue(DiscordRolesAccess.IsAllowed(8, AccessLevel.Admin));
-            Assert.IsFalse(DiscordRolesAccess.IsAllowed(8, AccessLevel.Envoy));
+            Assert.IsFalse(DiscordRolesAccess.EveryAdminAccount);
+            Assert.IsFalse(DiscordRolesAccess.IsAllowed(7, AccessLevel.Admin), "a cleared setting closes the page");
+            Assert.IsFalse(DiscordRolesAccess.IsAllowed(8, AccessLevel.Admin));
         }
 
         [TestMethod]

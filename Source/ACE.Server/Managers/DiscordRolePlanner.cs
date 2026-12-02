@@ -151,8 +151,9 @@ namespace ACE.Server.Managers
         /// <summary>The most people one change may name.</summary>
         public const int MaxUsersPerRequest = 5000;
 
-        /// <summary>The longest pasted list read (characters).</summary>
-        public const int MaxLookupLength = 50000;
+        /// <summary>The longest pasted list read (characters): room for MaxUsersPerRequest names of up to 32 characters, or
+        /// mentions (&lt;@!id&gt; is up to 25), each with a separator.</summary>
+        public const int MaxLookupLength = 200_000;
 
         // <@123> and <@!123> are user mentions; <@&123> (a role) is left as text and reported as not found
         private static readonly Regex UserMentionPattern = new(@"<@!?([0-9]{15,21})>", RegexOptions.Compiled);
@@ -163,7 +164,7 @@ namespace ACE.Server.Managers
         /// <summary>Permissions a role players give themselves must not carry (bit, name as Discord shows it).</summary>
         private static readonly (ulong Bit, string Name)[] RiskyPermissions =
         {
-            (1UL << 3, "Administrator"),
+            (AdministratorPermission, "Administrator"),
             (1UL << 5, "Manage Server"),
             (1UL << 28, "Manage Roles"),
             (1UL << 4, "Manage Channels"),

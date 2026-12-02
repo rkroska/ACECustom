@@ -258,7 +258,7 @@ function MemberRoles({
   const held = roles.filter((r) => member.roleIds.includes(r.id))
   const givable = roles.filter((r) => r.botCanAssign && !member.roleIds.includes(r.id))
   // after a change the member may already hold the picked role: then nothing is picked
-  const picked = givable.some((r) => r.id === giveRoleId && !r.riskyPermissions.includes('Administrator')) ? giveRoleId : ''
+  const picked = givable.some((r) => r.id === giveRoleId && !r.administrator) ? giveRoleId : ''
   return (
     <div className="px-4 py-3 text-sm space-y-2">
       <div className="flex items-center gap-3">
@@ -304,15 +304,12 @@ function MemberRoles({
             aria-label={`Role to give ${member.label}`}
           >
             <option value="">Give a role...</option>
-            {givable.map((r) => {
-              const admin = r.riskyPermissions.includes('Administrator')
-              return (
-                <option key={r.id} value={r.id} disabled={admin}>
-                  {r.name}
-                  {admin ? ' (Administrator - give it in Discord)' : r.riskyPermissions.length > 0 ? ' (moderator permissions)' : ''}
-                </option>
-              )
-            })}
+            {givable.map((r) => (
+              <option key={r.id} value={r.id} disabled={r.administrator}>
+                {r.name}
+                {r.administrator ? ' (Administrator - give it in Discord)' : r.riskyPermissions.length > 0 ? ' (moderator permissions)' : ''}
+              </option>
+            ))}
           </select>
           <button onClick={() => picked && onGive(picked)} disabled={disabled || !picked} className={blueButton}>
             Give
@@ -327,6 +324,8 @@ interface PendingChange {
   title: string
   request: DiscordRoleChangeRequest
   preview: DiscordPreview
+  /** Runs once the change has started: clears the selection or pasted list it came from. */
+  onStarted?: () => void
 }
 
 export default function DiscordRoles() {
@@ -352,6 +351,7 @@ export default function DiscordRoles() {
   const [bulkRoleId, setBulkRoleId] = useState('')
   const [bulkText, setBulkText] = useState('')
   const lastQuery = useRef('')
+  const searchSeq = useRef(0)
 
   const [panelChannelId, setPanelChannelId] = useState('')
   const [panelUrl, setPanelUrl] = useState<string | null>(null)
@@ -397,15 +397,17 @@ export default function DiscordRoles() {
   }, [])
 
   const runSearch = useCallback(async (q: string) => {
+    const seq = ++searchSeq.current
     setSearching(true)
     try {
       const results = await api.get<DiscordMember[]>(`${API}/members/search?q=${encodeURIComponent(q)}`)
+      if (seq !== searchSeq.current) return
       setSearchResults(results ?? [])
       lastQuery.current = q
     } catch (err) {
-      setToast({ message: errorText(err, 'The search failed.'), variant: 'error' })
+      if (seq === searchSeq.current) setToast({ message: errorText(err, 'The search failed.'), variant: 'error' })
     } finally {
-      setSearching(false)
+      if (seq === searchSeq.current) setSearching(false)
     }
   }, [])
 
@@ -475,6 +477,9 @@ export default function DiscordRoles() {
   const roleName = (id: string) => roleById.get(id)?.name ?? id
   const activeRoleIds = settings?.activeDevRoleIds ?? []
   const jobRunning = job?.status === 'running'
+  // a role picked for "many people" that was deleted, can't be handed out any more, or is Administrator while giving
+  const bulkRole = roles.find((r) => r.id === bulkRoleId && r.botCanAssign && !(bulkAction === 'add-role' && r.administrator))
+  const bulkPicked = bulkRole?.id ?? ''
 
   const activeShown = useMemo(() => {
     const q = filter.trim().toLowerCase()
@@ -539,11 +544,11 @@ export default function DiscordRoles() {
     }
   }
 
-  const preview = async (request: DiscordRoleChangeRequest, title: string) => {
+  const preview = async (request: DiscordRoleChangeRequest, title: string, onStarted?: () => void) => {
     setBusy(true)
     try {
       const result = await api.post<DiscordPreview>(`${API}/preview`, request)
-      if (result) setPending({ title, request, preview: result })
+      if (result) setPending({ title, request, preview: result, onStarted })
     } catch (err) {
       setToast({ message: errorText(err, 'The preview failed.'), variant: 'error' })
     } finally {
@@ -560,9 +565,7 @@ export default function DiscordRoles() {
         roleId: pending.request.roleId,
       })
       if (started) setJob(started)
-      setSelected(new Set())
-      setLookupText('')
-      setBulkText('')
+      pending.onStarted?.()
       return true
     } catch (err) {
       setToast({ message: errorText(err, 'Starting the change failed.'), variant: 'error' })
@@ -635,9 +638,9 @@ export default function DiscordRoles() {
               <p className="text-neutral-300">The Discord bot isn&apos;t connected.</p>
             )}
             <p className="text-xs text-neutral-500">
-              {status.adminCharacters.length > 0
-                ? `Only the Admin accounts of ${status.adminCharacters.join(', ')} can use this page (setting discord_roles_admin_characters).`
-                : 'Every Admin account can use this page (setting discord_roles_admin_characters is empty).'}
+              {status.everyAdminAccount
+                ? 'Every Admin account can use this page (setting discord_roles_admin_characters is *).'
+                : `Only the Admin accounts of ${status.adminCharacters.join(', ')} can use this page (setting discord_roles_admin_characters).`}
             </p>
             {status.problems.length > 0 && (
               <Banner variant="warning">
@@ -776,6 +779,7 @@ export default function DiscordRoles() {
                   preview(
                     { action: 'retire', userIds: [...selected] },
                     `Retire ${plural(selected.size, 'dev')}`,
+                    () => setSelected(new Set()),
                   )
                 }
                 disabled={selected.size === 0 || busy || jobRunning || !retiredRoleSet}
@@ -847,7 +851,7 @@ export default function DiscordRoles() {
             />
             <div className="mt-3">
               <button
-                onClick={() => preview({ action: 'retire', lookup: lookupText }, 'Retire from a list')}
+                onClick={() => preview({ action: 'retire', lookup: lookupText }, 'Retire from a list', () => setLookupText(''))}
                 disabled={!lookupText.trim() || busy || jobRunning || !retiredRoleSet || !devRolesSet}
                 className={redButton}
               >
@@ -966,7 +970,7 @@ export default function DiscordRoles() {
                 <option value="remove-role">Take away</option>
               </select>
               <select
-                value={bulkRoleId}
+                value={bulkPicked}
                 onChange={(e) => setBulkRoleId(e.target.value)}
                 className={compactSelectClass}
                 aria-label="Role to give or take away"
@@ -975,7 +979,7 @@ export default function DiscordRoles() {
                 {roles
                   .filter((r) => r.botCanAssign)
                   .map((r) => {
-                    const blocked = bulkAction === 'add-role' && r.riskyPermissions.includes('Administrator')
+                    const blocked = bulkAction === 'add-role' && r.administrator
                     return (
                       <option key={r.id} value={r.id} disabled={blocked}>
                         {r.name}
@@ -997,11 +1001,12 @@ export default function DiscordRoles() {
               <button
                 onClick={() =>
                   preview(
-                    { action: bulkAction, roleId: bulkRoleId, lookup: bulkText },
-                    `${bulkAction === 'add-role' ? 'Give' : 'Take away'} ${roleName(bulkRoleId)}`,
+                    { action: bulkAction, roleId: bulkPicked, lookup: bulkText },
+                    `${bulkAction === 'add-role' ? 'Give' : 'Take away'} ${roleName(bulkPicked)}`,
+                    () => setBulkText(''),
                   )
                 }
-                disabled={!bulkRoleId || !bulkText.trim() || busy || jobRunning}
+                disabled={!bulkPicked || !bulkText.trim() || busy || jobRunning}
                 className={blueButton}
               >
                 <Search className="w-4 h-4" />

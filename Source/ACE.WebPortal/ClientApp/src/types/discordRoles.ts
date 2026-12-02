@@ -19,9 +19,11 @@ export interface DiscordRoleInfo {
   color: string | null
   position: number
   managed: boolean
-  /** Not managed, and below the bot's highest role. */
+  /** The bot has Manage Roles, and the role is not managed and is below the bot's highest role. */
   botCanAssign: boolean
   riskyPermissions: string[]
+  /** Carries the Administrator permission: the portal never gives it (taking it away is allowed). */
+  administrator: boolean
 }
 
 export interface DiscordChannelInfo {
@@ -47,8 +49,10 @@ export interface DiscordRolesStatus {
   runningJobId: string | null
   /** Set when Discord refused /event: adds the applications.commands scope. */
   commandsScopeUrl: string | null
-  /** Whose accounts may use the page ("+Name"); empty = every Admin account. */
+  /** Whose accounts may use the page ("+Name"); empty when everyAdminAccount. */
   adminCharacters: string[]
+  /** discord_roles_admin_characters is "*": every Admin account may use the page. */
+  everyAdminAccount: boolean
 }
 
 export interface DiscordMember {

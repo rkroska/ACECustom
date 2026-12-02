@@ -38,9 +38,12 @@ namespace ACE.Server.Managers
         public int Position { get; set; }
         public bool Managed { get; set; }
 
-        /// <summary>The bot can hand it out: not managed, and below the bot's highest role.</summary>
+        /// <summary>The bot can hand it out: it has Manage Roles, and the role is not managed and is below the bot's highest role.</summary>
         public bool BotCanAssign { get; set; }
         public List<string> RiskyPermissions { get; set; } = new();
+
+        /// <summary>The role carries the Administrator permission, so the portal never gives it (taking it away is allowed).</summary>
+        public bool Administrator { get; set; }
     }
 
     public sealed class DiscordChannelInfoDto
@@ -75,8 +78,11 @@ namespace ACE.Server.Managers
         /// <summary>Link that gives the bot the applications.commands scope; set when Discord refused the /event command.</summary>
         public string CommandsScopeUrl { get; set; }
 
-        /// <summary>discord_roles_admin_characters: whose accounts may use the page (empty = every Admin account).</summary>
+        /// <summary>discord_roles_admin_characters: whose accounts may use the page ("+Name"; empty when EveryAdminAccount).</summary>
         public List<string> AdminCharacters { get; set; } = new();
+
+        /// <summary>discord_roles_admin_characters is "*": every Admin account may use the page.</summary>
+        public bool EveryAdminAccount { get; set; }
     }
 
     public sealed class DiscordMemberDto

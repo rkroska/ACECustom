@@ -16,8 +16,8 @@ Everything is managed on the portal page **Server Management > Discord Roles** (
 Only **Admin** accounts, and of those only the accounts that own a character named in the server setting
 `discord_roles_admin_characters` (default: `+Bananator,+Genji Glove,+Get Off My Lawn,+Faultless`; the `+` is optional).
 Nobody else sees the page in the menu or can call its API. Portal Security can't open it to a lower level. To change
-the list: `/modifystring discord_roles_admin_characters "+Name One,+Name Two"` (an empty list means every Admin
-account). The page shows the current list.
+the list: `/modifystring discord_roles_admin_characters "+Name One,+Name Two"`. `*` opens the page to every Admin
+account; an empty list closes it to everyone. The page shows the current list.
 
 ## One-time setup in Discord
 
@@ -68,7 +68,7 @@ the log channel.
 | `discord_retired_dev_role_id` | The Retired Dev role. |
 | `discord_active_dev_role_ids` | Comma-separated active Dev role IDs. Retiring removes all of them; "make active" gives the first unless another is picked. |
 | `discord_role_log_channel` | Channel for the record of changes. 0 = the admin audit channel. |
-| `discord_roles_admin_characters` | Characters whose (Admin) accounts may use the page. Empty = every Admin account. |
+| `discord_roles_admin_characters` | Characters whose (Admin) accounts may use the page. `*` = every Admin account; empty = nobody. |
 
 `/event` follows a `/modifylong discord_event_role_id` change within about a minute (or press **Sync /event command**
 on the page). An Event role that is also a Dev or Retired Dev role is never handed out, however it was set.
