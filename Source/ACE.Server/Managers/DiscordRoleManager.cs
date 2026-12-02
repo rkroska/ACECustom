@@ -57,6 +57,10 @@ namespace ACE.Server.Managers
         private static volatile string _commandProblem;
         private static volatile string _runningJobId;
 
+        /// <summary>The Event role ID the last /event sync worked from (-1 = none yet); see FollowEventRoleSetting.</summary>
+        private static long _syncedEventRoleId = -1;
+        private static System.Threading.Timer _settingWatch;   // held here so the timer isn't garbage collected
+
         /// <summary>Hooks the bot's events. DiscordChatManager.Initialize calls this once with the server's bot.</summary>
         public static void Attach(DiscordSocketClient client)
         {
@@ -67,6 +71,27 @@ namespace ACE.Server.Managers
             client.Ready += OnReady;
             client.SlashCommandExecuted += OnSlashCommand;
             client.ButtonExecuted += OnButton;
+
+            // /modifylong discord_event_role_id (or a database edit) changes the setting without the portal: follow it
+            _settingWatch = new System.Threading.Timer(_ => FollowEventRoleSetting(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
+        }
+
+        /// <summary>Re-syncs /event when discord_event_role_id differs from the value the last sync worked from. A sync Discord
+        /// refused is not retried every minute: only a new value (or the page's Sync /event command button) tries again.</summary>
+        private static void FollowEventRoleSetting()
+        {
+            try
+            {
+                if (TryGetGuild() == null)
+                    return;
+
+                if ((long)CurrentSettings().EventRoleId != Interlocked.Read(ref _syncedEventRoleId))
+                    _ = Task.Run(() => SyncEventCommandAsync());
+            }
+            catch (Exception ex)
+            {
+                log.Warn($"[DiscordRoles] Checking the Event role setting failed: {ex.Message}");
+            }
         }
 
         public static DiscordRoleSettings CurrentSettings() => new(
@@ -217,6 +242,9 @@ namespace ACE.Server.Managers
             var eventRole = settings.EventRoleId == 0 ? null : guild.GetRole(settings.EventRoleId);
             if (eventRole != null)
             {
+                if (IsDevOrRetiredRole(settings, eventRole.Id))
+                    problems.Add($"The Event role ({eventRole.Name}) is also a Dev or Retired Dev role, so /event and the buttons won't hand it out. Pick a role of its own under Settings.");
+
                 var risky = DiscordRolePlanner.RiskyPermissionNames(eventRole.Permissions.RawValue);
                 if (risky.Count > 0)
                     problems.Add($"The Event role ({eventRole.Name}) carries moderator permissions ({string.Join(", ", risky)}), so /event and the buttons won't hand it out. Take them off in Discord.");
@@ -292,7 +320,10 @@ namespace ACE.Server.Managers
                 if (guild == null)
                     return;
 
-                if (CurrentSettings().EventRoleId != 0)
+                var eventRoleId = CurrentSettings().EventRoleId;
+                Interlocked.Exchange(ref _syncedEventRoleId, (long)eventRoleId);
+
+                if (eventRoleId != 0)
                 {
                     // creating a command with a name that already exists replaces it
                     await guild.CreateApplicationCommandAsync(BuildEventCommand()).ConfigureAwait(false);
@@ -313,7 +344,7 @@ namespace ACE.Server.Managers
             catch (HttpException ex) when (ex.HttpCode == HttpStatusCode.Forbidden)
             {
                 _commandProblem = "Discord wouldn't let the bot add the /event command (Missing Access): the bot was invited without the " +
-                                  "applications.commands scope. Open the link below, pick the ILT server, then press Register /event again.";
+                                  "applications.commands scope. Open the link below, pick the ILT server, then press Sync /event command.";
                 log.Warn($"[DiscordRoles] /{EventCommandName} refused by Discord: {ex.Message}");
             }
             catch (Exception ex)
@@ -427,6 +458,10 @@ namespace ACE.Server.Managers
             if (role.IsManaged || role.IsEveryone)
                 return $"{role.Name} can't be handed out";
 
+            // the portal refuses this when saving, but /modifylong can set it directly
+            if (IsDevOrRetiredRole(CurrentSettings(), role.Id))
+                return $"{role.Name} is also a Dev or Retired Dev role";
+
             var risky = DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue);
             if (risky.Count > 0)
                 return $"{role.Name} carries moderator permissions ({string.Join(", ", risky)})";
@@ -439,6 +474,9 @@ namespace ACE.Server.Managers
 
             return null;
         }
+
+        private static bool IsDevOrRetiredRole(DiscordRoleSettings settings, ulong roleId) =>
+            roleId != 0 && (roleId == settings.RetiredRoleId || settings.ActiveRoleIds.Contains(roleId));
 
         private static bool TryStartPlayerUse(ulong userId)
         {
@@ -542,7 +580,8 @@ namespace ACE.Server.Managers
             if (text.Length > 100)
                 text = text.Substring(0, 100);
 
-            if (DiscordRolePlanner.TryParseId(text, out var userId))
+            // only a real ID or a mention; "2024" is someone's name and goes to the name search
+            if (DiscordRolePlanner.TryParseSnowflake(text, out var userId))
             {
                 var user = await _client.Rest.GetGuildUserAsync(guild.Id, userId).ConfigureAwait(false);
                 var found = new List<DiscordMemberDto>();
@@ -587,6 +626,9 @@ namespace ACE.Server.Managers
                 if (!string.IsNullOrWhiteSpace(request.Lookup))
                 {
                     var lookup = DiscordRolePlanner.ResolveLookup(request.Lookup, infos);
+                    if (lookup.TooLong)
+                        throw new DiscordRolesException($"That list is longer than {DiscordRolePlanner.MaxLookupLength:N0} characters. Split it into smaller lists.");
+
                     targetIds.AddRange(lookup.UserIds);
                     preview.NotFound.AddRange(lookup.NotFound);
                     foreach (var ambiguous in lookup.Ambiguous)
@@ -668,9 +710,10 @@ namespace ACE.Server.Managers
 
             _ = Task.Run(async () =>
             {
+                string summary = null;
                 try
                 {
-                    await RunJobAsync(job, plan, userIds).ConfigureAwait(false);
+                    summary = await RunJobAsync(job, plan, userIds).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -682,6 +725,11 @@ namespace ACE.Server.Managers
                     _runningJobId = null;
                     _jobGate.Release();
                 }
+
+                // after the gate is open again: a slow or stuck log post never holds up the next change
+                var logGuild = TryGetGuild();
+                if (summary != null && logGuild != null)
+                    await PostLogAsync(logGuild, summary).ConfigureAwait(false);
             });
 
             return job.Snapshot();
@@ -690,7 +738,8 @@ namespace ACE.Server.Managers
         public static DiscordRoleJobDto GetJob(string id) =>
             !string.IsNullOrEmpty(id) && _jobs.TryGetValue(id, out var job) ? job.Snapshot() : null;
 
-        private static async Task RunJobAsync(RoleJob job, PreparedChange plan, List<ulong> userIds)
+        /// <summary>Makes the changes and returns the summary for the log channel (posted by the caller).</summary>
+        private static async Task<string> RunJobAsync(RoleJob job, PreparedChange plan, List<ulong> userIds)
         {
             var guild = RequireGuild();
             var members = await FetchMembersAsync(guild, userIds).ConfigureAwait(false);
@@ -712,39 +761,47 @@ namespace ACE.Server.Managers
                     continue;
                 }
 
+                // the calls that went through, so a member who fails halfway is reported as such
+                var completed = new List<string>();
                 try
                 {
                     // add before taking away: if Discord stops halfway, someone keeps both roles rather than losing both
                     foreach (var roleId in change.Add)
+                    {
                         await user.AddRoleAsync(roleId, Reason(reason)).ConfigureAwait(false);
+                        completed.Add("added " + RoleName(guild, roleId));
+                    }
+
                     foreach (var roleId in change.Remove)
+                    {
                         await user.RemoveRoleAsync(roleId, Reason(reason)).ConfigureAwait(false);
+                        completed.Add("removed " + RoleName(guild, roleId));
+                    }
 
                     job.RecordChanged(IdText(userId), member.Label, DescribeChange(guild, change));
                 }
                 catch (HttpException ex)
                 {
-                    job.RecordFailed(IdText(userId), member.Label, DescribeFailure(ex));
+                    job.RecordFailed(IdText(userId), member.Label, DescribePartialFailure(completed, DescribeFailure(ex)));
                 }
                 catch (Exception ex)
                 {
-                    job.RecordFailed(IdText(userId), member.Label, ex.Message);
+                    job.RecordFailed(IdText(userId), member.Label, DescribePartialFailure(completed, ex.Message));
                 }
             }
 
             job.Finish();
 
-            var done = job.Snapshot();
-            log.Info($"[DiscordRoles] Job {done.Id} ({done.Action}) by {done.StartedBy}: {done.Changed.Count} changed, {done.Unchanged.Count} already right, {done.Failed.Count} failed.");
+            var result = job.Snapshot();
+            log.Info($"[DiscordRoles] Job {result.Id} ({result.Action}) by {result.StartedBy}: {result.Changed.Count} changed, {result.Unchanged.Count} already right, {result.Failed.Count} failed.");
 
-            var summary = DiscordRolePlanner.BuildJobSummary(
-                done.StartedBy,
+            return DiscordRolePlanner.BuildJobSummary(
+                result.StartedBy,
                 plan.Action,
                 RoleSummary(guild, plan),
-                done.Changed.Select(e => e.Name).ToList(),
-                done.Unchanged.Count,
-                done.Failed.Select(e => $"{e.Name} ({e.Detail})").ToList());
-            await PostLogAsync(guild, summary).ConfigureAwait(false);
+                result.Changed.Select(e => e.Name).ToList(),
+                result.Unchanged.Count,
+                result.Failed.Select(e => $"{e.Name} ({e.Detail})").ToList());
         }
 
         private sealed class PreparedChange
@@ -892,6 +949,13 @@ namespace ACE.Server.Managers
                 parts.Add("added " + string.Join(", ", change.Add.Select(r => RoleName(guild, r))));
             return string.Join("; ", parts);
         }
+
+        /// <summary>A failure after some of the member's role calls went through: says which, so the admin knows the member is
+        /// half changed (e.g. holds both Retired Dev and a Dev role) and that running the change again finishes it.</summary>
+        private static string DescribePartialFailure(List<string> completed, string error) =>
+            completed.Count == 0
+                ? error
+                : $"{string.Join(", ", completed)}, then failed: {error}. Run the change again to finish it.";
 
         private static string DescribeFailure(HttpException ex) => ex.HttpCode switch
         {

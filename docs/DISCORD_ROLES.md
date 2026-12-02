@@ -36,15 +36,16 @@ scope: the Discord Roles page then shows a link that adds just that scope withou
   selected**: they lose every active Dev role and get Retired Dev. A preview shows exactly who changes before anything
   happens.
 - **Retire by name or ID**: paste a list (mentions, IDs, usernames or display names, separated by commas or new
-  lines) for retired devs who no longer hold a Dev role. Names that match nobody or more than one person are listed
-  and left out.
+  lines; up to 50,000 characters, so split very long lists) for retired devs who no longer hold a Dev role. Names that
+  match nobody or more than one person are listed and left out.
 - **Retired devs**: **Make active** puts someone back (Retired Dev off, a Dev role on). **Add an active dev** finds
   anyone by name.
 - **Event role**: post the Join/Leave Event buttons in a channel (they keep working after restarts), or remove the
   Event role from everyone after an event.
 
 Bulk changes run in the background with a progress bar; Discord's rate limits make large batches take a minute or
-two. Every change is written to Discord's audit log ("Web portal Discord Roles: retire by <account>") and summed up in
+two. If Discord fails partway through someone, the result says which of their roles did change; running the same change
+again finishes it. Every change is written to Discord's audit log ("Web portal Discord Roles: retire by <account>") and summed up in
 the log channel.
 
 ## Settings (also changeable with `/modifylong` and `/modifystring`)
@@ -56,5 +57,5 @@ the log channel.
 | `discord_active_dev_role_ids` | Comma-separated active Dev role IDs. Retiring removes all of them; "make active" gives the first unless another is picked. |
 | `discord_role_log_channel` | Channel for the record of changes. 0 = the admin audit channel. |
 
-After changing `discord_event_role_id` by command, press **Register /event again** on the page (or restart) so the
-command follows it.
+`/event` follows a `/modifylong discord_event_role_id` change within about a minute (or press **Sync /event command**
+on the page). An Event role that is also a Dev or Retired Dev role is never handed out, however it was set.

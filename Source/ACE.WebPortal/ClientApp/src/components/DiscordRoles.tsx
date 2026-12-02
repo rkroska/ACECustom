@@ -120,7 +120,15 @@ function Banner({ variant, children }: { variant: 'error' | 'warning' | 'info'; 
   return <div className={`px-4 py-3 rounded-lg border text-sm leading-relaxed ${styles[variant]}`}>{children}</div>
 }
 
-function JobPanel({ job, onClose }: { job: DiscordRoleJob; onClose: () => void }) {
+function JobPanel({
+  job,
+  trackingError,
+  onClose,
+}: {
+  job: DiscordRoleJob
+  trackingError: string | null
+  onClose: () => void
+}) {
   const percent = job.total > 0 ? Math.round((job.done / job.total) * 100) : 100
   const running = job.status === 'running'
   return (
@@ -144,6 +152,11 @@ function JobPanel({ job, onClose }: { job: DiscordRoleJob; onClose: () => void }
         {job.unchanged.length.toLocaleString()} already right, {job.failed.length.toLocaleString()} failed.
         {running && ' Discord limits how fast roles change, so big batches take a minute or two. You can leave this page.'}
       </p>
+      {running && trackingError && (
+        <p className="mt-2 text-sm text-amber-300">
+          Lost contact with the server ({trackingError}). Retrying; the change itself carries on.
+        </p>
+      )}
       {job.error && <p className="mt-2 text-sm text-red-300">{job.error}</p>}
       {job.failed.length > 0 && (
         <ul className="mt-3 max-h-40 overflow-y-auto text-xs text-red-200 space-y-1">
@@ -251,7 +264,10 @@ export default function DiscordRoles() {
   const [busy, setBusy] = useState(false)
   const [pending, setPending] = useState<PendingChange | null>(null)
   const [job, setJob] = useState<DiscordRoleJob | null>(null)
-  const reportedJob = useRef<string | null>(null)
+  const [pollError, setPollError] = useState<string | null>(null)
+  const [pollRetry, setPollRetry] = useState(0)
+  // changes that ended (or were dismissed): never re-attached, and reported once
+  const finishedJobs = useRef<Set<string>>(new Set())
   const dismissToast = useCallback(() => setToast(null), [])
 
   const loadStatus = useCallback(async (): Promise<DiscordRolesStatus | null> => {
@@ -293,10 +309,10 @@ export default function DiscordRoles() {
     refresh()
   }, [refresh])
 
-  // pick up a change that was already running (another tab, or a reload)
+  // pick up a change that was already running (another tab, or a reload) - but not one that already ended here
   useEffect(() => {
     const runningId = status?.runningJobId
-    if (!runningId || job) return
+    if (!runningId || job || finishedJobs.current.has(runningId)) return
     api
       .get<DiscordRoleJob>(`${API}/jobs/${runningId}`)
       .then((found) => {
@@ -305,24 +321,33 @@ export default function DiscordRoles() {
       .catch(() => undefined)
   }, [status?.runningJobId, job])
 
-  // follow a running change once a second
+  // follow a running change once a second. A failed request is not a failed change: keep the last state the server
+  // reported, say contact was lost, and try again. Only the server ends the job (or 404s: it no longer knows it).
   useEffect(() => {
     if (!job || job.status !== 'running') return
     const timer = window.setTimeout(async () => {
       try {
         const next = await api.get<DiscordRoleJob>(`${API}/jobs/${job.id}`)
+        setPollError(null)
         if (next) setJob(next)
+        else setPollRetry((n) => n + 1)
       } catch (err) {
-        setJob({ ...job, status: 'failed', error: errorText(err, 'Lost track of the change; refresh to see where it got to.') })
+        if ((err as { code?: unknown } | null)?.code === '404') {
+          setPollError(null)
+          setJob({ ...job, status: 'failed', error: errorText(err, 'The server no longer knows this change.') })
+        } else {
+          setPollError(errorText(err, 'no answer'))
+          setPollRetry((n) => n + 1)
+        }
       }
-    }, 1000)
+    }, pollError ? 5000 : 1000)
     return () => window.clearTimeout(timer)
-  }, [job])
+  }, [job, pollRetry, pollError])
 
   // when a change finishes: say so and read the members again
   useEffect(() => {
-    if (!job || job.status === 'running' || reportedJob.current === job.id) return
-    reportedJob.current = job.id
+    if (!job || job.status === 'running' || finishedJobs.current.has(job.id)) return
+    finishedJobs.current.add(job.id)
     const failed = job.failed.length
     setToast({
       message:
@@ -391,12 +416,14 @@ export default function DiscordRoles() {
       const data = await api.post<DiscordRolesStatus>(`${API}/event-command`)
       if (data) setStatus(data)
       setToast(
-        data?.eventCommandActive
-          ? { message: '/event is registered.', variant: 'success' }
-          : { message: 'Discord still refused /event; see the problems list.', variant: 'warning' },
+        data?.commandsScopeUrl
+          ? { message: 'Discord still refused /event; see the problems list.', variant: 'warning' }
+          : data?.eventCommandActive
+            ? { message: '/event is registered.', variant: 'success' }
+            : { message: '/event is off: no Event role is picked.', variant: 'success' },
       )
     } catch (err) {
-      setToast({ message: errorText(err, 'Registering /event failed.'), variant: 'error' })
+      setToast({ message: errorText(err, 'Syncing /event failed.'), variant: 'error' })
     } finally {
       setBusy(false)
     }
@@ -487,7 +514,7 @@ export default function DiscordRoles() {
 
       {error && <Banner variant="error">{error}</Banner>}
 
-      {job && <JobPanel job={job} onClose={() => setJob(null)} />}
+      {job && <JobPanel job={job} trackingError={pollError} onClose={() => setJob(null)} />}
 
       {status && (
         <Card title="Bot" icon={MessageCircle}>
@@ -517,14 +544,21 @@ export default function DiscordRoles() {
                 </div>
               </Banner>
             )}
-            {status.commandsScopeUrl && (
+            {status.connected && (
               <div className="flex flex-wrap items-center gap-3">
-                <a href={status.commandsScopeUrl} target="_blank" rel="noreferrer" className={blueButton}>
-                  <ExternalLink className="w-4 h-4" />
-                  Give the bot the applications.commands scope
-                </a>
-                <button onClick={registerCommand} disabled={busy} className={plainButton}>
-                  Register /event again
+                {status.commandsScopeUrl && (
+                  <a href={status.commandsScopeUrl} target="_blank" rel="noreferrer" className={blueButton}>
+                    <ExternalLink className="w-4 h-4" />
+                    Give the bot the applications.commands scope
+                  </a>
+                )}
+                <button
+                  onClick={registerCommand}
+                  disabled={busy}
+                  className={plainButton}
+                  title="Registers /event while an Event role is picked, removes it when none is"
+                >
+                  Sync /event command
                 </button>
               </div>
             )}
@@ -658,6 +692,7 @@ export default function DiscordRoles() {
                     value={filter}
                     onChange={(e) => setFilter(e.target.value)}
                     placeholder="Filter by name"
+                    aria-label="Filter the active devs by name"
                     className={`${inputClass} max-w-xs`}
                   />
                   <label className="flex items-center gap-2 text-sm text-neutral-300 cursor-pointer">
@@ -700,6 +735,7 @@ export default function DiscordRoles() {
               onChange={(e) => setLookupText(e.target.value)}
               rows={4}
               placeholder={'oldDevOne, 123456789012345678\nSome Display Name'}
+              aria-label="People to retire: mentions, user IDs, usernames or display names"
               className={`${inputClass} font-mono`}
             />
             <div className="mt-3">
@@ -772,6 +808,7 @@ export default function DiscordRoles() {
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
                 placeholder="Username, nickname or ID"
+                aria-label="Find a member by username, nickname or user ID"
                 className={`${inputClass} max-w-xs`}
               />
               <button type="submit" disabled={!searchText.trim() || searching} className={plainButton}>
@@ -818,6 +855,7 @@ export default function DiscordRoles() {
                     <select
                       value={panelChannelId}
                       onChange={(e) => setPanelChannelId(e.target.value)}
+                      aria-label="Channel for the Join/Leave Event buttons"
                       className={`${inputClass} max-w-xs`}
                     >
                       <option value="">Pick a channel</option>

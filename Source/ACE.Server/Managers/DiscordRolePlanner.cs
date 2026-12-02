@@ -131,6 +131,9 @@ namespace ACE.Server.Managers
         public List<ulong> UserIds { get; } = new();
         public List<string> NotFound { get; } = new();
         public List<DiscordAmbiguousLookup> Ambiguous { get; } = new();
+
+        /// <summary>The list was longer than MaxLookupLength, so none of it was read (cutting it could split a name).</summary>
+        public bool TooLong { get; set; }
     }
 
     /// <summary>
@@ -207,6 +210,26 @@ namespace ACE.Server.Managers
                 trimmed = mention.Groups[1].Value;
 
             return ulong.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out id) && id != 0;
+        }
+
+        /// <summary>
+        /// A mention (&lt;@123&gt;) or a Discord ID (15-21 digits), as opposed to a name that happens to be all digits
+        /// ("2024"). Member search uses this; TryParseId stays lenient for setting lists.
+        /// </summary>
+        public static bool TryParseSnowflake(string text, out ulong id)
+        {
+            id = 0;
+            if (string.IsNullOrWhiteSpace(text))
+                return false;
+
+            var trimmed = text.Trim();
+            var mention = UserMentionPattern.Match(trimmed);
+            if (mention.Success && mention.Length == trimmed.Length)
+                trimmed = mention.Groups[1].Value;
+
+            return SnowflakePattern.IsMatch(trimmed)
+                && ulong.TryParse(trimmed, NumberStyles.None, CultureInfo.InvariantCulture, out id)
+                && id != 0;
         }
 
         public static bool TryParseAction(string text, out DiscordRoleAction action)
@@ -407,7 +430,10 @@ namespace ACE.Server.Managers
                 return result;
 
             if (text.Length > MaxLookupLength)
-                text = text.Substring(0, MaxLookupLength);
+            {
+                result.TooLong = true;
+                return result;
+            }
 
             var byId = new Dictionary<ulong, DiscordMemberInfo>();
             foreach (var member in members)

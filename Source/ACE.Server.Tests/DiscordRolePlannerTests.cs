@@ -140,6 +140,21 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void TryParseSnowflake_TakesOnlyRealIdsAndMentions()
+        {
+            Assert.IsTrue(DiscordRolePlanner.TryParseSnowflake("123456789012345678", out var plain));
+            Assert.AreEqual(123456789012345678UL, plain);
+            Assert.IsTrue(DiscordRolePlanner.TryParseSnowflake(" <@123456789012345678> ", out var mention));
+            Assert.AreEqual(123456789012345678UL, mention);
+
+            // digit-only names go to the name search
+            Assert.IsFalse(DiscordRolePlanner.TryParseSnowflake("2024", out _));
+            Assert.IsFalse(DiscordRolePlanner.TryParseSnowflake("12345678901234", out _));
+            Assert.IsFalse(DiscordRolePlanner.TryParseSnowflake("nerdparade", out _));
+            Assert.IsTrue(DiscordRolePlanner.TryParseId("2024", out _), "setting lists stay lenient");
+        }
+
+        [TestMethod]
         public void TryParseAction_KnowsTheThreeActions()
         {
             Assert.IsTrue(DiscordRolePlanner.TryParseAction("retire", out var retire));
@@ -271,6 +286,18 @@ namespace ACE.Server.Tests
             var result = DiscordRolePlanner.ResolveLookup("SAMUEL", People);
 
             CollectionAssert.AreEqual(new[] { 444444444444444444UL }, result.UserIds.ToArray());
+        }
+
+        [TestMethod]
+        public void ResolveLookup_RefusesAListThatIsTooLong()
+        {
+            var text = "shadow, " + new string('x', DiscordRolePlanner.MaxLookupLength);
+
+            var result = DiscordRolePlanner.ResolveLookup(text, People);
+
+            Assert.IsTrue(result.TooLong);
+            Assert.AreEqual(0, result.UserIds.Count, "nothing is matched from a list that was not read whole");
+            Assert.IsFalse(DiscordRolePlanner.ResolveLookup("shadow", People).TooLong);
         }
 
         [TestMethod]
