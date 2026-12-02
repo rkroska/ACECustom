@@ -48,8 +48,8 @@ Full set (5 pieces). 2 / 3 / 4 pieces give 25 / 50 / 75% of it.
 | Interlocking | 10% less nether damage taken | Nether Resist Rating |
 | Tinker's / Crafter's | nothing (no combat stat) | - |
 
-Dexterous and Swift are sized so their AVERAGE damage gain lands near the damage sets at T11+ (about +10%). Crits make up
-more of a player's damage as they progress, so the crit sets are weaker at T9/T10 (see the numbers below).
+Dexterous and Swift were sized on a crit model that turned out wrong (see the numbers below, redone 2026-12-02): Dexterous is
+strong at T9/T10 and nearly nothing at T11+ (crit compression); Swift is small everywhere at T11+.
 
 ## Which pieces count
 
@@ -138,17 +138,42 @@ median worn piece tier).
 Exact sets need no model: +10% damage is +10% damage of that type; 10% less damage taken is +11% effective health; 20% less
 from an element is +25% effective health against it; Hearty +10% max health is +10% (Fortify included).
 
-The crit sets depend on each player's crit chance and crit damage. Model as before: base crit 10% + crit rating; a crit = 2.5 x
-a normal hit x crit damage rating.
+The crit sets depend on each player's weapon and crit stats. First model (10% base crit, crits 2.5x a normal hit) was
+wrong; redone 2026-12-02 with each player's wielded weapon (Biting Strike card, Critical Strike / Crippling Blow imbue,
+Crushing Blow card), crit rating, crit damage rating, Deeds T14, and at T11+ the Zone Control crit compression (a crit lands
+at raw^p times a normal hit; p = 0.233 from the T11 Crit Damage Resist row, BiS = 3x). 267 of the 273 chars wield a weapon.
 
-| Band | Chars | Dmg rating | Crit dmg rating | Crit chance | Damage from crits | Dexterous +15% | Swift +3% |
-|---|---|---|---|---|---|---|---|
-| T9 | 141 | 36 | 20 | 11% | 27% | +4.1% | +5.0% |
-| T10 | 63 | 134 | 108 | 22% | 57% | +8.6% | +6.4% |
-| T11-T12 | 50 | 864 | 430 | 22% | 74% | +11.1% | +9.5% |
-| T13+ | 19 | 1414 | 393 | 23% | 78% | +11.7% | +9.3% |
+| Band | Chars | Crit chance | Crit vs normal hit | Damage from crits | Dexterous +15% (rating, as built) | Swift +3 |
+|---|---|---|---|---|---|---|
+| T9 | 138 | 40% | 4.9x | 76% | +11.5% | +4.8% |
+| T10 | 63 | 49% | 7.8x | 88% | +13.2% | +4.8% |
+| T11-T12 | 49 | 42% | 1.9x | 58% | +1.9% | +1.9% |
+| T13+ | 17 | 23% | 1.8x | 34% | +1.1% | +2.0% |
 
-Other sizes tried: Dexterous +10% / +20% gives +7-8% / +15-16% at T11+; Swift +2 / +4 gives +6% / +12-13%.
+Findings:
+- Most players craft Biting Strike (median card 0.33) and Crushing Blow (median 2.15), so T9/T10 crits are 5-8x a normal hit
+  and most damage comes from crits. Dexterous is the strongest set there.
+- At T11+ crit compression shrinks any crit damage rating gain to the power 0.233: +15% crit damage rating is about +3.3% on
+  the crit, so Dexterous as built is worth +1-2%. Players at the 1.5x floor get nothing.
+- Swift +3 is worth +5% at T9/T10 and +2% at T11+ (crits are only ~1.9x a normal hit there). 4 of 267 chars are at 97%+ crit
+  chance, where Swift adds nothing.
+- Multiplicative crit chance would reach the 100% cap sooner than flat points (x1.15 at 60% = +9 points).
+
+Options (owner to pick):
+
+| Band | Dexterous on the final crit +12% | Dexterous on the final crit +15% | Swift +4 | Swift +5 |
+|---|---|---|---|---|
+| T9 | +9.2% | +11.5% | +6.4% | +8.0% |
+| T10 | +10.6% | +13.2% | +6.4% | +8.1% |
+| T11-T12 | +7.0% | +8.8% | +2.5% | +3.2% |
+| T13+ | +4.1% | +5.1% | +2.7% | +3.3% |
+
+"On the final crit" = multiply the crit's damage after compression, the same hook Crushing Blow's bonus uses
+(CrushCritBonus.FinalMult call sites). Below T11 it equals the rating route.
+
+Model limits: casters are modelled like melee (magic crits have their own rules); normal-hit variance taken as max = 1.3x
+average; T11+ uses the T11 row's p for every tier (the store only has a T11 default row); Crushing Blow's T11+ final bonus
+(+10-25%) left out. Scripts: scratchpad critpull.py / critmodel.py.
 
 Who gets a bonus on day one (useful sets only, Tinker's/Crafter's left out):
 
