@@ -237,6 +237,8 @@ public static class LeaderboardInlineSql
 
     public static readonly string TopBankedWeaklyEnlightenedCoins = TopByBiotaInt64Property((ushort)PropertyInt64.BankedWeaklyEnlightenedCoins);
 
+    public static readonly string TopBankedPrestigeCoins = TopByBiotaInt64Property((ushort)PropertyInt64.BankedPrestigeCoins);
+
     public static readonly string TopBankedMythicalKeys = TopByBiotaInt64Property((ushort)PropertyInt64.BankedMythicalKeys);
 
     public static readonly string TopBankedLegendaryKeys = TopByBiotaInt64Property((ushort)PropertyInt64.BankedLegendaryKeys);
@@ -1025,6 +1027,7 @@ public static class LeaderboardInlineSql
         ["potency"] = TopPotency,
         ["enlcoins"] = TopBankedEnlightenedCoins,
         ["wenlcoins"] = TopBankedWeaklyEnlightenedCoins,
+        ["pcoins"] = TopBankedPrestigeCoins,
         ["mkeys"] = TopBankedMythicalKeys,
         ["lkeys"] = TopBankedLegendaryKeys,
         ["jails"] = TopTimesJailed,
