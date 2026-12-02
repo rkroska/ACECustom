@@ -128,6 +128,36 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void RolesGiven_CoversEveryRoleAnActionHandsOut()
+        {
+            // retiring hands out the Retired Dev role, so the Administrator check has to look at it too
+            CollectionAssert.AreEqual(new[] { RetiredRole }, DiscordRolePlanner.RolesGiven(DiscordRoleAction.Retire, Settings, 0).ToArray());
+            CollectionAssert.AreEqual(new[] { DevRole }, DiscordRolePlanner.RolesGiven(DiscordRoleAction.Activate, Settings, DevRole).ToArray());
+            CollectionAssert.AreEqual(new[] { OtherRole }, DiscordRolePlanner.RolesGiven(DiscordRoleAction.AddRole, Settings, OtherRole).ToArray());
+            Assert.AreEqual(0, DiscordRolePlanner.RolesGiven(DiscordRoleAction.RemoveRole, Settings, OtherRole).Count);
+            Assert.AreEqual(0, DiscordRolePlanner.RolesGiven(DiscordRoleAction.RemoveEvent, Settings, 0).Count);
+        }
+
+        [TestMethod]
+        public void PlanKey_ChangesWhenTheRolesAChangeUsesChange()
+        {
+            var before = DiscordRolePlanner.PlanKey(DiscordRoleAction.Retire, Settings, 0);
+
+            var reordered = new DiscordRoleSettings(EventRole, RetiredRole, new[] { LeadDevRole, DevRole }, 0);
+            Assert.AreEqual(before, DiscordRolePlanner.PlanKey(DiscordRoleAction.Retire, reordered, 0), "the same roles in another order");
+
+            var swapped = new DiscordRoleSettings(EventRole, DevRole, new[] { RetiredRole, LeadDevRole }, 0);
+            Assert.AreNotEqual(before, DiscordRolePlanner.PlanKey(DiscordRoleAction.Retire, swapped, 0), "the same roles, given and taken the other way");
+
+            var otherRetired = new DiscordRoleSettings(EventRole, OtherRole, new[] { DevRole, LeadDevRole }, 0);
+            Assert.AreNotEqual(before, DiscordRolePlanner.PlanKey(DiscordRoleAction.Retire, otherRetired, 0));
+
+            Assert.AreNotEqual(
+                DiscordRolePlanner.PlanKey(DiscordRoleAction.AddRole, Settings, OtherRole),
+                DiscordRolePlanner.PlanKey(DiscordRoleAction.RemoveRole, Settings, OtherRole));
+        }
+
+        [TestMethod]
         public void CheckSettingsForAction_NeedsTheRolesItUses()
         {
             var empty = new DiscordRoleSettings(0, 0, new ulong[0], 0);

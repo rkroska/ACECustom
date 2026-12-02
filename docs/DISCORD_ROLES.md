@@ -44,14 +44,17 @@ scope: the Discord Roles page then shows a link that adds just that scope withou
   selected**: they lose every active Dev role and get Retired Dev. A preview shows exactly who changes before anything
   happens.
 - **Retire by name or ID**: paste a list (mentions, IDs, usernames or display names, separated by commas or new
-  lines; up to 50,000 characters, so split very long lists) for retired devs who no longer hold a Dev role. Names that
+  lines; up to 200,000 characters, so split very long lists) for retired devs who no longer hold a Dev role. Names that
   match nobody or more than one person are listed and left out.
 - **Retired devs**: **Make active** puts someone back (Retired Dev off, a Dev role on).
 - **Find a member: change their roles**: search by username, nickname or ID; each result shows the member's roles.
   Take one away with its x, give one from the list, or make them an active dev.
 - **Give or take a role for many people**: pick give or take away, a role, and paste a list of people.
-- Roles that carry the **Administrator** permission can't be given from the portal (give them in Discord itself);
-  giving a role with other moderator permissions shows a warning in the preview first.
+- Roles that carry the **Administrator** permission can't be given from the portal (give them in Discord itself), and
+  that includes the Retired Dev role when retiring; giving a role with other moderator permissions shows a warning in the
+  preview first.
+- A preview stays good only while Settings stay the same: if someone saves different roles before it is confirmed, the
+  change is refused and has to be previewed again.
 - **Event role**: post the Join/Leave Event buttons in a channel (they keep working after restarts), or remove the
   Event role from everyone after an event.
 

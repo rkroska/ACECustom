@@ -86,6 +86,8 @@ export interface DiscordRoleChangeRequest {
   roleId?: string
   /** remove-event only: everyone who has the Event role. */
   allEventMembers?: boolean
+  /** Starting a change: the planKey of the confirmed preview. */
+  planKey?: string
 }
 
 export interface DiscordPlannedChange {
@@ -116,6 +118,8 @@ export interface DiscordPreview {
   userIds: string[]
   /** Things to know before confirming, e.g. the role carries moderator permissions. */
   warnings: string[]
+  /** Send back when starting the change: the server refuses it if the roles it gives or takes changed since. */
+  planKey: string
 }
 
 export interface DiscordJobEntry {

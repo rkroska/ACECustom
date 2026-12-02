@@ -49,7 +49,8 @@ namespace ACE.Server.Managers
             "Press **Leave Event** to stop the pings. You can also type `/event join` or `/event leave`.";
 
         private static DiscordSocketClient _client;
-        private static readonly ConcurrentDictionary<ulong, DateTime> _lastPlayerUse = new();
+        private static readonly object _playerUseLock = new();
+        private static readonly Dictionary<ulong, DateTime> _lastPlayerUse = new();   // guarded by _playerUseLock
         private static readonly ConcurrentDictionary<string, RoleJob> _jobs = new();
         private static readonly SemaphoreSlim _jobGate = new(1, 1);
         private static readonly SemaphoreSlim _commandGate = new(1, 1);
@@ -481,21 +482,25 @@ namespace ACE.Server.Managers
         private static bool IsDevOrRetiredRole(DiscordRoleSettings settings, ulong roleId) =>
             roleId != 0 && (roleId == settings.RetiredRoleId || settings.ActiveRoleIds.Contains(roleId));
 
+        /// <summary>The per-player cooldown. Check and stamp happen under one lock, so two clicks at once can't both get in.</summary>
         private static bool TryStartPlayerUse(ulong userId)
         {
-            var now = DateTime.UtcNow;
-            if (_lastPlayerUse.TryGetValue(userId, out var last) && now - last < PlayerCooldown)
-                return false;
-
-            _lastPlayerUse[userId] = now;
-
-            if (_lastPlayerUse.Count > 5000)
+            lock (_playerUseLock)
             {
-                foreach (var stale in _lastPlayerUse.Where(p => now - p.Value > TimeSpan.FromMinutes(5)).Select(p => p.Key).ToList())
-                    _lastPlayerUse.TryRemove(stale, out _);
-            }
+                var now = DateTime.UtcNow;
+                if (_lastPlayerUse.TryGetValue(userId, out var last) && now - last < PlayerCooldown)
+                    return false;
 
-            return true;
+                _lastPlayerUse[userId] = now;
+
+                if (_lastPlayerUse.Count > 5000)
+                {
+                    foreach (var stale in _lastPlayerUse.Where(p => now - p.Value > TimeSpan.FromMinutes(5)).Select(p => p.Key).ToList())
+                        _lastPlayerUse.Remove(stale);
+                }
+
+                return true;
+            }
         }
 
         /// <summary>Posts the Join/Leave Event buttons in a channel. The buttons keep working across restarts.</summary>
@@ -609,7 +614,12 @@ namespace ACE.Server.Managers
         {
             var guild = RequireGuild();
             var plan = PrepareRequest(guild, request);
-            var preview = new DiscordPreviewDto { Action = DiscordRolePlanner.ActionKey(plan.Action), Warnings = WarningsFor(guild, plan) };
+            var preview = new DiscordPreviewDto
+            {
+                Action = DiscordRolePlanner.ActionKey(plan.Action),
+                Warnings = WarningsFor(guild, plan),
+                PlanKey = DiscordRolePlanner.PlanKey(plan.Action, plan.Settings, plan.RoleId),
+            };
 
             var targetIds = new List<ulong>();
             Dictionary<ulong, IGuildUser> members = null;
@@ -686,6 +696,11 @@ namespace ACE.Server.Managers
         {
             var guild = RequireGuild();
             var plan = PrepareRequest(guild, request);
+            if (string.IsNullOrEmpty(request.PlanKey))
+                throw new DiscordRolesException("Preview the change first.");
+            if (request.PlanKey != DiscordRolePlanner.PlanKey(plan.Action, plan.Settings, plan.RoleId))
+                throw new DiscordRolesException("The roles this change gives or takes changed since the preview (Settings were saved). Preview it again.");
+
             var userIds = ParseIds(request.UserIds);
             if (userIds.Count == 0)
                 throw new DiscordRolesException("No one to change.");
@@ -842,10 +857,11 @@ namespace ACE.Server.Managers
             CheckBotCanManage(guild, DiscordRolePlanner.RolesTouched(action, settings, roleId));
 
             // giving someone Administrator from a web page is one stolen password away from losing the Discord server: do that
-            // in Discord itself. Taking such a role away is fine.
-            if (action is DiscordRoleAction.Activate or DiscordRoleAction.AddRole)
+            // in Discord itself. This covers every role the action gives (retiring gives the Retired Dev role). Taking such a
+            // role away is fine.
+            foreach (var givenId in DiscordRolePlanner.RolesGiven(action, settings, roleId))
             {
-                var role = guild.GetRole(roleId);
+                var role = guild.GetRole(givenId);
                 if (role != null && IsAdministratorRole(role))
                     throw new DiscordRolesException($"{role.Name} carries the Administrator permission, so it can't be given from the portal. Give it in Discord itself.");
             }
@@ -860,10 +876,13 @@ namespace ACE.Server.Managers
         private static List<string> WarningsFor(SocketGuild guild, PreparedChange plan)
         {
             var warnings = new List<string>();
-            if (plan.Action is DiscordRoleAction.Activate or DiscordRoleAction.AddRole)
+            foreach (var givenId in DiscordRolePlanner.RolesGiven(plan.Action, plan.Settings, plan.RoleId))
             {
-                var role = guild.GetRole(plan.RoleId);
-                var risky = role == null ? new List<string>() : DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue).ToList();
+                var role = guild.GetRole(givenId);
+                if (role == null)
+                    continue;
+
+                var risky = DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue);
                 if (risky.Count > 0)
                     warnings.Add($"{role.Name} carries moderator permissions ({string.Join(", ", risky)}): everyone listed below would get them.");
             }
@@ -897,8 +916,12 @@ namespace ACE.Server.Managers
         {
             try
             {
-                // without the members gateway intent the cache isn't complete, so this reads the list from Discord's REST API
-                return await ((IGuild)guild).GetUsersAsync(CacheMode.AllowDownload).ConfigureAwait(false);
+                // always Discord's REST API, never the gateway cache: without the members intent, role changes (even the bot's own)
+                // don't reach the cache, so it can hold old roles
+                var restGuild = await _client.Rest.GetGuildAsync(guild.Id).ConfigureAwait(false)
+                    ?? throw new DiscordRolesException("Discord didn't return the server's details. Try again in a moment.");
+                var users = await restGuild.GetUsersAsync().FlattenAsync().ConfigureAwait(false);
+                return users.Cast<IGuildUser>().ToList();
             }
             catch (HttpException ex) when (ex.HttpCode == HttpStatusCode.Forbidden)
             {

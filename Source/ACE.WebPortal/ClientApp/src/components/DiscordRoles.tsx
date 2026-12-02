@@ -398,12 +398,13 @@ export default function DiscordRoles() {
 
   const runSearch = useCallback(async (q: string) => {
     const seq = ++searchSeq.current
+    // the newest search asked for, set before the answer comes: the refresh after a change repeats this one, never an older one
+    lastQuery.current = q
     setSearching(true)
     try {
       const results = await api.get<DiscordMember[]>(`${API}/members/search?q=${encodeURIComponent(q)}`)
       if (seq !== searchSeq.current) return
       setSearchResults(results ?? [])
-      lastQuery.current = q
     } catch (err) {
       if (seq === searchSeq.current) setToast({ message: errorText(err, 'The search failed.'), variant: 'error' })
     } finally {
@@ -476,6 +477,8 @@ export default function DiscordRoles() {
   const roleById = useMemo(() => new Map<string, DiscordRoleInfo>(roles.map((r) => [r.id, r])), [roles])
   const roleName = (id: string) => roleById.get(id)?.name ?? id
   const activeRoleIds = settings?.activeDevRoleIds ?? []
+  // a Make active role that is no longer an active Dev role (Settings changed) falls back to the default, the first one
+  const activatePicked = activeRoleIds.slice(1).includes(activateRoleId) ? activateRoleId : ''
   const jobRunning = job?.status === 'running'
   // a role picked for "many people" that was deleted, can't be handed out any more, or is Administrator while giving
   const bulkRole = roles.find((r) => r.id === bulkRoleId && r.botCanAssign && !(bulkAction === 'add-role' && r.administrator))
@@ -563,6 +566,7 @@ export default function DiscordRoles() {
         action: pending.request.action,
         userIds: pending.preview.userIds,
         roleId: pending.request.roleId,
+        planKey: pending.preview.planKey,
       })
       if (started) setJob(started)
       pending.onStarted?.()
@@ -595,7 +599,7 @@ export default function DiscordRoles() {
   const activateRequest = (member: DiscordMember): DiscordRoleChangeRequest => ({
     action: 'activate',
     userIds: [member.id],
-    roleId: activateRoleId || undefined,
+    roleId: activatePicked || undefined,
   })
 
   const devRolesText = (member: DiscordMember) => {
@@ -867,7 +871,7 @@ export default function DiscordRoles() {
             actions={
               activeRoleIds.length > 1 ? (
                 <select
-                  value={activateRoleId}
+                  value={activatePicked}
                   onChange={(e) => setActivateRoleId(e.target.value)}
                   className={compactSelectClass}
                   aria-label="Role Make active gives"

@@ -390,20 +390,45 @@ namespace ACE.Server.Managers
             }
         }
 
-        /// <summary>Every role an action may add or take away (for the bot's permission check).</summary>
-        public static IReadOnlyList<ulong> RolesTouched(DiscordRoleAction action, DiscordRoleSettings settings, ulong roleId)
+        /// <summary>Every role an action may give (the Administrator check and the moderator warnings look at each).</summary>
+        public static IReadOnlyList<ulong> RolesGiven(DiscordRoleAction action, DiscordRoleSettings settings, ulong roleId)
         {
             IEnumerable<ulong> ids = action switch
             {
-                DiscordRoleAction.Retire => settings.ActiveRoleIds.Append(settings.RetiredRoleId),
-                DiscordRoleAction.Activate => new[] { roleId, settings.RetiredRoleId },
-                DiscordRoleAction.RemoveEvent => new[] { settings.EventRoleId },
-                DiscordRoleAction.AddRole or DiscordRoleAction.RemoveRole => new[] { roleId },
+                DiscordRoleAction.Retire => new[] { settings.RetiredRoleId },
+                DiscordRoleAction.Activate or DiscordRoleAction.AddRole => new[] { roleId },
                 _ => Enumerable.Empty<ulong>(),
             };
 
             return ids.Where(id => id != 0).Distinct().ToList();
         }
+
+        /// <summary>Every role an action may take away.</summary>
+        public static IReadOnlyList<ulong> RolesTaken(DiscordRoleAction action, DiscordRoleSettings settings, ulong roleId)
+        {
+            IEnumerable<ulong> ids = action switch
+            {
+                DiscordRoleAction.Retire => settings.ActiveRoleIds,
+                DiscordRoleAction.Activate => new[] { settings.RetiredRoleId },
+                DiscordRoleAction.RemoveEvent => new[] { settings.EventRoleId },
+                DiscordRoleAction.RemoveRole => new[] { roleId },
+                _ => Enumerable.Empty<ulong>(),
+            };
+
+            return ids.Where(id => id != 0).Distinct().ToList();
+        }
+
+        /// <summary>Every role an action may add or take away (for the bot's permission check).</summary>
+        public static IReadOnlyList<ulong> RolesTouched(DiscordRoleAction action, DiscordRoleSettings settings, ulong roleId) =>
+            RolesTaken(action, settings, roleId).Concat(RolesGiven(action, settings, roleId)).Distinct().ToList();
+
+        /// <summary>
+        /// What an action does to roles, as text ("retire +R -D1,D2"). The preview hands it to the page and starting the change
+        /// compares it, so a confirmed preview never runs with roles someone saved under Settings in between.
+        /// </summary>
+        public static string PlanKey(DiscordRoleAction action, DiscordRoleSettings settings, ulong roleId) =>
+            $"{ActionKey(action)} +{string.Join(",", RolesGiven(action, settings, roleId).OrderBy(id => id))} " +
+            $"-{string.Join(",", RolesTaken(action, settings, roleId).OrderBy(id => id))}";
 
         /// <summary>The Administrator permission bit: roles carrying it are never given from the portal.</summary>
         public const ulong AdministratorPermission = 1UL << 3;

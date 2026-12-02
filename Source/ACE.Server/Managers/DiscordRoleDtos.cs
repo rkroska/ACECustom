@@ -124,6 +124,9 @@ namespace ACE.Server.Managers
 
         /// <summary>remove-event only: everyone who has the Event role.</summary>
         public bool AllEventMembers { get; set; }
+
+        /// <summary>Starting a change: the PlanKey of the preview that was confirmed (refused when the roles changed since).</summary>
+        public string PlanKey { get; set; }
     }
 
     public sealed class DiscordPlannedChangeDto
@@ -160,6 +163,9 @@ namespace ACE.Server.Managers
 
         /// <summary>Things to know before confirming, e.g. the role being given carries moderator permissions.</summary>
         public List<string> Warnings { get; set; } = new();
+
+        /// <summary>Send back when starting the change: proves it still gives and takes the roles shown here.</summary>
+        public string PlanKey { get; set; }
     }
 
     public sealed class DiscordJobEntryDto
