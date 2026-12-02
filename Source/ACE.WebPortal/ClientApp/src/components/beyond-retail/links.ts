@@ -9,6 +9,8 @@ export const SERVER_LINKS = {
   discordUrl: '',
   /** A page that explains how to install the client and connect (ThwargLauncher, server address...). */
   howToConnectUrl: '',
+  /** Highest enlightenment players can reach today. Raise it here when a release lifts the cap. */
+  enlightenmentCap: 325,
 }
 
 /**

@@ -1,4 +1,5 @@
 import type { BeyondRetailData } from './beyondRetailApi'
+import { SERVER_LINKS } from './links'
 
 /**
  * The words on the Beyond Retail page. Numbers never go in here: anything that is a tuning value comes from
@@ -37,7 +38,7 @@ export const STAGES: { id: StageId; label: string; levels: string; blurb: string
     id: 'enlighten',
     label: 'Enlightenment',
     levels: 'Again and again',
-    blurb: 'In retail the road ended at the level cap. Here you can Enlighten: go back to level 1 with a permanent bonus, then climb again. It has no cap, and every enlightenment makes the next run faster and your character stronger.',
+    blurb: 'In retail the road ended at the level cap. Here you can Enlighten: go back to level 1 with a permanent bonus, then climb again. The cap is raised as new releases come out, and every enlightenment makes the next run faster and your character stronger.',
   },
   {
     id: 'endgame',
@@ -85,14 +86,14 @@ export const SYSTEMS: SystemCard[] = [
   // ---- Progression -------------------------------------------------------------------------------
   {
     id: 'enlightenment',
-    name: 'Unlimited Enlightenment',
+    name: 'Enlightenment, Far Past Retail',
     category: 'progression',
     stage: 'enlighten',
     feature: 'enlightenment',
-    pitch: 'Go back to level 1 with a permanent bonus, climb again, and keep going. There is no cap.',
+    pitch: `Go back to level 1 with a permanent bonus and climb again, up to ${SERVER_LINKS.enlightenmentCap} times, with more added in future releases.`,
     retail: 'Enlightenment came late in retail and only went a handful of ranks.',
     here: 'You can enlighten as often as you can earn it. Each rank adds bonus XP, extra skills and vitality, and more damage. You keep your stats, augmentations, spells and unspent XP. Higher ranks ask for luminance and rarer tokens, and the big milestone ranks have gates of their own.',
-    facts: d => [`+${pct(d.numbers.enlightenmentXpPerLevel)} XP from every enlightenment, stacking`, 'No level cap and no enlightenment cap'],
+    facts: d => [`+${pct(d.numbers.enlightenmentXpPerLevel)} XP from every enlightenment, stacking`, `Enlighten up to ${SERVER_LINKS.enlightenmentCap} times today, raised in future releases`],
     commands: ['/enlighten'],
     links: ['luminance', 'coins', 'questbonus'],
   },

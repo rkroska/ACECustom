@@ -74,7 +74,7 @@ export default function BeyondRetail() {
 
 function Hero({ data, onExplore }: { data: BeyondRetailData | null; onExplore: () => void }) {
   const stats: { value: string; label: string }[] = [
-    { value: 'Unlimited', label: 'enlightenment, with no cap' },
+    { value: `${SERVER_LINKS.enlightenmentCap}`, label: 'enlightenments, and the cap keeps rising' },
   ]
   if (data) {
     stats.push({ value: `T${data.numbers.tierMin}-T${data.numbers.tierMax}`, label: 'new tiers past retail' })
