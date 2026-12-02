@@ -14,7 +14,7 @@ export const CATEGORIES: { id: CategoryId; label: string; color: string; icon: n
   { id: 'progression', label: 'Progression', color: 'violet', icon: 100673788, blurb: 'Level, enlighten and level again. Everything you do makes the next character faster.' },
   { id: 'economy', label: 'Economy', color: 'amber', icon: 100673377, blurb: 'A real bank and new currencies that turn endgame loot into progress.' },
   { id: 'combat', label: 'Endgame & Gear', color: 'rose', icon: 100686710, blurb: 'New tiers far past retail, with chase loot and abilities to match.' },
-  { id: 'pets', label: 'Pets', color: 'emerald', icon: 100670841, blurb: 'Catch any monster, bond with it, breed it, and fight side by side.' },
+  { id: 'pets', label: 'Pets', color: 'emerald', icon: 100670841, blurb: 'Capture monsters, bond with them, breed them, and fight side by side.' },
   { id: 'crafting', label: 'Looks', color: 'sky', icon: 100670264, blurb: 'Wear the best stats and still look exactly how you want.' },
   { id: 'community', label: 'Community & Convenience', color: 'teal', icon: 100693301, blurb: 'Live events, leaderboards, private rooms, and a team that keeps building.' },
 ]
@@ -31,7 +31,7 @@ export const STAGES: { id: StageId; label: string; levels: string; blurb: string
   {
     id: 'road',
     label: 'The retail road',
-    levels: 'Levels 50 - 275',
+    levels: 'Up to level 275',
     blurb: 'All the retail quests, dungeons and gear are here. On the way to 275 you pick up luminance and keys and store them in the bank, and you can start catching pets.',
   },
   {
@@ -43,13 +43,13 @@ export const STAGES: { id: StageId; label: string; levels: string; blurb: string
   {
     id: 'endgame',
     label: 'The late game',
-    levels: 'Tiers 8 - 10',
+    levels: 'Tiers 9 - 10 (new)',
     blurb: 'Retail stopped at tier 8. Here the Valley of Death was remade as tier 9 and a whole tier 10 was added on top, with loot to match. This is also where you build up the augmentations you need to take the next step.',
   },
   {
     id: 'beyond',
     label: 'Beyond retail',
-    levels: 'Tiers 11+',
+    levels: 'Tiers 11 and up',
     blurb: 'New difficulty tiers past anything retail had. Each has its own zones, monsters and rewards: perfect-roll rares, levelled charms, bounties, forged weapons and pets that fight at your side.',
   },
 ]
@@ -149,7 +149,7 @@ export const SYSTEMS: SystemCard[] = [
     category: 'economy',
     stage: 'start',
     feature: 'bank',
-    pitch: 'A real bank: deposit, withdraw and send currency to any character, anywhere.',
+    pitch: 'An account-wide bank: deposit, withdraw and send currency to any character, anywhere.',
     retail: 'You carried everything or filled up storage chests.',
     here: 'Store pyreals, luminance, keys, Enlightened Coins and trade notes on your account, and send them to anyone with one command. Coins dropped by your kills can go straight into your bank, and fees for services are taken from it, so you stop hauling pyreals around.',
     commands: ['/bank', '/b d a', '/b w p 10m', '/b t p 5m <character>'],
@@ -161,9 +161,9 @@ export const SYSTEMS: SystemCard[] = [
     name: 'Enlightened Coins & Tokens',
     category: 'economy',
     stage: 'enlighten',
-    pitch: 'New endgame currencies that turn high-level loot into progress.',
+    pitch: 'Three new currencies that turn endgame hunting into progress.',
     retail: 'Did not exist.',
-    here: 'Enlightened Coins come from turning endgame loot such as Aetheria and trinkets in. Enlightenment Tokens and Prestige Coins come from the endgame. Together they pay for enlightenment milestones, charms and other endgame goals, and all of them can be stored in the bank.',
+    here: 'Enlightened Coins: turn in endgame loot such as Aetheria and trinkets. Enlightenment Tokens: earned in the endgame and asked for by the higher enlightenments. Prestige Coins: earned from kills in the new tiers and spent levelling your charms. All three can be stored in the bank.',
     commands: ['/bank', '/clap all'],
     links: ['enlightenment', 'charms', 'bank'],
   },
@@ -178,7 +178,7 @@ export const SYSTEMS: SystemCard[] = [
     feature: 'zoneTiers',
     pitch: 'New difficulty tiers past retail, each with its own zones, monsters and rewards.',
     retail: 'Tier 8 was the top of retail.',
-    here: 'After remaking the Valley of Death as tier 9 and adding tier 10, the server opened tiers 11 to 25. Zones across Dereth run at these tiers with tougher monsters and better rewards. Your augmentations decide which tiers you can fight in, so every tier is a real step up. Hunting below your tier pays less, which keeps everyone moving forward instead of farming easy spots.',
+    here: 'After remaking the Valley of Death as tier 9 and adding tier 10, the server opened tiers 11 to 25. Zones across Dereth run at these tiers with tougher monsters and better rewards. Your augmentations decide which tiers you can fight in, so every tier is a real step up. Hunting below your tier pays less, so the best rewards are always at your own tier.',
     facts: d => [`Tiers ${d.numbers.tierMin} to ${d.numbers.tierMax}`],
     commands: ['/tierdip'],
     links: ['luminance', 'rares', 'charms', 'bounties'],

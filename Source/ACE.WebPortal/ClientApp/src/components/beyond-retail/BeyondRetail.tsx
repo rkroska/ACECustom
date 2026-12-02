@@ -80,7 +80,7 @@ function Hero({ data, onExplore }: { data: BeyondRetailData | null; onExplore: (
     stats.push({ value: `T${data.numbers.tierMin}-T${data.numbers.tierMax}`, label: 'new tiers past retail' })
     if (data.content) {
       stats.push({ value: `${fmt(roundDown(data.content.creatures))}+`, label: 'new creatures and NPCs' })
-      stats.push({ value: `${fmt(roundDown(data.content.quests))}+`, label: 'new quest flags to earn' })
+      stats.push({ value: `${fmt(roundDown(data.content.quests))}+`, label: 'new quests and milestones' })
     }
     stats.push({ value: `+${pct(data.numbers.questBonusXpPerQuest)}`, label: 'XP for every quest, account-wide' })
   }
@@ -97,15 +97,19 @@ function Hero({ data, onExplore }: { data: BeyondRetailData | null; onExplore: (
           <span className="bg-gradient-to-r from-violet-400 via-rose-300 to-amber-300 bg-clip-text text-transparent">And everything that came after.</span>
         </h1>
         <p className="text-base md:text-lg text-neutral-300 leading-relaxed">
-          {SERVER_LINKS.serverName} starts from retail Asheron's Call and keeps going: unlimited enlightenment, new tiers past
-          retail's top, a real bank, pets you capture and breed, a dressing room, live events and a lot more. Here is what is new,
-          in the order you will run into it.
+          Asheron's Call is the fantasy MMORPG that launched in 1999. Its official servers, "retail", closed in 2017.
+          {' '}{SERVER_LINKS.serverName} keeps every retail quest, dungeon and skill, then keeps going: enlightenment far past retail,
+          new tiers past retail's top, an account-wide bank, pets you capture and breed, a dressing room, live events and a lot
+          more. Here is what is new, in the order you will run into it.
         </p>
         <div className="flex flex-wrap gap-3 pt-2">
           <button onClick={onExplore} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-black shadow-lg shadow-violet-600/20 cursor-pointer">
             <Compass className="w-4 h-4" /> Explore every system
           </button>
           <CtaButton href={SERVER_LINKS.discordUrl} icon={<MessageCircle className="w-4 h-4" />} label="Join the Discord" subtle />
+          <Link to="/patch-notes" className="inline-flex items-center gap-1.5 px-3 py-2.5 text-sm font-black text-neutral-400 hover:text-white">
+            Latest patch notes <ArrowRight className="w-4 h-4" />
+          </Link>
         </div>
       </div>
       <IconMosaic />
@@ -120,6 +124,7 @@ function Hero({ data, onExplore }: { data: BeyondRetailData | null; onExplore: (
           </div>
         ))}
       </div>
+      <Glossary />
     </header>
   )
 }
@@ -261,6 +266,7 @@ function Atlas({ systems, data, onOpen }: { systems: SystemCard[]; data: BeyondR
           />
         </div>
         <div className="flex items-center bg-neutral-900 border border-neutral-800 rounded-xl p-1 text-xs font-black">
+          <span className="px-2 text-neutral-500">Compare with</span>
           <button onClick={() => setRetailView(true)} aria-pressed={retailView} className={cn('px-3 py-1.5 rounded-lg cursor-pointer', retailView ? 'bg-neutral-700 text-white' : 'text-neutral-400 hover:text-neutral-200')}>In retail</button>
           <button onClick={() => setRetailView(false)} aria-pressed={!retailView} className={cn('px-3 py-1.5 rounded-lg cursor-pointer', !retailView ? 'bg-violet-600 text-white' : 'text-neutral-400 hover:text-neutral-200')}>Here</button>
         </div>
@@ -496,6 +502,30 @@ function Shot({ file, alt, className }: { file: string; alt: string; className?:
       onError={() => setState('missing')}
       className={cn(className, state !== 'ok' && 'hidden')}
     />
+  )
+}
+
+const WORDS: [string, string][] = [
+  ['Retail', 'the original game, as it ran on the official servers until 2017.'],
+  ['Tier', 'how tough a zone is. Higher tiers have harder monsters and better loot.'],
+  ['Enlightenment', 'going back to level 1 with a permanent bonus, then levelling again.'],
+  ['QB', 'Quest Bonus: the number of different quests your account has finished.'],
+  ['Luminance', 'a second kind of experience, spent on augmentations and enlightenment.'],
+]
+
+/** Plain-words strip for people who never played AC. */
+function Glossary() {
+  return (
+    <details className="group bg-neutral-900/40 border border-neutral-800 rounded-2xl px-4 py-3">
+      <summary className="cursor-pointer text-sm font-black text-neutral-300 hover:text-white list-none flex items-center gap-2">
+        <ChevronRight className="w-4 h-4 transition-transform group-open:rotate-90" /> New to Asheron's Call? Five words to know
+      </summary>
+      <dl className="grid sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-2 mt-3 text-[13px]">
+        {WORDS.map(([w, d]) => (
+          <div key={w}><dt className="inline font-black text-white">{w}: </dt><dd className="inline text-neutral-400">{d}</dd></div>
+        ))}
+      </dl>
+    </details>
   )
 }
 
