@@ -41,7 +41,8 @@ scope: the Discord Roles page then shows a link that adds just that scope withou
   posted (default: the admin audit channel, `Chat.AdminAuditId`). Saving registers `/event` in the Discord server (and
   removes it again if the Event role is cleared). The Event role is refused if it carries moderator permissions
   (Manage Messages, Pin Messages, Kick Members and the like), either on the role itself or through a channel's
-  permission settings; seeing and writing in a channel is fine.
+  permission settings; seeing and writing in a channel is fine. If the role picks up such permissions later, nobody new
+  gets it, but players can still drop it with `/event leave` or the Leave Event button.
 - **Active devs**: everyone holding an active Dev role. Tick the ones who are no longer active and press **Retire
   selected**: they lose every active Dev role and get Retired Dev. A preview shows exactly who changes before anything
   happens.

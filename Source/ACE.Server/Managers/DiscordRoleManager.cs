@@ -499,7 +499,7 @@ namespace ACE.Server.Managers
 
             var settings = CurrentSettings();
             var role = settings.EventRoleId == 0 ? null : guild.GetRole(settings.EventRoleId);
-            var problem = EventRoleProblem(guild, role);
+            var problem = EventRoleProblem(guild, role, joining: join);
             if (problem != null)
             {
                 log.Warn($"[DiscordRoles] Event role not changed for {member.Username}: {problem}");
@@ -522,26 +522,32 @@ namespace ACE.Server.Managers
             return $"Dropped the {role.Name} role. You won't be pinged for events anymore.";
         }
 
-        /// <summary>Why the Event role can't be handed out right now, or null when it can.</summary>
-        private static string EventRoleProblem(SocketGuild guild, SocketRole role)
+        /// <summary>
+        /// Why players can't get (joining) or drop (leaving) the Event role right now, or null when they can. The safety checks
+        /// only stop joining: a role that became unsafe must still be easy to drop.
+        /// </summary>
+        private static string EventRoleProblem(SocketGuild guild, SocketRole role, bool joining = true)
         {
             if (role == null)
                 return CurrentSettings().EventRoleId == 0 ? "no Event role is picked" : "the Event role no longer exists";
             if (role.IsManaged || role.IsEveryone)
                 return $"{role.Name} can't be handed out";
 
-            // the portal refuses this when saving, but /modifylong can set it directly
-            if (IsDevOrRetiredRole(CurrentSettings(), role.Id))
-                return $"{role.Name} is also a Dev or Retired Dev role";
+            if (joining)
+            {
+                // the portal refuses these when saving, but /modifylong (or a later change in Discord) can bring them about
+                if (IsDevOrRetiredRole(CurrentSettings(), role.Id))
+                    return $"{role.Name} is also a Dev or Retired Dev role";
 
-            var risky = DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue);
-            if (risky.Count > 0)
-                return $"{role.Name} carries moderator permissions ({string.Join(", ", risky)})";
+                var risky = DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue);
+                if (risky.Count > 0)
+                    return $"{role.Name} carries moderator permissions ({string.Join(", ", risky)})";
 
-            // a channel overwrite gives the role its permissions in that channel just the same
-            var riskyChannels = DiscordRolePlanner.RiskyChannelAllows(ChannelAllows(guild, role.Id));
-            if (riskyChannels.Count > 0)
-                return $"channel permissions give {role.Name} moderator permissions ({string.Join(", ", riskyChannels)})";
+                // a channel overwrite gives the role its permissions in that channel just the same
+                var riskyChannels = DiscordRolePlanner.RiskyChannelAllows(ChannelAllows(guild, role.Id));
+                if (riskyChannels.Count > 0)
+                    return $"channel permissions give {role.Name} moderator permissions ({string.Join(", ", riskyChannels)})";
+            }
 
             var me = guild.CurrentUser;
             if (me == null || !me.GuildPermissions.ManageRoles)
