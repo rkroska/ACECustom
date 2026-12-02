@@ -145,7 +145,8 @@ namespace ACE.Server.Managers.Bonuses
             {
                 if (_dirtyPaid.Count == 0)
                     return null;
-                var list = _dirtyPaid.Select(k => (k, _paid[k])).ToList();
+                // A key with no counter (forgotten meanwhile) is skipped, so it can never block the other rows.
+                var list = _dirtyPaid.Where(k => _paid.ContainsKey(k)).Select(k => (k, _paid[k])).ToList();
                 _dirtyPaid.Clear();
                 return list;
             }
@@ -156,7 +157,8 @@ namespace ACE.Server.Managers.Bonuses
         {
             lock (_paidLock)
                 foreach (var k in keys)
-                    _dirtyPaid.Add(k);
+                    if (_paid.ContainsKey(k))
+                        _dirtyPaid.Add(k);
         }
 
         /// <summary>Loaded from bonus_paid at startup: the larger of memory and the database wins.</summary>
@@ -191,16 +193,16 @@ namespace ACE.Server.Managers.Bonuses
             }
         }
 
-        /// <summary>Drops the counters of events that are long over (memory only; the table keeps them).</summary>
+        /// <summary>
+        /// Drops the counters of events that are long over (memory only; the table keeps them). A counter not yet written
+        /// stays until a flush writes it (a later call drops it).
+        /// </summary>
         internal static void ForgetEvents(Func<string, bool> keep)
         {
             lock (_paidLock)
             {
-                foreach (var k in _paid.Keys.Where(k => !keep(k.EventKey)).ToList())
-                {
+                foreach (var k in _paid.Keys.Where(k => !keep(k.EventKey) && !_dirtyPaid.Contains(k)).ToList())
                     _paid.Remove(k);
-                    _dirtyPaid.Remove(k);
-                }
             }
         }
 

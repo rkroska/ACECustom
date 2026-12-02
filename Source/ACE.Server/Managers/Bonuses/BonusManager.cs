@@ -101,7 +101,18 @@ namespace ACE.Server.Managers.Bonuses
                 _store = new BonusStore();
                 log.Error($"[Bonus] the stored bonus engine ({StoreKey}) could not be read; all bonuses are x1 until fixed and reloaded: {ex.Message}");
             }
-            PublishLocked();
+            try
+            {
+                PublishLocked();
+            }
+            catch (Exception ex)
+            {
+                // a store that reads but cannot be published (bad rules) is treated like an unreadable one
+                _loadFailed = true;
+                _store = new BonusStore { Enabled = false };
+                log.Error($"[Bonus] the stored bonus engine ({StoreKey}) could not be applied; all bonuses are x1 until fixed and reloaded: {ex.Message}");
+                PublishLocked();
+            }
         }
 
         internal static BonusStore Normalize(BonusStore s)

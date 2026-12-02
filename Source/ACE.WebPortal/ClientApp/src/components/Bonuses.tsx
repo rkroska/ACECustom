@@ -368,7 +368,7 @@ function GoalsTab({ data, ro, send }: TabProps) {
         <button className={btnBlue} disabled={ro} onClick={() => { setEditing(emptyGoal()); setIsNew(true) }}><Plus className="w-3 h-3" /> New goal</button>
         <span className="text-xs text-neutral-500 self-center">Goal bonuses stack with the rotation and events, capped at {fmtMult(data.store.cap)} in total. Milestones post at {data.store.announce.goalPercents.join('/')}%.</span>
       </div>
-      {editing && <GoalEditor goal={editing} isNew={isNew} data={data} ro={ro}
+      {editing && <GoalEditor key={isNew ? "new" : editing.id} goal={editing} isNew={isNew} data={data} ro={ro}
         onCancel={() => setEditing(null)}
         onSave={async g => { if (await send(`/api/bonuses/goals/${encodeURIComponent(g.id)}`, g, 'Goal saved.')) setEditing(null) }} />}
       {data.goals.map(g => (

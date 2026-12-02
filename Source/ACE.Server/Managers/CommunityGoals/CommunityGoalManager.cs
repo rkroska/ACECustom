@@ -263,12 +263,7 @@ namespace ACE.Server.Managers.CommunityGoals
                             break;
 
                         case GoalState.Collecting:
-                            if (CommunityGoalRules.WindowExpired(goal.RoundStartedUtc, goal.WindowHours, now))
-                            {
-                                messages.Add($"[Community Goal] Time ran out for {goal.Name} at {goal.Progress:N0} / {goal.Target:N0}. It starts again from 0.");
-                                log.Info($"[CommunityGoal] {goal.Id}: round failed at {goal.Progress}/{goal.Target}, restarted");
-                                StartRound(goal, now);
-                            }
+                            ExpireIfDue(goal, now, messages);
                             break;
                     }
                 }
@@ -301,6 +296,20 @@ namespace ACE.Server.Managers.CommunityGoals
         // ================================================================== counting
 
         /// <summary>
+        /// Under _lock: a collecting round whose time limit has passed restarts from 0 (the tick does this too; the counting
+        /// paths call it first so a contribution can never complete an expired round). True when it restarted.
+        /// </summary>
+        private static bool ExpireIfDue(CommunityGoal goal, DateTime now, List<string> messages)
+        {
+            if (goal == null || goal.State != GoalState.Collecting || !CommunityGoalRules.WindowExpired(goal.RoundStartedUtc, goal.WindowHours, now))
+                return false;
+            messages.Add($"[Community Goal] Time ran out for {goal.Name} at {goal.Progress:N0} / {goal.Target:N0}. It starts again from 0.");
+            log.Info($"[CommunityGoal] {goal.Id}: round failed at {goal.Progress}/{goal.Target}, restarted");
+            StartRound(goal, now);
+            return true;
+        }
+
+        /// <summary>
         /// An NPC emote stamped a quest on a player (StampQuest / IncrementQuest) and the count went up by
         /// <paramref name="added"/>. Counts toward every collecting goal on that flag, within the account's limit.
         /// </summary>
@@ -328,6 +337,7 @@ namespace ACE.Server.Managers.CommunityGoals
                     var goal = Find(id);
                     if (goal == null || goal.State != GoalState.Collecting)
                         continue;
+                    ExpireIfDue(goal, now, messages);
                     var took = Record(goal, player, added, now, messages);
                     if (took > 0)
                         counted.Add((goal, took));
@@ -356,6 +366,7 @@ namespace ACE.Server.Managers.CommunityGoals
             {
                 EnsureLoaded();
                 goal = Find(goalId);
+                ExpireIfDue(goal, DateTime.UtcNow, messages);
                 reply = CheckGive(player, goal, item, itemWasEquipped);
                 if (reply == null)
                 {
@@ -479,7 +490,7 @@ namespace ACE.Server.Managers.CommunityGoals
         private static void TryActivate(CommunityGoal goal, DateTime now, List<string> messages)
         {
             var holder = _store.Goals.FirstOrDefault(o => o != goal && o.State == GoalState.Active
-                && o.Applied.Any(a => goal.Settings.Any(s => string.Equals(s.Key, a.Key, StringComparison.Ordinal))));
+                && o.Applied.Any(a => goal.Settings.Any(s => string.Equals(s.Key, a.Key, StringComparison.OrdinalIgnoreCase))));
             if (holder != null)
             {
                 if (goal.State != GoalState.Waiting)
