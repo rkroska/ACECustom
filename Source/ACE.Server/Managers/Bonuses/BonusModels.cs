@@ -17,6 +17,10 @@ namespace ACE.Server.Managers.Bonuses
         Luck,
         Shiny,
         Mutation,
+        /// <summary>Bounty kill credit (zone bounties and Bounty Ledger item bounties); rewards unchanged (Discord 2026-12-02).</summary>
+        BountyKills,
+        /// <summary>Item bounty drop chance (Flawless 2026-12-02).</summary>
+        BountyDrops,
     }
 
     public static class BonusRewards
@@ -30,6 +34,8 @@ namespace ACE.Server.Managers.Bonuses
             BonusReward.KillLum => 11,
             BonusReward.PCoins => 11,
             BonusReward.Luck => 11,
+            BonusReward.BountyKills => 11,
+            BonusReward.BountyDrops => 11,
             _ => 0,
         };
 
@@ -46,6 +52,8 @@ namespace ACE.Server.Managers.Bonuses
             BonusReward.Luck => "Loot luck (T11+, one extra roll)",
             BonusReward.Shiny => "Shiny spawn chance",
             BonusReward.Mutation => "Pet stat mutation chance",
+            BonusReward.BountyKills => "Bounty kill credit (T11+)",
+            BonusReward.BountyDrops => "Bounty drop chance (T11+)",
             _ => r.ToString(),
         };
 
@@ -53,7 +61,8 @@ namespace ACE.Server.Managers.Bonuses
         public static bool IsFlag(BonusReward r) => r == BonusReward.Luck;
 
         /// <summary>Rewards paid as an amount to an account (the extra is tracked and can be capped per account).</summary>
-        public static bool IsAmount(BonusReward r) => r != BonusReward.Luck && r != BonusReward.Shiny && r != BonusReward.Mutation;
+        public static bool IsAmount(BonusReward r) => r != BonusReward.Luck && r != BonusReward.Shiny && r != BonusReward.Mutation
+            && r != BonusReward.BountyKills && r != BonusReward.BountyDrops;
 
         public static bool TryParse(string s, out BonusReward r) => Enum.TryParse(s, true, out r) && Enum.IsDefined(typeof(BonusReward), r);
     }
@@ -184,22 +193,28 @@ namespace ACE.Server.Managers.Bonuses
         public const double MaxCap = 10;
         public const double MaxHours = 720;
 
-        /// <summary>The 10 preset weeks (owner rulings 2026-12-01). Seeded once when the store has no weeks.</summary>
+        /// <summary>
+        /// The preset weeks (owner rulings 2026-12-01, Discord review with Flawless 2026-12-02: kill lum and pcoins x1.5, bounty
+        /// week counts kills faster instead of paying more, clap and bounty-reward weeks kept but off - abused by AFK players /
+        /// saved-up turn-ins). Seeded once when the store has no weeks; all editable on the Bonuses page.
+        /// </summary>
         public static List<RotationWeek> DefaultWeeks() => new()
         {
-            Week("kill-lum", "Luminance Week", "Double luminance from T11+ kills.", BonusReward.KillLum, 2),
-            Week("bounty", "Bounty Week", "Double luminance bounty rewards.", BonusReward.Bounty, 2),
-            Week("pcoins", "Prestige Week", "Double Prestige Coins from T11+ kills.", BonusReward.PCoins, 2),
+            Week("kill-lum", "Luminance Week", "1.5x luminance from T11+ kills.", BonusReward.KillLum, 1.5),
+            Week("bounty-kills", "Bounty Week", "T11+ kills count double toward bounties and Bounty Ledger bounties.", BonusReward.BountyKills, 2),
+            Week("bounty-drops", "Bounty Hunt Week", "Double bounty drop chance on T11+ kills.", BonusReward.BountyDrops, 2),
+            Week("pcoins", "Prestige Week", "1.5x Prestige Coins from T11+ kills.", BonusReward.PCoins, 1.5),
             Week("quest-lum", "Questing Week", "Double luminance from quests.", BonusReward.QuestLum, 2),
             Week("quest-coins", "Enlightened Week", "Double Enlightened Coins from quests.", BonusReward.QuestCoins, 2),
             Week("quest-enl", "Enlightenment Week", "Double Enlightenment Tokens from quests.", BonusReward.QuestEnl, 2),
-            Week("clap", "Clap Week", "Double coins from /clap.", BonusReward.Clap, 2),
+            Week("clap", "Clap Week", "Double coins from /clap.", BonusReward.Clap, 2, enabled: false),
+            Week("bounty", "Bounty Reward Week", "Double luminance bounty rewards.", BonusReward.Bounty, 2, enabled: false),
             Week("luck", "Luck Week", "One extra loot roll on T11+ kills (best roll wins).", BonusReward.Luck, 2),
             Week("shiny", "Shiny Week", "Triple shiny spawn chance.", BonusReward.Shiny, 3),
             Week("mutation", "Mutation Week", "1.5x pet stat mutation chance.", BonusReward.Mutation, 1.5, rare: true, weight: 0.25),
         };
 
-        private static RotationWeek Week(string id, string name, string desc, BonusReward r, double mult, bool rare = false, double weight = 1) => new()
+        private static RotationWeek Week(string id, string name, string desc, BonusReward r, double mult, bool rare = false, double weight = 1, bool enabled = true) => new()
         {
             Id = id,
             Name = name,
@@ -207,6 +222,7 @@ namespace ACE.Server.Managers.Bonuses
             Rules = new List<BonusRule> { new() { Reward = r, Mult = mult } },
             Rare = rare,
             Weight = weight,
+            Enabled = enabled,
         };
 
         /// <summary>The product of every live source's multiplier for a reward at a tier, clamped to [1, cap]. Engine off = 1.</summary>

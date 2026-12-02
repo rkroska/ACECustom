@@ -18,7 +18,7 @@ namespace ACE.Server.Command.Handlers
             "@bonusadmin start <hours> <Reward=mult[,Reward=mult...]> <name...> | end <eventId> | endall | extend <eventId> <hours>\n" +
             "@bonusadmin rotation on|off | next <weekId|none> | weeks\n" +
             "@bonusadmin why <npcWcid> | recompute | reload | discord <channelId, 0 = off> | percents <10,50,90> | accountcap <Reward> <amount>\n" +
-            "Rewards: " + "KillLum PCoins Bounty QuestLum QuestCoins QuestEnl Clap Luck Shiny Mutation";
+            "Rewards: " + "KillLum PCoins Bounty BountyKills BountyDrops QuestLum QuestCoins QuestEnl Clap Luck Shiny Mutation";
 
         [CommandHandler("bonus", AccessLevel.Player, CommandHandlerFlag.RequiresWorld,
             "Shows the bonuses running right now (bonus week, community goal bonuses, events).", "/bonus")]

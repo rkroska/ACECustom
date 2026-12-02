@@ -68,7 +68,7 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void Mult_T11PlusOnlyForKillRewards()
         {
-            foreach (var r in new[] { BonusReward.KillLum, BonusReward.PCoins, BonusReward.Luck })
+            foreach (var r in new[] { BonusReward.KillLum, BonusReward.PCoins, BonusReward.Luck, BonusReward.BountyKills, BonusReward.BountyDrops })
             {
                 var a = Src("a", r, 2);
                 Assert.AreEqual(1.0, BonusRules.Mult(new[] { a }, true, 3, r, 10, Now), $"{r} at T10");
@@ -248,6 +248,25 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void DefaultWeeks_DiscordReview()
+        {
+            var w = BonusRules.DefaultWeeks().ToDictionary(x => x.Id);
+            Assert.AreEqual(1.5, w["kill-lum"].Rules[0].Mult);
+            Assert.AreEqual(1.5, w["pcoins"].Rules[0].Mult);
+            Assert.AreEqual(BonusReward.BountyKills, w["bounty-kills"].Rules[0].Reward);
+            Assert.AreEqual(BonusReward.BountyDrops, w["bounty-drops"].Rules[0].Reward);
+            Assert.IsFalse(w["clap"].Enabled, "clap week off: AFK abuse");
+            Assert.IsFalse(w["bounty"].Enabled, "bounty reward week off: saved-up turn-ins");
+            Assert.IsFalse(BonusRewards.IsAmount(BonusReward.BountyKills));
+            var rng = new Random(5);
+            for (var i = 0; i < 5000; i++)
+            {
+                var pick = BonusRules.PickWeek(w.Values.ToList(), null, true, null, rng.NextDouble()).Id;
+                Assert.IsTrue(pick != "clap" && pick != "bounty", pick);
+            }
+        }
+
+        [TestMethod]
         public void PickWeek_DisabledAndEmptySkipped()
         {
             var weeks = BonusRules.DefaultWeeks();
@@ -329,7 +348,7 @@ namespace ACE.Server.Tests
             StringAssert.Contains(json, "\"Shiny\"", "enums are stored as names");
             StringAssert.Contains(json, "\"Weeks\"");
             var back = BonusManager.Normalize(Newtonsoft.Json.JsonConvert.DeserializeObject<BonusStore>(json, BonusManager.JsonSettings));
-            Assert.AreEqual(10, back.Weeks.Count);
+            Assert.AreEqual(12, back.Weeks.Count);
             Assert.AreEqual(BonusReward.Shiny, back.Events[0].Rules[0].Reward);
             Assert.IsFalse(back.Rotation.Enabled, "rotation starts off");
             Assert.IsTrue(back.Enabled);
@@ -341,7 +360,7 @@ namespace ACE.Server.Tests
         {
             var s = BonusManager.Normalize(new BonusStore { Weeks = null, Events = null, Announce = null, Exclusions = null, Cap = 99 });
             Assert.AreEqual(BonusRules.MaxCap, s.Cap);
-            Assert.AreEqual(10, s.Weeks.Count);
+            Assert.AreEqual(12, s.Weeks.Count);
             Assert.IsNotNull(s.Events);
             CollectionAssert.AreEqual(new List<int> { 10, 50, 90 }, s.Announce.GoalPercents);
             Assert.IsNotNull(s.Exclusions.AddNpcs);

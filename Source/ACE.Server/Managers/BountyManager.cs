@@ -119,6 +119,9 @@ namespace ACE.Server.Managers
                 // full. A kill worth nothing counts toward no reward here. Zone Control bounties only (owner 2026-10-28): the
                 // all-zones and per-zone bounties; a dungeon's own bounty counts every kill in full even inside a T11+ zone.
                 var credit = IsZoneArea(areaKey) ? TierRewardScale.CreditFor(player, killTier) : 1.0;
+                // bonus engine (Bounty Week): kills count for more toward the bounty, the reward stays the same; T11+ kills only
+                if (credit > 0)
+                    credit *= Bonuses.BonusEngine.Mult(Bonuses.BonusReward.BountyKills, killTier);
                 if (!(credit > 0))
                 {
                     Tell(player, "This kill is too far below your tier to count toward your bounty. (/tierdip)");
