@@ -55,8 +55,8 @@ namespace ACE.Server.Managers.Bonuses
         /// </summary>
         public static long Apply(BonusReward reward, int tier, long amount, uint accountId) => ApplyCore(reward, tier, amount, accountId, Roll());
 
-        /// <summary>Luminance: rounded to nearest (deterministic), same cap and tracking.</summary>
-        public static long ApplyLum(BonusReward reward, int tier, long amount, uint accountId) => ApplyCore(reward, tier, amount, accountId, 0.5);
+        /// <summary>Luminance: rounded to nearest, halves up (deterministic), same cap and tracking.</summary>
+        public static long ApplyLum(BonusReward reward, int tier, long amount, uint accountId) => ApplyCore(reward, tier, amount, accountId, 0.4999999);
 
         /// <summary>
         /// A fractional amount (Prestige Coins carry their fraction): amount x multiplier, the extra random-rounded for the account
