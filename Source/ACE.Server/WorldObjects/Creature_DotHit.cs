@@ -100,7 +100,7 @@ namespace ACE.Server.WorldObjects
             var crushAsBonus = ACE.Server.Managers.ZoneControl.CrushCritBonus.SpellFlag(mirror,
                 ACE.Server.WorldObjects.Managers.EnchantmentManager.ZcDotFromProc);
             var critMod = GetWeaponCritDamageMod(wand, caster, skill, this, crushAsBonus);
-            var crushMult = CrushCritFinalMult(wand, caster, crushAsBonus);
+            var crushMult = CrushCritFinalMult(wand, caster, crushAsBonus) * caster.GetSetCritDamageMult();   // + Dexterous set
             if (mirror)
             {
                 critMod = Math.Max(critMod, ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.GetSpellCritDamageBonus(wand, caster, augs));

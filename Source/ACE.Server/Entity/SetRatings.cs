@@ -34,6 +34,9 @@ namespace ACE.Server.Entity
         Negative,
         /// <summary>Crit chance: the rating IS percentage points.</summary>
         Points,
+        /// <summary>Crit damage (Dexterous, owner 2026-12-02): no rating; x (1 + p) on a crit's FINAL damage, after the Zone
+        /// Control crit compression (which shrinks any crit damage RATING gain to the power ~0.23 at T11+).</summary>
+        FinalCrit,
     }
 
     /// <summary>
@@ -54,8 +57,8 @@ namespace ACE.Server.Entity
             { EquipmentSet.Archers,        new LineDef(SetLine.DamageMissile, 10) },
             { EquipmentSet.Adepts,         new LineDef(SetLine.DamageMagic, 10) },
             { EquipmentSet.Defenders,      new LineDef(SetLine.DamageResist, 10) },
-            { EquipmentSet.Dexterous,      new LineDef(SetLine.CritDamage, 15) },
-            { EquipmentSet.Swift,          new LineDef(SetLine.Crit, 3) },
+            { EquipmentSet.Dexterous,      new LineDef(SetLine.CritDamage, 12) },
+            { EquipmentSet.Swift,          new LineDef(SetLine.Crit, 5) },
             { EquipmentSet.Hearty,         new LineDef(SetLine.MaxHealthPct, 10) },
             { EquipmentSet.Wise,           new LineDef(SetLine.HealingBoost, 10) },
             { EquipmentSet.Hardened,       new LineDef(SetLine.CritDamageResist, 10) },
@@ -75,6 +78,7 @@ namespace ACE.Server.Entity
         public static SetLineKind KindOf(SetLine line) => line switch
         {
             SetLine.Crit => SetLineKind.Points,
+            SetLine.CritDamage => SetLineKind.FinalCrit,
             SetLine.DamageResist or SetLine.CritDamageResist or SetLine.CritResist or SetLine.NetherResist or SetLine.ElementResist => SetLineKind.Negative,
             _ => SetLineKind.Positive,
         };
@@ -123,7 +127,7 @@ namespace ACE.Server.Entity
         /// <summary>The extra rating that gives exactly <paramref name="pct"/> on top of <paramref name="baseRating"/>.</summary>
         public static int ToRating(SetLine line, double pct, int baseRating)
         {
-            if (pct <= 0)
+            if (pct <= 0 || KindOf(line) == SetLineKind.FinalCrit)
                 return 0;
             var basis = Math.Max(1.0, 100.0 + baseRating);   // a negative rating (void DoT on DR) never flips the sign
             double value;

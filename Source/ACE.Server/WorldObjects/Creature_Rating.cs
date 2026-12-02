@@ -393,7 +393,7 @@ namespace ACE.Server.WorldObjects
             }
 
             var total = critDamageRating + equipment + enchantments + augBonus + lumAugBonus;
-            return total + GetSetRating(SetLine.CritDamage, total);   // + Dexterous set
+            return total;   // Dexterous is not a rating: it multiplies the final crit (GetSetCritDamageMult)
         }
 
         public int GetCritResistRating()

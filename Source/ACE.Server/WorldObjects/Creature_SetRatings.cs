@@ -111,6 +111,10 @@ namespace ACE.Server.WorldObjects
         /// <summary>The extra rating a set gives on this line, on top of <paramref name="baseRating"/> (the rating without it).</summary>
         public int GetSetRating(SetLine line, int baseRating) => SetRatings.ToRating(line, GetSetPct(line), baseRating);
 
+        /// <summary>Dexterous (owner 2026-12-02): x (1 + p) on a crit's FINAL damage, after the Zone Control crit compression
+        /// - applied next to Crushing Blow's final-crit bonus on every player crit path. 1 for non-players / no set.</summary>
+        public float GetSetCritDamageMult() => 1f + (float)(GetSetPct(SetLine.CritDamage) / 100.0);
+
         /// <summary>Soldier's / Archer's / Adept's: Damage Rating for this attack type only.</summary>
         public int GetSetStyleDamageRating(CombatType combatType, int baseRating) => combatType switch
         {

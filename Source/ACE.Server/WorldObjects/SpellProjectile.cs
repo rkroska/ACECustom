@@ -728,7 +728,8 @@ namespace ACE.Server.WorldObjects
                     // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on the mirror path the wand's card leaves the race
                     // against the floor and multiplies the final crit in DamageTarget instead
                     weaponCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, attackSkill, target, zcCritMirror);
-                    zcCrushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, zcCritMirror);
+                    zcCrushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, zcCritMirror)
+                        * (sourceCreature?.GetSetCritDamageMult() ?? 1f);   // + Dexterous set, on the final crit
                     // Zone Control spell crits mirror melee for LIFE projectiles too (owner 2026-10-04): the crit floor and the
                     // aug crit term with the caster's LIFE augs, as war / void take theirs below
                     if (zcCritMirror)
@@ -837,7 +838,8 @@ namespace ACE.Server.WorldObjects
                     // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on the mirror path (never PvP) the wand's card leaves the
                     // race against the floor (the unified block below) and multiplies the final crit in DamageTarget instead
                     weaponCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, attackSkill, target, zcCritMirror);
-                    zcCrushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, zcCritMirror);
+                    zcCrushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, zcCritMirror)
+                        * (sourceCreature?.GetSetCritDamageMult() ?? 1f);   // + Dexterous set, on the final crit
 
                     if (isPVP) // PvP: 50% of the MIN damage added to normal damage roll
                         critDamageBonus = Spell.MinDamage * 0.5f * weaponCritDamageMod;

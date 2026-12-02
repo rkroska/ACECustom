@@ -22,8 +22,8 @@ namespace ACE.Server.Tests
             var s = Defaults();
             Assert.AreEqual(10, SetRatings.Pct(EquipmentSet.Soldiers, 5, s));
             Assert.AreEqual(10, SetRatings.Pct(EquipmentSet.Defenders, 5, s));
-            Assert.AreEqual(15, SetRatings.Pct(EquipmentSet.Dexterous, 5, s));
-            Assert.AreEqual(3, SetRatings.Pct(EquipmentSet.Swift, 5, s));
+            Assert.AreEqual(12, SetRatings.Pct(EquipmentSet.Dexterous, 5, s));
+            Assert.AreEqual(5, SetRatings.Pct(EquipmentSet.Swift, 5, s));
             Assert.AreEqual(10, SetRatings.Pct(EquipmentSet.Hearty, 5, s));
             Assert.AreEqual(20, SetRatings.Pct(EquipmentSet.Lightningproof, 5, s));
             Assert.AreEqual(0, SetRatings.Pct(EquipmentSet.Tinkers, 5, s));
@@ -71,6 +71,9 @@ namespace ACE.Server.Tests
         public void CritChance_IsPoints_AndReductionsAreHeldUnder90()
         {
             Assert.AreEqual(3, SetRatings.ToRating(SetLine.Crit, 3, 500));
+            // Dexterous (owner 2026-12-02) is no rating: it multiplies the final crit, after crit compression
+            Assert.AreEqual(SetLineKind.FinalCrit, SetRatings.KindOf(SetLine.CritDamage));
+            Assert.AreEqual(0, SetRatings.ToRating(SetLine.CritDamage, 12, 400));
             Assert.AreEqual(900, SetRatings.ToRating(SetLine.DamageResist, 99, 0));   // held at 90% less
             Assert.AreEqual(0, SetRatings.ToRating(SetLine.DamageResist, 0, 300));
             Assert.AreEqual(0, SetRatings.ToRating(SetLine.DamageResist, 10, -500));  // deeply negative rating: basis floored at 1, never flips sign

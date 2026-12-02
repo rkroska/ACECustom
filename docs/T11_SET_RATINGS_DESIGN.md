@@ -40,16 +40,19 @@ Full set (5 pieces). 2 / 3 / 4 pieces give 25 / 50 / 75% of it.
 | Defender's | 10% less damage taken | Damage Resist Rating |
 | Flameproof / Acidproof / Coldproof / Lightningproof | 20% less damage of that element | Damage Resist Rating vs that element only |
 | Hearty | +10% max health | Pct Max Health points |
-| Dexterous | +15% critical damage | Crit Damage Rating |
-| Swift | +3% critical hit chance | Crit Rating (points) |
+| Dexterous | +12% critical damage | none: multiplies the crit's final damage, after crit compression |
+| Swift | +5% critical hit chance | Crit Rating (points) |
 | Wise | +10% healing received | Healing Boost Rating |
 | Hardened | 10% less critical damage taken | Crit Damage Resist Rating |
 | Reinforced | 10% fewer critical hits taken | Crit Resist Rating |
 | Interlocking | 10% less nether damage taken | Nether Resist Rating |
 | Tinker's / Crafter's | nothing (no combat stat) | - |
 
-Dexterous and Swift were sized on a crit model that turned out wrong (see the numbers below, redone 2026-12-02): Dexterous is
-strong at T9/T10 and nearly nothing at T11+ (crit compression); Swift is small everywhere at T11+.
+Dexterous and Swift (owner 2026-12-02, after the crit model was redone with real weapons): Dexterous multiplies a crit's
+FINAL damage, after the Zone Control crit compression, the same hook Crushing Blow's T11+ bonus uses - as a rating it was
+worth only +1-2% at T11+. Swift stays flat crit chance points (a multiplier would race to the 100% cap) at +5. Expected
+damage gain (median): Dexterous +9% T9, +11% T10, +7% T11-T12, +4% T13+; Swift +8% T9/T10, +3% T11+. Swift is the weakest
+set at T11+ because crits there are under 2x a normal hit.
 
 ## Which pieces count
 
@@ -107,6 +110,8 @@ combined additively with damage resist in DamageEvent, and the Zone Control crit
 - Creature_Equipment.cs: GetZoneModifierBonus(PctMaxHealthPct) adds Hearty, so max health and the ZC panel both see it.
 - Call sites passing the attack type / damage type: DamageEvent, SpellProjectile, Creature_DotHit, Player_Magic,
   WorldObject_Magic.
+- Dexterous: Creature.GetSetCritDamageMult, applied next to CrushCritFinalMult on every player crit path (DamageEvent,
+  SpellProjectile, Player_Magic ring casts, Creature_DotHit). /debugdamage shows SetCritDamageMod.
 - AppraiseInfo.cs: the ID panel block, above the provenance text.
 
 ## Settings (all live)
@@ -143,7 +148,7 @@ wrong; redone 2026-12-02 with each player's wielded weapon (Biting Strike card, 
 Crushing Blow card), crit rating, crit damage rating, Deeds T14, and at T11+ the Zone Control crit compression (a crit lands
 at raw^p times a normal hit; p = 0.233 from the T11 Crit Damage Resist row, BiS = 3x). 267 of the 273 chars wield a weapon.
 
-| Band | Chars | Crit chance | Crit vs normal hit | Damage from crits | Dexterous +15% (rating, as built) | Swift +3 |
+| Band | Chars | Crit chance | Crit vs normal hit | Damage from crits | Dexterous +15% as a rating (first build) | Swift +3 (first build) |
 |---|---|---|---|---|---|---|
 | T9 | 138 | 40% | 4.9x | 76% | +11.5% | +4.8% |
 | T10 | 63 | 49% | 7.8x | 88% | +13.2% | +4.8% |
@@ -159,7 +164,7 @@ Findings:
   chance, where Swift adds nothing.
 - Multiplicative crit chance would reach the 100% cap sooner than flat points (x1.15 at 60% = +9 points).
 
-Options (owner to pick):
+Options looked at (owner picked final crit +12% and Swift +5 on 2026-12-02):
 
 | Band | Dexterous on the final crit +12% | Dexterous on the final crit +15% | Swift +4 | Swift +5 |
 |---|---|---|---|---|
@@ -184,10 +189,11 @@ Who gets a bonus on day one (useful sets only, Tinker's/Crafter's left out):
 | T11+ | 25 of 69 | 1 | 1 |
 
 T9 sets drop on 75% of armour and T10 on 85%, so almost every T9 player already wears a set. The 43 full Dexterous suits at
-T9 look like a shared starter suit; Dexterous is the weakest set at T9 (+4%), so the day-one jump there is small.
+T9 look like a shared starter suit; Dexterous is worth about +9% at T9, so those players get a real day-one jump.
 
 ## Not checked yet
 
 - In game after the percent rework: Hearty, Defender's 1-5 pieces, zone lock, T10 pieces under the lock and the panel all passed 2026-11-30 10:44.
+- In game: Dexterous on the final crit and Swift +5 (unit tests only).
 - Proof sets and the style damage sets in game (unit tests only).
 - Where the 43 T9 Dexterous suits come from.
