@@ -307,9 +307,20 @@ namespace ACE.Server.Managers.ZoneControl
             catch (Exception ex)
             {
                 historyUnavailable = true;
-                Interlocked.Exchange(ref historySkipUntilTick, tick + HistoryRetryMs);
+                // the skip runs from the failure (a read can take seconds to fail), and only ever moves later, so two reports
+                // failing at once can't shorten it
+                var failedAt = Environment.TickCount64;
+                var until = failedAt + HistoryRetryMs;
+                var seen = Interlocked.Read(ref historySkipUntilTick);
+                while (until > seen)
+                {
+                    var prev = Interlocked.CompareExchange(ref historySkipUntilTick, until, seen);
+                    if (prev == seen)
+                        break;
+                    seen = prev;
+                }
                 var last = Interlocked.Read(ref lastHistoryWarningTick);
-                if (tick - last >= HistoryWarnEveryMs && Interlocked.CompareExchange(ref lastHistoryWarningTick, tick, last) == last)
+                if (failedAt - last >= HistoryWarnEveryMs && Interlocked.CompareExchange(ref lastHistoryWarningTick, failedAt, last) == last)
                     log.Warn($"[KillRateTracker] saved history unavailable, showing this server run only: {ex.GetBaseException().Message}");
             }
             return KillRateStore.HourReport(records, now, hours);

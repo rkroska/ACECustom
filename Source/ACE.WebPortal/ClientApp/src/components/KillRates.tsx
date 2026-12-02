@@ -480,10 +480,12 @@ export default function KillRates() {
   useEffect(() => {
     // (this effect runs after the fetch effect of the same commit, so a window switch has already taken a new number)
     if (data === null || freshFor !== generation.current) return
-    // each correction applies only while the URL still holds the value it corrects (a click meanwhile wins)
-    if (sortGone) setParam({ sort: null, dir: null }, false, { expect: { sort: requestedSort } })   // also back to page 1
-    else if (rawPage !== shownPage) setParam({ page: shownPage }, false, { expect: { page: rawPage } })
-  }, [data, freshFor, sortGone, requestedSort, rawPage, shownPage, setParam])
+    // each correction applies only while the URL still holds the value it corrects, in the window whose report it was
+    // made from (a click or a window switch meanwhile wins)
+    const rawHours = params.get('hours')
+    if (sortGone) setParam({ sort: null, dir: null }, false, { expect: { sort: requestedSort, hours: rawHours } })   // also page 1
+    else if (rawPage !== shownPage) setParam({ page: shownPage }, false, { expect: { page: rawPage, hours: rawHours } })
+  }, [data, freshFor, sortGone, requestedSort, rawPage, shownPage, params, setParam])
 
   const filtersOn = query !== '' || playingNow || tier !== null || styleFilter !== null
   /** Drops the search, Playing now, tier and style filters (not the window, sort or page size). */
@@ -589,11 +591,14 @@ export default function KillRates() {
         <Segmented<HourOption>
           value={hours}
           options={HOUR_OPTIONS.map(h => ({ value: h, label: h.endsWith('d') ? h : `${h}h` }))}
-          onChange={v =>
+          onChange={v => {
+            // the window already in the address bar (an explicit ?hours=24 is the default window too): a re-click keeps
+            // the URL, its sort, page and history as they are
+            if (parseHours(new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('hours')) === v) return
             // a sort on one hour or day column belongs to its window: it is dropped on a switch, so it can't vanish in a
             // shorter window and come back in a longer one (a day start can also equal an hour start). Summary sorts stay.
             setParam({ hours: v === DEFAULT_HOURS ? null : v }, true, { dropColumnSort: true })
-          }
+          }}
         />
         <div className="inline-flex flex-wrap rounded-lg border border-neutral-800 bg-neutral-950 p-0.5" role="group" aria-label="Own tier">
           {[null, ...tierChips].map(t => {
