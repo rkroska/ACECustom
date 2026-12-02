@@ -260,7 +260,7 @@ public static class LeaderboardInlineSql
           ) innerq
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
@@ -280,7 +280,7 @@ public static class LeaderboardInlineSql
           ) innerq
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
@@ -300,7 +300,7 @@ public static class LeaderboardInlineSql
           ) innerq
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
@@ -320,7 +320,7 @@ public static class LeaderboardInlineSql
           ) innerq
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
@@ -340,7 +340,7 @@ public static class LeaderboardInlineSql
           ) innerq
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
@@ -360,7 +360,7 @@ public static class LeaderboardInlineSql
           ) innerq
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
@@ -388,7 +388,7 @@ public static class LeaderboardInlineSql
           ) agg
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
@@ -418,7 +418,7 @@ public static class LeaderboardInlineSql
           ) innerq
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
@@ -455,7 +455,7 @@ public static class LeaderboardInlineSql
           ) innerq
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
@@ -475,7 +475,7 @@ public static class LeaderboardInlineSql
           ) innerq
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
@@ -512,7 +512,7 @@ public static class LeaderboardInlineSql
           ) innerq
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
@@ -574,7 +574,7 @@ public static class LeaderboardInlineSql
           ) innerq
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
@@ -600,7 +600,7 @@ public static class LeaderboardInlineSql
           ) innerq
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
@@ -643,7 +643,7 @@ public static class LeaderboardInlineSql
           ) innerq
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
@@ -864,7 +864,7 @@ public static class LeaderboardInlineSql
           ) innerq
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
@@ -923,7 +923,7 @@ public static class LeaderboardInlineSql
           ) innerq
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
@@ -973,7 +973,7 @@ public static class LeaderboardInlineSql
           ) innerq
         ) ranked
         WHERE ranked.Account = {accountId}
-        ORDER BY ranked.Score DESC
+        ORDER BY ranked.PlacementRank ASC
         LIMIT 1
         """);
 
