@@ -74,4 +74,6 @@ the log channel.
 | `discord_roles_admin_characters` | Characters whose (Admin) accounts may use the page. `*` = every Admin account; empty = nobody. |
 
 `/event` follows a `/modifylong discord_event_role_id` change within about a minute (or press **Sync /event command**
-on the page). An Event role that is also a Dev or Retired Dev role is never handed out, however it was set.
+on the page). If Discord fails that sync it is tried again after 1, 2, 4 ... up to 30 minutes; if Discord refuses it
+(Missing Access) it waits for the fix and the button. An Event role that is also a Dev or Retired Dev role is never
+handed out, however it was set.

@@ -131,7 +131,8 @@ export interface DiscordJobEntry {
 export interface DiscordRoleJob {
   id: string
   action: DiscordRoleAction
-  status: 'running' | 'finished' | 'failed'
+  /** 'unknown' is the page's own: the server no longer has the job's record (a restart), so how it ended isn't known. */
+  status: 'running' | 'finished' | 'failed' | 'unknown'
   total: number
   done: number
   changed: DiscordJobEntry[]

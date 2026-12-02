@@ -58,8 +58,12 @@ namespace ACE.Server.Managers
         private static volatile string _commandProblem;
         private static volatile string _runningJobId;
 
-        /// <summary>The Event role ID the last /event sync worked from (-1 = none yet); see FollowEventRoleSetting.</summary>
-        private static long _syncedEventRoleId = -1;
+        // how the /event syncs went, for FollowEventRoleSetting (guarded by _syncStateLock)
+        private static readonly object _syncStateLock = new();
+        private static long _syncedEventRoleId = -1;          // the setting the last successful sync worked from (-1 = none yet)
+        private static long _failedEventRoleId = -1;          // the setting the last failed sync worked from
+        private static DateTime _retrySyncAfterUtc = DateTime.MinValue;
+        private static int _syncFailures;                     // failed syncs in a row for _failedEventRoleId
         private static System.Threading.Timer _settingWatch;   // held here so the timer isn't garbage collected
 
         /// <summary>Hooks the bot's events. DiscordChatManager.Initialize calls this once with the server's bot.</summary>
@@ -87,8 +91,9 @@ namespace ACE.Server.Managers
             _settingWatch = new System.Threading.Timer(_ => FollowEventRoleSetting(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
         }
 
-        /// <summary>Re-syncs /event when discord_event_role_id differs from the value the last sync worked from. A sync Discord
-        /// refused is not retried every minute: only a new value (or the page's Sync /event command button) tries again.</summary>
+        /// <summary>Re-syncs /event when discord_event_role_id differs from the value the last successful sync worked from. A failed
+        /// sync is tried again after 1, 2, 4 ... up to 30 minutes; one Discord refused (Missing Access) waits for a new value or the
+        /// page's Sync /event command button, since retrying can't fix the bot's invite.</summary>
         private static void FollowEventRoleSetting()
         {
             try
@@ -96,8 +101,16 @@ namespace ACE.Server.Managers
                 if (TryGetGuild() == null)
                     return;
 
-                if ((long)CurrentSettings().EventRoleId != Interlocked.Read(ref _syncedEventRoleId))
-                    _ = Task.Run(() => SyncEventCommandAsync());
+                var wanted = (long)CurrentSettings().EventRoleId;
+                lock (_syncStateLock)
+                {
+                    if (wanted == _syncedEventRoleId)
+                        return;
+                    if (wanted == _failedEventRoleId && DateTime.UtcNow < _retrySyncAfterUtc)
+                        return;
+                }
+
+                _ = Task.Run(() => SyncEventCommandAsync());
             }
             catch (Exception ex)
             {
@@ -324,10 +337,13 @@ namespace ACE.Server.Managers
             return Task.CompletedTask;
         }
 
+        private enum SyncOutcome { Done, Refused, Failed }
+
         /// <summary>Registers /event while an Event role is picked, and removes it when none is.</summary>
         public static async Task SyncEventCommandAsync()
         {
             await _commandGate.WaitAsync().ConfigureAwait(false);
+            long attempted = -1;
             try
             {
                 var guild = TryGetGuild();
@@ -335,7 +351,7 @@ namespace ACE.Server.Managers
                     return;
 
                 var eventRoleId = CurrentSettings().EventRoleId;
-                Interlocked.Exchange(ref _syncedEventRoleId, (long)eventRoleId);
+                attempted = (long)eventRoleId;
 
                 if (eventRoleId != 0)
                 {
@@ -354,21 +370,53 @@ namespace ACE.Server.Managers
                 }
 
                 _commandProblem = null;
+                NoteSync(attempted, SyncOutcome.Done);
             }
             catch (HttpException ex) when (ex.HttpCode == HttpStatusCode.Forbidden)
             {
                 _commandProblem = "Discord wouldn't let the bot add the /event command (Missing Access): the bot was invited without the " +
                                   "applications.commands scope. Open the link below, pick the ILT server, then press Sync /event command.";
+                NoteSync(attempted, SyncOutcome.Refused);
                 log.Warn($"[DiscordRoles] /{EventCommandName} refused by Discord: {ex.Message}");
             }
             catch (Exception ex)
             {
                 _commandProblem = $"Couldn't update the /event command: {ex.Message}";
+                NoteSync(attempted, SyncOutcome.Failed);
                 log.Error($"[DiscordRoles] /{EventCommandName} update failed", ex);
             }
             finally
             {
                 _commandGate.Release();
+            }
+        }
+
+        /// <summary>Remembers how a sync went: done = nothing more to do for that setting; refused = wait for a new value or the
+        /// button; failed (anything else, likely passing) = try again after 1, 2, 4 ... up to 30 minutes.</summary>
+        private static void NoteSync(long eventRoleId, SyncOutcome outcome)
+        {
+            if (eventRoleId < 0)
+                return;   // stopped before reading the setting: the next minute tries again
+
+            lock (_syncStateLock)
+            {
+                if (outcome == SyncOutcome.Done)
+                {
+                    _syncedEventRoleId = eventRoleId;
+                    _failedEventRoleId = -1;
+                    _syncFailures = 0;
+                    _retrySyncAfterUtc = DateTime.MinValue;
+                    return;
+                }
+
+                if (_failedEventRoleId != eventRoleId)
+                    _syncFailures = 0;
+
+                _failedEventRoleId = eventRoleId;
+                _syncFailures = Math.Min(_syncFailures + 1, 6);
+                _retrySyncAfterUtc = outcome == SyncOutcome.Refused
+                    ? DateTime.MaxValue
+                    : DateTime.UtcNow + TimeSpan.FromMinutes(Math.Min(30, 1 << (_syncFailures - 1)));
             }
         }
 

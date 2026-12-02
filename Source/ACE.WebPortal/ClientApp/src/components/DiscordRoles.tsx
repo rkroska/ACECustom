@@ -131,12 +131,25 @@ function JobPanel({
 }) {
   const percent = job.total > 0 ? Math.round((job.done / job.total) * 100) : 100
   const running = job.status === 'running'
+  const unknown = job.status === 'unknown'
   return (
     <section className="rounded-xl border border-blue-500/30 bg-blue-950/20 p-5">
       <div className="flex items-center justify-between gap-3 mb-3">
         <h2 className="flex items-center gap-2 text-sm font-bold text-blue-100">
-          {running ? <Activity className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-          {running ? 'Changing roles in Discord...' : job.status === 'failed' ? 'The change stopped' : 'Change finished'}
+          {running ? (
+            <Activity className="w-4 h-4 animate-spin" />
+          ) : unknown ? (
+            <AlertTriangle className="w-4 h-4" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4" />
+          )}
+          {running
+            ? 'Changing roles in Discord...'
+            : job.status === 'failed'
+              ? 'The change stopped'
+              : unknown
+                ? 'Outcome unknown'
+                : 'Change finished'}
         </h2>
         {!running && (
           <button type="button" onClick={onClose} className="text-neutral-400 hover:text-white" aria-label="Close">
@@ -155,6 +168,12 @@ function JobPanel({
       {running && trackingError && (
         <p className="mt-2 text-sm text-amber-300">
           Lost contact with the server ({trackingError}). Retrying; the change itself carries on.
+        </p>
+      )}
+      {unknown && (
+        <p className="mt-2 text-sm text-amber-300">
+          The server no longer has this change&apos;s record (it may have restarted), so how it ended isn&apos;t known. The
+          lists on this page were read again from Discord: check them, and run the change again for anyone it missed.
         </p>
       )}
       {job.error && <p className="mt-2 text-sm text-red-300">{job.error}</p>}
@@ -445,8 +464,9 @@ export default function DiscordRoles() {
         else setPollRetry((n) => n + 1)
       } catch (err) {
         if ((err as { code?: unknown } | null)?.code === '404') {
+          // the record is gone (a restart): the change may have finished or been cut off - say so, don't call it failed
           setPollError(null)
-          setJob({ ...job, status: 'failed', error: errorText(err, 'The server no longer knows this change.') })
+          setJob({ ...job, status: 'unknown' })
         } else {
           setPollError(errorText(err, 'no answer'))
           setPollRetry((n) => n + 1)
@@ -465,8 +485,10 @@ export default function DiscordRoles() {
       message:
         job.status === 'failed'
           ? `The change stopped: ${job.error ?? 'unknown error'}`
-          : `Done: ${job.changed.length} changed, ${job.unchanged.length} already right, ${failed} failed.`,
-      variant: job.status === 'failed' || failed > 0 ? 'warning' : 'success',
+          : job.status === 'unknown'
+            ? 'Lost track of the change: the server no longer has its record. Check the members to see what changed.'
+            : `Done: ${job.changed.length} changed, ${job.unchanged.length} already right, ${failed} failed.`,
+      variant: job.status !== 'finished' || failed > 0 ? 'warning' : 'success',
     })
     loadRoster()
     if (lastQuery.current) runSearch(lastQuery.current)
