@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigationType, useSearchParams } from 'react-router-dom'
 import {
   ArrowDown,
   ArrowUp,
@@ -19,7 +19,7 @@ import type { KillRateCharacter, KillRateHour, KillRateReport, KillStyle } from 
 import { ErrorState, LoadingState, Segmented } from './pyreal-ledger/LedgerShared'
 
 const KILL_RATES_API = '/api/audit/kill-rates'
-/** Hourly windows (from memory) and daily ones (7d / 30d, from the saved history). */
+/** Hourly windows and daily ones (7d / 30d); both read the server's memory plus its saved hourly history. */
 const HOUR_OPTIONS = ['6', '12', '24', '48', '7d', '30d'] as const
 type HourOption = (typeof HOUR_OPTIONS)[number]
 const DEFAULT_HOURS: HourOption = '24'
@@ -229,9 +229,10 @@ const CHIP = 'inline-flex items-center gap-1.5 rounded-md border border-neutral-
 const BTN = 'inline-flex items-center gap-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 px-2.5 py-1 text-xs font-semibold text-neutral-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500'
 
 /**
- * Kill Rates: T11+ kills per character per clock hour, from the server's in-memory counters (the same numbers as the
- * in-game /killrate). One row per character: a pinned name and average, the rest of the summary, then one column per
- * hour, newest first. URL state: ?hours=&tier=&q=&now=&sort=&dir=&page=&size=
+ * Kill Rates: T11+ kills per character per clock hour (the same numbers as the in-game /killrate), across server restarts.
+ * One row per character: a pinned name and average, the rest of the summary, then one column per hour, newest first.
+ * URL state: ?hours=&tier=&style=&q=&now=&sort=&dir=&page=&size=. Clicks (window, filters, sort, page) add a browser
+ * history entry, so Back undoes them one at a time; typing in the search box replaces the current entry.
  */
 export default function KillRates() {
   const [params, setParams] = useSearchParams()
@@ -243,14 +244,19 @@ export default function KillRates() {
   const styleFilter = parseStyle(params.get('style'))
   const requestedSort = parseSortKey(params.get('sort'))
 
-  // the report remembers its window: after a switch (48h -> 6h) the old window's table is not shown under the new
-  // selector, even when the new request fails; a Refresh of the same window keeps it on screen while it reloads
-  const [loaded, setLoaded] = useState<{ window: string; report: KillRateReport } | null>(null)
-  const data = loaded !== null && loaded.window === hours ? loaded.report : null
+  // the last report of each window: going back to a window shows its table at once (dimmed while it refreshes), and a
+  // window's table never shows under another window's selector, even when that window's request fails
+  const [reports, setReports] = useState<Partial<Record<HourOption, KillRateReport>>>({})
+  const data = reports[hours] ?? null
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [tick, setTick] = useState(0)
   const reload = useCallback(() => setTick(t => t + 1), [])
+  // every request gets the next number; freshFor = the number of the request whose answer is on screen. URL corrections
+  // wait until it is the latest request, never acting on a cached report that is being refreshed (24h -> 6h -> 24h is a
+  // new request each time)
+  const generation = useRef(0)
+  const [freshFor, setFreshFor] = useState(0)
 
   // a sort on an hour that has left the window (a shorter window, or it rolled out on Refresh) is no sort at all
   const sortKey: SortKey | null =
@@ -258,10 +264,13 @@ export default function KillRates() {
       ? null
       : requestedSort
   const sortDir: SortDir = params.get('dir') === 'asc' ? 'asc' : params.get('dir') === 'desc' ? 'desc' : defaultDir(sortKey)
+  // ...and the URL drops it too once the window's report is in, so it can't come back later
+  const sortGone = requestedSort !== null && sortKey === null
   const minSteady = data?.minSteadyHours ?? MIN_AVG_HOURS
 
   useEffect(() => {
     const controller = new AbortController()
+    const gen = ++generation.current
     setLoading(true)
     setError(null)
     api
@@ -270,7 +279,13 @@ export default function KillRates() {
       })
       .then(res => {
         if (!controller.signal.aborted) {
-          setLoaded(res === null ? null : { window: hours, report: res })
+          setReports(prev => {
+            const next = { ...prev }
+            if (res === null) delete next[hours]
+            else next[hours] = res
+            return next
+          })
+          setFreshFor(gen)
           setLoading(false)
         }
       })
@@ -282,35 +297,63 @@ export default function KillRates() {
     return () => controller.abort()
   }, [hours, tick])
 
-  /** Sets URL settings in place (no history entry per keystroke or click); anything but the page itself goes back to page 1. */
+  // the URLs this page wrote and has not seen land yet, oldest first (see the search box below)
+  const ownWrites = useRef<string[]>([])
+  /**
+   * Sets URL settings; anything but the page itself goes back to page 1. A click (window, filter, sort, page) adds a history
+   * entry so Back undoes it; typing and corrections replace the current entry (push = false), so Back is not one step per key.
+   * A write whose settings are already in the URL (the window, chip or page already selected) does nothing.
+   * opts.dropColumnSort: a window switch, which drops a sort on one hour or day column.
+   * opts.expect: write only while the URL still holds these values (a correction must not undo a click made meanwhile).
+   */
   const setParam = useCallback(
-    (changes: Record<string, string | null>) => {
-      setParams(
-        prev => {
-          const next = new URLSearchParams(prev)
-          for (const [key, value] of Object.entries(changes)) {
-            if (value === null) next.delete(key)
-            else next.set(key, value)
-          }
-          if (!('page' in changes)) next.delete('page')
-          return next
-        },
-        { replace: true },
-      )
+    (
+      changes: Record<string, string | null>,
+      push = true,
+      opts: { dropColumnSort?: boolean; expect?: Record<string, string | null> } = {},
+    ) => {
+      // built on the address bar, not the rendered params: the router applies URL changes as transitions, so the rendered
+      // params can lag a click still in flight, and a write built on them would undo it (the page lives in a HashRouter)
+      const current = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
+      if (Object.entries(changes).every(([key, value]) => current.get(key) === value)) return
+      if (opts.expect && Object.entries(opts.expect).some(([key, value]) => current.get(key) !== value)) return
+      const next = new URLSearchParams(current)
+      for (const [key, value] of Object.entries(changes)) {
+        if (value === null) next.delete(key)
+        else next.set(key, value)
+      }
+      if (!('page' in changes)) next.delete('page')
+      // a window switch drops a sort on one hour or day column: decided here, on the address bar, so a sort click still
+      // in flight is dropped too
+      if (opts.dropColumnSort && /^h\d+$/.test(next.get('sort') ?? '')) {
+        next.delete('sort')
+        next.delete('dir')
+      }
+      // a click that changes nothing (the chip already on, the page already shown) adds no history entry
+      if (next.toString() === current.toString()) return
+      ownWrites.current.push(next.toString())
+      setParams(next, { replace: !push })
     },
     [setParams],
   )
 
-  // the search box types locally and reaches the URL 200 ms after the last key; a URL change (a chip's x, Clear) refills it
+  // the search box types locally and reaches the URL 200 ms after the last key. Every navigation the page did not make
+  // itself (the sidebar link, Back / Forward, an edited address) refills the box from the URL; the page's own writes never
+  // do, so a URL catching up late can't overwrite keys typed meanwhile. Clear filters empties the box itself.
+  const location = useLocation()
+  const navType = useNavigationType()
+  const search = location.search.replace(/^\?/, '')
   const [qInput, setQInput] = useState(urlQ)
-  const [seenQ, setSeenQ] = useState(urlQ)
-  if (urlQ !== seenQ) {
-    setSeenQ(urlQ)
-    setQInput(urlQ)
-  }
+  useEffect(() => {
+    // an own write landed: forget it and the older ones (writes land in order); later ones are still on their way
+    const at = ownWrites.current.indexOf(search)
+    if (at >= 0) ownWrites.current.splice(0, at + 1)
+    // Back / Forward always refill, even onto a URL the page once wrote itself
+    if (at < 0 || navType === 'POP') setQInput(urlQ)
+  }, [location.key, search, urlQ, navType])
   useEffect(() => {
     if (qInput === urlQ) return
-    const t = setTimeout(() => setParam({ q: qInput === '' ? null : qInput }), 200)
+    const t = setTimeout(() => setParam({ q: qInput === '' ? null : qInput }, false), 200)
     return () => clearTimeout(t)
   }, [qInput, urlQ, setParam])
 
@@ -394,7 +437,11 @@ export default function KillRates() {
     for (const c of all) if (c.mainStyle) m.set(c.mainStyle, (m.get(c.mainStyle) ?? 0) + 1)
     return m
   }, [all])
-  const tierChips = useMemo(() => [...tierStats.keys()].filter(t => t > 0).sort((a, b) => b - a), [tierStats])
+  // the selected tier keeps its chip (count 0) in a window without it, so the filter in force stays visible
+  const tierChips = useMemo(
+    () => [...new Set([...tierStats.keys(), ...(tier !== null ? [tier] : [])])].filter(t => t > 0).sort((a, b) => b - a),
+    [tierStats, tier],
+  )
 
   const characters = useMemo(() => {
     const shown = all.filter(
@@ -420,11 +467,23 @@ export default function KillRates() {
   // paging (?page=, ?size=): a page past the end (the list shrank) shows the last page
   const pageSize = (PAGE_SIZES as readonly number[]).includes(Number(params.get('size'))) ? Number(params.get('size')) : DEFAULT_PAGE_SIZE
   const totalPages = Math.max(1, Math.ceil(characters.length / pageSize))
-  const page = Math.min(totalPages, Math.max(1, Math.floor(Number(params.get('page')) || 1)))
+  const rawPage = params.get('page')
+  const page = Math.min(totalPages, Math.max(1, Math.floor(Number(rawPage) || 1)))
   const firstRow = (page - 1) * pageSize
   const pageRows = characters.slice(firstRow, firstRow + pageSize)
   /** Shows page <p>; page 1 is the default and leaves no ?page= in the URL. */
   const goPage = (p: number) => setParam({ page: p <= 1 ? null : String(p) })
+  // a ?page= past the end (or not a page) is shown as the nearest page: write that page back, so the URL says what is on
+  // screen and a later refresh with more rows doesn't jump to the old number. Only against this window's fresh report
+  // (the request just answered), never a cached one still refreshing
+  const shownPage = page <= 1 ? null : String(page)
+  useEffect(() => {
+    // (this effect runs after the fetch effect of the same commit, so a window switch has already taken a new number)
+    if (data === null || freshFor !== generation.current) return
+    // each correction applies only while the URL still holds the value it corrects (a click meanwhile wins)
+    if (sortGone) setParam({ sort: null, dir: null }, false, { expect: { sort: requestedSort } })   // also back to page 1
+    else if (rawPage !== shownPage) setParam({ page: shownPage }, false, { expect: { page: rawPage } })
+  }, [data, freshFor, sortGone, requestedSort, rawPage, shownPage, setParam])
 
   const filtersOn = query !== '' || playingNow || tier !== null || styleFilter !== null
   /** Drops the search, Playing now, tier and style filters (not the window, sort or page size). */
@@ -509,13 +568,13 @@ export default function KillRates() {
                 that hour&apos;s kills <b>at the character&apos;s own tier</b>; <i>188 (389)</i> means 188 own-tier kills of 389 in
                 all. The average uses only clean hours: full hours (first kill in the first {data?.partHourSlackMinutes ?? 5}{' '}
                 minutes, last in the last {data?.partHourSlackMinutes ?? 5}) with at least{' '}
-                {Math.round((data?.cleanOwnShare ?? 0.95) * 100)}% own-tier kills. The counters live in server memory: a restart
-                clears them, and the server log keeps one [KILLRATE] line per character per hour. Times are your local time.
+                {Math.round((data?.cleanOwnShare ?? 0.95) * 100)}% own-tier kills. Hours saved before a server restart still
+                show. Times are your local time.
               </p>
               <p className="mt-2">
-                <b>7d / 30d</b> read the saved history (each finished hour is stored,{' '}
-                {!data || data.historyDays <= 0 ? 'kept indefinitely' : `kept ${n0(data.historyDays)} days`}): one column per UTC day,
-                showing that day&apos;s average own-tier kills per clean hour. The summary columns cover the whole window.
+                <b>7d / 30d</b> show one column per UTC day: that day&apos;s average own-tier kills per clean hour (history{' '}
+                {!data || data.historyDays <= 0 ? 'kept indefinitely' : `kept ${n0(data.historyDays)} days`}). The summary
+                columns cover the whole window.
               </p>
             </div>
           )}
@@ -530,12 +589,11 @@ export default function KillRates() {
         <Segmented<HourOption>
           value={hours}
           options={HOUR_OPTIONS.map(h => ({ value: h, label: h.endsWith('d') ? h : `${h}h` }))}
-          onChange={v => {
-            // hour columns and day columns are different things: a column sort doesn't carry across (a day start can equal
-            // an hour start and would quietly re-sort by something else)
-            const crossing = v.endsWith('d') !== hours.endsWith('d') && requestedSort !== null && /^h\d+$/.test(requestedSort)
-            setParam({ hours: v === DEFAULT_HOURS ? null : v, ...(crossing ? { sort: null, dir: null } : {}) })
-          }}
+          onChange={v =>
+            // a sort on one hour or day column belongs to its window: it is dropped on a switch, so it can't vanish in a
+            // shorter window and come back in a longer one (a day start can also equal an hour start). Summary sorts stay.
+            setParam({ hours: v === DEFAULT_HOURS ? null : v }, true, { dropColumnSort: true })
+          }
         />
         <div className="inline-flex flex-wrap rounded-lg border border-neutral-800 bg-neutral-950 p-0.5" role="group" aria-label="Own tier">
           {[null, ...tierChips].map(t => {
@@ -593,6 +651,11 @@ export default function KillRates() {
       </div>
 
       {error && data && <div className="shrink-0 text-xs text-red-400">Refresh failed: {error}</div>}
+      {data?.historyUnavailable && (
+        <div className="shrink-0 text-xs text-amber-300">
+          The saved history could not be read: only the hours since the last server restart are shown.
+        </div>
+      )}
 
       {loading && !data ? (
         <LoadingState />
@@ -650,7 +713,7 @@ export default function KillRates() {
                 hours.endsWith('d') ? (
                   <>No T11+ kills in the last {parseInt(hours, 10)} days of saved history.</>
                 ) : (
-                  <>No T11+ kills in the last {hours} hours. The hourly counters start empty after a server restart.</>
+                  <>No T11+ kills in the last {hours} hours.</>
                 )
               ) : (
                 <>

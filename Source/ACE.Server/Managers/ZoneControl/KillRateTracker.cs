@@ -34,7 +34,8 @@ namespace ACE.Server.Managers.ZoneControl
     /// T11+ kills per character per clock hour, for staff (/killrate and the portal's Kill Rates page). Counted in memory on
     /// the kill path (TierRewards.OnCreatureKilled): no database read or write per kill. A restart clears the memory; each
     /// finished hour is written once, off the kill path, to the server log (one [KILLRATE] line per character) and to the shard
-    /// table kill_rate_hour (<see cref="KillRateHistory"/>), which the portal's 7d / 30d windows read.
+    /// table kill_rate_hour (<see cref="KillRateHistory"/>). Every report (the hourly view, /killrate, the 7d / 30d windows)
+    /// reads memory and that table together, so the hours before a restart still show.
     ///
     /// What counts is the Prestige Coin kill: a T11-T25 Zone Control creature that pays kill XP or luminance, credited to the
     /// top damager (a pet's kill to its owner), online, not a mule or an Olthoi player. Fellowship and Zone Share sharers are
@@ -241,9 +242,78 @@ namespace ACE.Server.Managers.ZoneControl
                 () => Store.SetOwnTier(guid, opened, TierRewardScale.OwnTier(player)));
         }
 
-        /// <summary>Every character with T11+ kills in the last <paramref name="hours"/> clock hours up to <paramref name="now"/>
-        /// (unix seconds; the running hour included). Callers that also label the hours pass the same <paramref name="now"/>.</summary>
-        public static List<KillRateStore.CharacterReport> Report(long now, int hours) => Store.Report(now, hours);
+        /// <summary>How long hourly reports skip the database after a failed read, in milliseconds.</summary>
+        private const long HistoryRetryMs = 60_000;
+
+        /// <summary>The "history unavailable" warning repeats at most this often, in milliseconds.</summary>
+        private const long HistoryWarnEveryMs = 600_000;
+
+        /// <summary>Environment.TickCount64 of the last "history unavailable" warning, so a database outage logs once in a
+        /// while, not on every portal refresh. Starts one interval back, so the first failure always logs.</summary>
+        private static long lastHistoryWarningTick = -HistoryWarnEveryMs;
+
+        /// <summary>After a failed history read, hourly reports skip the database until this Environment.TickCount64 and answer
+        /// at once from memory, instead of every portal refresh and /killrate waiting for the connection to time out. A clock
+        /// that cannot jump: a wall-clock step back must not stretch the skip.</summary>
+        private static long historySkipUntilTick;
+
+        /// <summary>Tests: forget a skip left by an earlier failed read.</summary>
+        internal static void ResetHistorySkip() => Interlocked.Exchange(ref historySkipUntilTick, 0);
+
+        /// <summary>
+        /// Every character with T11+ kills in the last <paramref name="hours"/> clock hours up to <paramref name="now"/> (unix
+        /// seconds; the running hour included): this run's hours in memory plus the hours earlier server runs saved to
+        /// kill_rate_hour, merged like <see cref="DayReport"/>, so a restart doesn't blank the hours before it. Reads the
+        /// database: call it off the game threads (the portal does; /killrate runs it on a pool thread). Callers that also
+        /// label the hours pass the same <paramref name="now"/>.
+        /// </summary>
+        /// <param name="now">Unix seconds now.</param>
+        /// <param name="hours">Window length in clock hours (1 to HoursKept).</param>
+        /// <param name="historyUnavailable">The saved history could not be read (now, or in the last minute): the report holds
+        /// this run's hours only.</param>
+        /// <returns>One report per character with kills in the window, sorted.</returns>
+        public static List<KillRateStore.CharacterReport> Report(long now, int hours, out bool historyUnavailable)
+            => Report(now, hours, out historyUnavailable, KillRateHistory.Load);
+
+        /// <summary><see cref="Report(long, int, out bool)"/> with the history read passed in (tests pass one that fails).</summary>
+        /// <param name="now">Unix seconds now.</param>
+        /// <param name="hours">Window length in clock hours (1 to HoursKept).</param>
+        /// <param name="historyUnavailable">The saved history could not be read (now, or in the last minute).</param>
+        /// <param name="loadHistory">Reads the saved rows from one UTC hour number to another, both included; may throw.</param>
+        /// <returns>One report per character with kills in the window, sorted.</returns>
+        internal static List<KillRateStore.CharacterReport> Report(long now, int hours, out bool historyUnavailable,
+            Func<long, long, List<KillRateStore.HourRecord>> loadHistory)
+        {
+            hours = Math.Clamp(hours, 1, KillRateStore.HoursKept);
+            var nowHour = KillRateStore.HourOf(now);
+            var firstHour = nowHour - hours + 1;
+
+            // memory first, like DayReport: of equal copies of a run's hour MergeRuns keeps the first, and memory is the newer
+            var records = new List<KillRateStore.HourRecord>();
+            for (var h = firstHour; h <= nowHour; h++)
+                records.AddRange(Store.Snapshot(h, RunId, partial: h == nowHour));
+
+            historyUnavailable = false;
+            var tick = Environment.TickCount64;
+            if (tick < Interlocked.Read(ref historySkipUntilTick))
+            {
+                historyUnavailable = true;   // the last read failed moments ago: answer from memory without waiting on it again
+                return KillRateStore.HourReport(records, now, hours);
+            }
+            try
+            {
+                records.AddRange(loadHistory(firstHour, nowHour));
+            }
+            catch (Exception ex)
+            {
+                historyUnavailable = true;
+                Interlocked.Exchange(ref historySkipUntilTick, tick + HistoryRetryMs);
+                var last = Interlocked.Read(ref lastHistoryWarningTick);
+                if (tick - last >= HistoryWarnEveryMs && Interlocked.CompareExchange(ref lastHistoryWarningTick, tick, last) == last)
+                    log.Warn($"[KillRateTracker] saved history unavailable, showing this server run only: {ex.GetBaseException().Message}");
+            }
+            return KillRateStore.HourReport(records, now, hours);
+        }
 
         /// <summary>
         /// The last <paramref name="days"/> UTC days (today included) from kill_rate_hour, plus this run's hours still in memory
@@ -707,15 +777,9 @@ namespace ACE.Server.Managers.ZoneControl
             var today = nowHour / 24;
             var firstHour = (today - days + 1) * 24;
 
-            var merged = MergeRuns(records.Where(r => r.Hour >= firstHour && r.Hour <= nowHour && r.Total > 0));
             var result = new List<CharacterReport>();
-            foreach (var g in merged.GroupBy(r => r.Guid))
+            foreach (var (recs, hourRows, summary) in Characters(records, firstHour, nowHour))
             {
-                var recs = g.OrderBy(r => r.Hour).ToList();
-                var hourRows = recs.Select(r => Row(r.Hour, r.OwnTier, r.Kills, r.Styles, r.First, r.Last, nowHour)).ToList();
-                var ownTier = hourRows.LastOrDefault(h => h.OwnTier > 0)?.OwnTier ?? 0;
-                var summary = Summarize(g.Key, recs[^1].Name, ownTier, hourRows);
-
                 var dayRows = recs.Zip(hourRows).GroupBy(p => p.First.Hour / 24).Select(d =>
                 {
                     var kills = new int[TierCount];
@@ -770,6 +834,44 @@ namespace ACE.Server.Managers.ZoneControl
             return Sorted(result);
         }
 
+        /// <summary>
+        /// One report per character over the last <paramref name="hours"/> clock hours from hour records (this run's hours in
+        /// memory and saved rows from earlier runs): one row per clock hour with the same part / clean / shows-total rules as
+        /// <see cref="Report"/>. Duplicates and split runs are merged first (<see cref="MergeRuns"/>), so an hour a restart split
+        /// in two is one full hour again.
+        /// </summary>
+        /// <param name="records">Saved and in-memory hour records, in any order (pass the memory copies first).</param>
+        /// <param name="now">Unix seconds now.</param>
+        /// <param name="hours">Window length in clock hours (clamped to 1 to HoursKept), the running hour included.</param>
+        /// <returns>One report per character with kills in the window, sorted like <see cref="Report"/>.</returns>
+        public static List<CharacterReport> HourReport(IEnumerable<HourRecord> records, long now, int hours)
+        {
+            hours = Math.Clamp(hours, 1, HoursKept);
+            var nowHour = HourOf(now);
+            return Sorted(Characters(records, nowHour - hours + 1, nowHour).Select(c => c.Summary));
+        }
+
+        /// <summary>
+        /// The shared first step of <see cref="HourReport"/> and <see cref="DayReport"/>: the records from
+        /// <paramref name="firstHour"/> to <paramref name="nowHour"/> merged (<see cref="MergeRuns"/>), then per character its
+        /// hour records (oldest first), one row per hour and the summary over them.
+        /// </summary>
+        /// <param name="records">Saved and in-memory hour records, in any order (memory copies first).</param>
+        /// <param name="firstHour">The window's first UTC hour number.</param>
+        /// <param name="nowHour">The running UTC hour number (the window's last).</param>
+        /// <returns>One entry per character with kills in the window, in no particular order.</returns>
+        private static IEnumerable<(List<HourRecord> Records, List<HourRow> Rows, CharacterReport Summary)> Characters(
+            IEnumerable<HourRecord> records, long firstHour, long nowHour)
+        {
+            foreach (var g in MergeRuns(records.Where(r => r.Hour >= firstHour && r.Hour <= nowHour && r.Total > 0)).GroupBy(r => r.Guid))
+            {
+                var recs = g.OrderBy(r => r.Hour).ToList();
+                var rows = recs.Select(r => Row(r.Hour, r.OwnTier, r.Kills, r.Styles, r.First, r.Last, nowHour)).ToList();
+                var ownTier = rows.LastOrDefault(r => r.OwnTier > 0)?.OwnTier ?? 0;
+                yield return (recs, rows, Summarize(g.Key, recs[^1].Name, ownTier, rows));
+            }
+        }
+
         /// <summary>Own tier high to low, steady averages before short ones, then average, then name (the command and the page).</summary>
         private static List<CharacterReport> Sorted(IEnumerable<CharacterReport> reports)
             => reports
@@ -806,48 +908,23 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>
         /// Every character with kills in the last <paramref name="hours"/> clock hours up to <paramref name="now"/> (the running
-        /// hour included; 1-HoursKept), sorted by own tier, then steady averages before short ones, then average, highest first.
+        /// hour included; 1-HoursKept) in this store's memory only, sorted by own tier, then steady averages before short ones,
+        /// then average, highest first. The same path as the live report (<see cref="HourReport"/> over this store's hour
+        /// snapshots), without the saved history.
         /// </summary>
+        /// <param name="now">Unix seconds now.</param>
+        /// <param name="hours">Window length in clock hours (clamped to 1 to HoursKept).</param>
+        /// <returns>One report per character with kills in the window, sorted.</returns>
         public List<CharacterReport> Report(long now, int hours)
         {
             hours = Math.Clamp(hours, 1, HoursKept);
             var nowHour = HourOf(now);
-            var oldest = nowHour - hours + 1;
-
-            var result = new List<CharacterReport>();
-            foreach (var kv in entries)
-            {
-                var entry = kv.Value;
-                var lastOwn = Volatile.Read(ref entry.LastOwnTier);
-
-                var buckets = new List<Bucket>();
-                for (var i = 0; i < entry.Ring.Length; i++)
-                {
-                    var b = Volatile.Read(ref entry.Ring[i]);
-                    if (b != null && b.Hour >= oldest && b.Hour <= nowHour && b.Total > 0)
-                        buckets.Add(b);
-                }
-                if (buckets.Count == 0)
-                    continue;
-
-                var rows = buckets.OrderBy(b => b.Hour).Select(b => Row(b, lastOwn, nowHour)).ToList();
-                var newestKnown = rows.LastOrDefault(r => r.OwnTier > 0)?.OwnTier ?? lastOwn;
-                result.Add(Summarize(kv.Key, entry.Name, newestKnown, rows));
-            }
-
-            return Sorted(result);
+            var records = new List<HourRecord>();
+            for (var h = nowHour - hours + 1; h <= nowHour; h++)
+                records.AddRange(Snapshot(h, runId: 0, partial: h == nowHour));
+            return HourReport(records, now, hours);
         }
 
-        /// <summary>
-        /// One bucket as a report row. The own tier is the bucket's, or <paramref name="fallbackOwnTier"/> (the character's
-        /// latest known) while its lookup has not landed; with neither, own-tier kills read 0 and the hour is never clean.
-        /// </summary>
-        /// <param name="b">The hour's counters.</param>
-        /// <param name="fallbackOwnTier">The character's latest known own tier; 0 = none.</param>
-        /// <param name="nowHour">The running hour number, to mark the current hour.</param>
-        /// <returns>The hour's numbers and flags.</returns>
-        private static HourRow Row(Bucket b, int fallbackOwnTier, long nowHour)
-            => Row(b.Hour, b.OwnTier > 0 ? b.OwnTier : fallbackOwnTier, b.KillsSnapshot(), b.StylesSnapshot(), b.First, b.Last, nowHour);
 
         /// <summary>
         /// One hour as a report row, from plain counts (a live bucket or a saved kill_rate_hour row): the same part / clean /

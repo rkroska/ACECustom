@@ -60,7 +60,7 @@ export interface KillRateReport {
   hours: number
   /** The daily window asked for (7, 30); 0 = hourly. */
   days: number
-  /** The width of one column: 3600 (clock hours, from memory) or 86400 (UTC days, from the saved history). */
+  /** The width of one column: 3600 (clock hours) or 86400 (UTC days). Both read memory plus the saved history. */
   bucketSeconds: number
   /** Days of saved history kept (the server setting kill_rate_history_days); 0 = everything. */
   historyDays: number
@@ -69,6 +69,8 @@ export interface KillRateReport {
   cleanOwnShare: number
   /** Clean hours an average needs to count as steady. */
   minSteadyHours: number
+  /** The saved history could not be read: an hourly report holds this server run's hours only. Missing on older servers. */
+  historyUnavailable?: boolean
   /** Every clock hour of the window, oldest first. */
   hourStarts: number[]
   characters: KillRateCharacter[]
