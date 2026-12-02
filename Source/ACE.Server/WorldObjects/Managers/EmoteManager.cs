@@ -2836,8 +2836,8 @@ namespace ACE.Server.WorldObjects.Managers
                                     GetPromptAddAugmentEconomy(WorldObject, emote, out double baseCost, out double percentIncrease);
                                     double totalCost = 0;
 
-                                    // price floor (owner 2026-11-08): a T11-T14 drip player's gems are priced from max(used, the own tier's entry)
-                                    long priceFrom = ACE.Server.Managers.ZoneControl.TriuneEarning.GemPriceCount(player, "Creature", creatureAugs);
+                                    // priced from the count itself (the T11-T14 price floor is gone since the aug pool, owner 2026-11-25)
+                                    long priceFrom = creatureAugs;
                                     // Calculate cumulative cost with per-augmentation multipliers
                                     for (int i = 0; i < augCount; i++)
                                     {
@@ -2877,8 +2877,7 @@ namespace ACE.Server.WorldObjects.Managers
                                         {
                                             if (!response) return;
                                             // the price above was worked out on creatureAugs: a reward or school gem that landed while the box was open changes it
-                                            if ((player.LuminanceAugmentCreatureCount ?? 0) != creatureAugs
-                                                || ACE.Server.Managers.ZoneControl.TriuneEarning.GemPriceCount(player, "Creature", creatureAugs) != priceFrom)   // the price start moved (own tier, drip settings)
+                                            if ((player.LuminanceAugmentCreatureCount ?? 0) != creatureAugs)
                                             {
                                                 player.Session.Network.EnqueueSend(new GameMessageSystemChat("Your augmentations or the gem's price changed while this was open - use the gem again for the new price.", ChatMessageType.Broadcast));
                                                 return;
@@ -2942,8 +2941,8 @@ namespace ACE.Server.WorldObjects.Managers
                                     GetPromptAddAugmentEconomy(WorldObject, emote, out double baseCost, out double percentIncrease);
                                     double totalCost = 0;
 
-                                    // price floor (owner 2026-11-08): a T11-T14 drip player's gems are priced from max(used, the own tier's entry)
-                                    long priceFrom = ACE.Server.Managers.ZoneControl.TriuneEarning.GemPriceCount(player, "Item", itemAugs);
+                                    // priced from the count itself (the T11-T14 price floor is gone since the aug pool, owner 2026-11-25)
+                                    long priceFrom = itemAugs;
                                     // Calculate cumulative cost with per-augmentation multipliers
                                     for (int i = 0; i < augCount; i++)
                                     {
@@ -2983,8 +2982,7 @@ namespace ACE.Server.WorldObjects.Managers
                                         {
                                             if (!response) return;
                                             // the price above was worked out on itemAugs: a reward or school gem that landed while the box was open changes it
-                                            if ((player.LuminanceAugmentItemCount ?? 0) != itemAugs
-                                                || ACE.Server.Managers.ZoneControl.TriuneEarning.GemPriceCount(player, "Item", itemAugs) != priceFrom)   // the price start moved (own tier, drip settings)
+                                            if ((player.LuminanceAugmentItemCount ?? 0) != itemAugs)
                                             {
                                                 player.Session.Network.EnqueueSend(new GameMessageSystemChat("Your augmentations or the gem's price changed while this was open - use the gem again for the new price.", ChatMessageType.Broadcast));
                                                 return;
@@ -3049,8 +3047,8 @@ namespace ACE.Server.WorldObjects.Managers
                                     GetPromptAddAugmentEconomy(WorldObject, emote, out double baseCost, out double percentIncrease);
                                     double totalCost = 0;
 
-                                    // price floor (owner 2026-11-08): a T11-T14 drip player's gems are priced from max(used, the own tier's entry)
-                                    long priceFrom = ACE.Server.Managers.ZoneControl.TriuneEarning.GemPriceCount(player, "Life", lifeAugs);
+                                    // priced from the count itself (the T11-T14 price floor is gone since the aug pool, owner 2026-11-25)
+                                    long priceFrom = lifeAugs;
                                     // Calculate cumulative cost with per-augmentation multipliers
                                     for (int i = 0; i < augCount; i++)
                                     {
@@ -3090,8 +3088,7 @@ namespace ACE.Server.WorldObjects.Managers
                                         {
                                             if (!response) return;
                                             // the price above was worked out on lifeAugs: a reward or school gem that landed while the box was open changes it
-                                            if ((player.LuminanceAugmentLifeCount ?? 0) != lifeAugs
-                                                || ACE.Server.Managers.ZoneControl.TriuneEarning.GemPriceCount(player, "Life", lifeAugs) != priceFrom)   // the price start moved (own tier, drip settings)
+                                            if ((player.LuminanceAugmentLifeCount ?? 0) != lifeAugs)
                                             {
                                                 player.Session.Network.EnqueueSend(new GameMessageSystemChat("Your augmentations or the gem's price changed while this was open - use the gem again for the new price.", ChatMessageType.Broadcast));
                                                 return;
@@ -3156,8 +3153,8 @@ namespace ACE.Server.WorldObjects.Managers
                                     GetPromptAddAugmentEconomy(WorldObject, emote, out double baseCost, out double percentIncrease);
                                     double totalCost = 0;
 
-                                    // priced from the count itself: only Creature / Item / Life have a T11-T14 price floor (TriuneEarning.GemPriceCount)
-                                    long priceFrom = ACE.Server.Managers.ZoneControl.TriuneEarning.GemPriceCount(player, "War", warAugs);
+                                    // priced from the count itself (the T11-T14 price floor is gone since the aug pool, owner 2026-11-25)
+                                    long priceFrom = warAugs;
                                     // Calculate cumulative cost with per-augmentation multipliers
                                     for (int i = 0; i < augCount; i++)
                                     {
@@ -3261,8 +3258,8 @@ namespace ACE.Server.WorldObjects.Managers
                                     GetPromptAddAugmentEconomy(WorldObject, emote, out double baseCost, out double percentIncrease);
                                     double totalCost = 0;
 
-                                    // priced from the count itself: only Creature / Item / Life have a T11-T14 price floor (TriuneEarning.GemPriceCount)
-                                    long priceFrom = ACE.Server.Managers.ZoneControl.TriuneEarning.GemPriceCount(player, "Void", voidAugs);
+                                    // priced from the count itself (the T11-T14 price floor is gone since the aug pool, owner 2026-11-25)
+                                    long priceFrom = voidAugs;
                                     // Calculate cumulative cost with per-augmentation multipliers
                                     for (int i = 0; i < augCount; i++)
                                     {
@@ -3366,8 +3363,8 @@ namespace ACE.Server.WorldObjects.Managers
                                     GetPromptAddAugmentEconomy(WorldObject, emote, out double baseCost, out double percentIncrease);
                                     double totalCost = 0;
 
-                                    // priced from the count itself: only Creature / Item / Life have a T11-T14 price floor (TriuneEarning.GemPriceCount)
-                                    long priceFrom = ACE.Server.Managers.ZoneControl.TriuneEarning.GemPriceCount(player, "Melee", meleeAugs);
+                                    // priced from the count itself (the T11-T14 price floor is gone since the aug pool, owner 2026-11-25)
+                                    long priceFrom = meleeAugs;
                                     // Calculate cumulative cost with per-augmentation multipliers
                                     for (int i = 0; i < augCount; i++)
                                     {
@@ -3471,8 +3468,8 @@ namespace ACE.Server.WorldObjects.Managers
                                     GetPromptAddAugmentEconomy(WorldObject, emote, out double baseCost, out double percentIncrease);
                                     double totalCost = 0;
 
-                                    // priced from the count itself: only Creature / Item / Life have a T11-T14 price floor (TriuneEarning.GemPriceCount)
-                                    long priceFrom = ACE.Server.Managers.ZoneControl.TriuneEarning.GemPriceCount(player, "Missile", missileAugs);
+                                    // priced from the count itself (the T11-T14 price floor is gone since the aug pool, owner 2026-11-25)
+                                    long priceFrom = missileAugs;
                                     // Calculate cumulative cost with per-augmentation multipliers
                                     for (int i = 0; i < augCount; i++)
                                     {

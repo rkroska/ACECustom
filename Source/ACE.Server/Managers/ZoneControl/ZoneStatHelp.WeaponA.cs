@@ -219,6 +219,8 @@ namespace ACE.Server.Managers.ZoneControl
                 Caution = "Only kills in a Zone Control zone roll weapon cards. "
                     + "A weapon with no known damage type (a plain bow, whose element comes from its ammo), or one that already has every matching rend, gets nothing and spends no card slot. "
                     + "This card adds the elemental rend only. Armor Rending and the other imbues are separate cards with their own chance stats. "
+                    + "Salvage Bags read this too, from the tier Default: a bag puts a missing Rending back on a weapon only on a tier where this "
+                    + "is 1 or more on the tier Default (a zone's own value is not read). Below 1 a weapon that has lost its Rending can not get one from a bag. "
                     + WeaponAStampNote + WeaponAOffNote,
                 Related = new[] { ZoneStat.WeaponRendPowerMin, ZoneStat.WeaponRendPowerMax, ZoneStat.WeaponModifierCap, ZoneStat.WeaponModifierMin },
             });

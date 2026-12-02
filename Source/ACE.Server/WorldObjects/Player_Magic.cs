@@ -1485,8 +1485,7 @@ namespace ACE.Server.WorldObjects
                     flatDamage:     flatDmg,
                     scanOrigin:     this,    // Scan the player's reliable ObjMaint (always populated) instead of target's (empty on static dummies like Winning Idol)
                     fromProc:       true,    // CR-4: suppress War Magic proficiency tick for procs
-                    losOrigin:      target,  // line of sight is traced from the blast, not the archer
-                    gateSchool:     ACE.Server.Managers.ZoneControl.TierHitGate.AttackSchool.Missile); // an arrow's blast: the hit gate asks Missile
+                    losOrigin:      target); // line of sight is traced from the blast, not the archer
             });
             actionChain.EnqueueChain();
         }
@@ -1686,8 +1685,6 @@ namespace ACE.Server.WorldObjects
                             {
                                 // this cast needed no line of sight, so a ring it procs gets no exemption for the target
                                 RingProcTriggerUnreached = true;
-                                var prevTriggerSchool = ProcTriggerSchool;
-                                ProcTriggerSchool = ACE.Server.Managers.ZoneControl.TierHitGate.SchoolOf(spell, null);
                                 try
                                 {
                                     TryProcEquippedItems(this, targetCreature, false, caster);
@@ -1695,7 +1692,6 @@ namespace ACE.Server.WorldObjects
                                 finally
                                 {
                                     RingProcTriggerUnreached = false;
-                                    ProcTriggerSchool = prevTriggerSchool;
                                 }
                             }
 
@@ -2093,13 +2089,6 @@ namespace ACE.Server.WorldObjects
         /// </summary>
         internal bool RingProcTriggerUnreached;
 
-        /// <summary>
-        /// The hit-gate school of the War / Void spell whose hit is procing the equipped items right now (set around
-        /// TryProcEquippedItems for a spell hit). A worn Cast on Strike jewel that fires off it asks this school - a Void mage's
-        /// Flame Streak jewel proc asks Void, as the bolt that fired it did. Transient, never persisted.
-        /// </summary>
-        internal ACE.Server.Managers.ZoneControl.TierHitGate.AttackSchool? ProcTriggerSchool;
-
         /// <summary>TRUE if the object stands in an interior cell (dungeon, building interior, basement).</summary>
         internal static bool IsInteriorCell(WorldObject wo)
         {
@@ -2184,7 +2173,7 @@ namespace ACE.Server.WorldObjects
         /// player it hits (T11+ ZcCloakProcs and the retail ones) and the hit messages. The optional arguments are the
         /// overrides the proc paths pass (Explosive Arrow, Cast on Strike rings).
         /// </summary>
-        internal void ApplyRingSpellAreaDamage(Spell spell, Position centerOverride = null, float radiusOverride = 0f, float heightOverride = 0f, float flatDamage = 0f, WorldObject scanOrigin = null, bool fromProc = false, float lifeProjectileDamage = 0f, double procBaseDamage = 0, WorldObject procWeapon = null, double procVariance = 0, WorldObject losOrigin = null, WorldObject losExempt = null, WorldObject lowTierItem = null, ACE.Server.Managers.ZoneControl.TierHitGate.AttackSchool? gateSchool = null)
+        internal void ApplyRingSpellAreaDamage(Spell spell, Position centerOverride = null, float radiusOverride = 0f, float heightOverride = 0f, float flatDamage = 0f, WorldObject scanOrigin = null, bool fromProc = false, float lifeProjectileDamage = 0f, double procBaseDamage = 0, WorldObject procWeapon = null, double procVariance = 0, WorldObject losOrigin = null, WorldObject losExempt = null, WorldObject lowTierItem = null)
         {
             var center = centerOverride ?? Location;
             if (center == null) return;
@@ -2243,6 +2232,11 @@ namespace ACE.Server.WorldObjects
             // same way.
             var weapon        = procWeapon ?? GetEquippedWand();
 
+            // Crushing Blow bonus: the REAL proc status. fromProc here is true only for a Zone Control proc (the caller's
+            // zcProc), so a retail proc ring reads as a hand cast on the crit mirror below. lowTierItem is the proccing
+            // item of every proc and null for a hand cast: a proc keeps the card as its crit multiplier and gets no bonus.
+            var ringRealProc  = lowTierItem != null;
+
             // THE canonical endgame gate (owner 2026-09-10). Rings are cast by a PLAYER, so this is the
             // GEAR half of the split: ZC-stamped caster = T11 rules anywhere, retail caster = retail
             // math anywhere. A ring's damage is applied by THIS method and never reaches
@@ -2284,6 +2278,13 @@ namespace ACE.Server.WorldObjects
             var losEnabled    = (losIndoor || losOutdoor) && sightOrigin.PhysicsObj?.CurCell != null;
             var originIndoors = IsInteriorCell(sightOrigin);
             var sightObj      = losEnabled ? CreateRingSightObject() : null;
+
+            // Salvage Bag weapon traits (owner 2026-11-28): a ring's damage never reaches SpellProjectile.DamageTarget, so the
+            // Feeble bane is read here, once: on the item the ring came from - the proccing item of a Cast on Strike ring
+            // (lowTierItem: the real item for every proc, as SpellProjectile reads its launcher), else the wand of a hand
+            // cast. Not for an Explosive Arrow ring (flatDamage): its amount is the arrow's own hit, which already carries
+            // the bow's Feeble (DamageEvent).
+            var ringFeebleMod = flatDamage > 0f ? 1.0f : ACE.Server.Entity.WeaponTraits.DamageDealtMod(lowTierItem ?? weapon, this);
 
             foreach (var creature in visibleCreatures)
             {
@@ -2362,13 +2363,10 @@ namespace ACE.Server.WorldObjects
                     // a jewelry Cast on Strike ring (key 54) has no B value but its own spellcraft stamp - it resists on that too,
                     // not the wearer's own War / Void skill (2026-10-06)
                     var jewelProc = fromProc && (weapon?.GetProperty((PropertyInt)ACE.Server.Managers.ZoneControl.ZoneModifiers.JewelProcPowerPct) ?? 0) > 0;
-                    // the hit gate asks the school of what FIRED the ring (a proc follows its weapon: a melee weapon -> Melee, a
-                    // launcher -> Missile), not the resist item, which is null for a proc with no B value
-                    var ringSchool = gateSchool ?? ACE.Server.Managers.ZoneControl.TierHitGate.SchoolOf(spell, (fromProc ? weapon : null) ?? lowTierItem);   // a retail proc ring (fromProc off, procWeapon null) still follows its real proccing item
-                    var resisted = TryResistSpell(creature, spell, fromProc && (procBaseDamage > 0 || jewelProc) ? weapon : null, true, ringSchool);
+                    var resisted = TryResistSpell(creature, spell, fromProc && (procBaseDamage > 0 || jewelProc) ? weapon : null, true);
                     // Overpower lands an ordinary resist, never a hit-gate block (the gate already told the player in TryResistSpell)
                     if (resisted && !(Overpower != null && Creature.GetOverpower(this, creature)
-                            && ACE.Server.Managers.ZoneControl.TierHitGate.CanHit(this, creature, out _, ringSchool)))
+                            && ACE.Server.Managers.ZoneControl.TierHitGate.CanHit(this, creature, out _)))
                     {
                         dbgResist++;
                         continue;
@@ -2377,7 +2375,7 @@ namespace ACE.Server.WorldObjects
                     // --- 1. Intercept Enchantment Projectiles (e.g., debuffs like Shroud of Darkness) ---
                     if (spell.MetaSpellType == ACE.Entity.Enum.SpellType.EnchantmentProjectile)
                     {
-                        CreateEnchantment(creature, this, weapon, spell, false, fromProc, zcHandCast: !fromProc);
+                        CreateEnchantment(creature, this, weapon, spell, false, fromProc, zcHandCast: !fromProc, zcRealProc: ringRealProc);
                         DoSpellEffects(spell, this, creature, true);
                         dbgHit++;
                         continue;
@@ -2389,6 +2387,7 @@ namespace ACE.Server.WorldObjects
                     var skillBonus       = 0.0f;
                     var isPvP            = creature is Player;
                     float? lifeCritMod   = null;   // a PvE endgame Life ring's crit mod - applied once the base is final (see below)
+                    var crushCritMult    = 1.0f;   // Crushing Blow as a crit-damage bonus (CrushCritBonus): on the final crit, below
 
                     // Life projectiles (e.g. 3818 - Curse of Raven Fury) take their damage from the vital
                     // the caster drained at cast time, NOT from the spell's Min/Max — those are near-zero
@@ -2419,12 +2418,18 @@ namespace ACE.Server.WorldObjects
                             // halved-min rule (an endgame PvP Life ring still crits off the pre-aug base, as on master).
                             // only the life / PvP branches use the mod here; the war/void PvE crit reads it
                             // once in the unified block below (review 2026-09-04: it was computed twice)
+                            // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on a PvE Life ring that mirrors melee the wand's
+                            // card leaves the race against the floor and multiplies the final crit instead (crushCritMult, below)
+                            var lifeMirror = isLifeProjectile && !isPvP && Creature.ZcSpellCritMirrorsMelee(this, weapon, creature, fromProc);
+                            var lifeCrushAsBonus = ACE.Server.Managers.ZoneControl.CrushCritBonus.SpellFlag(lifeMirror, ringRealProc);
                             var earlyMod = isLifeProjectile || isPvP
-                                ? GetWeaponCritDamageMod(HandCastParityWeapon(weapon, this), this as Creature, attackSkill, creature)
+                                ? GetWeaponCritDamageMod(HandCastParityWeapon(weapon, this), this as Creature, attackSkill, creature, lifeCrushAsBonus)
                                 : 0f;
+                            if (lifeCrushAsBonus)
+                                crushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, this), this as Creature, true);
                             // Zone Control spell crits mirror melee for LIFE rings too (owner 2026-10-04): the crit floor and the
                             // aug crit term with the caster's life augs (war / void rings take theirs in the block below)
-                            if (isLifeProjectile && !isPvP && Creature.ZcSpellCritMirrorsMelee(this, weapon, creature, fromProc))
+                            if (lifeMirror)
                             {
                                 earlyMod = Math.Max(earlyMod,
                                     ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.GetSpellCritDamageBonus(weapon, this, EffectiveLifeAugCount));
@@ -2582,7 +2587,11 @@ namespace ACE.Server.WorldObjects
                     var zcCritMirror = Creature.ZcSpellCritMirrorsMelee(this, weapon, creature, fromProc);
                     if (criticalHit && !isLifeProjectile && !isPvP)
                     {
-                        var ringCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, this), this as Creature, attackSkill, creature);
+                        // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on the mirror path the wand's card leaves the race
+                        // against the floor and multiplies the final crit instead (crushCritMult, below)
+                        var ringCrushAsBonus = ACE.Server.Managers.ZoneControl.CrushCritBonus.SpellFlag(zcCritMirror, ringRealProc);
+                        var ringCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, this), this as Creature, attackSkill, creature, ringCrushAsBonus);
+                        crushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, this), this as Creature, ringCrushAsBonus);
                         if (zcCritMirror)
                         {
                             ringCritDamageMod = Math.Max(ringCritDamageMod,
@@ -2645,6 +2654,11 @@ namespace ACE.Server.WorldObjects
 
                         finalDamage *= damageRatingMod * damageResistRatingMod * critDamageOnTop;
 
+                        // Crushing Blow as a crit-damage bonus (owner 2026-11-26): x (1 + bonus) on the final crit, after the crit
+                        // compression folded into damageResistRatingMod above (1 off the mirror path)
+                        if (criticalHit)
+                            finalDamage *= crushCritMult;
+
                         // QB Deeds (3k-15k QB): the separate damage step (x1.02-x1.10) on war / void rings against monsters, as on the projectile path
                         if (spell.School == MagicSchool.WarMagic || spell.School == MagicSchool.VoidMagic)
                             finalDamage *= GetDeedsDamageMod(this, creature);
@@ -2682,6 +2696,20 @@ namespace ACE.Server.WorldObjects
                             ACE.Server.Managers.ZoneControl.ZoneControlManager.AttackKindOfSpell(this, weapon, spell, fromProc));   // per attack type (2026-10-12)
                         if (ringTakenMult != 1f)
                             finalDamage *= ringTakenMult;
+                    }
+
+                    // Salvage Bag weapon traits (owner 2026-11-28, mirrors SpellProjectile / DamageEvent): Feeble on the ring's
+                    // weapon lowers it; Vulnerable on a weapon a player in the ring wields raises what that player takes.
+                    if (finalDamage > 0 && spell.IsHarmful)
+                    {
+                        if (ringFeebleMod != 1.0f)
+                            finalDamage *= ringFeebleMod;
+                        if (creature is Player ringTraitTarget)
+                        {
+                            var ringVulnerableMod = ACE.Server.Entity.WeaponTraits.DamageTakenMod(ringTraitTarget);
+                            if (ringVulnerableMod != 1.0f)
+                                finalDamage *= ringVulnerableMod;
+                        }
                     }
 
                     if (finalDamage <= 0) continue;

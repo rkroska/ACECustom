@@ -560,7 +560,7 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void NewStats_AreAppendedAtTheEndOfAll()
+        public void NewStats_StayWhereTheyWereAppended()
         {
             var tail = new[]
             {
@@ -568,7 +568,12 @@ namespace ACE.Server.Tests
                 ZoneStat.BagMadnessNothingChance, ZoneStat.BagMadnessOverMaxChance, ZoneStat.BagMadnessShiftChance, ZoneStat.BagMadnessRemoveChance,
                 ZoneStat.BagMadnessOverMaxMin, ZoneStat.BagMadnessOverMaxMax, ZoneStat.BagMadnessShift,
             };
-            CollectionAssert.AreEqual(tail, ZoneStat.All.Skip(ZoneStat.All.Length - tail.Length).ToArray());
+            // append-only: the block stays where it was added. After it: the Crushing Blow crit bonus pair (2026-11-26,
+            // CrushCritBonusTests), then weapon crafting v2 (2026-11-28)
+            var later = new[] { ZoneStat.WeaponCrushCritBonus, "weapon_crush_crit_bonus_t25" };
+            var start = System.Array.IndexOf(ZoneStat.All, tail[0]);
+            CollectionAssert.AreEqual(tail.Concat(later).ToArray(), ZoneStat.All.Skip(start).Take(tail.Length + later.Length).ToArray());
+            Assert.AreEqual(ZoneStat.BagWeightSundering, ZoneStat.All[start + tail.Length + later.Length]);
             foreach (var s in tail)
                 Assert.AreEqual("Salvage bags", ZoneStatCatalog.GroupOf(s), s);
         }

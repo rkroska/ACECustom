@@ -498,6 +498,7 @@ namespace ACE.Server.Entity.Actions
         ItemBounty_Command,                 // item bounties: /bounty reading or changing a character's slots, on that character's thread
         TierRewards_KillRateOwnTier,        // staff kill rates: a character's own tier looked up on their own thread, once per clock hour
         CommunityGoal_Reward,               // community goals: a contributor reward banked on the contributor's own thread
+        TriuneEarning_PushSettings,         // Triune earning: a settings edit / reload sends an online character's card numbers on their own thread
     }
     public static class ActionTypeConverter
     {

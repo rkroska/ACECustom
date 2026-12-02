@@ -138,6 +138,14 @@ namespace ACE.Server.WorldObjects
             if (xpType == XpType.Kill)
                 finalAmount = ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(finalAmount, this, killTier);
 
+            // Salvage Bag weapon traits (owner 2026-11-28): Scholar raises and Impoverished lowers THIS player's own kill XP
+            // while the weapon is wielded - here, on what the player actually receives, like the tier dip above, and not
+            // in EarnXP: there it would scale the pot before a fellowship or Zone Share split, so one player's bane would
+            // tax every fellow. A fellow's share arrives as XpType.Fellowship and is scaled in Fellowship.ShareXpAmong.
+            // Kill XP only - never quest XP (no swapping a weapon in for a turn-in), never luminance.
+            if (xpType == XpType.Kill)
+                finalAmount = ACE.Server.Entity.WeaponTraits.ScaleKillXp(finalAmount, this);
+
             // Make sure UpdateXpAndLevel is done on this players thread
             EnqueueAction(new ActionEventDelegate(ActionType.PlayerXp_UpdateXpAndLevel, () => UpdateXpAndLevel(finalAmount, xpType)));
 

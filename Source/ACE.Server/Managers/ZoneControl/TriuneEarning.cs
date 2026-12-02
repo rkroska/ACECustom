@@ -34,6 +34,14 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>School gems (owner 2026-11-01): weeks for one school to gain Points at floor pace / at ceiling pace.</summary>
         public double GemSlowWeeks { get; set; } = 4;
         public double GemFastWeeks { get; set; } = 2.5;
+        /// <summary>The kill roll (owner 2026-11-28, AugRoll): 1 in this many own-tier kills adds +1 to one of the seven augs.
+        /// T11-T14: every kill, instead of the weekly-band pool. T15+ (step 2, same night): the FIRST weekly band's odds (the
+        /// first FloorKph x 168 kills of the week), instead of the Creature / Item / Life rewards and the attack-school gains.
+        /// 0 = off (the old system as before).</summary>
+        public double RollOdds { get; set; }
+        /// <summary>T15+ kill roll: the SECOND weekly band's odds (the next (CeilingKph - FloorKph) x 168 kills); kills past the
+        /// ceiling roll nothing. 0 = no rolls in band 2. Always 0 on T11-T14 (no bands there).</summary>
+        public double RollOdds2 { get; set; }
     }
 
     /// <summary>
@@ -48,7 +56,11 @@ namespace ACE.Server.Managers.ZoneControl
     ///   - a whole reward (3 x that value, carried as a fraction in PropertyFloat.AugDripFraction) rolls ONE of Creature / Item /
     ///     Life among those with rolls left this tier (Points rolls each) and adds +1 straight onto its LumAug count - unless
     ///     that count is already at the tier's end, when the roll is lost (and still used up);
-    ///   - T11-T14 earn with DripEnabled, T15-T25 with Enabled.
+    ///   - T11-T14 earn with DripEnabled, T15-T25 with Enabled;
+    ///   - T11-T14 (owner 2026-11-25) are the aug POOL instead (AugPool): each kill's value grows Creature, Item, Life and all four
+    ///     attack schools together, priced like the luminance NPC, schools at half - no rolls there;
+    ///   - T15+ attack schools (owner 2026-11-25) gain +1 straight onto the aug at the gem pace (SchoolGems.AutoGain) unless
+    ///     GemsAsLoot puts the old corpse gems back.
     /// Settings live in the shard config store (zc_triune_earning, JSON) and are edited with /zonecontrol triune. Off by default.
     /// The victim's thread reads the kill; the player's own thread reads and writes everything about the player.
     /// </summary>
@@ -91,6 +103,14 @@ namespace ACE.Server.Managers.ZoneControl
             /// <summary>'/zonecontrol triune move off': nobody is moved at login (a character still holding the old counters
             /// keeps them, counted in power, and earns nothing until moved).</summary>
             public bool MoveOff { get; set; }
+            /// <summary>T15+ attack school gains (owner 2026-11-25): false (default) = +1 straight onto the aug at the gem pace;
+            /// true = the old Gem of War / Void / Melee / Missile Augmentation drops in the corpse.</summary>
+            public bool GemsAsLoot { get; set; }
+            /// <summary>T11-T14 kill roll (AugRoll): the share of hits that go to the attack skills (War / Void / Melee / Missile,
+            /// evenly); the rest go to Creature / Item / Life. 0.8 = 80% (owner 2026-11-28).</summary>
+            public double RollAttackShare { get; set; } = 0.8;
+            /// <summary>T11-T14 kill roll safety cap: own-tier kills that roll per character per clock hour (0 = no cap).</summary>
+            public int RollMaxPerHour { get; set; } = 1000;
         }
 
         // limits for every number a command or a hand-edited store can set (review 2026-11-01: finite and bounded, never NaN /
@@ -107,6 +127,12 @@ namespace ACE.Server.Managers.ZoneControl
         // so a plugin never keeps the old bands. Per player: the revision their client last got in full.
         private static int _settingsRev;
         private static readonly ConditionalWeakTable<Player, StrongBox<int>> SentRev = new();
+        // per player: the own tier's "Creature, Item and Life are full" as their client last got it in full - a kill that fills
+        // the tier must send the zero skill rates at once, not on the next full push
+        private static readonly ConditionalWeakTable<Player, StrongBox<bool>> SentTierDone = new();
+        // per player: the own tier their client last got in full - the first push after moving up (a kill, a settings edit,
+        // a login) sends the whole new tier, not only the kill count
+        private static readonly ConditionalWeakTable<Player, StrongBox<int>> SentOwnTier = new();
         /// <summary>The stored settings could not be read (defaults or the last good copy are running).</summary>
         public static bool LoadFailed => _loadFailed;
         /// <summary>When a failed FIRST load is next retried on its own (a brief DB error must not leave earning off until a reload).</summary>
@@ -175,6 +201,9 @@ namespace ACE.Server.Managers.ZoneControl
                 r.GemSlowWeeks = InRange(r.GemSlowWeeks, MinWeeks, MaxWeeks, d.GemSlowWeeks);
                 r.GemFastWeeks = InRange(r.GemFastWeeks, MinWeeks, MaxWeeks, Math.Min(d.GemFastWeeks, r.GemSlowWeeks));
                 if (r.GemFastWeeks > r.GemSlowWeeks) r.GemFastWeeks = Math.Min(d.GemFastWeeks, r.GemSlowWeeks);
+                // the kill roll: 0 = off, else 1 .. MaxOdds, on every tier; the band-2 odds are T15+ only (T11-T14 have no bands)
+                r.RollOdds = AugRoll.CleanOdds(r.RollOdds);
+                r.RollOdds2 = IsDripTier(t) ? 0 : AugRoll.CleanOdds(r.RollOdds2);
                 cfg.Tiers.Add(r);
             }
             cfg.ResetDay = ((cfg.ResetDay % 7) + 7) % 7;
@@ -183,22 +212,24 @@ namespace ACE.Server.Managers.ZoneControl
             cfg.GemBaseCap = Math.Clamp(cfg.GemBaseCap, 0, MaxGemBaseCap);
             cfg.DripBaseCreature = Math.Clamp(cfg.DripBaseCreature, 0, MaxGemBaseCap);
             cfg.DripBaseItem = Math.Clamp(cfg.DripBaseItem, 0, MaxGemBaseCap);
+            cfg.RollAttackShare = InRange(cfg.RollAttackShare, 0, 1, 0.8) + 0.0;   // + 0.0: a stored -0 reads as 0 (never "-0%")
+            cfg.RollMaxPerHour = Math.Clamp(cfg.RollMaxPerHour, 0, AugRoll.MaxPerHourLimit);
             return cfg;
         }
 
         /// <summary>
-        /// A tier's default row. T15+ = the Triune pace (6 / 4 weeks, gems 4 / 2.5). T11-T14 = the drip pace (owner pick 11-08,
-        /// option 2): a 200 kph player on UCM 24/7 finishes each step in the days a T10 player at 4 h/day needs; fast = slow / 1.5;
-        /// the attack school's gems keep the same weeks so it stays matched to Item / Life.
+        /// A tier's default row. T15+ = the Triune pace (6 / 4 weeks, gems 4 / 2.5). T11-T14 = the aug pool pace (owner pick
+        /// 2026-11-24, 1.5T of value a day): the 11-08 drip weeks scaled by the four schools' half-price share and by 2.2 / 1.5;
+        /// fast = slow / 1.5. The gem weeks are not used there (the pool grows the schools).
         /// </summary>
         public static TriuneTierRow DefaultRow(int tier)
         {
             var (slow, fast) = tier switch
             {
-                11 => (3.63, 2.42),
-                12 => (5.30, 3.53),
-                13 => (11.41, 7.61),
-                14 => (16.83, 11.22),
+                11 => (5.85, 3.90),
+                12 => (9.03, 6.03),
+                13 => (19.70, 13.14),
+                14 => (28.98, 19.32),
                 _ => (6.0, 4.0),
             };
             var drip = IsDripTier(tier);
@@ -235,6 +266,7 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>Edit a clone, save it, publish it. Returns the new config.</summary>
         public static Config Mutate(Action<Config> edit)
         {
+            Config saved;
             lock (_lock)
             {
                 _ = Current;
@@ -246,8 +278,45 @@ namespace ACE.Server.Managers.ZoneControl
                 SaveStore(clone);
                 _current = clone;
                 Interlocked.Increment(ref _settingsRev);
-                return clone;
+                saved = clone;
             }
+            PushAllOnline();
+            return saved;
+        }
+
+        /// <summary>
+        /// A settings edit or reload: every online T11+ client gets the new numbers now, each on its own thread - not at its next
+        /// own-tier kill, which a switch turned off (drip off, say) would never come to. Always through the world queue: an edit
+        /// typed at the server console runs on the console thread, where "on the player's thread" would read as true.
+        /// </summary>
+        private static void PushAllOnline()
+        {
+            WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.TriuneEarning_PushSettings, () =>
+            {
+                try
+                {
+                    foreach (var p in PlayerManager.GetAllOnline())
+                    {
+                        var player = p;
+                        LandblockManager.RunOnThreadFor(player, ActionType.TriuneEarning_PushSettings, () =>
+                        {
+                            try
+                            {
+                                if (!player.IsLoggingOut && ReferenceEquals(PlayerManager.GetOnlinePlayer(player.Guid), player))
+                                    PushHuntState(player, false);
+                            }
+                            catch (Exception ex)
+                            {
+                                log.Error($"[TriuneEarning] settings push to {player.Name}: {ex}");
+                            }
+                        });
+                    }
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[TriuneEarning] settings push: {ex}");
+                }
+            }));
         }
 
         /// <summary>Re-reads the store. A failed read keeps the config that is running now and throws (the caller reports it).</summary>
@@ -269,6 +338,7 @@ namespace ACE.Server.Managers.ZoneControl
                 _firstLoadFailed = false;
                 Interlocked.Increment(ref _settingsRev);
             }
+            PushAllOnline();
         }
 
         public static TriuneTierRow GetTier(int tier) => Current.Tiers.FirstOrDefault(r => r.Tier == tier);
@@ -450,40 +520,12 @@ namespace ACE.Server.Managers.ZoneControl
             foreach (var s in DripSchools)
                 player.RemoveProperty(s.RollsProperty);
             if (prior != 0)
+            {
                 player.RemoveProperty(PropertyFloat.AugDripFraction);
+                AugPool.ClearCarries(player);   // the pool never banks across tiers
+            }
             return true;
         }
-
-        /// <summary>
-        /// The count a luminance gem is PRICED from. DECIDED 11-08 (price floor), kept 11-22: Creature / Item / Life while the
-        /// T11-T14 rewards are on and the player is T11-T14 = max(count, the own tier's entry on the ladder) - no cheap gems
-        /// behind the tier. Everyone else: the count as it is. (The 11-16 rule 2 for drip-fed schools is gone: since
-        /// 2026-11-22 every earned aug sits on the one count, so the price already reads it.)
-        /// </summary>
-        public static long GemPriceCount(Player player, string school, long used)
-        {
-            if (player == null)
-                return used;
-            var cfg = Current;
-            var own = TierRewardScale.OwnTier(player);
-            if (!cfg.DripEnabled || !IsDripTier(own))
-                return used;
-            long baseValue = school switch
-            {
-                "Creature" => cfg.DripBaseCreature,
-                "Item" or "Life" => cfg.DripBaseItem,
-                _ => -1,
-            };
-            if (baseValue < 0)
-                return used;
-            return GemPriceFrom(used, DripEntry(cfg, own, baseValue));
-        }
-
-        /// <summary>The price floor on plain numbers (tested).</summary>
-        public static long GemPriceFrom(long used, long entry) => PriceFloor(used, entry);
-
-        /// <summary>max(used, floor) - pure, tested.</summary>
-        public static long PriceFloor(long used, long floor) => Math.Max(used, floor);
 
         /// <summary>
         /// Is <paramref name="weekStart"/> a new week for a count stored under <paramref name="storedStart"/>? Only when nothing is
@@ -506,6 +548,13 @@ namespace ACE.Server.Managers.ZoneControl
             return IsNewWeek(player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0, weekStart) ? 0 : player.GetProperty(PropertyFloat.TriuneWeekKills) ?? 0;
         }
 
+        /// <summary>The T11-T14 kill roll's own-tier kills this week (not in WeekKills: they use up no band).</summary>
+        public static double WeekRollKills(Player player, Config cfg)
+        {
+            var weekStart = ToUnix(WeekStartUtc(cfg, DateTime.UtcNow));
+            return IsNewWeek(player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0, weekStart) ? 0 : player.GetProperty(PropertyFloat.TriuneWeekRollKills) ?? 0;
+        }
+
         /// <summary>What the next kill is worth when <paramref name="killsBefore"/> own-tier kills are already counted this week.</summary>
         public static double KillValue(TriuneTierRow r, double killsBefore)
         {
@@ -521,6 +570,15 @@ namespace ACE.Server.Managers.ZoneControl
         /// 1 reward per ~134 kills in the first band, ~269 in the second.
         /// </summary>
         public static double RewardValue(TriuneTierRow r, double killsBefore) => KillValue(r, killsBefore) * DripSchools.Length;
+
+        /// <summary>Kills per +1 for a per-kill chance (rounded, bounded like KillsPerReward; 0 when the chance is 0).</summary>
+        public static long KillsPer(double chance)
+        {
+            if (!(chance > 0))
+                return 0;
+            var k = Math.Round(1.0 / chance);
+            return k >= MaxKillsPerReward ? MaxKillsPerReward : Math.Max(1, (long)k);
+        }
 
         /// <summary>The most kills per reward ever shown: a band that pays, but slower than this, shows this (never 0 = "no rewards").</summary>
         public const long MaxKillsPerReward = 1_000_000_000_000;
@@ -604,6 +662,7 @@ namespace ACE.Server.Managers.ZoneControl
                     return;
 
                 var cfg = Current;
+                victim.TriuneConfigAtDeath = cfg;   // the corpse gem roll later on this death reads these same settings
                 if (!cfg.Enabled && !cfg.GemsEnabled && !cfg.DripEnabled)   // the weekly count also paces the school gems
                     return;
 
@@ -663,38 +722,81 @@ namespace ACE.Server.Managers.ZoneControl
                 {
                     player.SetProperty(PropertyInt64.TriuneWeekStart, weekStart);
                     kills = 0;
+                    if (player.GetProperty(PropertyFloat.TriuneWeekRollKills).HasValue)
+                        player.SetProperty(PropertyFloat.TriuneWeekRollKills, 0);
                     full = true;   // a new week: the reset time moves on
                 }
 
                 var value = RewardValue(row, kills);
                 var b1 = Band1Kills(row);
                 var b2 = b1 + Band2Kills(row);
-                var after = kills + 1;
-                player.SetProperty(PropertyFloat.TriuneWeekKills, after);
-
                 var on = RewardsOn(cfg, killTier);
+                var pool = IsDripTier(killTier);
+                // the kill roll (2026-11-28): T11-T14 one chance every kill; T15+ the same roll inside the weekly bands (the
+                // count BEFORE this kill picks the band), replacing the Creature / Item / Life rewards AND the attack-school gains
+                var roll = on && AugRoll.IsOn(row);
+                // the T11-T14 kill roll has no weekly bands: its kills do not count toward the week, so a player who moves up
+                // mid-week starts T15 / T16 with the whole week's bands (a new week still stores its 0). They count on their own,
+                // for the card's kill count and pace.
+                var after = roll && pool ? kills : kills + 1;
+                player.SetProperty(PropertyFloat.TriuneWeekKills, after);
+                if (roll && pool)
+                    player.SetProperty(PropertyFloat.TriuneWeekRollKills, (player.GetProperty(PropertyFloat.TriuneWeekRollKills) ?? 0) + 1);
+
                 // a character moved while no own tier was known gets its roll seed before its first roll here (once)
                 if (on && AugMove.SeedPending(player))
                     full = true;
                 if (on && EnsureRollTier(player, killTier))
                     full = true;
-                if (on && !RollsDone(player, row))
+                // Creature / Item / Life at the tier's end: the tier is done - no roll, no pool share, no attack-skill gain (owner
+                // 2026-11-29: a player held back only by Enlightenment never farms the attack skills here)
+                var tierDone = AugRoll.TierDone(player, cfg, killTier);
+                if (roll)
+                    AugRoll.Roll(player, cfg, killTier, row, AugRoll.OddsFor(row, pool, kills));
+                else if (on && pool)
+                {
+                    if (!tierDone)
+                        AugPool.Grant(player, cfg, killTier, row, kills);   // T11-T14: all seven grow together
+                }
+                else if (on && !RollsDone(player, row))
                     GrantRewards(player, cfg, killTier, row, value);
-                var canStillEarn = on && !RollsDone(player, row);
+                // read again: this kill's reward may have just filled the tier - then it gains no attack skill either
+                tierDone = AugRoll.TierDone(player, cfg, killTier);
+                // T15+ attack skills: +1 straight onto the aug at the gem pace (the kill count BEFORE this kill, as the gem roll) -
+                // not with the kill roll on, which grows them itself (no floor)
+                if (!pool && !roll && !cfg.GemsAsLoot && !tierDone)
+                    SchoolGems.AutoGain(player, cfg, killTier, row, kills);
+                var canStillEarn = on && !tierDone && (pool || roll || !RollsDone(player, row));
 
                 PushHuntState(player, full);
 
+                // the T11-T14 kill roll has no weekly bands: no band lines
+                if (roll && pool)
+                    return;
+
                 // the band line goes out after this kill's reward, so it reads in the order it happened. It covers the rewards
                 // and the school gems alike (all ride the same weekly count) - and only a player who can still earn one of them
-                // (read again: this kill may have just used the tier's last roll)
-                if (!canStillEarn && !SchoolGems.CanEarnAny(player, cfg, killTier))
+                // (read again: this kill may have just used the tier's last roll). The T15+ kill roll: only its own augs count.
+                if (!canStillEarn && (roll || tierDone || !SchoolGems.CanEarnAny(player, cfg, killTier)))
                     return;
+                // the T15+ kill roll with no band-2 odds: the first line already means "nothing more this week"
+                // (and band 2's end says nothing again)
+                if (roll && !(row.RollOdds2 >= 1))
+                {
+                    if (kills < b1 && after >= b1)
+                        player.SendMessage($"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0)}).", ChatMessageType.Broadcast);
+                    return;
+                }
                 var stored = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
                 // the end first: a kill that crosses both lines (an empty slow band) says the rewards stopped
                 if (kills < b2 && after >= b2)
                     player.SendMessage($"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, stored)}).", ChatMessageType.Broadcast);
                 else if (kills < b1 && after >= b1)
-                    player.SendMessage($"Your hunting now earns augmentations at a slower pace until the week turns ({NextResetText(cfg, stored)}).", ChatMessageType.Broadcast);
+                    // the T15+ kill roll: band 2 may be set faster or slower than band 1 - say its chance, not a direction
+                    player.SendMessage(roll
+                        ? $"Your kills here now have a 1 in {row.RollOdds2:N0} chance each until the week turns ({NextResetText(cfg, stored)})."
+                        : !(Rate2(row) > 0) ? $"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, stored)})."
+                        : $"Your hunting now earns augmentations at {PoolPace(Rate1(row), Rate2(row))} until the week turns ({NextResetText(cfg, stored)}).", ChatMessageType.Broadcast);
             }
             catch (Exception ex)
             {
@@ -744,7 +846,7 @@ namespace ACE.Server.Managers.ZoneControl
                 // back would fold the held counter in again at every reward
                 var newCount = (player.GetProperty(s.AugProperty) ?? 0) + 1;
                 player.SetProperty(s.AugProperty, newCount);
-                player.Session?.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt64(player, s.AugProperty, newCount));
+                AugPool.SendCount(player, s.AugProperty, newCount);
                 player.SendMessage($"Your {s.Name} augmentations grow to {newCount:N0}.", ChatMessageType.Broadcast);
             }
 
@@ -762,8 +864,32 @@ namespace ACE.Server.Managers.ZoneControl
             PropertyInt64.AugRollTier, PropertyInt64.AugRollsCreature, PropertyInt64.AugRollsItem, PropertyInt64.AugRollsLife,
             PropertyInt64.AugHuntWeekKills, PropertyInt64.AugHuntWeekResetAt, PropertyInt64.AugHuntBand1Kills,
             PropertyInt64.AugHuntBand2Kills, PropertyInt64.AugHuntKillsPerReward1, PropertyInt64.AugHuntKillsPerReward2,
-            PropertyInt64.AugHuntRollsPerSchool,
+            PropertyInt64.AugHuntRollsPerSchool, PropertyInt64.AugPoolMode, PropertyInt64.AugPoolTargetCreature,
+            PropertyInt64.AugPoolTargetItem, PropertyInt64.AugPoolTargetSchool, PropertyInt64.AugPoolSchoolFloor, PropertyInt64.AugPoolNeed,
+            PropertyInt64.AugPoolValuePerKill1, PropertyInt64.AugPoolValuePerKill2, PropertyInt64.AugHuntKillsPerSchool1,
+            PropertyInt64.AugHuntKillsPerSchool2, PropertyInt64.AugPoolEntryCreature, PropertyInt64.AugPoolEntryItem,
+            PropertyInt64.AugPoolTierValue, PropertyInt64.AugRollAttackPermille,
         };
+
+        /// <summary>A number for the wire: rounded, NaN / Infinity / negative = 0, at most long.MaxValue / 2 (never a cast overflow).</summary>
+        public static long ToWire(double v) => !double.IsFinite(v) || v <= 0 ? 0 : v >= long.MaxValue / 2 ? long.MaxValue / 2 : (long)Math.Round(v);
+
+        /// <summary>The end of a "This tier so far" line: all seven full, or Creature / Item / Life full (the tier is done).</summary>
+        private static string TierEndNote(Player player, TriuneEarning.Config cfg, int tier)
+        {
+            if (!AugPool.CanEarn(player, cfg, tier))
+                return " All seven are full for this tier.";
+            return AugRoll.TierDone(player, cfg, tier) ? " Creature, Item and Life are full for this tier: kills here add nothing more." : "";
+        }
+
+        /// <summary>Which augs a kill-roll hit most often lands on, from 'rollattack' (the attack skills' share of the hits); a
+        /// full aug is never picked.</summary>
+        private static string RollPickNote(Config cfg)
+        {
+            var pick = cfg.RollAttackShare > 0.5 ? ", most often an attack skill (War, Void, Melee or Missile)"
+                : cfg.RollAttackShare < 0.5 ? ", most often Creature, Item or Life" : "";
+            return pick + " (a full one is never picked)";
+        }
 
         /// <summary>The per-school roll counts, in DripSchools order.</summary>
         private static readonly PropertyInt64[] RollProps = DripSchools.Select(s => s.RollsProperty).ToArray();
@@ -802,18 +928,59 @@ namespace ACE.Server.Managers.ZoneControl
                 full = true;
             if (full)
                 sentRev.Value = rev;
+            var tierDone = own >= FirstTier && AugRoll.TierDone(player, cfg, own);
+            var sentDone = SentTierDone.GetValue(player, _ => new StrongBox<bool>(tierDone));
+            if (sentDone.Value != tierDone)
+                full = true;
+            sentDone.Value = tierDone;
+            var sentTier = SentOwnTier.GetValue(player, _ => new StrongBox<int>(own));
+            if (sentTier.Value != own)
+                full = true;
+            sentTier.Value = own;
 
-            var kills = (long)Math.Floor(WeekKills(player, cfg));
+            var pool = on && IsDripTier(own);
+            // the kill roll (2026-11-28): mode 3, no value a kill; "kills per reward" 1 / 2 = the band odds (1 in N). T11-T14 have
+            // no bands (band kills 0); T15+ send their two bands like the rewards did
+            var rollAny = on && AugRoll.IsOn(row);
+            var roll = pool && rollAny;
+            var rollBands = rollAny && !pool;
+            // the T11-T14 kill roll's kills count on their own (they use up no band): the card's count and pace read those
+            var kills = (long)Math.Floor(roll ? WeekRollKills(player, cfg) : WeekKills(player, cfg));
             var values = new Dictionary<PropertyInt64, long> { [PropertyInt64.AugHuntWeekKills] = kills };
+            var schools = row != null && row.Points > 0 && SchoolGems.GemsDropAt(cfg, own) && !AugMove.AwaitsMove(player);
+            // the pool's need moves with every kill (and every luminance buy): sent each time, like the kill count
+            if (pool)
+                values[PropertyInt64.AugPoolNeed] = tierDone ? 0 : ToWire(AugPool.NeedLeft(player, cfg, own));   // C/I/L full: the tier is done
             if (full)
             {
+                values[PropertyInt64.AugPoolMode] = rollAny ? 3 : pool ? 1 : on || schools ? 2 : 0;
+                values[PropertyInt64.AugPoolTargetCreature] = own >= FirstTier ? DripCeiling(cfg, own, cfg.DripBaseCreature) : 0;
+                values[PropertyInt64.AugPoolTargetItem] = own >= FirstTier ? DripCeiling(cfg, own, cfg.DripBaseItem) : 0;
+                values[PropertyInt64.AugPoolTargetSchool] = pool || rollBands ? DripCeiling(cfg, own, cfg.DripBaseItem) : schools ? GemCeiling(cfg, own) : 0;
+                values[PropertyInt64.AugPoolSchoolFloor] = !pool && !rollBands && schools ? GemFloor(cfg, own) : 0;   // the T15+ roll has no floor
+                values[PropertyInt64.AugPoolEntryCreature] = own >= FirstTier ? DripEntry(cfg, own, cfg.DripBaseCreature) : 0;
+                values[PropertyInt64.AugPoolEntryItem] = own >= FirstTier ? DripEntry(cfg, own, cfg.DripBaseItem) : 0;
+                values[PropertyInt64.AugPoolTierValue] = pool ? ToWire(AugPool.TierValue(cfg, own)) : 0;
+                values[PropertyInt64.AugRollAttackPermille] = rollAny ? ToWire(cfg.RollAttackShare * 1000) : 0;
+                if (!pool)
+                    values[PropertyInt64.AugPoolNeed] = 0;
+                // C/I/L full: the pool takes no more kills (no value a kill, no ETA on the card)
+                values[PropertyInt64.AugPoolValuePerKill1] = pool && !roll && !tierDone ? ToWire(AugPool.ValueOfRate(cfg, row, Rate1(row))) : 0;
+                values[PropertyInt64.AugPoolValuePerKill2] = pool && !roll && !tierDone ? ToWire(AugPool.ValueOfRate(cfg, row, Rate2(row))) : 0;
+                // C/I/L full: the attack skills gain nothing more here either (no skill ETA on the card)
+                var skillsGrow = schools && !rollBands && !tierDone;
+                values[PropertyInt64.AugHuntKillsPerSchool1] = skillsGrow ? KillsPer(GemChance1(row)) : 0;
+                values[PropertyInt64.AugHuntKillsPerSchool2] = skillsGrow ? KillsPer(GemChance2(row)) : 0;
                 var stored = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
                 values[PropertyInt64.AugHuntWeekResetAt] = ToUnix(NextResetUtc(cfg, kills > 0 ? stored : 0, DateTime.UtcNow));
-                values[PropertyInt64.AugHuntBand1Kills] = on ? (long)Math.Round(Band1Kills(row)) : 0;
-                values[PropertyInt64.AugHuntBand2Kills] = on ? (long)Math.Round(Band1Kills(row) + Band2Kills(row)) : 0;
-                values[PropertyInt64.AugHuntKillsPerReward1] = on ? KillsPerReward(Rate1(row)) : 0;
-                values[PropertyInt64.AugHuntKillsPerReward2] = on ? KillsPerReward(Rate2(row)) : 0;
-                values[PropertyInt64.AugHuntRollsPerSchool] = on ? row.Points : 0;
+                // whole kills: a band end of 5.25 means kill 6 is the last at that band's odds (OddsFor reads kills BEFORE < end)
+                values[PropertyInt64.AugHuntBand1Kills] = on && !roll ? ToWire(Math.Ceiling(Band1Kills(row))) : 0;
+                values[PropertyInt64.AugHuntBand2Kills] = on && !roll ? ToWire(Math.Ceiling(Band1Kills(row) + Band2Kills(row))) : 0;
+                // the random rolls are T15+ only: the pool tiers have none (the T11-T14 kill roll sends its 1 in N here)
+                // C/I/L full: no chance left (the card shows the tier done)
+                values[PropertyInt64.AugHuntKillsPerReward1] = tierDone ? 0 : rollAny ? (long)Math.Round(row.RollOdds) : on && !pool ? KillsPerReward(Rate1(row)) : 0;
+                values[PropertyInt64.AugHuntKillsPerReward2] = tierDone ? 0 : rollBands ? (long)Math.Round(row.RollOdds2) : on && !pool ? KillsPerReward(Rate2(row)) : 0;
+                values[PropertyInt64.AugHuntRollsPerSchool] = on && !pool && !rollBands ? row.Points : 0;
                 values[PropertyInt64.AugRollTier] = player.GetProperty(PropertyInt64.AugRollTier) ?? 0;
                 foreach (var s in DripSchools)
                     values[s.RollsProperty] = player.GetProperty(s.RollsProperty) ?? 0;
@@ -827,6 +994,9 @@ namespace ACE.Server.Managers.ZoneControl
                 if (send)
                     player.Session?.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt64(player, prop, v));
             }
+
+            // the seven aug counts the card draws: any that moved since this client last got it (a luminance buy, say)
+            AugPool.SyncCounts(player, full, send);
         }
 
         // ---- text -------------------------------------------------------------------------------------------------------
@@ -933,16 +1103,66 @@ namespace ACE.Server.Managers.ZoneControl
                 return lines;
             }
 
+            var pool = on && IsDripTier(own);
+            // a kill roll tier with Creature / Item / Life full (Enlightenment holds the player here): no chance left, no odds
+            if (on && AugRoll.IsOn(row) && AugRoll.TierDone(player, cfg, own))
+            {
+                lines.Add("Hunting rewards: none here - Creature, Item and Life are full for this tier.");
+                lines.Add($"  This tier so far: {string.Join(", ", AugPool.Counters.Select(c => SoFar(c.Name, c.Power(player), AugPool.Target(cfg, own, c))))}.");
+                return lines;
+            }
+            // the T11-T14 kill roll (2026-11-28): one chance a kill, no week
+            if (pool && AugRoll.IsOn(row))
+            {
+                lines.Add("Hunting rewards:");
+                lines.Add($"  Each kill here has a 1 in {row.RollOdds:N0} chance to add 1 to one of your seven augmentations{RollPickNote(cfg)}. No weekly limit.");
+                lines.Add($"  This tier so far: {string.Join(", ", AugPool.Counters.Select(c => SoFar(c.Name, c.Power(player), AugPool.Target(cfg, own, c))))}."
+                    + TierEndNote(player, cfg, own));
+                return lines;
+            }
+            // the T15+ kill roll (2026-11-28 step 2): the same roll inside the two weekly bands, no attack-skill floor
+            if (on && AugRoll.IsOn(row))
+            {
+                var wk = WeekKills(player, cfg);
+                var r1 = Math.Ceiling(Band1Kills(row));   // whole kills (the same ends the card shows)
+                var r2 = Math.Ceiling(Band1Kills(row) + Band2Kills(row));
+                var second = row.RollOdds2 >= 1;
+                lines.Add("Hunting rewards this week:");
+                lines.Add($"  Each kill can add 1 to one of your seven augmentations{RollPickNote(cfg)}.");
+                lines.Add($"  Kills this week: {wk:N0}");
+                lines.Add($"    First {r1:N0} kills:    a 1 in {row.RollOdds:N0} chance each{Here(wk < r1, r1 - wk)}");
+                if (second)
+                {
+                    lines.Add($"    After {r1:N0} kills:    a 1 in {row.RollOdds2:N0} chance each{Here(wk >= r1 && wk < r2, r2 - wk)}");
+                    lines.Add($"    Beyond {r2:N0} kills:   nothing until the week resets{Here(wk >= r2, 0)}");
+                }
+                else
+                    lines.Add($"    Beyond {r1:N0} kills:   nothing until the week resets{Here(wk >= r1, 0)}");
+                var start = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
+                var (whenR, leftR) = NextResetParts(cfg, wk > 0 ? start : 0);
+                lines.Add($"  Week resets {whenR} (in {leftR}).");
+                lines.Add($"  This tier so far: {string.Join(", ", AugPool.Counters.Select(c => SoFar(c.Name, c.Power(player), AugPool.Target(cfg, own, c))))}."
+                    + TierEndNote(player, cfg, own));
+                return lines;
+            }
+            var schoolLine = cfg.GemsAsLoot ? "Attack skill gems drop on their own." : "Attack skills grow on their own.";
             lines.Add("Hunting rewards this week:");
-            lines.Add(on && gems ? "  Each reward adds 1 to Creature, Item or Life at random. Attack school gems drop on their own"
+            lines.Add(pool ? "  Your kills grow Creature, Item, Life and all four attack skills together, the ones furthest from the next tier the most. Kills stop adding once Creature, Item and Life are full."
+                : on && gems ? "  Each reward adds 1 to Creature, Item or Life at random. " + schoolLine
                 : on ? "  Each reward adds 1 to Creature, Item or Life at random."
-                : "  Attack school gems drop from your kills here.");
+                : "  " + schoolLine);
 
             var kills = WeekKills(player, cfg);
-            var b1 = Band1Kills(row);
-            var b2 = b1 + Band2Kills(row);
+            var b1 = Math.Ceiling(Band1Kills(row));   // whole kills (the same ends the card shows)
+            var b2 = Math.Ceiling(Band1Kills(row) + Band2Kills(row));
             lines.Add($"  Kills this week: {kills:N0}");
-            if (on)
+            if (pool)
+            {
+                lines.Add($"    First {b1:N0} kills:    full pace{Here(kills < b1, b1 - kills)}");
+                lines.Add($"    After {b1:N0} kills:    {PoolPace(Rate1(row), Rate2(row))}{Here(kills >= b1 && kills < b2, b2 - kills)}");
+                lines.Add($"    Beyond {b2:N0} kills:   nothing until the week resets{Here(kills >= b2, 0)}");
+            }
+            else if (on)
             {
                 lines.Add($"    First {b1:N0} kills:    {RewardPace(Rate1(row))}{Here(kills < b1, b1 - kills)}");
                 lines.Add($"    After {b1:N0} kills:    {RewardPace(Rate2(row))}{Here(kills >= b1 && kills < b2, b2 - kills)}");
@@ -954,12 +1174,38 @@ namespace ACE.Server.Managers.ZoneControl
 
             // each school's count against where this tier ends (owner 2026-11-22): always true, also after the own tier changed
             // and came back (the roll counts restart then, so "312 of 500 rolls" would read as 0 of 500 with only 188 to go)
-            if (on)
+            if (pool)
+                lines.Add($"  This tier so far: {string.Join(", ", AugPool.Counters.Select(c => SoFar(c.Name, c.Power(player), AugPool.Target(cfg, own, c))))}."
+                    + TierEndNote(player, cfg, own));
+            else if (on)
                 lines.Add($"  This tier so far: {string.Join(", ", DripSchools.Select(s => SoFar(s.Name, s.Count(player), DripCeiling(cfg, own, s))))}."
                     + (RollsDone(player, row) ? " This tier's rewards are all used." : ""));
+            if (!pool && gems)
+            {
+                var floor = GemFloor(cfg, own);
+                var ceiling = GemCeiling(cfg, own);
+                lines.Add($"  Attack skills ({floor:N0} needed to grow here): {string.Join(", ", SchoolGems.Schools.Select(sc => SchoolSoFar(sc.Name, SchoolGems.Power(player, sc), floor, ceiling)))}."
+                    + (AugRoll.TierDone(player, cfg, own) ? " Creature, Item and Life are full for this tier: they grow no more here." : ""));
+            }
 
             return lines;
         }
+
+        /// <summary>"two-thirds pace" etc. for the pool's second band, against the first.</summary>
+        internal static string PoolPace(double rate1, double rate2)
+        {
+            if (!(rate2 > 0))
+                return "nothing until the week resets";
+            if (!(rate1 > 0))
+                return "full pace";
+            // band 2 may be set faster than band 1 too: "full pace" only when they are (about) the same
+            var share = rate2 / rate1;
+            return Math.Abs(share - 1) < 0.01 ? "full pace" : $"{Math.Round(share * 100):0} percent pace";
+        }
+
+        /// <summary>"War 4,120 of 4,500", "War 4,500 (full)", or "War 2,000 (below 4,000)".</summary>
+        internal static string SchoolSoFar(string school, long count, long floor, long ceiling)
+            => count < floor ? $"{school} {count:N0} (below {floor:N0})" : SoFar(school, count, ceiling);
 
         private static string Here(bool here, double left) => !here ? "" : left > 0 ? $"   <- you are here ({left:N0} kills left)" : "   <- you are here";
     }

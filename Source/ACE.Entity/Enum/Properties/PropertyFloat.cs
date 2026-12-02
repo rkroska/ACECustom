@@ -425,9 +425,24 @@ namespace ACE.Entity.Enum.Properties
         /// PropertyInt64.TriuneWeekStart). Server-only; the client gets a whole-number copy in PropertyInt64.AugHuntWeekKills.</summary>
         TriuneWeekKills = 57011,
 
+        /// <summary>T11-T14 kill roll (2026-11-29): own-tier kills this week at a tier with no weekly bands (the week in
+        /// PropertyInt64.TriuneWeekStart). They stay out of TriuneWeekKills, so a player who moves up mid-week starts the T15+
+        /// bands whole; the client's kill count and pace read these instead. Server-only.</summary>
+        TriuneWeekRollKills = 57012,
+
         /// <summary>Hunting rewards (owner 2026-11-08 for T11-T14, T11-T25 since 2026-11-22), on a CHARACTER: the part of the
         /// next reward (+1 to one of Creature / Item / Life) earned from own-tier kills that is not yet whole (0 .. 1). Server-only.</summary>
         AugDripFraction = 57020,
+
+        /// <summary>T11-T14 aug pool (owner 2026-11-25), on a CHARACTER: the luminance value each counter holds toward its next
+        /// +1 (never banked past the tier's target; cleared when the own tier changes). Server-only. 57021-57027.</summary>
+        AugPoolCarryCreature = 57021,
+        AugPoolCarryItem = 57022,
+        AugPoolCarryLife = 57023,
+        AugPoolCarryWar = 57024,
+        AugPoolCarryVoid = 57025,
+        AugPoolCarryMelee = 57026,
+        AugPoolCarryMissile = 57027,
 
         // REFLECTION BOSS ids: 59200+ (moved 2026-11-10 from 58000-58001 here and 58000-58004 in PropertyInt, which sit in
         // the Zone loot property block 58000-58999, ZoneLootProps). Weenies set ReflectionLives / Wcid / DamageRatingStep /

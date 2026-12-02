@@ -5,6 +5,7 @@ import { useAuthStore } from '../../store/useAuthStore';
 import { getRoleName } from '../../utils/auth';
 import { cn } from '../../utils/cn';
 import { PORTAL_ROUTES, PortalRouteDefinition } from '../../portalRoutes';
+import { MOD_PAGES_SECTION, ModPage, modPageIcon, modPagePath, useModPages } from '../../modPages';
 import logo from '../../assets/logo.svg';
 
 const Sidebar: React.FC = () => {
@@ -22,6 +23,18 @@ const Sidebar: React.FC = () => {
   const dressingRoomRoute = visibleRoutes.find(r => r.key === 'dressing-room');
   const topLevelKeys = ['characters', 'leaderboards', 'pet-guide', 'dressing-room'];
   const adminRoutes = visibleRoutes.filter(r => !topLevelKeys.includes(r.key));
+
+  // Pages added by server mods, grouped by the section each names (default "Community").
+  const { pages: modPages } = useModPages();
+  const modSections = useMemo(() => {
+    const grouped = new Map<string, ModPage[]>();
+    for (const page of modPages) {
+      const section = page.section || MOD_PAGES_SECTION;
+      if (!grouped.has(section)) grouped.set(section, []);
+      grouped.get(section)!.push(page);
+    }
+    return Array.from(grouped.entries());
+  }, [modPages]);
 
   const sections = useMemo(() => {
     const grouped = new Map<string, PortalRouteDefinition[]>();
@@ -64,6 +77,25 @@ const Sidebar: React.FC = () => {
             return Icon ? <Icon className="w-4 h-4" /> : null;
           })()} label={dressingRoomRoute.label} />
         )}
+
+        {modSections.map(([section, pages]) => (
+          <div key={`mod-${section}`}>
+            <NavSection label={section} />
+            <div className="space-y-1">
+              {pages.map(page => {
+                const Icon = modPageIcon(page.icon);
+                return (
+                  <SidebarItem
+                    key={`${page.mod}/${page.key}`}
+                    to={modPagePath(page)}
+                    icon={<Icon className="w-4 h-4" />}
+                    label={page.title}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        ))}
 
         {sections.length > 0 && (
           <>
