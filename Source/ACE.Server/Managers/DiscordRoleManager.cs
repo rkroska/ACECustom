@@ -412,6 +412,9 @@ namespace ACE.Server.Managers
                 if (_failedEventRoleId != eventRoleId)
                     _syncFailures = 0;
 
+                // a failed call may still have reached Discord, so what is registered now is unknown: the next sync of any
+                // value (even the last one that worked) has to really run
+                _syncedEventRoleId = -1;
                 _failedEventRoleId = eventRoleId;
                 _syncFailures = Math.Min(_syncFailures + 1, 6);
                 _retrySyncAfterUtc = outcome == SyncOutcome.Refused

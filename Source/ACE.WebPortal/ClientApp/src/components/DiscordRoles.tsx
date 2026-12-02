@@ -172,8 +172,9 @@ function JobPanel({
       )}
       {unknown && (
         <p className="mt-2 text-sm text-amber-300">
-          The server no longer has this change&apos;s record (it may have restarted), so how it ended isn&apos;t known. The
-          lists on this page were read again from Discord: check them, and run the change again for anyone it missed.
+          The server no longer has this change&apos;s record (it may have restarted), so how it ended isn&apos;t known. Press
+          Refresh, check the lists (if reading them fails, the page says so: try again), and run the change again for anyone
+          it missed.
         </p>
       )}
       {job.error && <p className="mt-2 text-sm text-red-300">{job.error}</p>}
@@ -431,10 +432,13 @@ export default function DiscordRoles() {
     }
   }, [])
 
+  // Refresh reads everything again, the last member search included (its role chips can be out of date too)
   const refresh = useCallback(async () => {
     const data = await loadStatus()
-    if (data?.connected) await loadRoster()
-  }, [loadStatus, loadRoster])
+    if (!data?.connected) return
+    await loadRoster()
+    if (lastQuery.current) await runSearch(lastQuery.current)
+  }, [loadStatus, loadRoster, runSearch])
 
   useEffect(() => {
     refresh()
@@ -486,7 +490,7 @@ export default function DiscordRoles() {
         job.status === 'failed'
           ? `The change stopped: ${job.error ?? 'unknown error'}`
           : job.status === 'unknown'
-            ? 'Lost track of the change: the server no longer has its record. Check the members to see what changed.'
+            ? 'Lost track of the change: the server no longer has its record. Press Refresh and check the members.'
             : `Done: ${job.changed.length} changed, ${job.unchanged.length} already right, ${failed} failed.`,
       variant: job.status !== 'finished' || failed > 0 ? 'warning' : 'success',
     })
