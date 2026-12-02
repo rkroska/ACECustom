@@ -257,6 +257,8 @@ function MemberRoles({
   const [giveRoleId, setGiveRoleId] = useState('')
   const held = roles.filter((r) => member.roleIds.includes(r.id))
   const givable = roles.filter((r) => r.botCanAssign && !member.roleIds.includes(r.id))
+  // after a change the member may already hold the picked role: then nothing is picked
+  const picked = givable.some((r) => r.id === giveRoleId && !r.riskyPermissions.includes('Administrator')) ? giveRoleId : ''
   return (
     <div className="px-4 py-3 text-sm space-y-2">
       <div className="flex items-center gap-3">
@@ -296,7 +298,7 @@ function MemberRoles({
       {!member.isBot && (
         <div className="flex items-center gap-2">
           <select
-            value={giveRoleId}
+            value={picked}
             onChange={(e) => setGiveRoleId(e.target.value)}
             className={compactSelectClass}
             aria-label={`Role to give ${member.label}`}
@@ -312,7 +314,7 @@ function MemberRoles({
               )
             })}
           </select>
-          <button onClick={() => giveRoleId && onGive(giveRoleId)} disabled={disabled || !giveRoleId} className={blueButton}>
+          <button onClick={() => picked && onGive(picked)} disabled={disabled || !picked} className={blueButton}>
             Give
           </button>
         </div>
