@@ -254,6 +254,8 @@ namespace ACE.Server.Tests
             Assert.AreEqual(1.5, w["kill-lum"].Rules[0].Mult);
             Assert.AreEqual(1.5, w["pcoins"].Rules[0].Mult);
             Assert.AreEqual(BonusReward.BountyKills, w["bounty-kills"].Rules[0].Reward);
+            Assert.AreEqual(1.5, w["bounty-kills"].Rules[0].Mult, "owner 2026-12-02");
+            Assert.AreEqual(2.0, w["bounty-drops"].Rules[0].Mult);
             Assert.AreEqual(BonusReward.BountyDrops, w["bounty-drops"].Rules[0].Reward);
             Assert.IsFalse(w["clap"].Enabled, "clap week off: AFK abuse");
             Assert.IsFalse(w["bounty"].Enabled, "bounty reward week off: saved-up turn-ins");

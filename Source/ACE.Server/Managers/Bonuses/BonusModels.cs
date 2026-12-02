@@ -201,7 +201,7 @@ namespace ACE.Server.Managers.Bonuses
         public static List<RotationWeek> DefaultWeeks() => new()
         {
             Week("kill-lum", "Luminance Week", "1.5x luminance from T11+ kills.", BonusReward.KillLum, 1.5),
-            Week("bounty-kills", "Bounty Week", "T11+ kills count double toward bounties and Bounty Ledger bounties.", BonusReward.BountyKills, 2),
+            Week("bounty-kills", "Bounty Week", "T11+ kills count 1.5x toward bounties and Bounty Ledger bounties.", BonusReward.BountyKills, 1.5),
             Week("bounty-drops", "Bounty Hunt Week", "Double bounty drop chance on T11+ kills.", BonusReward.BountyDrops, 2),
             Week("pcoins", "Prestige Week", "1.5x Prestige Coins from T11+ kills.", BonusReward.PCoins, 1.5),
             Week("quest-lum", "Questing Week", "Double luminance from quests.", BonusReward.QuestLum, 2),

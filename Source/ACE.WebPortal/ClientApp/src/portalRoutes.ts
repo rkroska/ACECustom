@@ -1,5 +1,6 @@
 import {
   LucideIcon,
+  Sparkles,
   User,
   Users,
   Globe,
@@ -43,6 +44,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'leaderboards', path: '/leaderboards', label: 'Leaderboards', section: 'Player', icon: Trophy },
   { key: 'pet-guide', path: '/pets', label: 'Pet Guide', section: 'Player', icon: PawPrint },
   { key: 'dressing-room', path: '/dressing-room', label: 'Dressing Room', section: 'Player', icon: Shirt },
+  { key: 'active-bonuses', path: '/active-bonuses', label: 'Active Bonuses', section: 'Player', icon: Sparkles },
   { key: 'patch-notes', path: '/patch-notes', label: 'Patch Notes', section: 'Player', icon: FileText },
   { key: 'players', path: '/players', label: 'Player List', section: 'Monitoring', icon: Users },
   { key: 'corpse-finder', path: '/corpse-finder', label: 'Corpse Finder', section: 'Monitoring', icon: Skull },
@@ -62,6 +64,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'weenie', path: '/weenie', label: 'Weenie Editor', section: 'Content Tools', icon: FileCode, placeholder: true },
   { key: 'console', path: '/console', label: 'Console', section: 'Server Management', icon: Terminal, placeholder: true },
   { key: 'params', path: '/params', label: 'Server Params', section: 'Server Management', icon: Settings },
+  { key: 'bonuses', path: '/bonuses', label: 'Bonuses', section: 'Server Management', icon: Sparkles },
   { key: 'zone-control', path: '/zone-control', label: 'Zone Control', section: 'Server Management', icon: SlidersHorizontal },
   { key: 'events', path: '/events', label: 'Server Events', section: 'Server Management', icon: Calendar },
   { key: 'portal-security', path: '/portal-security', label: 'Portal Security', section: 'Server Management', icon: Shield },
