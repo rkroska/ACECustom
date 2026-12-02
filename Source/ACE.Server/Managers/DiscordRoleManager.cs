@@ -150,6 +150,7 @@ namespace ACE.Server.Managers
                 Settings = ToSettingsDto(settings),
                 EventCommandActive = _eventCommandActive,
                 RunningJobId = _runningJobId,
+                AdminCharacters = DiscordRolesAccess.AllowedCharacters.Select(n => "+" + n).ToList(),
             };
 
             var guild = TryGetGuild();
@@ -606,7 +607,7 @@ namespace ACE.Server.Managers
         {
             var guild = RequireGuild();
             var plan = PrepareRequest(guild, request);
-            var preview = new DiscordPreviewDto { Action = DiscordRolePlanner.ActionKey(plan.Action) };
+            var preview = new DiscordPreviewDto { Action = DiscordRolePlanner.ActionKey(plan.Action), Warnings = WarningsFor(guild, plan) };
 
             var targetIds = new List<ulong>();
             Dictionary<ulong, IGuildUser> members = null;
@@ -658,7 +659,7 @@ namespace ACE.Server.Managers
                 }
 
                 var member = ToMemberInfo(user);
-                var change = DiscordRolePlanner.Plan(plan.Action, member, plan.Settings, plan.DevRoleId);
+                var change = DiscordRolePlanner.Plan(plan.Action, member, plan.Settings, plan.RoleId);
                 if (change == null)
                 {
                     preview.Unchanged.Add(Note(member, member.IsBot ? DiscordRolePlanner.BotReason : DiscordRolePlanner.UnchangedReason(plan.Action)));
@@ -754,7 +755,7 @@ namespace ACE.Server.Managers
                 }
 
                 var member = ToMemberInfo(user);
-                var change = DiscordRolePlanner.Plan(plan.Action, member, plan.Settings, plan.DevRoleId);
+                var change = DiscordRolePlanner.Plan(plan.Action, member, plan.Settings, plan.RoleId);
                 if (change == null)
                 {
                     job.RecordUnchanged(IdText(userId), member.Label, member.IsBot ? DiscordRolePlanner.BotReason : DiscordRolePlanner.UnchangedReason(plan.Action));
@@ -808,7 +809,9 @@ namespace ACE.Server.Managers
         {
             public DiscordRoleAction Action { get; init; }
             public DiscordRoleSettings Settings { get; init; }
-            public ulong DevRoleId { get; init; }
+
+            /// <summary>The Dev role for Activate, the role for AddRole / RemoveRole; 0 otherwise.</summary>
+            public ulong RoleId { get; init; }
         }
 
         private static PreparedChange PrepareRequest(SocketGuild guild, DiscordRoleChangeRequest request)
@@ -819,23 +822,48 @@ namespace ACE.Server.Managers
                 throw new DiscordRolesException($"Unknown action '{request.Action}'.");
 
             var settings = CurrentSettings();
-            ulong devRoleId = 0;
-            if (action == DiscordRoleAction.Activate)
+            ulong roleId = 0;
+            if (action is DiscordRoleAction.Activate or DiscordRoleAction.AddRole or DiscordRoleAction.RemoveRole)
             {
-                devRoleId = ParseId(request.DevRoleId);
-                if (devRoleId == 0)
-                    devRoleId = settings.ActiveRoleIds.FirstOrDefault();
+                roleId = ParseId(request.RoleId);
+                if (roleId == 0 && action == DiscordRoleAction.Activate)
+                    roleId = settings.ActiveRoleIds.FirstOrDefault();
             }
 
-            var problem = DiscordRolePlanner.CheckSettingsForAction(action, settings, devRoleId);
+            var problem = DiscordRolePlanner.CheckSettingsForAction(action, settings, roleId);
             if (problem != null)
                 throw new DiscordRolesException(problem);
 
             if (request.AllEventMembers && action != DiscordRoleAction.RemoveEvent)
                 throw new DiscordRolesException("\"Everyone with the Event role\" only goes with removing the Event role.");
 
-            CheckBotCanManage(guild, DiscordRolePlanner.RolesTouched(action, settings, devRoleId));
-            return new PreparedChange { Action = action, Settings = settings, DevRoleId = devRoleId };
+            CheckBotCanManage(guild, DiscordRolePlanner.RolesTouched(action, settings, roleId));
+
+            // giving someone Administrator from a web page is one stolen password away from losing the Discord server: do that
+            // in Discord itself. Taking such a role away is fine.
+            if (action is DiscordRoleAction.Activate or DiscordRoleAction.AddRole)
+            {
+                var role = guild.GetRole(roleId);
+                if (role != null && (role.Permissions.RawValue & DiscordRolePlanner.AdministratorPermission) != 0)
+                    throw new DiscordRolesException($"{role.Name} carries the Administrator permission, so it can't be given from the portal. Give it in Discord itself.");
+            }
+
+            return new PreparedChange { Action = action, Settings = settings, RoleId = roleId };
+        }
+
+        /// <summary>What the admin should know before confirming: the role being given carries moderator permissions.</summary>
+        private static List<string> WarningsFor(SocketGuild guild, PreparedChange plan)
+        {
+            var warnings = new List<string>();
+            if (plan.Action is DiscordRoleAction.Activate or DiscordRoleAction.AddRole)
+            {
+                var role = guild.GetRole(plan.RoleId);
+                var risky = role == null ? new List<string>() : DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue).ToList();
+                if (risky.Count > 0)
+                    warnings.Add($"{role.Name} carries moderator permissions ({string.Join(", ", risky)}). Everyone below gets them.");
+            }
+
+            return warnings;
         }
 
         private static void CheckBotCanManage(SocketGuild guild, IEnumerable<ulong> roleIds)
@@ -934,9 +962,11 @@ namespace ACE.Server.Managers
             DiscordRoleAction.Retire =>
                 $"{string.Join(", ", plan.Settings.ActiveRoleIds.Select(r => RoleName(guild, r)))} -> {RoleName(guild, plan.Settings.RetiredRoleId)}",
             DiscordRoleAction.Activate => plan.Settings.RetiredRoleId == 0
-                ? $"-> {RoleName(guild, plan.DevRoleId)}"
-                : $"{RoleName(guild, plan.Settings.RetiredRoleId)} -> {RoleName(guild, plan.DevRoleId)}",
+                ? $"-> {RoleName(guild, plan.RoleId)}"
+                : $"{RoleName(guild, plan.Settings.RetiredRoleId)} -> {RoleName(guild, plan.RoleId)}",
             DiscordRoleAction.RemoveEvent => RoleName(guild, plan.Settings.EventRoleId),
+            DiscordRoleAction.AddRole => "+" + RoleName(guild, plan.RoleId),
+            DiscordRoleAction.RemoveRole => "-" + RoleName(guild, plan.RoleId),
             _ => "",
         };
 

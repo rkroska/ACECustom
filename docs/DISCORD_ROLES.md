@@ -6,10 +6,18 @@ channel and SQL imports) can now:
 - let **players** give themselves the Event role: `/event join` and `/event leave` in Discord, or the
   **Join Event** / **Leave Event** buttons;
 - let **admins** move people between the active Dev roles and the **Retired Dev** role from the web portal, one at a
-  time or many at once, so players stop contacting devs who are no longer active.
+  time or many at once, so players stop contacting devs who are no longer active;
+- let **admins** give or take away any other role from the web portal too.
 
-Everything is managed on the portal page **Server Management > Discord Roles** (`/discord-roles`). Only **Admin**
-accounts see it by default; Portal Security can change that like any other page.
+Everything is managed on the portal page **Server Management > Discord Roles** (`/discord-roles`).
+
+## Who can use the page
+
+Only **Admin** accounts, and of those only the accounts that own a character named in the server setting
+`discord_roles_admin_characters` (default: `+Bananator,+Genji Glove,+Get Off My Lawn,+Faultless`; the `+` is optional).
+Nobody else sees the page in the menu or can call its API. Portal Security can't open it to a lower level. To change
+the list: `/modifystring discord_roles_admin_characters "+Name One,+Name Two"` (an empty list means every Admin
+account). The page shows the current list.
 
 ## One-time setup in Discord
 
@@ -38,8 +46,12 @@ scope: the Discord Roles page then shows a link that adds just that scope withou
 - **Retire by name or ID**: paste a list (mentions, IDs, usernames or display names, separated by commas or new
   lines; up to 50,000 characters, so split very long lists) for retired devs who no longer hold a Dev role. Names that
   match nobody or more than one person are listed and left out.
-- **Retired devs**: **Make active** puts someone back (Retired Dev off, a Dev role on). **Add an active dev** finds
-  anyone by name.
+- **Retired devs**: **Make active** puts someone back (Retired Dev off, a Dev role on).
+- **Find a member: change their roles**: search by username, nickname or ID; each result shows the member's roles.
+  Take one away with its x, give one from the list, or make them an active dev.
+- **Give or take a role for many people**: pick give or take away, a role, and paste a list of people.
+- Roles that carry the **Administrator** permission can't be given from the portal (give them in Discord itself);
+  giving a role with other moderator permissions shows a warning in the preview first.
 - **Event role**: post the Join/Leave Event buttons in a channel (they keep working after restarts), or remove the
   Event role from everyone after an event.
 
@@ -56,6 +68,7 @@ the log channel.
 | `discord_retired_dev_role_id` | The Retired Dev role. |
 | `discord_active_dev_role_ids` | Comma-separated active Dev role IDs. Retiring removes all of them; "make active" gives the first unless another is picked. |
 | `discord_role_log_channel` | Channel for the record of changes. 0 = the admin audit channel. |
+| `discord_roles_admin_characters` | Characters whose (Admin) accounts may use the page. Empty = every Admin account. |
 
 `/event` follows a `/modifylong discord_event_role_id` change within about a minute (or press **Sync /event command**
 on the page). An Event role that is also a Dev or Retired Dev role is never handed out, however it was set.

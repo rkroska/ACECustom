@@ -18,6 +18,12 @@ namespace ACE.Server.Managers
 
         /// <summary>Take away the Event role.</summary>
         RemoveEvent,
+
+        /// <summary>Give any one role (owner 2026-12-02: admins assign and change roles from the portal).</summary>
+        AddRole,
+
+        /// <summary>Take away any one role.</summary>
+        RemoveRole,
     }
 
     /// <summary>The Discord role settings (ServerConfig discord_event_role_id and friends). 0 = not picked.</summary>
@@ -245,6 +251,12 @@ namespace ACE.Server.Managers
                 case "remove-event":
                     action = DiscordRoleAction.RemoveEvent;
                     return true;
+                case "add-role":
+                    action = DiscordRoleAction.AddRole;
+                    return true;
+                case "remove-role":
+                    action = DiscordRoleAction.RemoveRole;
+                    return true;
                 default:
                     action = DiscordRoleAction.Retire;
                     return false;
@@ -256,6 +268,8 @@ namespace ACE.Server.Managers
             DiscordRoleAction.Retire => "retire",
             DiscordRoleAction.Activate => "activate",
             DiscordRoleAction.RemoveEvent => "remove-event",
+            DiscordRoleAction.AddRole => "add-role",
+            DiscordRoleAction.RemoveRole => "remove-role",
             _ => "unknown",
         };
 
@@ -265,6 +279,8 @@ namespace ACE.Server.Managers
             DiscordRoleAction.Retire => "retired",
             DiscordRoleAction.Activate => "made active devs of",
             DiscordRoleAction.RemoveEvent => "removed the Event role from",
+            DiscordRoleAction.AddRole => "gave a role to",
+            DiscordRoleAction.RemoveRole => "took a role from",
             _ => "changed",
         };
 
@@ -274,6 +290,8 @@ namespace ACE.Server.Managers
             DiscordRoleAction.Retire => "already a Retired Dev with no active Dev role",
             DiscordRoleAction.Activate => "already has that Dev role and no Retired Dev role",
             DiscordRoleAction.RemoveEvent => "doesn't have the Event role",
+            DiscordRoleAction.AddRole => "already has that role",
+            DiscordRoleAction.RemoveRole => "doesn't have that role",
             _ => "nothing to change",
         };
 
@@ -312,8 +330,17 @@ namespace ACE.Server.Managers
             return new DiscordRoleChange(member.Id, Array.Empty<ulong>(), new[] { settings.EventRoleId });
         }
 
-        /// <summary>The change an action makes to one member, or null when the member needs none (bots are never changed).</summary>
-        public static DiscordRoleChange Plan(DiscordRoleAction action, DiscordMemberInfo member, DiscordRoleSettings settings, ulong devRoleId = 0)
+        public static DiscordRoleChange PlanAddRole(DiscordMemberInfo member, ulong roleId) =>
+            roleId == 0 || member.HasRole(roleId) ? null : new DiscordRoleChange(member.Id, new[] { roleId }, Array.Empty<ulong>());
+
+        public static DiscordRoleChange PlanRemoveRole(DiscordMemberInfo member, ulong roleId) =>
+            member.HasRole(roleId) ? new DiscordRoleChange(member.Id, Array.Empty<ulong>(), new[] { roleId }) : null;
+
+        /// <summary>
+        /// The change an action makes to one member, or null when the member needs none (bots are never changed).
+        /// roleId: the Dev role for Activate, the role for AddRole / RemoveRole; unused otherwise.
+        /// </summary>
+        public static DiscordRoleChange Plan(DiscordRoleAction action, DiscordMemberInfo member, DiscordRoleSettings settings, ulong roleId = 0)
         {
             if (member == null || member.IsBot)
                 return null;
@@ -321,14 +348,16 @@ namespace ACE.Server.Managers
             return action switch
             {
                 DiscordRoleAction.Retire => PlanRetire(member, settings),
-                DiscordRoleAction.Activate => PlanActivate(member, settings, devRoleId),
+                DiscordRoleAction.Activate => PlanActivate(member, settings, roleId),
                 DiscordRoleAction.RemoveEvent => PlanRemoveEvent(member, settings),
+                DiscordRoleAction.AddRole => PlanAddRole(member, roleId),
+                DiscordRoleAction.RemoveRole => PlanRemoveRole(member, roleId),
                 _ => null,
             };
         }
 
         /// <summary>Why an action can't run with these settings, or null when it can.</summary>
-        public static string CheckSettingsForAction(DiscordRoleAction action, DiscordRoleSettings settings, ulong devRoleId)
+        public static string CheckSettingsForAction(DiscordRoleAction action, DiscordRoleSettings settings, ulong roleId)
         {
             switch (action)
             {
@@ -342,7 +371,7 @@ namespace ACE.Server.Managers
                 case DiscordRoleAction.Activate:
                     if (settings.ActiveRoleIds.Count == 0)
                         return "Pick at least one active Dev role in Settings first.";
-                    if (devRoleId == 0 || !settings.ActiveRoleIds.Contains(devRoleId))
+                    if (roleId == 0 || !settings.ActiveRoleIds.Contains(roleId))
                         return "That role isn't one of the active Dev roles in Settings.";
                     return null;
 
@@ -351,23 +380,51 @@ namespace ACE.Server.Managers
                         return "Pick the Event role in Settings first.";
                     return null;
 
+                case DiscordRoleAction.AddRole:
+                case DiscordRoleAction.RemoveRole:
+                    return roleId == 0 ? "Pick a role first." : null;
+
                 default:
                     return "Unknown action.";
             }
         }
 
         /// <summary>Every role an action may add or take away (for the bot's permission check).</summary>
-        public static IReadOnlyList<ulong> RolesTouched(DiscordRoleAction action, DiscordRoleSettings settings, ulong devRoleId)
+        public static IReadOnlyList<ulong> RolesTouched(DiscordRoleAction action, DiscordRoleSettings settings, ulong roleId)
         {
             IEnumerable<ulong> ids = action switch
             {
                 DiscordRoleAction.Retire => settings.ActiveRoleIds.Append(settings.RetiredRoleId),
-                DiscordRoleAction.Activate => new[] { devRoleId, settings.RetiredRoleId },
+                DiscordRoleAction.Activate => new[] { roleId, settings.RetiredRoleId },
                 DiscordRoleAction.RemoveEvent => new[] { settings.EventRoleId },
+                DiscordRoleAction.AddRole or DiscordRoleAction.RemoveRole => new[] { roleId },
                 _ => Enumerable.Empty<ulong>(),
             };
 
             return ids.Where(id => id != 0).Distinct().ToList();
+        }
+
+        /// <summary>The Administrator permission bit: roles carrying it are never given from the portal.</summary>
+        public const ulong AdministratorPermission = 1UL << 3;
+
+        /// <summary>
+        /// Reads a list of character names (discord_roles_admin_characters): commas, semicolons or new lines between names; a
+        /// leading + (how admin characters are shown) is dropped, because the database stores the name without it.
+        /// </summary>
+        public static IReadOnlyList<string> ParseNameList(string text)
+        {
+            var result = new List<string>();
+            if (string.IsNullOrWhiteSpace(text))
+                return result;
+
+            foreach (var part in text.Split(new[] { ',', ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var name = CleanPiece(part.TrimStart().TrimStart('+'));
+                if (name.Length > 0 && !result.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    result.Add(name);
+            }
+
+            return result;
         }
 
         /// <summary>The names of the risky permissions in a role's permission bits (empty = fine for a role anyone can take).</summary>

@@ -85,6 +85,30 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void AddRole_And_RemoveRole_TouchOnlyThatRole()
+        {
+            var member = Member(1, "a", DevRole);
+
+            var add = DiscordRolePlanner.Plan(DiscordRoleAction.AddRole, member, Settings, OtherRole);
+            Assert.IsNotNull(add);
+            CollectionAssert.AreEqual(new[] { OtherRole }, add.Add.ToArray());
+            Assert.AreEqual(0, add.Remove.Count);
+            Assert.IsNull(DiscordRolePlanner.Plan(DiscordRoleAction.AddRole, member, Settings, DevRole), "already has it");
+
+            var remove = DiscordRolePlanner.Plan(DiscordRoleAction.RemoveRole, member, Settings, DevRole);
+            Assert.IsNotNull(remove);
+            CollectionAssert.AreEqual(new[] { DevRole }, remove.Remove.ToArray());
+            Assert.AreEqual(0, remove.Add.Count);
+            Assert.IsNull(DiscordRolePlanner.Plan(DiscordRoleAction.RemoveRole, member, Settings, OtherRole), "doesn't have it");
+
+            Assert.IsNotNull(DiscordRolePlanner.CheckSettingsForAction(DiscordRoleAction.AddRole, Settings, 0), "needs a role");
+            Assert.IsNull(DiscordRolePlanner.CheckSettingsForAction(DiscordRoleAction.RemoveRole, new DiscordRoleSettings(0, 0, new ulong[0], 0), OtherRole),
+                "needs no Discord Roles settings");
+            CollectionAssert.AreEqual(new[] { OtherRole },
+                DiscordRolePlanner.RolesTouched(DiscordRoleAction.AddRole, Settings, OtherRole).ToArray());
+        }
+
+        [TestMethod]
         public void Plan_NeverChangesBots()
         {
             var bot = new DiscordMemberInfo(1, "somebot", null, null, true, new[] { DevRole });
@@ -163,8 +187,21 @@ namespace ACE.Server.Tests
             Assert.AreEqual(DiscordRoleAction.Activate, activate);
             Assert.IsTrue(DiscordRolePlanner.TryParseAction("remove-event", out var remove));
             Assert.AreEqual(DiscordRoleAction.RemoveEvent, remove);
+            Assert.IsTrue(DiscordRolePlanner.TryParseAction("add-role", out var addRole));
+            Assert.AreEqual(DiscordRoleAction.AddRole, addRole);
+            Assert.IsTrue(DiscordRolePlanner.TryParseAction("remove-role", out var removeRole));
+            Assert.AreEqual(DiscordRoleAction.RemoveRole, removeRole);
             Assert.IsFalse(DiscordRolePlanner.TryParseAction("ban", out _));
             Assert.AreEqual("remove-event", DiscordRolePlanner.ActionKey(DiscordRoleAction.RemoveEvent));
+        }
+
+        [TestMethod]
+        public void ParseNameList_DropsThePlusAndRepeats()
+        {
+            var names = DiscordRolePlanner.ParseNameList("+Bananator, +Genji Glove;+Get Off My Lawn\n Faultless,+bananator,, ");
+
+            CollectionAssert.AreEqual(new[] { "Bananator", "Genji Glove", "Get Off My Lawn", "Faultless" }, names.ToArray());
+            Assert.AreEqual(0, DiscordRolePlanner.ParseNameList("").Count);
         }
 
         // --- settings ---

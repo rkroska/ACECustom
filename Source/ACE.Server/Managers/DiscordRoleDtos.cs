@@ -74,6 +74,9 @@ namespace ACE.Server.Managers
 
         /// <summary>Link that gives the bot the applications.commands scope; set when Discord refused the /event command.</summary>
         public string CommandsScopeUrl { get; set; }
+
+        /// <summary>discord_roles_admin_characters: whose accounts may use the page (empty = every Admin account).</summary>
+        public List<string> AdminCharacters { get; set; } = new();
     }
 
     public sealed class DiscordMemberDto
@@ -102,15 +105,16 @@ namespace ACE.Server.Managers
 
     public sealed class DiscordRoleChangeRequest
     {
-        /// <summary>retire | activate | remove-event</summary>
+        /// <summary>retire | activate | remove-event | add-role | remove-role</summary>
         public string Action { get; set; }
         public List<string> UserIds { get; set; } = new();
 
         /// <summary>A pasted list of people: mentions, IDs, usernames or display names.</summary>
         public string Lookup { get; set; }
 
-        /// <summary>activate only: which active Dev role to give (default: the first one under Settings).</summary>
-        public string DevRoleId { get; set; }
+        /// <summary>activate: which active Dev role to give (default: the first one under Settings).
+        /// add-role / remove-role: the role (required).</summary>
+        public string RoleId { get; set; }
 
         /// <summary>remove-event only: everyone who has the Event role.</summary>
         public bool AllEventMembers { get; set; }
@@ -147,6 +151,9 @@ namespace ACE.Server.Managers
 
         /// <summary>The people the change would really touch (the ones in Changes): send these to start it.</summary>
         public List<string> UserIds { get; set; } = new();
+
+        /// <summary>Things to know before confirming, e.g. the role being given carries moderator permissions.</summary>
+        public List<string> Warnings { get; set; } = new();
     }
 
     public sealed class DiscordJobEntryDto

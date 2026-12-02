@@ -10,8 +10,9 @@ using Microsoft.AspNetCore.Mvc;
 namespace ACE.Server.Controllers
 {
     /// <summary>
-    /// The portal's Discord Roles page (owner 2026-12-02): the Event role, and moving people between the active Dev roles and
-    /// the Retired Dev role. Admin accounts only by default (page key discord-roles; Portal Security can change it).
+    /// The portal's Discord Roles page (owner 2026-12-02): the Event role, moving people between the active Dev roles and the
+    /// Retired Dev role, and giving or taking any role. Admin accounts only, and of those only the accounts owning a character
+    /// in discord_roles_admin_characters (DiscordRolesAccess); Portal Security can't lower it.
     /// </summary>
     [ApiController]
     [Route("api/discord-roles")]
@@ -19,10 +20,13 @@ namespace ACE.Server.Controllers
     {
         private string AccountName => User.FindFirst(ClaimTypes.Name)?.Value ?? $"account {CurrentAccountId}";
 
+        private bool CanUsePage =>
+            HasPortalAccess(PortalPages.DiscordRoles) && DiscordRolesAccess.IsAllowed(CurrentAccountId, CurrentAccessLevel);
+
         [HttpGet("status")]
         public IActionResult GetStatus()
         {
-            if (!HasPortalAccess(PortalPages.DiscordRoles))
+            if (!CanUsePage)
                 return Forbid();
 
             return Ok(DiscordRoleManager.GetStatus());
@@ -59,7 +63,7 @@ namespace ACE.Server.Controllers
         [HttpGet("jobs/{id}")]
         public IActionResult GetJob(string id)
         {
-            if (!HasPortalAccess(PortalPages.DiscordRoles))
+            if (!CanUsePage)
                 return Forbid();
 
             var job = DiscordRoleManager.GetJob(id);
@@ -76,7 +80,7 @@ namespace ACE.Server.Controllers
         /// <summary>Checks access, then answers a DiscordRolesException with its message (409 when a change is already running).</summary>
         private async Task<IActionResult> Run(Func<Task<IActionResult>> action)
         {
-            if (!HasPortalAccess(PortalPages.DiscordRoles))
+            if (!CanUsePage)
                 return Forbid();
 
             try

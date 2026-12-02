@@ -174,6 +174,13 @@ function JobPanel({
 function PreviewBody({ preview }: { preview: DiscordPreview }) {
   return (
     <div className="space-y-4 text-sm">
+      {preview.warnings.length > 0 && (
+        <Banner variant="warning">
+          {preview.warnings.map((w) => (
+            <p key={w}>{w}</p>
+          ))}
+        </Banner>
+      )}
       {preview.changes.length === 0 ? (
         <p className="text-neutral-300">Nothing to change: everyone listed is already set the right way.</p>
       ) : (
@@ -231,6 +238,89 @@ function PreviewBody({ preview }: { preview: DiscordPreview }) {
   )
 }
 
+function MemberRoles({
+  member,
+  roles,
+  disabled,
+  onGive,
+  onTake,
+  onMakeActive,
+}: {
+  member: DiscordMember
+  /** The server's roles, highest first. */
+  roles: DiscordRoleInfo[]
+  disabled: boolean
+  onGive: (roleId: string) => void
+  onTake: (roleId: string) => void
+  onMakeActive?: () => void
+}) {
+  const [giveRoleId, setGiveRoleId] = useState('')
+  const held = roles.filter((r) => member.roleIds.includes(r.id))
+  const givable = roles.filter((r) => r.botCanAssign && !member.roleIds.includes(r.id))
+  return (
+    <div className="px-4 py-3 text-sm space-y-2">
+      <div className="flex items-center gap-3">
+        <span className="flex-1 text-neutral-100 font-medium">
+          {member.label}
+          {member.isBot && <span className="ml-2 text-xs text-neutral-500">(bot - left alone)</span>}
+        </span>
+        {onMakeActive && (
+          <button onClick={onMakeActive} disabled={disabled} className={greenButton}>
+            Make active dev
+          </button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {held.length === 0 && <span className="text-xs text-neutral-500">No roles.</span>}
+        {held.map((r) => (
+          <span
+            key={r.id}
+            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-neutral-700 bg-neutral-900 text-xs text-neutral-200"
+          >
+            <RoleDot color={r.color} />
+            {r.name}
+            {r.botCanAssign && !member.isBot && (
+              <button
+                type="button"
+                onClick={() => onTake(r.id)}
+                disabled={disabled}
+                aria-label={`Take ${r.name} from ${member.label}`}
+                className="text-neutral-500 hover:text-red-300 disabled:opacity-50"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </span>
+        ))}
+      </div>
+      {!member.isBot && (
+        <div className="flex items-center gap-2">
+          <select
+            value={giveRoleId}
+            onChange={(e) => setGiveRoleId(e.target.value)}
+            className={compactSelectClass}
+            aria-label={`Role to give ${member.label}`}
+          >
+            <option value="">Give a role...</option>
+            {givable.map((r) => {
+              const admin = r.riskyPermissions.includes('Administrator')
+              return (
+                <option key={r.id} value={r.id} disabled={admin}>
+                  {r.name}
+                  {admin ? ' (Administrator - give it in Discord)' : r.riskyPermissions.length > 0 ? ' (moderator permissions)' : ''}
+                </option>
+              )
+            })}
+          </select>
+          <button onClick={() => giveRoleId && onGive(giveRoleId)} disabled={disabled || !giveRoleId} className={blueButton}>
+            Give
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 interface PendingChange {
   title: string
   request: DiscordRoleChangeRequest
@@ -256,6 +346,10 @@ export default function DiscordRoles() {
   const [searchResults, setSearchResults] = useState<DiscordMember[] | null>(null)
   const [searching, setSearching] = useState(false)
   const [activateRoleId, setActivateRoleId] = useState('')
+  const [bulkAction, setBulkAction] = useState<'add-role' | 'remove-role'>('add-role')
+  const [bulkRoleId, setBulkRoleId] = useState('')
+  const [bulkText, setBulkText] = useState('')
+  const lastQuery = useRef('')
 
   const [panelChannelId, setPanelChannelId] = useState('')
   const [panelUrl, setPanelUrl] = useState<string | null>(null)
@@ -297,6 +391,19 @@ export default function DiscordRoles() {
       setRosterError(errorText(err, 'Failed to read the members from Discord.'))
     } finally {
       setRosterLoading(false)
+    }
+  }, [])
+
+  const runSearch = useCallback(async (q: string) => {
+    setSearching(true)
+    try {
+      const results = await api.get<DiscordMember[]>(`${API}/members/search?q=${encodeURIComponent(q)}`)
+      setSearchResults(results ?? [])
+      lastQuery.current = q
+    } catch (err) {
+      setToast({ message: errorText(err, 'The search failed.'), variant: 'error' })
+    } finally {
+      setSearching(false)
     }
   }, [])
 
@@ -357,7 +464,8 @@ export default function DiscordRoles() {
       variant: job.status === 'failed' || failed > 0 ? 'warning' : 'success',
     })
     loadRoster()
-  }, [job, loadRoster])
+    if (lastQuery.current) runSearch(lastQuery.current)
+  }, [job, loadRoster, runSearch])
 
   const roles = useMemo(() => status?.roles ?? [], [status])
   const settings = status?.settings ?? null
@@ -447,11 +555,12 @@ export default function DiscordRoles() {
       const started = await api.post<DiscordRoleJob>(`${API}/jobs`, {
         action: pending.request.action,
         userIds: pending.preview.userIds,
-        devRoleId: pending.request.devRoleId,
+        roleId: pending.request.roleId,
       })
       if (started) setJob(started)
       setSelected(new Set())
       setLookupText('')
+      setBulkText('')
       return true
     } catch (err) {
       setToast({ message: errorText(err, 'Starting the change failed.'), variant: 'error' })
@@ -459,18 +568,9 @@ export default function DiscordRoles() {
     }
   }
 
-  const search = async () => {
+  const search = () => {
     const q = searchText.trim()
-    if (!q) return
-    setSearching(true)
-    try {
-      const results = await api.get<DiscordMember[]>(`${API}/members/search?q=${encodeURIComponent(q)}`)
-      setSearchResults(results ?? [])
-    } catch (err) {
-      setToast({ message: errorText(err, 'The search failed.'), variant: 'error' })
-    } finally {
-      setSearching(false)
-    }
+    if (q) runSearch(q)
   }
 
   const postPanel = async () => {
@@ -490,7 +590,7 @@ export default function DiscordRoles() {
   const activateRequest = (member: DiscordMember): DiscordRoleChangeRequest => ({
     action: 'activate',
     userIds: [member.id],
-    devRoleId: activateRoleId || undefined,
+    roleId: activateRoleId || undefined,
   })
 
   const devRolesText = (member: DiscordMember) => {
@@ -532,6 +632,11 @@ export default function DiscordRoles() {
             ) : (
               <p className="text-neutral-300">The Discord bot isn&apos;t connected.</p>
             )}
+            <p className="text-xs text-neutral-500">
+              {status.adminCharacters.length > 0
+                ? `Only the Admin accounts of ${status.adminCharacters.join(', ')} can use this page (setting discord_roles_admin_characters).`
+                : 'Every Admin account can use this page (setting discord_roles_admin_characters is empty).'}
+            </p>
             {status.problems.length > 0 && (
               <Banner variant="warning">
                 <div className="flex items-start gap-2">
@@ -793,9 +898,10 @@ export default function DiscordRoles() {
             )}
           </Card>
 
-          <Card title="Add an active dev" icon={UserPlus}>
+          <Card title="Find a member: change their roles" icon={UserPlus}>
             <p className="text-sm text-neutral-400 mb-3">
-              Find anyone in the Discord server by the start of their username or nickname, or by user ID.
+              Find anyone in the Discord server by the start of their username or nickname, or by user ID. Take a role away
+              with its x, give one from the list, or make them an active dev. Every change is previewed first.
             </p>
             <form
               className="flex items-center gap-3"
@@ -820,23 +926,86 @@ export default function DiscordRoles() {
               <div className="mt-3 rounded-lg border border-neutral-800 divide-y divide-neutral-800">
                 {searchResults.length === 0 && <p className="px-4 py-3 text-sm text-neutral-500">Nobody found.</p>}
                 {searchResults.map((m) => (
-                  <div key={m.id} className="flex items-center gap-3 px-4 py-2 text-sm">
-                    <span className="flex-1 text-neutral-200">
-                      {m.label}
-                      {m.isBot && <span className="ml-2 text-xs text-neutral-500">(bot)</span>}
-                    </span>
-                    <span className="text-xs text-neutral-400">{devRolesText(m)}</span>
-                    <button
-                      onClick={() => preview(activateRequest(m), `Make ${m.label} an active dev`)}
-                      disabled={busy || jobRunning || !devRolesSet || m.isBot}
-                      className={greenButton}
-                    >
-                      Make active
-                    </button>
-                  </div>
+                  <MemberRoles
+                    key={m.id}
+                    member={m}
+                    roles={roles}
+                    disabled={busy || jobRunning}
+                    onGive={(roleId) =>
+                      preview({ action: 'add-role', userIds: [m.id], roleId }, `Give ${roleName(roleId)} to ${m.label}`)
+                    }
+                    onTake={(roleId) =>
+                      preview({ action: 'remove-role', userIds: [m.id], roleId }, `Take ${roleName(roleId)} from ${m.label}`)
+                    }
+                    onMakeActive={
+                      devRolesSet && !m.isBot
+                        ? () => preview(activateRequest(m), `Make ${m.label} an active dev`)
+                        : undefined
+                    }
+                  />
                 ))}
               </div>
             )}
+          </Card>
+
+          <Card title="Give or take a role for many people" icon={Users}>
+            <p className="text-sm text-neutral-400 mb-3">
+              Paste @mentions, user IDs, usernames or display names, separated by commas or new lines. You&apos;ll see who
+              matched before anything changes.
+            </p>
+            <div className="flex flex-wrap items-center gap-3 mb-3">
+              <select
+                value={bulkAction}
+                onChange={(e) => setBulkAction(e.target.value === 'remove-role' ? 'remove-role' : 'add-role')}
+                className={compactSelectClass}
+                aria-label="Give or take away"
+              >
+                <option value="add-role">Give</option>
+                <option value="remove-role">Take away</option>
+              </select>
+              <select
+                value={bulkRoleId}
+                onChange={(e) => setBulkRoleId(e.target.value)}
+                className={compactSelectClass}
+                aria-label="Role to give or take away"
+              >
+                <option value="">Pick a role</option>
+                {roles
+                  .filter((r) => r.botCanAssign)
+                  .map((r) => {
+                    const blocked = bulkAction === 'add-role' && r.riskyPermissions.includes('Administrator')
+                    return (
+                      <option key={r.id} value={r.id} disabled={blocked}>
+                        {r.name}
+                        {blocked ? ' (Administrator - give it in Discord)' : ''}
+                      </option>
+                    )
+                  })}
+              </select>
+            </div>
+            <textarea
+              value={bulkText}
+              onChange={(e) => setBulkText(e.target.value)}
+              rows={4}
+              placeholder={'someone, 123456789012345678\nAnother Display Name'}
+              aria-label="People to give the role to or take it from"
+              className={`${inputClass} font-mono`}
+            />
+            <div className="mt-3">
+              <button
+                onClick={() =>
+                  preview(
+                    { action: bulkAction, roleId: bulkRoleId, lookup: bulkText },
+                    `${bulkAction === 'add-role' ? 'Give' : 'Take away'} ${roleName(bulkRoleId)}`,
+                  )
+                }
+                disabled={!bulkRoleId || !bulkText.trim() || busy || jobRunning}
+                className={blueButton}
+              >
+                <Search className="w-4 h-4" />
+                Preview
+              </button>
+            </div>
           </Card>
 
           <Card title="Event role" icon={Calendar}>

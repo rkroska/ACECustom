@@ -47,6 +47,8 @@ export interface DiscordRolesStatus {
   runningJobId: string | null
   /** Set when Discord refused /event: adds the applications.commands scope. */
   commandsScopeUrl: string | null
+  /** Whose accounts may use the page ("+Name"); empty = every Admin account. */
+  adminCharacters: string[]
 }
 
 export interface DiscordMember {
@@ -69,15 +71,15 @@ export interface DiscordRoster {
   fetchedAt: string
 }
 
-export type DiscordRoleAction = 'retire' | 'activate' | 'remove-event'
+export type DiscordRoleAction = 'retire' | 'activate' | 'remove-event' | 'add-role' | 'remove-role'
 
 export interface DiscordRoleChangeRequest {
   action: DiscordRoleAction
   userIds?: string[]
   /** A pasted list of people: mentions, IDs, usernames or display names. */
   lookup?: string
-  /** activate only; default = the first active Dev role. */
-  devRoleId?: string
+  /** activate: the Dev role (default: the first active Dev role). add-role / remove-role: the role. */
+  roleId?: string
   /** remove-event only: everyone who has the Event role. */
   allEventMembers?: boolean
 }
@@ -108,6 +110,8 @@ export interface DiscordPreview {
   ambiguous: DiscordAmbiguous[]
   /** The people the change would really touch: send these to start it. */
   userIds: string[]
+  /** Things to know before confirming, e.g. the role carries moderator permissions. */
+  warnings: string[]
 }
 
 export interface DiscordJobEntry {
