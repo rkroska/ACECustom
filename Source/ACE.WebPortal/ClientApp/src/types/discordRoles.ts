@@ -1,0 +1,136 @@
+/**
+ * Shapes of the Discord Roles endpoints (/api/discord-roles). JSON is camelCase. Discord IDs are strings: they don't fit
+ * in a JavaScript number.
+ */
+
+export interface DiscordRoleSettings {
+  eventRoleId: string
+  retiredDevRoleId: string
+  /** The first one is what "Make active" gives unless another is picked. */
+  activeDevRoleIds: string[]
+  /** "0" = the admin audit channel (Config.js Chat.AdminAuditId). */
+  logChannelId: string
+}
+
+export interface DiscordRoleInfo {
+  id: string
+  name: string
+  /** "#rrggbb", or null for a role without a color. */
+  color: string | null
+  position: number
+  managed: boolean
+  /** Not managed, and below the bot's highest role. */
+  botCanAssign: boolean
+  riskyPermissions: string[]
+}
+
+export interface DiscordChannelInfo {
+  id: string
+  name: string
+}
+
+export interface DiscordRolesStatus {
+  connected: boolean
+  guildId: string | null
+  guildName: string | null
+  botName: string | null
+  botCanManageRoles: boolean
+  /** /event is registered in the Discord server. */
+  eventCommandActive: boolean
+  settings: DiscordRoleSettings
+  /** Highest first, without @everyone. */
+  roles: DiscordRoleInfo[]
+  channels: DiscordChannelInfo[]
+  /** Setup problems, each with its fix. */
+  problems: string[]
+  auditChannelName: string | null
+  runningJobId: string | null
+  /** Set when Discord refused /event: adds the applications.commands scope. */
+  commandsScopeUrl: string | null
+}
+
+export interface DiscordMember {
+  id: string
+  username: string
+  displayName: string
+  /** "Nerd Parade (@nerdparade)" */
+  label: string
+  isBot: boolean
+  roleIds: string[]
+}
+
+export interface DiscordRoster {
+  /** Members with any active Dev role. */
+  active: DiscordMember[]
+  /** Members with the Retired Dev role. */
+  retired: DiscordMember[]
+  eventCount: number
+  memberCount: number
+  fetchedAt: string
+}
+
+export type DiscordRoleAction = 'retire' | 'activate' | 'remove-event'
+
+export interface DiscordRoleChangeRequest {
+  action: DiscordRoleAction
+  userIds?: string[]
+  /** A pasted list of people: mentions, IDs, usernames or display names. */
+  lookup?: string
+  /** activate only; default = the first active Dev role. */
+  devRoleId?: string
+  /** remove-event only: everyone who has the Event role. */
+  allEventMembers?: boolean
+}
+
+export interface DiscordPlannedChange {
+  userId: string
+  name: string
+  add: string[]
+  remove: string[]
+}
+
+export interface DiscordMemberNote {
+  userId: string
+  name: string
+  reason: string
+}
+
+export interface DiscordAmbiguous {
+  text: string
+  matches: string[]
+}
+
+export interface DiscordPreview {
+  action: DiscordRoleAction
+  changes: DiscordPlannedChange[]
+  unchanged: DiscordMemberNote[]
+  notFound: string[]
+  ambiguous: DiscordAmbiguous[]
+  /** The people the change would really touch: send these to start it. */
+  userIds: string[]
+}
+
+export interface DiscordJobEntry {
+  userId: string
+  name: string
+  detail: string
+}
+
+export interface DiscordRoleJob {
+  id: string
+  action: DiscordRoleAction
+  status: 'running' | 'finished' | 'failed'
+  total: number
+  done: number
+  changed: DiscordJobEntry[]
+  unchanged: DiscordJobEntry[]
+  failed: DiscordJobEntry[]
+  startedBy: string
+  startedAt: string
+  finishedAt: string | null
+  error: string | null
+}
+
+export interface DiscordEventPanelResult {
+  messageUrl: string
+}

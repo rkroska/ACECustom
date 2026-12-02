@@ -35,6 +35,7 @@ namespace ACE.Server.Managers
         public const string Economy = "economy";
         public const string ZoneControl = "zone-control";
         public const string KillRates = "kill-rates";
+        public const string DiscordRoles = "discord-roles";
     }
 
     public sealed class PortalPageDefinition
@@ -141,6 +142,8 @@ namespace ACE.Server.Managers
             new(PortalPages.Events, "Server Events", "/events", "Server Management", DefaultRestrictedPageMinLevel),
             new(PortalPages.PortalSecurity, "Portal Security", "/portal-security", "Server Management", DefaultRestrictedPageMinLevel),
             new(PortalPages.PatchNotesAdmin, "Patch Notes", "/patch-notes/manage", "Server Management", DefaultRestrictedPageMinLevel),
+            // owner 2026-12-02: admin accounts only by default (Portal Security can change it)
+            new(PortalPages.DiscordRoles, "Discord Roles", "/discord-roles", "Server Management", (int)AccessLevel.Admin),
             new(PortalPages.CorpseFinder, "Corpse Finder", "/corpse-finder", "Monitoring", DefaultRestrictedPageMinLevel),
             new(PortalPages.PetNaming, "Name Approvals", "/pet-names", "Monitoring", DefaultRestrictedPageMinLevel),
         };

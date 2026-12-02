@@ -318,7 +318,10 @@ namespace ACE.Server.Managers
             _httpClient.Timeout = TimeSpan.FromSeconds(10);
 
             _discordSocketClient = new DiscordSocketClient();
-            
+
+            // /event join|leave, the Join/Leave Event buttons and the portal's Discord Roles page use this same bot
+            DiscordRoleManager.Attach(_discordSocketClient);
+
             // CodeRabbit: Handle fire-and-forget async failures
             Task.Run(async () => 
             {

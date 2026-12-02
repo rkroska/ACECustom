@@ -1,0 +1,1055 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Net;
+using System.Threading;
+using System.Threading.Tasks;
+
+using ACE.Common;
+
+using Discord;
+using Discord.Net;
+using Discord.WebSocket;
+
+using log4net;
+
+namespace ACE.Server.Managers
+{
+    /// <summary>
+    /// Discord role tools (owner 2026-12-02), run by the server's own Discord bot (DiscordChatManager):
+    /// - players give themselves the Event role with /event join (drop it with /event leave) or the Join/Leave Event buttons;
+    /// - admins move people between the active Dev roles and the Retired Dev role on the web portal's Discord Roles page,
+    ///   one at a time or many at once (a preview first, then a background job), and post the Join/Leave Event buttons.
+    /// Settings: ServerConfig discord_event_role_id, discord_retired_dev_role_id, discord_active_dev_role_ids, discord_role_log_channel.
+    /// Listing the server's members needs SERVER MEMBERS INTENT switched on for the bot in the Discord Developer Portal;
+    /// the gateway connection itself is unchanged (no new intents are requested).
+    /// </summary>
+    public static class DiscordRoleManager
+    {
+        private static readonly ILog log = LogManager.GetLogger(typeof(DiscordRoleManager));
+
+        public const string EventCommandName = "event";
+        public const string JoinButtonId = "ilt-event-role:join";
+        public const string LeaveButtonId = "ilt-event-role:leave";
+
+        /// <summary>Up to this many people are read one at a time; more and the whole member list is read once.</summary>
+        private const int MaxFetchOneByOne = 10;
+        private const int MaxJobsKept = 20;
+        private static readonly TimeSpan PlayerCooldown = TimeSpan.FromSeconds(3);
+
+        private const string MembersIntentHelp =
+            "Discord won't list the server's members to the bot. In the Discord Developer Portal open the bot's application > Bot > " +
+            "Privileged Gateway Intents, switch on SERVER MEMBERS INTENT and save, then try again (no restart needed).";
+
+        private const string DefaultPanelTitle = "ILT Events";
+        private const string DefaultPanelText =
+            "Press **Join Event** to get the {role} role and be pinged when ILT events start.\n" +
+            "Press **Leave Event** to stop the pings. You can also type `/event join` or `/event leave`.";
+
+        private static DiscordSocketClient _client;
+        private static readonly ConcurrentDictionary<ulong, DateTime> _lastPlayerUse = new();
+        private static readonly ConcurrentDictionary<string, RoleJob> _jobs = new();
+        private static readonly SemaphoreSlim _jobGate = new(1, 1);
+        private static readonly SemaphoreSlim _commandGate = new(1, 1);
+        private static volatile bool _eventCommandActive;
+        private static volatile string _commandProblem;
+        private static volatile string _runningJobId;
+
+        /// <summary>Hooks the bot's events. DiscordChatManager.Initialize calls this once with the server's bot.</summary>
+        public static void Attach(DiscordSocketClient client)
+        {
+            if (client == null || ReferenceEquals(_client, client))
+                return;
+
+            _client = client;
+            client.Ready += OnReady;
+            client.SlashCommandExecuted += OnSlashCommand;
+            client.ButtonExecuted += OnButton;
+        }
+
+        public static DiscordRoleSettings CurrentSettings() => new(
+            ToId(ServerConfig.discord_event_role_id.Value),
+            ToId(ServerConfig.discord_retired_dev_role_id.Value),
+            DiscordRolePlanner.ParseIdList(ServerConfig.discord_active_dev_role_ids.Value),
+            ToId(ServerConfig.discord_role_log_channel.Value));
+
+        // ---------------------------------------------------------------------------------------------------------------
+        // The Discord server
+        // ---------------------------------------------------------------------------------------------------------------
+
+        private static SocketGuild TryGetGuild()
+        {
+            var client = _client;
+            var serverId = ConfigManager.Config?.Chat?.ServerId ?? 0;
+            if (client == null || serverId <= 0 || client.ConnectionState != ConnectionState.Connected)
+                return null;
+
+            return client.GetGuild((ulong)serverId);
+        }
+
+        private static SocketGuild RequireGuild()
+        {
+            var guild = TryGetGuild();
+            if (guild == null)
+                throw new DiscordRolesException(DescribeConnectionProblem());
+
+            return guild;
+        }
+
+        private static string DescribeConnectionProblem()
+        {
+            var chat = ConfigManager.Config?.Chat;
+            if (chat == null || string.IsNullOrWhiteSpace(chat.DiscordToken))
+                return "The server's Discord bot is off: set Chat.DiscordToken in Config.js and restart the server.";
+            if (_client == null)
+                return "The server's Discord bot hasn't started. Check the server log.";
+            if (_client.ConnectionState != ConnectionState.Connected)
+                return $"The server's Discord bot isn't connected right now ({_client.ConnectionState}). Check the server log, then try again.";
+            if (chat.ServerId <= 0)
+                return "Set Chat.ServerId in Config.js to the ILT Discord server's ID, then restart the server.";
+
+            return $"The bot can't see the Discord server {chat.ServerId} (Chat.ServerId in Config.js). Is the bot in that server?";
+        }
+
+        // ---------------------------------------------------------------------------------------------------------------
+        // Status and settings (the portal page)
+        // ---------------------------------------------------------------------------------------------------------------
+
+        public static DiscordRolesStatusDto GetStatus()
+        {
+            var settings = CurrentSettings();
+            var status = new DiscordRolesStatusDto
+            {
+                Settings = ToSettingsDto(settings),
+                EventCommandActive = _eventCommandActive,
+                RunningJobId = _runningJobId,
+            };
+
+            var guild = TryGetGuild();
+            if (guild == null)
+            {
+                status.Problems.Add(DescribeConnectionProblem());
+                return status;
+            }
+
+            status.Connected = true;
+            status.GuildId = IdText(guild.Id);
+            status.GuildName = guild.Name;
+
+            var me = guild.CurrentUser;
+            var botHierarchy = me?.Hierarchy ?? 0;
+            status.BotName = me == null ? _client?.CurrentUser?.Username : me.Nickname ?? me.Username;
+            status.BotCanManageRoles = me != null && me.GuildPermissions.ManageRoles;
+
+            foreach (var role in guild.Roles.Where(r => !r.IsEveryone).OrderByDescending(r => r.Position))
+            {
+                status.Roles.Add(new DiscordRoleInfoDto
+                {
+                    Id = IdText(role.Id),
+                    Name = role.Name,
+                    Color = role.Color.RawValue == 0 ? null : "#" + role.Color.RawValue.ToString("x6", CultureInfo.InvariantCulture),
+                    Position = role.Position,
+                    Managed = role.IsManaged,
+                    BotCanAssign = !role.IsManaged && role.Position < botHierarchy,
+                    RiskyPermissions = DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue).ToList(),
+                });
+            }
+
+            foreach (var channel in guild.Channels.OrderBy(c => c.Position))
+            {
+                // text and announcement channels; voice channels' chats and threads aren't offered
+                if (channel is not ITextChannel || channel is IVoiceChannel || channel is IThreadChannel)
+                    continue;
+
+                status.Channels.Add(new DiscordChannelInfoDto { Id = IdText(channel.Id), Name = channel.Name });
+            }
+
+            var auditId = ToId(ConfigManager.Config?.Chat?.AdminAuditId ?? 0);
+            status.AuditChannelName = auditId == 0 ? null : guild.GetTextChannel(auditId)?.Name;
+
+            status.Problems.AddRange(FindProblems(guild, settings));
+
+            var commandProblem = _commandProblem;
+            if (commandProblem != null)
+            {
+                status.Problems.Add(commandProblem);
+                status.CommandsScopeUrl = CommandsScopeUrl();
+            }
+
+            return status;
+        }
+
+        private static List<string> FindProblems(SocketGuild guild, DiscordRoleSettings settings)
+        {
+            var problems = new List<string>();
+            var me = guild.CurrentUser;
+            if (me == null)
+            {
+                problems.Add("The bot's own membership in the Discord server hasn't loaded yet. Refresh in a moment.");
+                return problems;
+            }
+
+            var botRole = BotRoleName(me);
+            if (!me.GuildPermissions.ManageRoles)
+                problems.Add($"The bot needs the Manage Roles permission. In Discord: Server Settings > Roles > {botRole} > Permissions, switch on Manage Roles.");
+
+            void CheckRole(ulong roleId, string what)
+            {
+                if (roleId == 0)
+                    return;
+
+                var role = guild.GetRole(roleId);
+                if (role == null)
+                    problems.Add($"The {what} (ID {roleId}) no longer exists in Discord. Pick it again under Settings.");
+                else if (role.IsManaged)
+                    problems.Add($"The {what} ({role.Name}) belongs to a bot or an integration, so nobody can hand it out. Pick another under Settings.");
+                else if (role.Position >= me.Hierarchy)
+                    problems.Add($"The bot can't hand out the {what} ({role.Name}): its highest role has to be above it. In Discord: Server Settings > Roles, drag {botRole} above {role.Name}.");
+            }
+
+            CheckRole(settings.EventRoleId, "Event role");
+            CheckRole(settings.RetiredRoleId, "Retired Dev role");
+            foreach (var activeRoleId in settings.ActiveRoleIds)
+                CheckRole(activeRoleId, "active Dev role");
+
+            var eventRole = settings.EventRoleId == 0 ? null : guild.GetRole(settings.EventRoleId);
+            if (eventRole != null)
+            {
+                var risky = DiscordRolePlanner.RiskyPermissionNames(eventRole.Permissions.RawValue);
+                if (risky.Count > 0)
+                    problems.Add($"The Event role ({eventRole.Name}) carries moderator permissions ({string.Join(", ", risky)}), so /event and the buttons won't hand it out. Take them off in Discord.");
+            }
+
+            if (settings.LogChannelId != 0 && guild.GetTextChannel(settings.LogChannelId) == null)
+                problems.Add("The log channel picked under Settings no longer exists. Pick another one.");
+
+            return problems;
+        }
+
+        public static async Task<DiscordRolesStatusDto> SaveSettingsAsync(DiscordRoleSettingsDto dto, string accountName)
+        {
+            var guild = RequireGuild();
+            if (dto == null)
+                throw new DiscordRolesException("No settings were sent.");
+
+            var settings = new DiscordRoleSettings(
+                ParseId(dto.EventRoleId),
+                ParseId(dto.RetiredDevRoleId),
+                ParseIds(dto.ActiveDevRoleIds),
+                ParseId(dto.LogChannelId));
+
+            var roles = guild.Roles.ToDictionary(
+                r => r.Id,
+                r => new DiscordRoleFacts(r.Id, r.Name, r.IsEveryone, r.IsManaged, r.Permissions.RawValue));
+
+            var errors = DiscordRolePlanner.ValidateSettings(settings, roles);
+            if (settings.LogChannelId != 0 && guild.GetTextChannel(settings.LogChannelId) == null)
+                errors.Add("The log channel isn't a text channel in the Discord server.");
+            if (errors.Count > 0)
+                throw new DiscordRolesException(string.Join(" ", errors));
+
+            ServerConfig.SetValue(nameof(ServerConfig.discord_event_role_id), (long)settings.EventRoleId);
+            ServerConfig.SetValue(nameof(ServerConfig.discord_retired_dev_role_id), (long)settings.RetiredRoleId);
+            ServerConfig.SetValue(nameof(ServerConfig.discord_active_dev_role_ids), DiscordRolePlanner.FormatIdList(settings.ActiveRoleIds));
+            ServerConfig.SetValue(nameof(ServerConfig.discord_role_log_channel), (long)settings.LogChannelId);
+
+            // write them to the database now rather than at the next 5-minute pass
+            var saved = await Task.Run(() => ServerConfig.SaveNow(nameof(ServerConfig.discord_role_log_channel))).ConfigureAwait(false);
+            if (!saved)
+                log.Warn("[DiscordRoles] Settings changed but not written to the database yet; the next property pass writes them.");
+
+            var activeNames = settings.ActiveRoleIds.Count == 0 ? "none" : string.Join(", ", settings.ActiveRoleIds.Select(r => RoleName(guild, r)));
+            var logChannel = settings.LogChannelId == 0 ? "the admin audit channel" : "#" + (guild.GetTextChannel(settings.LogChannelId)?.Name ?? IdText(settings.LogChannelId));
+            var summary = $"Event role: {NameOrNone(guild, settings.EventRoleId)}. Retired Dev role: {NameOrNone(guild, settings.RetiredRoleId)}. " +
+                          $"Active Dev roles: {activeNames}. Log channel: {logChannel}.";
+            log.Info($"[DiscordRoles] {accountName} changed the settings. {summary}");
+
+            await SyncEventCommandAsync().ConfigureAwait(false);
+            await PostLogAsync(guild, $"Discord Roles: {accountName} (web portal) changed the settings. {summary}").ConfigureAwait(false);
+
+            return GetStatus();
+        }
+
+        // ---------------------------------------------------------------------------------------------------------------
+        // /event and the Join/Leave Event buttons (players)
+        // ---------------------------------------------------------------------------------------------------------------
+
+        private static Task OnReady()
+        {
+            _ = Task.Run(() => SyncEventCommandAsync());
+            return Task.CompletedTask;
+        }
+
+        /// <summary>Registers /event while an Event role is picked, and removes it when none is.</summary>
+        public static async Task SyncEventCommandAsync()
+        {
+            await _commandGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                var guild = TryGetGuild();
+                if (guild == null)
+                    return;
+
+                if (CurrentSettings().EventRoleId != 0)
+                {
+                    // creating a command with a name that already exists replaces it
+                    await guild.CreateApplicationCommandAsync(BuildEventCommand()).ConfigureAwait(false);
+                    _eventCommandActive = true;
+                    log.Info($"[DiscordRoles] /{EventCommandName} is registered in {guild.Name}.");
+                }
+                else
+                {
+                    var commands = await guild.GetApplicationCommandsAsync().ConfigureAwait(false);
+                    foreach (var command in commands.Where(c => c.Name == EventCommandName))
+                        await command.DeleteAsync().ConfigureAwait(false);
+
+                    _eventCommandActive = false;
+                }
+
+                _commandProblem = null;
+            }
+            catch (HttpException ex) when (ex.HttpCode == HttpStatusCode.Forbidden)
+            {
+                _commandProblem = "Discord wouldn't let the bot add the /event command (Missing Access): the bot was invited without the " +
+                                  "applications.commands scope. Open the link below, pick the ILT server, then press Register /event again.";
+                log.Warn($"[DiscordRoles] /{EventCommandName} refused by Discord: {ex.Message}");
+            }
+            catch (Exception ex)
+            {
+                _commandProblem = $"Couldn't update the /event command: {ex.Message}";
+                log.Error($"[DiscordRoles] /{EventCommandName} update failed", ex);
+            }
+            finally
+            {
+                _commandGate.Release();
+            }
+        }
+
+        private static SlashCommandProperties BuildEventCommand() =>
+            new SlashCommandBuilder()
+                .WithName(EventCommandName)
+                .WithDescription("Get or drop the Event role (pinged when ILT events start)")
+                .AddOption("join", ApplicationCommandOptionType.SubCommand, "Get the Event role so you're pinged when ILT events start")
+                .AddOption("leave", ApplicationCommandOptionType.SubCommand, "Drop the Event role")
+                .Build();
+
+        private static Task OnSlashCommand(SocketSlashCommand command)
+        {
+            if (command.CommandName != EventCommandName)
+                return Task.CompletedTask;
+
+            var subcommand = command.Data.Options.FirstOrDefault()?.Name;
+            var join = !string.Equals(subcommand, "leave", StringComparison.OrdinalIgnoreCase);
+            _ = Task.Run(() => SetEventRoleAsync(command, join));
+            return Task.CompletedTask;
+        }
+
+        private static Task OnButton(SocketMessageComponent component)
+        {
+            var customId = component.Data.CustomId;
+            if (customId != JoinButtonId && customId != LeaveButtonId)
+                return Task.CompletedTask;
+
+            _ = Task.Run(() => SetEventRoleAsync(component, customId == JoinButtonId));
+            return Task.CompletedTask;
+        }
+
+        private static async Task SetEventRoleAsync(SocketInteraction interaction, bool join)
+        {
+            try
+            {
+                if (!TryStartPlayerUse(interaction.User.Id))
+                {
+                    await interaction.RespondAsync("One moment - try again in a few seconds.", ephemeral: true).ConfigureAwait(false);
+                    return;
+                }
+
+                await interaction.DeferAsync(ephemeral: true).ConfigureAwait(false);
+                var reply = await ChangeEventRoleAsync(interaction, join).ConfigureAwait(false);
+                await interaction.FollowupAsync(reply, ephemeral: true, allowedMentions: AllowedMentions.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[DiscordRoles] Event role change for {interaction.User?.Username} failed", ex);
+                try
+                {
+                    const string sorry = "Something went wrong changing your Event role. Please try again later, or let staff know.";
+                    if (interaction.HasResponded)
+                        await interaction.FollowupAsync(sorry, ephemeral: true).ConfigureAwait(false);
+                    else
+                        await interaction.RespondAsync(sorry, ephemeral: true).ConfigureAwait(false);
+                }
+                catch (Exception replyEx)
+                {
+                    log.Warn($"[DiscordRoles] Couldn't tell {interaction.User?.Username} the change failed: {replyEx.Message}");
+                }
+            }
+        }
+
+        private static async Task<string> ChangeEventRoleAsync(SocketInteraction interaction, bool join)
+        {
+            var guild = TryGetGuild();
+            if (guild == null || interaction.GuildId != guild.Id || interaction.User is not SocketGuildUser member)
+                return "The Event role can only be changed inside the ILT Discord server.";
+
+            var settings = CurrentSettings();
+            var role = settings.EventRoleId == 0 ? null : guild.GetRole(settings.EventRoleId);
+            var problem = EventRoleProblem(guild, role);
+            if (problem != null)
+            {
+                log.Warn($"[DiscordRoles] Event role not changed for {member.Username}: {problem}");
+                return "The Event role isn't available right now. Please let staff know.";
+            }
+
+            var has = member.Roles.Any(r => r.Id == role.Id);
+            if (join && has)
+                return $"You already have the {role.Name} role.";
+            if (!join && !has)
+                return $"You don't have the {role.Name} role, so there's nothing to drop.";
+
+            if (join)
+            {
+                await member.AddRoleAsync(role.Id, Reason("Asked for it (/event join or the Join Event button)")).ConfigureAwait(false);
+                return $"You now have the {role.Name} role - you'll be pinged when ILT events start. Use /event leave to drop it.";
+            }
+
+            await member.RemoveRoleAsync(role.Id, Reason("Asked to drop it (/event leave or the Leave Event button)")).ConfigureAwait(false);
+            return $"Dropped the {role.Name} role. You won't be pinged for events anymore.";
+        }
+
+        /// <summary>Why the Event role can't be handed out right now, or null when it can.</summary>
+        private static string EventRoleProblem(SocketGuild guild, SocketRole role)
+        {
+            if (role == null)
+                return CurrentSettings().EventRoleId == 0 ? "no Event role is picked" : "the Event role no longer exists";
+            if (role.IsManaged || role.IsEveryone)
+                return $"{role.Name} can't be handed out";
+
+            var risky = DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue);
+            if (risky.Count > 0)
+                return $"{role.Name} carries moderator permissions ({string.Join(", ", risky)})";
+
+            var me = guild.CurrentUser;
+            if (me == null || !me.GuildPermissions.ManageRoles)
+                return "the bot is missing the Manage Roles permission";
+            if (role.Position >= me.Hierarchy)
+                return $"the bot's highest role isn't above {role.Name}";
+
+            return null;
+        }
+
+        private static bool TryStartPlayerUse(ulong userId)
+        {
+            var now = DateTime.UtcNow;
+            if (_lastPlayerUse.TryGetValue(userId, out var last) && now - last < PlayerCooldown)
+                return false;
+
+            _lastPlayerUse[userId] = now;
+
+            if (_lastPlayerUse.Count > 5000)
+            {
+                foreach (var stale in _lastPlayerUse.Where(p => now - p.Value > TimeSpan.FromMinutes(5)).Select(p => p.Key).ToList())
+                    _lastPlayerUse.TryRemove(stale, out _);
+            }
+
+            return true;
+        }
+
+        /// <summary>Posts the Join/Leave Event buttons in a channel. The buttons keep working across restarts.</summary>
+        public static async Task<DiscordEventPanelResult> PostEventPanelAsync(DiscordEventPanelRequest request, string accountName)
+        {
+            var guild = RequireGuild();
+            var settings = CurrentSettings();
+            var role = settings.EventRoleId == 0 ? null : guild.GetRole(settings.EventRoleId);
+            if (role == null)
+                throw new DiscordRolesException("Pick the Event role under Settings first.");
+
+            var problem = EventRoleProblem(guild, role);
+            if (problem != null)
+                throw new DiscordRolesException($"The buttons wouldn't work yet: {problem}.");
+
+            var channelId = ParseId(request?.ChannelId);
+            var channel = channelId == 0 ? null : guild.GetTextChannel(channelId);
+            if (channel == null)
+                throw new DiscordRolesException("Pick a text channel for the buttons.");
+
+            var permissions = guild.CurrentUser.GetPermissions(channel);
+            if (!permissions.ViewChannel || !permissions.SendMessages || !permissions.EmbedLinks)
+                throw new DiscordRolesException($"The bot needs View Channel, Send Messages and Embed Links in #{channel.Name}.");
+
+            var title = string.IsNullOrWhiteSpace(request.Title) ? DefaultPanelTitle : request.Title.Trim();
+            var text = string.IsNullOrWhiteSpace(request.Description) ? DefaultPanelText : request.Description.Trim();
+            if (title.Length > 256)
+                throw new DiscordRolesException("The title can be at most 256 characters.");
+            if (text.Length > 4000)
+                throw new DiscordRolesException("The text can be at most 4,000 characters.");
+
+            var embed = new EmbedBuilder()
+                .WithTitle(title)
+                .WithDescription(text.Replace("{role}", role.Mention))
+                .WithColor(role.Color.RawValue != 0 ? role.Color : new Color(46, 125, 50))
+                .Build();
+
+            var buttons = new ComponentBuilder()
+                .WithButton("Join Event", JoinButtonId, ButtonStyle.Success)
+                .WithButton("Leave Event", LeaveButtonId, ButtonStyle.Secondary)
+                .Build();
+
+            var message = await channel.SendMessageAsync(embed: embed, components: buttons, allowedMentions: AllowedMentions.None).ConfigureAwait(false);
+            var url = $"https://discord.com/channels/{guild.Id}/{channel.Id}/{message.Id}";
+
+            log.Info($"[DiscordRoles] {accountName} posted the Join/Leave Event buttons in #{channel.Name}: {url}");
+            await PostLogAsync(guild, $"Discord Roles: {accountName} (web portal) posted the Join/Leave Event buttons in #{channel.Name}: {url}").ConfigureAwait(false);
+
+            return new DiscordEventPanelResult { MessageUrl = url };
+        }
+
+        // ---------------------------------------------------------------------------------------------------------------
+        // Members, previews and changes (the portal page)
+        // ---------------------------------------------------------------------------------------------------------------
+
+        public static async Task<DiscordRosterDto> GetRosterAsync()
+        {
+            var guild = RequireGuild();
+            var settings = CurrentSettings();
+            var members = (await FetchAllMembersAsync(guild).ConfigureAwait(false)).Select(ToMemberInfo).ToList();
+
+            List<DiscordMemberDto> Pick(Func<DiscordMemberInfo, bool> filter) => members
+                .Where(m => !m.IsBot && filter(m))
+                .OrderBy(m => m.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .Select(ToMemberDto)
+                .ToList();
+
+            return new DiscordRosterDto
+            {
+                Active = Pick(m => settings.ActiveRoleIds.Any(m.HasRole)),
+                Retired = Pick(m => m.HasRole(settings.RetiredRoleId)),
+                EventCount = members.Count(m => m.HasRole(settings.EventRoleId)),
+                MemberCount = members.Count,
+                FetchedAt = DateTime.UtcNow,
+            };
+        }
+
+        /// <summary>Finds members by username or nickname (as Discord's member search does), or one member by ID.</summary>
+        public static async Task<List<DiscordMemberDto>> SearchMembersAsync(string query)
+        {
+            var guild = RequireGuild();
+            var text = (query ?? "").Trim().TrimStart('@').Trim();
+            if (text.Length == 0)
+                return new List<DiscordMemberDto>();
+            if (text.Length > 100)
+                text = text.Substring(0, 100);
+
+            if (DiscordRolePlanner.TryParseId(text, out var userId))
+            {
+                var user = await _client.Rest.GetGuildUserAsync(guild.Id, userId).ConfigureAwait(false);
+                var found = new List<DiscordMemberDto>();
+                if (user != null)
+                    found.Add(ToMemberDto(ToMemberInfo(user)));
+                return found;
+            }
+
+            try
+            {
+                var users = await ((IGuild)guild).SearchUsersAsync(text, 25).ConfigureAwait(false);
+                return users.Select(u => ToMemberDto(ToMemberInfo(u))).ToList();
+            }
+            catch (HttpException ex) when (ex.HttpCode == HttpStatusCode.Forbidden)
+            {
+                throw new DiscordRolesException(MembersIntentHelp);
+            }
+        }
+
+        /// <summary>What a change would do, without doing it.</summary>
+        public static async Task<DiscordPreviewDto> PreviewAsync(DiscordRoleChangeRequest request)
+        {
+            var guild = RequireGuild();
+            var plan = PrepareRequest(guild, request);
+            var preview = new DiscordPreviewDto { Action = DiscordRolePlanner.ActionKey(plan.Action) };
+
+            var targetIds = new List<ulong>();
+            Dictionary<ulong, IGuildUser> members = null;
+
+            if (request.AllEventMembers || !string.IsNullOrWhiteSpace(request.Lookup))
+            {
+                var all = await FetchAllMembersAsync(guild).ConfigureAwait(false);
+                members = new Dictionary<ulong, IGuildUser>();
+                foreach (var user in all)
+                    members[user.Id] = user;
+
+                var infos = all.Select(ToMemberInfo).ToList();
+
+                if (request.AllEventMembers)
+                    targetIds.AddRange(infos.Where(m => m.HasRole(plan.Settings.EventRoleId)).Select(m => m.Id));
+
+                if (!string.IsNullOrWhiteSpace(request.Lookup))
+                {
+                    var lookup = DiscordRolePlanner.ResolveLookup(request.Lookup, infos);
+                    targetIds.AddRange(lookup.UserIds);
+                    preview.NotFound.AddRange(lookup.NotFound);
+                    foreach (var ambiguous in lookup.Ambiguous)
+                    {
+                        preview.Ambiguous.Add(new DiscordAmbiguousDto
+                        {
+                            Text = ambiguous.Text,
+                            Matches = ambiguous.Matches.Select(matchId => ToMemberInfo(members[matchId]).Label).ToList(),
+                        });
+                    }
+                }
+            }
+
+            targetIds.AddRange(ParseIds(request.UserIds));
+            targetIds = targetIds.Distinct().ToList();
+            if (targetIds.Count > DiscordRolePlanner.MaxUsersPerRequest)
+                throw new DiscordRolesException($"That's {targetIds.Count} people; one change can name at most {DiscordRolePlanner.MaxUsersPerRequest}.");
+
+            members ??= await FetchMembersAsync(guild, targetIds).ConfigureAwait(false);
+
+            foreach (var targetId in targetIds)
+            {
+                if (!members.TryGetValue(targetId, out var user))
+                {
+                    preview.NotFound.Add(IdText(targetId));
+                    continue;
+                }
+
+                var member = ToMemberInfo(user);
+                var change = DiscordRolePlanner.Plan(plan.Action, member, plan.Settings, plan.DevRoleId);
+                if (change == null)
+                {
+                    preview.Unchanged.Add(Note(member, member.IsBot ? DiscordRolePlanner.BotReason : DiscordRolePlanner.UnchangedReason(plan.Action)));
+                    continue;
+                }
+
+                preview.Changes.Add(new DiscordPlannedChangeDto
+                {
+                    UserId = IdText(member.Id),
+                    Name = member.Label,
+                    Add = change.Add.Select(r => RoleName(guild, r)).ToList(),
+                    Remove = change.Remove.Select(r => RoleName(guild, r)).ToList(),
+                });
+            }
+
+            preview.UserIds = preview.Changes.Select(c => c.UserId).ToList();
+            return preview;
+        }
+
+        /// <summary>Starts a change in the background; poll GetJob for its progress. One change runs at a time.</summary>
+        public static DiscordRoleJobDto StartJob(DiscordRoleChangeRequest request, string accountName)
+        {
+            var guild = RequireGuild();
+            var plan = PrepareRequest(guild, request);
+            var userIds = ParseIds(request.UserIds);
+            if (userIds.Count == 0)
+                throw new DiscordRolesException("No one to change.");
+            if (userIds.Count > DiscordRolePlanner.MaxUsersPerRequest)
+                throw new DiscordRolesException($"That's {userIds.Count} people; one change can name at most {DiscordRolePlanner.MaxUsersPerRequest}.");
+
+            if (!_jobGate.Wait(0))
+                throw new DiscordRolesException("Another role change is still running. Wait for it to finish, then try again.", busy: true);
+
+            RoleJob job;
+            try
+            {
+                job = new RoleJob(plan.Action, accountName, userIds.Count);
+                _jobs[job.Id] = job;
+                _runningJobId = job.Id;
+                ForgetOldJobs();
+            }
+            catch
+            {
+                _jobGate.Release();
+                throw;
+            }
+
+            log.Info($"[DiscordRoles] {accountName} started '{DiscordRolePlanner.ActionKey(plan.Action)}' for {userIds.Count} member(s) (job {job.Id}).");
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await RunJobAsync(job, plan, userIds).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[DiscordRoles] Job {job.Id} stopped", ex);
+                    job.Finish(ex is DiscordRolesException ? ex.Message : $"Stopped: {ex.Message}");
+                }
+                finally
+                {
+                    _runningJobId = null;
+                    _jobGate.Release();
+                }
+            });
+
+            return job.Snapshot();
+        }
+
+        public static DiscordRoleJobDto GetJob(string id) =>
+            !string.IsNullOrEmpty(id) && _jobs.TryGetValue(id, out var job) ? job.Snapshot() : null;
+
+        private static async Task RunJobAsync(RoleJob job, PreparedChange plan, List<ulong> userIds)
+        {
+            var guild = RequireGuild();
+            var members = await FetchMembersAsync(guild, userIds).ConfigureAwait(false);
+            var reason = $"Web portal Discord Roles: {DiscordRolePlanner.ActionKey(plan.Action)} by {job.StartedBy}";
+
+            foreach (var userId in userIds)
+            {
+                if (!members.TryGetValue(userId, out var user))
+                {
+                    job.RecordFailed(IdText(userId), IdText(userId), "not in the Discord server");
+                    continue;
+                }
+
+                var member = ToMemberInfo(user);
+                var change = DiscordRolePlanner.Plan(plan.Action, member, plan.Settings, plan.DevRoleId);
+                if (change == null)
+                {
+                    job.RecordUnchanged(IdText(userId), member.Label, member.IsBot ? DiscordRolePlanner.BotReason : DiscordRolePlanner.UnchangedReason(plan.Action));
+                    continue;
+                }
+
+                try
+                {
+                    // add before taking away: if Discord stops halfway, someone keeps both roles rather than losing both
+                    foreach (var roleId in change.Add)
+                        await user.AddRoleAsync(roleId, Reason(reason)).ConfigureAwait(false);
+                    foreach (var roleId in change.Remove)
+                        await user.RemoveRoleAsync(roleId, Reason(reason)).ConfigureAwait(false);
+
+                    job.RecordChanged(IdText(userId), member.Label, DescribeChange(guild, change));
+                }
+                catch (HttpException ex)
+                {
+                    job.RecordFailed(IdText(userId), member.Label, DescribeFailure(ex));
+                }
+                catch (Exception ex)
+                {
+                    job.RecordFailed(IdText(userId), member.Label, ex.Message);
+                }
+            }
+
+            job.Finish();
+
+            var done = job.Snapshot();
+            log.Info($"[DiscordRoles] Job {done.Id} ({done.Action}) by {done.StartedBy}: {done.Changed.Count} changed, {done.Unchanged.Count} already right, {done.Failed.Count} failed.");
+
+            var summary = DiscordRolePlanner.BuildJobSummary(
+                done.StartedBy,
+                plan.Action,
+                RoleSummary(guild, plan),
+                done.Changed.Select(e => e.Name).ToList(),
+                done.Unchanged.Count,
+                done.Failed.Select(e => $"{e.Name} ({e.Detail})").ToList());
+            await PostLogAsync(guild, summary).ConfigureAwait(false);
+        }
+
+        private sealed class PreparedChange
+        {
+            public DiscordRoleAction Action { get; init; }
+            public DiscordRoleSettings Settings { get; init; }
+            public ulong DevRoleId { get; init; }
+        }
+
+        private static PreparedChange PrepareRequest(SocketGuild guild, DiscordRoleChangeRequest request)
+        {
+            if (request == null)
+                throw new DiscordRolesException("Nothing to change.");
+            if (!DiscordRolePlanner.TryParseAction(request.Action, out var action))
+                throw new DiscordRolesException($"Unknown action '{request.Action}'.");
+
+            var settings = CurrentSettings();
+            ulong devRoleId = 0;
+            if (action == DiscordRoleAction.Activate)
+            {
+                devRoleId = ParseId(request.DevRoleId);
+                if (devRoleId == 0)
+                    devRoleId = settings.ActiveRoleIds.FirstOrDefault();
+            }
+
+            var problem = DiscordRolePlanner.CheckSettingsForAction(action, settings, devRoleId);
+            if (problem != null)
+                throw new DiscordRolesException(problem);
+
+            if (request.AllEventMembers && action != DiscordRoleAction.RemoveEvent)
+                throw new DiscordRolesException("\"Everyone with the Event role\" only goes with removing the Event role.");
+
+            CheckBotCanManage(guild, DiscordRolePlanner.RolesTouched(action, settings, devRoleId));
+            return new PreparedChange { Action = action, Settings = settings, DevRoleId = devRoleId };
+        }
+
+        private static void CheckBotCanManage(SocketGuild guild, IEnumerable<ulong> roleIds)
+        {
+            var me = guild.CurrentUser;
+            if (me == null)
+                throw new DiscordRolesException("The bot's own membership in the Discord server hasn't loaded yet. Try again in a moment.");
+            if (!me.GuildPermissions.ManageRoles)
+                throw new DiscordRolesException($"The bot needs the Manage Roles permission. In Discord: Server Settings > Roles > {BotRoleName(me)} > Permissions, switch on Manage Roles.");
+
+            foreach (var roleId in roleIds)
+            {
+                var role = guild.GetRole(roleId);
+                if (role == null)
+                    throw new DiscordRolesException($"The role with ID {roleId} no longer exists in Discord. Pick it again under Settings.");
+                if (role.IsManaged || role.IsEveryone)
+                    throw new DiscordRolesException($"{role.Name} can't be handed out by anyone (it belongs to a bot or an integration).");
+                if (role.Position >= me.Hierarchy)
+                    throw new DiscordRolesException($"The bot can't hand out {role.Name}: its highest role has to be above it. In Discord: Server Settings > Roles, drag {BotRoleName(me)} above {role.Name}.");
+            }
+        }
+
+        private static async Task<IReadOnlyCollection<IGuildUser>> FetchAllMembersAsync(SocketGuild guild)
+        {
+            try
+            {
+                // without the members gateway intent the cache isn't complete, so this reads the list from Discord's REST API
+                return await ((IGuild)guild).GetUsersAsync(CacheMode.AllowDownload).ConfigureAwait(false);
+            }
+            catch (HttpException ex) when (ex.HttpCode == HttpStatusCode.Forbidden)
+            {
+                throw new DiscordRolesException(MembersIntentHelp);
+            }
+        }
+
+        /// <summary>Reads these members fresh from Discord (the gateway cache may hold old roles). Missing = not in the server.</summary>
+        private static async Task<Dictionary<ulong, IGuildUser>> FetchMembersAsync(SocketGuild guild, IReadOnlyCollection<ulong> userIds)
+        {
+            var result = new Dictionary<ulong, IGuildUser>();
+            if (userIds.Count > MaxFetchOneByOne)
+            {
+                var wanted = new HashSet<ulong>(userIds);
+                foreach (var user in await FetchAllMembersAsync(guild).ConfigureAwait(false))
+                {
+                    if (wanted.Contains(user.Id))
+                        result[user.Id] = user;
+                }
+
+                return result;
+            }
+
+            foreach (var userId in userIds)
+            {
+                var user = await _client.Rest.GetGuildUserAsync(guild.Id, userId).ConfigureAwait(false);
+                if (user != null)
+                    result[userId] = user;
+            }
+
+            return result;
+        }
+
+        // ---------------------------------------------------------------------------------------------------------------
+        // The record of changes
+        // ---------------------------------------------------------------------------------------------------------------
+
+        private static async Task PostLogAsync(SocketGuild guild, string text)
+        {
+            try
+            {
+                var channelId = CurrentSettings().LogChannelId;
+                if (channelId == 0)
+                    channelId = ToId(ConfigManager.Config?.Chat?.AdminAuditId ?? 0);
+                if (channelId == 0)
+                    return;
+
+                var channel = guild.GetTextChannel(channelId);
+                if (channel == null)
+                {
+                    log.Warn($"[DiscordRoles] Log channel {channelId} not found; not posted: {text}");
+                    return;
+                }
+
+                if (text.Length > 2000)
+                    text = text.Substring(0, 2000);
+
+                await channel.SendMessageAsync(text, allowedMentions: AllowedMentions.None).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                log.Warn($"[DiscordRoles] Couldn't post to the log channel: {ex.Message}");
+            }
+        }
+
+        private static string RoleSummary(SocketGuild guild, PreparedChange plan) => plan.Action switch
+        {
+            DiscordRoleAction.Retire =>
+                $"{string.Join(", ", plan.Settings.ActiveRoleIds.Select(r => RoleName(guild, r)))} -> {RoleName(guild, plan.Settings.RetiredRoleId)}",
+            DiscordRoleAction.Activate => plan.Settings.RetiredRoleId == 0
+                ? $"-> {RoleName(guild, plan.DevRoleId)}"
+                : $"{RoleName(guild, plan.Settings.RetiredRoleId)} -> {RoleName(guild, plan.DevRoleId)}",
+            DiscordRoleAction.RemoveEvent => RoleName(guild, plan.Settings.EventRoleId),
+            _ => "",
+        };
+
+        private static string DescribeChange(SocketGuild guild, DiscordRoleChange change)
+        {
+            var parts = new List<string>();
+            if (change.Remove.Count > 0)
+                parts.Add("removed " + string.Join(", ", change.Remove.Select(r => RoleName(guild, r))));
+            if (change.Add.Count > 0)
+                parts.Add("added " + string.Join(", ", change.Add.Select(r => RoleName(guild, r))));
+            return string.Join("; ", parts);
+        }
+
+        private static string DescribeFailure(HttpException ex) => ex.HttpCode switch
+        {
+            HttpStatusCode.NotFound => "not in the Discord server any more",
+            HttpStatusCode.Forbidden => "Discord refused: check the bot's highest role is above these roles",
+            _ => $"Discord error {(int)ex.HttpCode}: {ex.Reason ?? ex.Message}",
+        };
+
+        // ---------------------------------------------------------------------------------------------------------------
+        // Jobs
+        // ---------------------------------------------------------------------------------------------------------------
+
+        private sealed class RoleJob
+        {
+            private readonly object _lock = new();
+            private readonly DiscordRoleJobDto _state;
+
+            public RoleJob(DiscordRoleAction action, string startedBy, int total)
+            {
+                _state = new DiscordRoleJobDto
+                {
+                    Id = Guid.NewGuid().ToString("N"),
+                    Action = DiscordRolePlanner.ActionKey(action),
+                    Status = "running",
+                    Total = total,
+                    StartedBy = startedBy,
+                    StartedAt = DateTime.UtcNow,
+                };
+            }
+
+            public string Id => _state.Id;
+            public string StartedBy => _state.StartedBy;
+            public DateTime StartedAt => _state.StartedAt;
+
+            public bool IsRunning
+            {
+                get
+                {
+                    lock (_lock)
+                        return _state.Status == "running";
+                }
+            }
+
+            public void RecordChanged(string userId, string name, string detail) => Record(_state.Changed, userId, name, detail);
+            public void RecordUnchanged(string userId, string name, string detail) => Record(_state.Unchanged, userId, name, detail);
+            public void RecordFailed(string userId, string name, string detail) => Record(_state.Failed, userId, name, detail);
+
+            private void Record(List<DiscordJobEntryDto> list, string userId, string name, string detail)
+            {
+                lock (_lock)
+                {
+                    list.Add(new DiscordJobEntryDto { UserId = userId, Name = name, Detail = detail });
+                    _state.Done++;
+                }
+            }
+
+            public void Finish(string error = null)
+            {
+                lock (_lock)
+                {
+                    if (_state.Status != "running")
+                        return;
+
+                    _state.Status = error == null ? "finished" : "failed";
+                    _state.Error = error;
+                    _state.FinishedAt = DateTime.UtcNow;
+                }
+            }
+
+            public DiscordRoleJobDto Snapshot()
+            {
+                lock (_lock)
+                {
+                    return new DiscordRoleJobDto
+                    {
+                        Id = _state.Id,
+                        Action = _state.Action,
+                        Status = _state.Status,
+                        Total = _state.Total,
+                        Done = _state.Done,
+                        Changed = _state.Changed.ToList(),
+                        Unchanged = _state.Unchanged.ToList(),
+                        Failed = _state.Failed.ToList(),
+                        StartedBy = _state.StartedBy,
+                        StartedAt = _state.StartedAt,
+                        FinishedAt = _state.FinishedAt,
+                        Error = _state.Error,
+                    };
+                }
+            }
+        }
+
+        private static void ForgetOldJobs()
+        {
+            if (_jobs.Count <= MaxJobsKept)
+                return;
+
+            foreach (var old in _jobs.Values.Where(j => !j.IsRunning).OrderBy(j => j.StartedAt).Take(_jobs.Count - MaxJobsKept).ToList())
+                _jobs.TryRemove(old.Id, out _);
+        }
+
+        // ---------------------------------------------------------------------------------------------------------------
+        // Small helpers
+        // ---------------------------------------------------------------------------------------------------------------
+
+        private static ulong ToId(long value) => value > 0 ? (ulong)value : 0;
+
+        private static string IdText(ulong id) => id.ToString(CultureInfo.InvariantCulture);
+
+        private static ulong ParseId(string text) => DiscordRolePlanner.TryParseId(text, out var id) ? id : 0;
+
+        private static List<ulong> ParseIds(IEnumerable<string> texts) =>
+            (texts ?? Enumerable.Empty<string>()).Select(ParseId).Where(id => id != 0).Distinct().ToList();
+
+        private static RequestOptions Reason(string text) =>
+            new() { AuditLogReason = text.Length > 500 ? text.Substring(0, 500) : text };
+
+        private static string RoleName(SocketGuild guild, ulong roleId) => guild.GetRole(roleId)?.Name ?? IdText(roleId);
+
+        private static string NameOrNone(SocketGuild guild, ulong roleId) => roleId == 0 ? "none" : RoleName(guild, roleId);
+
+        private static string BotRoleName(SocketGuildUser me) =>
+            me.Roles.Where(r => !r.IsEveryone).OrderByDescending(r => r.Position).FirstOrDefault()?.Name ?? "the bot's role";
+
+        /// <summary>Re-authorizing with only the applications.commands scope leaves the bot's permissions alone.</summary>
+        private static string CommandsScopeUrl()
+        {
+            // the bot user's ID is its application's ID (true for every bot made since 2016)
+            var applicationId = _client?.CurrentUser?.Id ?? 0;
+            return applicationId == 0 ? null : $"https://discord.com/oauth2/authorize?client_id={applicationId}&scope=applications.commands";
+        }
+
+        private static DiscordMemberInfo ToMemberInfo(IGuildUser user) =>
+            new(user.Id, user.Username, user.GlobalName, user.Nickname, user.IsBot, user.RoleIds);
+
+        private static DiscordMemberDto ToMemberDto(DiscordMemberInfo member) => new()
+        {
+            Id = IdText(member.Id),
+            Username = member.Username,
+            DisplayName = member.DisplayName,
+            Label = member.Label,
+            IsBot = member.IsBot,
+            RoleIds = member.RoleIds.Select(IdText).ToList(),
+        };
+
+        private static DiscordMemberNoteDto Note(DiscordMemberInfo member, string reason) => new()
+        {
+            UserId = IdText(member.Id),
+            Name = member.Label,
+            Reason = reason,
+        };
+
+        private static DiscordRoleSettingsDto ToSettingsDto(DiscordRoleSettings settings) => new()
+        {
+            EventRoleId = IdText(settings.EventRoleId),
+            RetiredDevRoleId = IdText(settings.RetiredRoleId),
+            ActiveDevRoleIds = settings.ActiveRoleIds.Select(IdText).ToList(),
+            LogChannelId = IdText(settings.LogChannelId),
+        };
+    }
+}
