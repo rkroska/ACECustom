@@ -304,19 +304,20 @@ export default function KillRates() {
    * entry so Back undoes it; typing and corrections replace the current entry (push = false), so Back is not one step per key.
    * A write whose settings are already in the URL (the window, chip or page already selected) does nothing.
    * opts.dropColumnSort: a window switch, which drops a sort on one hour or day column.
-   * opts.expect: write only while the URL still holds these values (a correction must not undo a click made meanwhile).
+   * opts.expectSearch: write only while the address bar's query is exactly this (a correction must not undo a click made
+   * meanwhile).
    */
   const setParam = useCallback(
     (
       changes: Record<string, string | null>,
       push = true,
-      opts: { dropColumnSort?: boolean; expect?: Record<string, string | null> } = {},
+      opts: { dropColumnSort?: boolean; expectSearch?: string } = {},
     ) => {
       // built on the address bar, not the rendered params: the router applies URL changes as transitions, so the rendered
       // params can lag a click still in flight, and a write built on them would undo it (the page lives in a HashRouter)
       const current = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
       if (Object.entries(changes).every(([key, value]) => current.get(key) === value)) return
-      if (opts.expect && Object.entries(opts.expect).some(([key, value]) => current.get(key) !== value)) return
+      if (opts.expectSearch !== undefined && current.toString() !== opts.expectSearch) return
       const next = new URLSearchParams(current)
       for (const [key, value] of Object.entries(changes)) {
         if (value === null) next.delete(key)
@@ -480,12 +481,12 @@ export default function KillRates() {
   useEffect(() => {
     // (this effect runs after the fetch effect of the same commit, so a window switch has already taken a new number)
     if (data === null || freshFor !== generation.current) return
-    // each correction applies only while the URL still holds the value it corrects, in the window whose report it was
-    // made from (a click or a window switch meanwhile wins)
-    const rawHours = params.get('hours')
-    if (sortGone) setParam({ sort: null, dir: null }, false, { expect: { sort: requestedSort, hours: rawHours } })   // also page 1
-    else if (rawPage !== shownPage) setParam({ page: shownPage }, false, { expect: { page: rawPage, hours: rawHours } })
-  }, [data, freshFor, sortGone, requestedSort, rawPage, shownPage, params, setParam])
+    // a correction applies only while the address bar is exactly the URL this render was drawn from: any click or window
+    // switch made meanwhile (page, sort, filter...) wins, and the correction is redone from the next render if still needed
+    const drawnFrom = params.toString()
+    if (sortGone) setParam({ sort: null, dir: null }, false, { expectSearch: drawnFrom })   // also back to page 1
+    else if (rawPage !== shownPage) setParam({ page: shownPage }, false, { expectSearch: drawnFrom })
+  }, [data, freshFor, sortGone, rawPage, shownPage, params, setParam])
 
   const filtersOn = query !== '' || playingNow || tier !== null || styleFilter !== null
   /** Drops the search, Playing now, tier and style filters (not the window, sort or page size). */
