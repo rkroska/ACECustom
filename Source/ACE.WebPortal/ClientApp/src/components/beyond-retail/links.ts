@@ -27,9 +27,9 @@ export const FEATURED: { title: string; tag: string; text: string }[] = [
     text: 'Pick up a bounty, hunt down its target in the right tier, and come back for the reward. You can run several at once.',
   },
   {
-    tag: 'Weekly',
-    title: 'Powerball night',
-    text: 'One draw a week, paid in luminance. Buy a few tickets with your bank balance and check the results on Sunday.',
+    tag: 'Events',
+    title: 'Live events',
+    text: 'Staff-run games, races and hunts come around regularly, open to every level, with prizes for taking part. Watch the Discord for the next one.',
   },
   {
     tag: 'Collection',

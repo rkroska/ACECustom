@@ -60,7 +60,6 @@ namespace ACE.Server.Controllers
                     forge = ServerConfig.forge_enabled.Value,
                     dressingRoom = ServerConfig.dressing_room_enabled.Value,
                     itemRename = ServerConfig.item_rename_enabled.Value,
-                    powerball = ServerConfig.powerball_enabled.Value,
                     personalLifestone = ServerConfig.personal_lifestone_enabled.Value,
                     tierDip = ServerConfig.zc_tier_dip_enabled.Value,
                 },
@@ -74,7 +73,6 @@ namespace ACE.Server.Controllers
                     tierMin = ZoneRare.MinTier,
                     tierMax = ZoneRare.MaxTier,
                     petBondLevelCap = ServerConfig.pet_bond_level_cap.Value,
-                    powerballTicketLuminance = ServerConfig.powerball_ticket_price.Value,
                 },
                 content = ContentCounts(),
             });

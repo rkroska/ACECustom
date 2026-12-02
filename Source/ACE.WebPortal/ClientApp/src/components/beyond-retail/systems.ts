@@ -36,14 +36,14 @@ export const STAGES: { id: StageId; label: string; levels: string; blurb: string
   {
     id: 'enlighten',
     label: 'Enlightenment',
-    levels: 'Level 275, again and again',
-    blurb: 'In retail the road ended at 275. Here you can Enlighten: go back to level 1 with a permanent bonus, then climb again. It has no cap, and every enlightenment makes the next run faster and your character stronger.',
+    levels: 'Again and again',
+    blurb: 'In retail the road ended at the level cap. Here you can Enlighten: go back to level 1 with a permanent bonus, then climb again. It has no cap, and every enlightenment makes the next run faster and your character stronger.',
   },
   {
     id: 'endgame',
-    label: 'Retail endgame',
+    label: 'The late game',
     levels: 'Tiers 8 - 10',
-    blurb: 'The hardest retail content and its loot, as you remember it. It is also where you build up the augmentations you need to take the next step.',
+    blurb: 'Retail stopped at tier 8. Here the Valley of Death was remade as tier 9 and a whole tier 10 was added on top, with loot to match. This is also where you build up the augmentations you need to take the next step.',
   },
   {
     id: 'beyond',
@@ -72,18 +72,14 @@ export interface SystemCard {
   links?: string[]
   /** The live feature switch that must be on for the card to show. */
   feature?: keyof BeyondRetailData['features']
+  /** True keeps the card off the page (not released yet). */
+  hidden?: boolean
   /** A portal page with more. */
   more?: { label: string; to: string }
 }
 
 const pct = (x: number) => `${+(x * 100).toFixed(2)}%`
 const big = (n: number) => n.toLocaleString('en-US')
-const short = (n: number) => {
-  if (n >= 1e12) return `${+(n / 1e12).toFixed(1)} trillion`
-  if (n >= 1e9) return `${+(n / 1e9).toFixed(1)} billion`
-  if (n >= 1e6) return `${+(n / 1e6).toFixed(1)} million`
-  return big(n)
-}
 
 export const SYSTEMS: SystemCard[] = [
   // ---- Progression -------------------------------------------------------------------------------
@@ -93,7 +89,7 @@ export const SYSTEMS: SystemCard[] = [
     category: 'progression',
     stage: 'enlighten',
     feature: 'enlightenment',
-    pitch: 'Reach 275, go back to level 1 with a permanent bonus, and do it again. There is no cap.',
+    pitch: 'Go back to level 1 with a permanent bonus, climb again, and keep going. There is no cap.',
     retail: 'Enlightenment came late in retail and only went a handful of ranks.',
     here: 'You can enlighten as often as you can earn it. Each rank adds bonus XP, extra skills and vitality, and more damage. You keep your stats, augmentations, spells and unspent XP. Higher ranks ask for luminance and rarer tokens, and the big milestone ranks have gates of their own.',
     facts: d => [`+${pct(d.numbers.enlightenmentXpPerLevel)} XP from every enlightenment, stacking`, 'No level cap and no enlightenment cap'],
@@ -162,19 +158,6 @@ export const SYSTEMS: SystemCard[] = [
     commands: ['/bank', '/clap all'],
     links: ['enlightenment', 'charms', 'bank'],
   },
-  {
-    id: 'powerball',
-    name: 'Powerball',
-    category: 'economy',
-    stage: 'road',
-    feature: 'powerball',
-    pitch: 'A weekly server lottery paid out in luminance.',
-    retail: 'Did not exist.',
-    here: 'Buy quick-pick tickets with banked luminance and wait for the weekly draw.',
-    facts: d => [`Tickets cost ${short(d.numbers.powerballTicketLuminance)} luminance`],
-    commands: ['/powerball', '/powerball buy <qty>'],
-    links: ['bank'],
-  },
 
   // ---- Endgame & gear ----------------------------------------------------------------------------
   {
@@ -184,8 +167,8 @@ export const SYSTEMS: SystemCard[] = [
     stage: 'beyond',
     feature: 'zoneTiers',
     pitch: 'New difficulty tiers past retail, each with its own zones, monsters and rewards.',
-    retail: 'Tier 8 was the top of retail loot.',
-    here: 'Zones across Dereth run at higher tiers with tougher monsters and better rewards. Your augmentations decide which tiers you can fight in, so every tier is a real step up. Hunting below your tier pays less, which keeps everyone moving forward instead of farming easy spots.',
+    retail: 'Tier 8 was the top of retail.',
+    here: 'After remaking the Valley of Death as tier 9 and adding tier 10, the server opened tiers 11 to 25. Zones across Dereth run at these tiers with tougher monsters and better rewards. Your augmentations decide which tiers you can fight in, so every tier is a real step up. Hunting below your tier pays less, which keeps everyone moving forward instead of farming easy spots.',
     facts: d => [`Tiers ${d.numbers.tierMin} to ${d.numbers.tierMax}`],
     commands: ['/tierdip'],
     links: ['luminance', 'rares', 'charms', 'bounties'],
@@ -196,8 +179,8 @@ export const SYSTEMS: SystemCard[] = [
     category: 'combat',
     stage: 'beyond',
     feature: 'rares',
-    pitch: 'Very rare drops with every roll at its maximum.',
-    retail: 'Rares were fixed named items.',
+    pitch: 'A new family of rares, made for tiers 11 and up.',
+    retail: 'Rares were fixed named items, and none were made for the tiers that came later.',
     here: 'Any kill in the new tiers has a tiny chance to turn a drop into a Pristine item, with every stat at the best it can roll for that tier. Ascendant items are rarer still and roll as if they came from the tier above. They are the chase items of the endgame.',
     links: ['tiers'],
   },
@@ -246,7 +229,6 @@ export const SYSTEMS: SystemCard[] = [
     pitch: 'Pets that grow with you and keep up in the endgame.',
     retail: 'Did not exist.',
     here: 'Your bonded pet levels up its bond from the damage it deals and becomes steadier and stronger. Savage Echo crystals dropped from your pet\'s kills train extra Potency into it.',
-    facts: d => [`Bond goes up to level ${big(d.numbers.petBondLevelCap)}`],
     links: ['pets', 'breeding'],
     more: { label: 'Bond & Potency guide', to: '/pets/bond' },
   },
@@ -266,6 +248,7 @@ export const SYSTEMS: SystemCard[] = [
   // ---- Crafting & looks --------------------------------------------------------------------------
   {
     id: 'forge',
+    hidden: true, // not released yet: flip to show it
     name: 'Blacksmithing',
     category: 'crafting',
     stage: 'beyond',
@@ -322,16 +305,6 @@ export const SYSTEMS: SystemCard[] = [
     commands: ['/vault', '/autofellow on|off'],
   },
   {
-    id: 'games',
-    name: 'Blackjack Tables',
-    category: 'activities',
-    stage: 'start',
-    pitch: 'Play blackjack alone or with your fellowship.',
-    retail: 'Did not exist.',
-    here: 'Bet against the house solo, or sit the whole fellowship at one table.',
-    commands: ['/blackjack <bet>', '/fblackjack <bet>'],
-  },
-  {
     id: 'leaderboards',
     name: 'Leaderboards',
     category: 'activities',
@@ -341,6 +314,17 @@ export const SYSTEMS: SystemCard[] = [
     here: 'Boards rank Quest Bonus, level, enlightenment, augmentations, bank, pets, shinies, mutations and more. You can see them in game and on the web portal, and inactive accounts are left off.',
     commands: ['/top qb', '/top enl', '/top pets'],
     links: ['questbonus', 'pets'],
+  },
+
+  {
+    id: 'events',
+    name: 'Live Events',
+    category: 'activities',
+    stage: 'start',
+    pitch: 'Regular events run by staff, where everyone can join in.',
+    retail: 'Live events were rare, story-driven and over quickly.',
+    here: 'Staff run live events throughout the month: games, races, hunts and other contests where players of any level can take part and win event rewards. Watch the Discord for the next one.',
+    links: ['leaderboards'],
   },
 
   // ---- Quality of life ---------------------------------------------------------------------------
@@ -356,13 +340,14 @@ export const SYSTEMS: SystemCard[] = [
   },
   {
     id: 'qol',
-    name: 'Everyday Fixes',
+    name: 'Active Development',
     category: 'qol',
     stage: 'start',
-    pitch: 'Small things that save time every session.',
-    retail: 'Stuck characters meant a petition and a wait.',
-    here: 'Commands fix a stuck character, clear a stuck casting state and list your corpses. Patch notes are in game and on the web. Universal masteries let any build use the weapon it likes.',
-    commands: ['/unstuck', '/fixbusy', '/corpses', '/patchnotes'],
+    pitch: 'A team that is still building, and listens.',
+    retail: 'Retail updates ended when the servers closed.',
+    here: 'The developers are active and the server changes all the time. New content, fixes and balance passes land regularly, and many of them start as player feedback. Every change is written up in the patch notes, in game and on the web.',
+    commands: ['/patchnotes'],
+    more: { label: 'Patch notes', to: '/patch-notes' },
   },
 ]
 

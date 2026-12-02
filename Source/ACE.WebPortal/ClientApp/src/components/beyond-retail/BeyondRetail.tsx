@@ -35,7 +35,7 @@ export default function BeyondRetail() {
 
   // A system shows unless its live switch says it is off (while loading, everything shows).
   const systems = useMemo(
-    () => SYSTEMS.filter(s => !s.feature || !data || data.features[s.feature]),
+    () => SYSTEMS.filter(s => !s.hidden && (!s.feature || !data || data.features[s.feature])),
     [data]
   )
   const byId = useMemo(() => new Map(systems.map(s => [s.id, s])), [systems])
@@ -74,7 +74,7 @@ export default function BeyondRetail() {
 
 function Hero({ data, onExplore }: { data: BeyondRetailData | null; onExplore: () => void }) {
   const stats: { value: string; label: string }[] = [
-    { value: 'No cap', label: 'on level or enlightenment' },
+    { value: 'Unlimited', label: 'enlightenment, with no cap' },
   ]
   if (data) {
     stats.push({ value: `T${data.numbers.tierMin}-T${data.numbers.tierMax}`, label: 'new tiers past retail' })
@@ -97,7 +97,7 @@ function Hero({ data, onExplore }: { data: BeyondRetailData | null; onExplore: (
         </h1>
         <p className="text-base md:text-lg text-neutral-300 leading-relaxed">
           {SERVER_LINKS.serverName} starts from retail Asheron's Call and keeps going: unlimited enlightenment, new tiers past
-          retail's top, a real bank, pets you capture and breed, a smithy, a dressing room and a lot more. Here is what is new,
+          retail's top, a real bank, pets you capture and breed, a dressing room, live events and a lot more. Here is what is new,
           in the order you will run into it.
         </p>
         <div className="flex flex-wrap gap-3 pt-2">

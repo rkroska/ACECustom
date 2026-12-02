@@ -16,7 +16,6 @@ export interface BeyondRetailData {
     forge: boolean
     dressingRoom: boolean
     itemRename: boolean
-    powerball: boolean
     personalLifestone: boolean
     tierDip: boolean
   }
@@ -28,7 +27,6 @@ export interface BeyondRetailData {
     tierMin: number
     tierMax: number
     petBondLevelCap: number
-    powerballTicketLuminance: number
   }
   /** Null when the world database could not be counted; the page then leaves the counts out. */
   content: { objects: number; creatures: number; quests: number } | null
