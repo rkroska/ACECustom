@@ -4,7 +4,7 @@ import { AlertTriangle, ArrowRight, ChevronRight, Compass, ExternalLink, Message
 import { cn } from '../../utils/cn'
 import { useBeyondRetail, BeyondRetailData } from './beyondRetailApi'
 import { CATEGORIES, CategoryId, LOOPS, STAGES, StageId, SYSTEMS, SystemCard } from './systems'
-import { FEATURED, SERVER_LINKS } from './links'
+import { FEATURED, SCREENSHOT_DIR, SERVER_LINKS } from './links'
 
 /**
  * Public showcase of what this server adds to retail Asheron's Call (#/beyond-retail): a player journey from day
@@ -13,14 +13,14 @@ import { FEATURED, SERVER_LINKS } from './links'
  */
 
 // Full class strings per colour so Tailwind keeps them.
-const TONE: Record<string, { chip: string; chipOn: string; ring: string; text: string; dot: string }> = {
-  violet: { chip: 'border-violet-500/30 text-violet-300', chipOn: 'bg-violet-600 border-violet-500 text-white', ring: 'hover:border-violet-500/50', text: 'text-violet-300', dot: 'bg-violet-400' },
-  amber: { chip: 'border-amber-500/30 text-amber-300', chipOn: 'bg-amber-600 border-amber-500 text-white', ring: 'hover:border-amber-500/50', text: 'text-amber-300', dot: 'bg-amber-400' },
-  rose: { chip: 'border-rose-500/30 text-rose-300', chipOn: 'bg-rose-600 border-rose-500 text-white', ring: 'hover:border-rose-500/50', text: 'text-rose-300', dot: 'bg-rose-400' },
-  emerald: { chip: 'border-emerald-500/30 text-emerald-300', chipOn: 'bg-emerald-600 border-emerald-500 text-white', ring: 'hover:border-emerald-500/50', text: 'text-emerald-300', dot: 'bg-emerald-400' },
-  sky: { chip: 'border-sky-500/30 text-sky-300', chipOn: 'bg-sky-600 border-sky-500 text-white', ring: 'hover:border-sky-500/50', text: 'text-sky-300', dot: 'bg-sky-400' },
-  orange: { chip: 'border-orange-500/30 text-orange-300', chipOn: 'bg-orange-600 border-orange-500 text-white', ring: 'hover:border-orange-500/50', text: 'text-orange-300', dot: 'bg-orange-400' },
-  teal: { chip: 'border-teal-500/30 text-teal-300', chipOn: 'bg-teal-600 border-teal-500 text-white', ring: 'hover:border-teal-500/50', text: 'text-teal-300', dot: 'bg-teal-400' },
+const TONE: Record<string, { chip: string; chipOn: string; ring: string; text: string; dot: string; glow: string }> = {
+  violet: { chip: 'border-violet-500/30 text-violet-300', chipOn: 'bg-violet-600 border-violet-500 text-white', ring: 'hover:border-violet-500/50', text: 'text-violet-300', dot: 'bg-violet-400', glow: 'from-violet-500/25' },
+  amber: { chip: 'border-amber-500/30 text-amber-300', chipOn: 'bg-amber-600 border-amber-500 text-white', ring: 'hover:border-amber-500/50', text: 'text-amber-300', dot: 'bg-amber-400', glow: 'from-amber-500/25' },
+  rose: { chip: 'border-rose-500/30 text-rose-300', chipOn: 'bg-rose-600 border-rose-500 text-white', ring: 'hover:border-rose-500/50', text: 'text-rose-300', dot: 'bg-rose-400', glow: 'from-rose-500/25' },
+  emerald: { chip: 'border-emerald-500/30 text-emerald-300', chipOn: 'bg-emerald-600 border-emerald-500 text-white', ring: 'hover:border-emerald-500/50', text: 'text-emerald-300', dot: 'bg-emerald-400', glow: 'from-emerald-500/25' },
+  sky: { chip: 'border-sky-500/30 text-sky-300', chipOn: 'bg-sky-600 border-sky-500 text-white', ring: 'hover:border-sky-500/50', text: 'text-sky-300', dot: 'bg-sky-400', glow: 'from-sky-500/25' },
+  orange: { chip: 'border-orange-500/30 text-orange-300', chipOn: 'bg-orange-600 border-orange-500 text-white', ring: 'hover:border-orange-500/50', text: 'text-orange-300', dot: 'bg-orange-400', glow: 'from-orange-500/25' },
+  teal: { chip: 'border-teal-500/30 text-teal-300', chipOn: 'bg-teal-600 border-teal-500 text-white', ring: 'hover:border-teal-500/50', text: 'text-teal-300', dot: 'bg-teal-400', glow: 'from-teal-500/25' },
 }
 const toneOf = (c: CategoryId) => TONE[CATEGORIES.find(x => x.id === c)?.color ?? 'violet']
 const categoryLabel = (c: CategoryId) => CATEGORIES.find(x => x.id === c)?.label ?? c
@@ -87,6 +87,7 @@ function Hero({ data, onExplore }: { data: BeyondRetailData | null; onExplore: (
 
   return (
     <header className="space-y-8">
+      <div className="grid lg:grid-cols-[1fr_auto] gap-10 items-center">
       <div className="space-y-4 max-w-3xl">
         <div className="inline-flex items-center gap-2 text-[11px] font-black uppercase tracking-[0.2em] text-violet-300 bg-violet-500/10 border border-violet-500/30 rounded-full px-3 py-1">
           <Sparkles className="w-3.5 h-3.5" /> Asheron's Call, continued
@@ -107,6 +108,9 @@ function Hero({ data, onExplore }: { data: BeyondRetailData | null; onExplore: (
           <CtaButton href={SERVER_LINKS.discordUrl} icon={<MessageCircle className="w-4 h-4" />} label="Join the Discord" subtle />
         </div>
       </div>
+      <IconMosaic />
+      </div>
+      <Shot file="hero.jpg" alt={`${SERVER_LINKS.serverName} in game`} className="w-full max-h-[420px] object-cover rounded-3xl border border-neutral-800" />
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         {stats.map(s => (
@@ -186,7 +190,7 @@ function Journey({ systems, onOpen }: { systems: SystemCard[]; onOpen: (id: stri
           {here.map(s => (
             <button key={s.id} onClick={() => onOpen(s.id)} className={cn('text-left bg-neutral-950/60 border border-neutral-800 rounded-xl px-4 py-3 transition-colors cursor-pointer group', toneOf(s.category).ring)}>
               <div className="flex items-center gap-2">
-                <span className={cn('w-1.5 h-1.5 rounded-full', toneOf(s.category).dot)} />
+                <GameIcon id={s.icon} size={28} />
                 <span className="text-sm font-black text-white">{s.name}</span>
                 <ChevronRight className="w-4 h-4 ml-auto text-neutral-600 group-hover:text-neutral-300" />
               </div>
@@ -208,16 +212,16 @@ function Loops({ byId, onOpen }: { byId: Map<string, SystemCard>; onOpen: (id: s
   return (
     <section className="space-y-6">
       <SectionTitle kicker="How it fits together" title="Everything feeds something else" lead="Nothing here is a side system you can ignore. Each one moves the others along." />
-      <div className="grid md:grid-cols-2 gap-3">
+      <div className="bg-neutral-900/70 border border-neutral-800 rounded-2xl divide-y divide-neutral-800">
         {loops.map(l => (
-          <div key={l.title} className="bg-neutral-900/70 border border-neutral-800 rounded-2xl p-5 space-y-3">
-            <div className="text-[11px] font-black uppercase tracking-[0.2em] text-neutral-400">{l.title}</div>
+          <div key={l.title} className="p-4 md:px-5 flex flex-col md:flex-row md:items-center gap-3">
+            <div className="text-[11px] font-black uppercase tracking-[0.2em] text-neutral-400 md:w-44 shrink-0">{l.title}</div>
             <div className="flex flex-wrap items-center gap-1.5">
               {l.steps.map((s, i) => (
                 <span key={s.id} className="inline-flex items-center gap-1.5">
                   {i > 0 && <ArrowRight className="w-3.5 h-3.5 text-neutral-600" />}
-                  <button onClick={() => onOpen(s.id)} className={cn('px-2.5 py-1 rounded-lg border bg-neutral-950/60 text-xs font-black cursor-pointer hover:bg-neutral-800', toneOf(s.category).chip)}>
-                    {s.name}
+                  <button onClick={() => onOpen(s.id)} className={cn('inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-lg border bg-neutral-950/60 text-xs font-black cursor-pointer hover:bg-neutral-800', toneOf(s.category).chip)}>
+                    <GameIcon id={s.icon} size={20} /> {s.name}
                   </button>
                 </span>
               ))}
@@ -233,18 +237,17 @@ function Loops({ byId, onOpen }: { byId: Map<string, SystemCard>; onOpen: (id: s
 
 function Atlas({ systems, data, onOpen }: { systems: SystemCard[]; data: BeyondRetailData | null; onOpen: (id: string) => void }) {
   const [query, setQuery] = useState('')
-  const [category, setCategory] = useState<CategoryId | 'all'>('all')
   const [retailView, setRetailView] = useState(false)
 
   const q = query.trim().toLowerCase()
-  const shown = systems.filter(s =>
-    (category === 'all' || s.category === category) &&
-    (!q || [s.name, s.pitch, s.here, s.retail, ...(s.commands ?? [])].some(t => t.toLowerCase().includes(q)))
-  )
+  const matches = (s: SystemCard) => !q || [s.name, s.pitch, s.here, s.retail, ...(s.commands ?? [])].some(t => t.toLowerCase().includes(q))
+  const groups = CATEGORIES
+    .map(c => ({ category: c, items: systems.filter(s => s.category === c.id && matches(s)) }))
+    .filter(g => g.items.length > 0)
 
   return (
     <section className="space-y-6">
-      <SectionTitle kicker="The atlas" title={`Every system, ${systems.length} of them`} lead="Search, filter, or flip the switch to compare each one with retail." />
+      <SectionTitle kicker="The atlas" title={`Every system, in ${CATEGORIES.length} groups`} lead="Open any system for the full story. Flip the switch to see what retail had instead." />
 
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative flex-1 min-w-[220px]">
@@ -253,57 +256,64 @@ function Atlas({ systems, data, onOpen }: { systems: SystemCard[]; data: BeyondR
             value={query}
             onChange={e => setQuery(e.target.value)}
             placeholder="Search: bank, pets, /enlighten ..."
+            aria-label="Search systems"
             className="w-full bg-neutral-900 border border-neutral-800 rounded-xl pl-9 pr-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-600 focus:outline-none focus:border-violet-500/60"
           />
         </div>
         <div className="flex items-center bg-neutral-900 border border-neutral-800 rounded-xl p-1 text-xs font-black">
-          <button onClick={() => setRetailView(true)} className={cn('px-3 py-1.5 rounded-lg cursor-pointer', retailView ? 'bg-neutral-700 text-white' : 'text-neutral-400 hover:text-neutral-200')}>In retail</button>
-          <button onClick={() => setRetailView(false)} className={cn('px-3 py-1.5 rounded-lg cursor-pointer', !retailView ? 'bg-violet-600 text-white' : 'text-neutral-400 hover:text-neutral-200')}>Here</button>
+          <button onClick={() => setRetailView(true)} aria-pressed={retailView} className={cn('px-3 py-1.5 rounded-lg cursor-pointer', retailView ? 'bg-neutral-700 text-white' : 'text-neutral-400 hover:text-neutral-200')}>In retail</button>
+          <button onClick={() => setRetailView(false)} aria-pressed={!retailView} className={cn('px-3 py-1.5 rounded-lg cursor-pointer', !retailView ? 'bg-violet-600 text-white' : 'text-neutral-400 hover:text-neutral-200')}>Here</button>
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-1.5">
-        <Chip on={category === 'all'} onClick={() => setCategory('all')} className={category === 'all' ? 'bg-neutral-200 border-neutral-200 text-neutral-900' : 'border-neutral-700 text-neutral-300'}>All</Chip>
-        {CATEGORIES.filter(c => systems.some(s => s.category === c.id)).map(c => (
-          <Chip key={c.id} on={category === c.id} onClick={() => setCategory(category === c.id ? 'all' : c.id)} className={category === c.id ? TONE[c.color].chipOn : TONE[c.color].chip}>
-            {c.label}
-          </Chip>
-        ))}
-      </div>
-
-      {shown.length === 0 ? (
+      {groups.length === 0 ? (
         <div className="text-sm text-neutral-500 py-10 text-center">Nothing matches "{query}".</div>
       ) : (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {shown.map(s => <AtlasCard key={s.id} system={s} data={data} retailView={retailView} onOpen={() => onOpen(s.id)} />)}
+        <div className="columns-1 md:columns-2 lg:columns-3 gap-4 [&>*]:mb-4 [&>*]:break-inside-avoid">
+          {groups.map(g => <CategoryTile key={g.category.id} category={g.category} items={g.items} data={data} retailView={retailView} onOpen={onOpen} />)}
         </div>
       )}
     </section>
   )
 }
 
-function AtlasCard({ system: s, data, retailView, onOpen }: { system: SystemCard; data: BeyondRetailData | null; retailView: boolean; onOpen: () => void }) {
-  const tone = toneOf(s.category)
-  const facts = data && s.facts ? s.facts(data) : []
+function CategoryTile({ category: c, items, data, retailView, onOpen }: {
+  category: (typeof CATEGORIES)[number]; items: SystemCard[]; data: BeyondRetailData | null; retailView: boolean; onOpen: (id: string) => void
+}) {
+  const tone = TONE[c.color]
   return (
-    <button onClick={onOpen} className={cn('text-left bg-neutral-900/70 border border-neutral-800 rounded-2xl p-5 flex flex-col gap-3 transition-all cursor-pointer group hover:-translate-y-0.5', tone.ring)}>
-      <div className="flex items-center justify-between gap-2">
-        <span className={cn('text-[10px] font-black uppercase tracking-wider', tone.text)}>{categoryLabel(s.category)}</span>
-        <span className="text-[10px] font-bold text-neutral-500">{STAGES.find(x => x.id === s.stage)?.label}</span>
-      </div>
-      <h3 className="text-lg font-black text-white leading-tight">{s.name}</h3>
-      {retailView ? (
-        <p className="text-[13px] text-neutral-400 leading-relaxed"><span className="font-black text-neutral-300">Retail: </span>{s.retail}</p>
-      ) : (
-        <p className="text-[13px] text-neutral-300 leading-relaxed">{s.pitch}</p>
-      )}
-      {!retailView && facts.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {facts.map(f => <span key={f} className="text-[11px] font-bold text-amber-200 bg-amber-500/10 border border-amber-500/20 rounded px-1.5 py-0.5">{f}</span>)}
+    <div className="relative bg-neutral-900/70 border border-neutral-800 rounded-2xl overflow-hidden">
+      <div className={cn('absolute inset-x-0 top-0 h-28 bg-gradient-to-b to-transparent pointer-events-none', tone.glow)} />
+      <div className="relative p-5 pb-3 flex items-start gap-4">
+        <div className="w-14 h-14 shrink-0 rounded-2xl bg-neutral-950/70 border border-neutral-700/60 flex items-center justify-center shadow-inner">
+          <GameIcon id={c.icon} size={40} />
         </div>
-      )}
-      <span className="mt-auto pt-1 inline-flex items-center gap-1 text-xs font-black text-neutral-500 group-hover:text-white">Read more <ArrowRight className="w-3.5 h-3.5" /></span>
-    </button>
+        <div className="min-w-0">
+          <h3 className="text-lg font-black text-white leading-tight">{c.label}</h3>
+          <p className="text-[12px] text-neutral-400 leading-snug mt-1">{c.blurb}</p>
+        </div>
+      </div>
+      <ul className="relative px-2 pb-2">
+        {items.map(s => {
+          const facts = !retailView && data && s.facts ? s.facts(data) : []
+          return (
+            <li key={s.id}>
+              <button onClick={() => onOpen(s.id)} className="w-full text-left flex items-start gap-3 px-3 py-2.5 rounded-xl hover:bg-neutral-800/70 cursor-pointer group transition-colors">
+                <GameIcon id={s.icon} size={28} className="mt-0.5" />
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-black text-white leading-tight">{s.name}</span>
+                  <span className="block text-[12px] text-neutral-400 leading-snug mt-0.5">
+                    {retailView ? <><span className="font-black text-neutral-500">Retail: </span>{s.retail}</> : s.pitch}
+                  </span>
+                  {facts.length > 0 && <span className={cn('block text-[11px] font-bold mt-1', tone.text)}>{facts[0]}</span>}
+                </span>
+                <ChevronRight className="w-4 h-4 mt-1 shrink-0 text-neutral-600 group-hover:text-white" />
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
   )
 }
 
@@ -325,14 +335,21 @@ function Detail({ system: s, data, byId, onOpen, onClose }: { system: SystemCard
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
       <aside className="relative w-full max-w-lg h-full bg-neutral-950 border-l border-neutral-800 overflow-y-auto p-6 md:p-8 space-y-6 shadow-2xl">
         <div className="flex items-start justify-between gap-4">
-          <div className="space-y-1">
-            <div className={cn('text-[11px] font-black uppercase tracking-wider', tone.text)}>{categoryLabel(s.category)} - {STAGES.find(x => x.id === s.stage)?.label}</div>
-            <h2 className="text-2xl md:text-3xl font-black text-white tracking-tight">{s.name}</h2>
+          <div className="flex items-center gap-4">
+            <div className="w-16 h-16 shrink-0 rounded-2xl bg-neutral-900 border border-neutral-700/60 flex items-center justify-center">
+              <GameIcon id={s.icon} size={44} />
+            </div>
+            <div className="space-y-1">
+              <div className={cn('text-[11px] font-black uppercase tracking-wider', tone.text)}>{categoryLabel(s.category)} - {STAGES.find(x => x.id === s.stage)?.label}</div>
+              <h2 className="text-2xl md:text-3xl font-black text-white tracking-tight">{s.name}</h2>
+            </div>
           </div>
           <button onClick={onClose} className="p-2 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 cursor-pointer" aria-label="Close"><X className="w-5 h-5" /></button>
         </div>
 
         <p className="text-base text-neutral-200 leading-relaxed">{s.pitch}</p>
+
+        <Shot file={`${s.id}.jpg`} alt={`${s.name} in game`} className="w-full rounded-xl border border-neutral-800" />
 
         <div className="grid gap-3">
           <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-4">
@@ -399,7 +416,10 @@ function Featured({ data }: { data: BeyondRetailData | null }) {
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
         {FEATURED.map(f => (
           <div key={f.title} className="bg-neutral-900/70 border border-neutral-800 rounded-2xl p-5 space-y-2">
-            <span className="text-[10px] font-black uppercase tracking-wider text-orange-300">{f.tag}</span>
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-black uppercase tracking-wider text-orange-300">{f.tag}</span>
+              <GameIcon id={f.icon} size={32} />
+            </div>
             <h3 className="text-base font-black text-white">{f.title}</h3>
             <p className="text-[13px] text-neutral-400 leading-relaxed">{f.text}</p>
           </div>
@@ -446,11 +466,53 @@ function SectionTitle({ kicker, title, lead }: { kicker: string; title: string; 
   )
 }
 
-function Chip({ on, onClick, className, children }: { on: boolean; onClick: () => void; className: string; children: ReactNode }) {
+/** A 32x32 game icon from the client DAT, scaled up with crisp pixels. Decorative: the text next to it says what it is. */
+function GameIcon({ id, size, className }: { id: number; size: number; className?: string }) {
+  const [failed, setFailed] = useState(false)
+  if (failed) return <span style={{ width: size, height: size }} className={cn('shrink-0', className)} />
   return (
-    <button onClick={onClick} aria-pressed={on} className={cn('px-3 py-1 rounded-full border text-xs font-black transition-colors cursor-pointer', className)}>
-      {children}
-    </button>
+    <img
+      src={`/api/icon/${id}`}
+      alt=""
+      width={size}
+      height={size}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      style={{ imageRendering: 'pixelated' }}
+      className={cn('shrink-0 drop-shadow-[0_2px_4px_rgba(0,0,0,0.6)]', className)}
+    />
   )
 }
 
+/** An optional screenshot from public/beyond-retail; renders nothing until the file exists. */
+function Shot({ file, alt, className }: { file: string; alt: string; className?: string }) {
+  const [state, setState] = useState<'loading' | 'ok' | 'missing'>('loading')
+  if (state === 'missing') return null
+  return (
+    <img
+      src={`${SCREENSHOT_DIR}/${file}`}
+      alt={alt}
+      onLoad={() => setState('ok')}
+      onError={() => setState('missing')}
+      className={cn(className, state !== 'ok' && 'hidden')}
+    />
+  )
+}
+
+/** Hero art: one icon from each group, on glowing tiles. */
+function IconMosaic() {
+  const tiles: { icon: number; color: string }[] = [
+    { icon: 100667330, color: 'violet' }, { icon: 100672159, color: 'amber' }, { icon: 100693001, color: 'rose' },
+    { icon: 100690688, color: 'emerald' }, { icon: 100671751, color: 'emerald' }, { icon: 100690337, color: 'amber' },
+    { icon: 100693328, color: 'rose' }, { icon: 100690891, color: 'sky' }, { icon: 100671514, color: 'teal' },
+  ]
+  return (
+    <div className="hidden lg:grid grid-cols-3 gap-3 rotate-3" aria-hidden="true">
+      {tiles.map((t, i) => (
+        <div key={i} className={cn('w-24 h-24 rounded-3xl border border-neutral-700/60 bg-gradient-to-br to-neutral-950 flex items-center justify-center shadow-xl shadow-black/40', TONE[t.color].glow, i % 2 ? 'translate-y-3' : '-translate-y-1')}>
+          <GameIcon id={t.icon} size={56} />
+        </div>
+      ))}
+    </div>
+  )
+}

@@ -7,16 +7,16 @@ import { SERVER_LINKS } from './links'
  * server. Keep earn odds, kill-rate bands, conversion ratios and similar exploit-relevant detail OFF this page.
  */
 
-export type CategoryId = 'progression' | 'economy' | 'crafting' | 'pets' | 'combat' | 'activities' | 'qol'
+export type CategoryId = 'progression' | 'economy' | 'crafting' | 'pets' | 'combat' | 'community'
 
-export const CATEGORIES: { id: CategoryId; label: string; color: string }[] = [
-  { id: 'progression', label: 'Progression', color: 'violet' },
-  { id: 'economy', label: 'Economy', color: 'amber' },
-  { id: 'combat', label: 'Endgame & Gear', color: 'rose' },
-  { id: 'pets', label: 'Pets', color: 'emerald' },
-  { id: 'crafting', label: 'Crafting & Looks', color: 'sky' },
-  { id: 'activities', label: 'Activities', color: 'orange' },
-  { id: 'qol', label: 'Quality of Life', color: 'teal' },
+/** Game icon ids (Icon DID) for the art, served by /api/icon/{id} from the client DAT. */
+export const CATEGORIES: { id: CategoryId; label: string; color: string; icon: number; blurb: string }[] = [
+  { id: 'progression', label: 'Progression', color: 'violet', icon: 100673788, blurb: 'Level, enlighten and level again. Everything you do makes the next character faster.' },
+  { id: 'economy', label: 'Economy', color: 'amber', icon: 100673377, blurb: 'A real bank and new currencies that turn endgame loot into progress.' },
+  { id: 'combat', label: 'Endgame & Gear', color: 'rose', icon: 100686710, blurb: 'New tiers far past retail, with chase loot and abilities to match.' },
+  { id: 'pets', label: 'Pets', color: 'emerald', icon: 100670841, blurb: 'Catch any monster, bond with it, breed it, and fight side by side.' },
+  { id: 'crafting', label: 'Looks', color: 'sky', icon: 100670264, blurb: 'Wear the best stats and still look exactly how you want.' },
+  { id: 'community', label: 'Community & Convenience', color: 'teal', icon: 100693301, blurb: 'Live events, leaderboards, private rooms, and a team that keeps building.' },
 ]
 
 export type StageId = 'start' | 'road' | 'enlighten' | 'endgame' | 'beyond'
@@ -73,6 +73,8 @@ export interface SystemCard {
   links?: string[]
   /** The live feature switch that must be on for the card to show. */
   feature?: keyof BeyondRetailData['features']
+  /** Game icon id (Icon DID), shown through /api/icon/{id}. */
+  icon: number
   /** True keeps the card off the page (not released yet). */
   hidden?: boolean
   /** A portal page with more. */
@@ -86,6 +88,7 @@ export const SYSTEMS: SystemCard[] = [
   // ---- Progression -------------------------------------------------------------------------------
   {
     id: 'enlightenment',
+    icon: 100667330,
     name: 'Enlightenment, Far Past Retail',
     category: 'progression',
     stage: 'enlighten',
@@ -99,6 +102,7 @@ export const SYSTEMS: SystemCard[] = [
   },
   {
     id: 'questbonus',
+    icon: 100676673,
     name: 'Quest Bonus (QB)',
     category: 'progression',
     stage: 'start',
@@ -112,6 +116,7 @@ export const SYSTEMS: SystemCard[] = [
   },
   {
     id: 'deeds',
+    icon: 100671679,
     name: 'Deeds',
     category: 'progression',
     stage: 'endgame',
@@ -125,6 +130,7 @@ export const SYSTEMS: SystemCard[] = [
   },
   {
     id: 'luminance',
+    icon: 100671683,
     name: 'Luminance & Augmentations',
     category: 'progression',
     stage: 'endgame',
@@ -138,6 +144,7 @@ export const SYSTEMS: SystemCard[] = [
   // ---- Economy -----------------------------------------------------------------------------------
   {
     id: 'bank',
+    icon: 100672159,
     name: 'The Bank',
     category: 'economy',
     stage: 'start',
@@ -150,6 +157,7 @@ export const SYSTEMS: SystemCard[] = [
   },
   {
     id: 'coins',
+    icon: 100690337,
     name: 'Enlightened Coins & Tokens',
     category: 'economy',
     stage: 'enlighten',
@@ -163,6 +171,7 @@ export const SYSTEMS: SystemCard[] = [
   // ---- Endgame & gear ----------------------------------------------------------------------------
   {
     id: 'tiers',
+    icon: 100693001,
     name: 'Tiers 11 and up',
     category: 'combat',
     stage: 'beyond',
@@ -176,6 +185,7 @@ export const SYSTEMS: SystemCard[] = [
   },
   {
     id: 'rares',
+    icon: 100693328,
     name: 'Pristine & Ascendant Rares',
     category: 'combat',
     stage: 'beyond',
@@ -187,6 +197,7 @@ export const SYSTEMS: SystemCard[] = [
   },
   {
     id: 'charms',
+    icon: 100670801,
     name: 'Levelled Charms',
     category: 'combat',
     stage: 'beyond',
@@ -197,6 +208,7 @@ export const SYSTEMS: SystemCard[] = [
   },
   {
     id: 'bounties',
+    icon: 100672190,
     name: 'Bounties & Kill Rewards',
     category: 'combat',
     stage: 'beyond',
@@ -210,6 +222,7 @@ export const SYSTEMS: SystemCard[] = [
   // ---- Pets --------------------------------------------------------------------------------------
   {
     id: 'pets',
+    icon: 100690688,
     name: 'Monster Capture',
     category: 'pets',
     stage: 'road',
@@ -223,6 +236,7 @@ export const SYSTEMS: SystemCard[] = [
   },
   {
     id: 'bond',
+    icon: 100671751,
     name: 'Pet Bond & Potency',
     category: 'pets',
     stage: 'beyond',
@@ -235,6 +249,7 @@ export const SYSTEMS: SystemCard[] = [
   },
   {
     id: 'breeding',
+    icon: 100667460,
     name: 'Pet Breeding',
     category: 'pets',
     stage: 'beyond',
@@ -249,6 +264,7 @@ export const SYSTEMS: SystemCard[] = [
   // ---- Crafting & looks --------------------------------------------------------------------------
   {
     id: 'forge',
+    icon: 100686710,
     hidden: true, // not released yet: flip to show it
     name: 'Blacksmithing',
     category: 'crafting',
@@ -261,6 +277,7 @@ export const SYSTEMS: SystemCard[] = [
   },
   {
     id: 'dressing',
+    icon: 100690891,
     name: 'Dressing Room',
     category: 'crafting',
     stage: 'road',
@@ -273,6 +290,7 @@ export const SYSTEMS: SystemCard[] = [
   },
   {
     id: 'tailoring',
+    icon: 100670494,
     name: 'Tailoring, Size Stones & Pet Looks',
     category: 'crafting',
     stage: 'road',
@@ -283,6 +301,7 @@ export const SYSTEMS: SystemCard[] = [
   },
   {
     id: 'rename',
+    icon: 100693217,
     name: 'Name Your Weapon',
     category: 'crafting',
     stage: 'beyond',
@@ -297,8 +316,9 @@ export const SYSTEMS: SystemCard[] = [
   // ---- Activities --------------------------------------------------------------------------------
   {
     id: 'vaults',
+    icon: 100668437,
     name: 'Vaulted Dungeons & Auto Fellowship',
-    category: 'activities',
+    category: 'community',
     stage: 'road',
     pitch: 'Private rooms nobody can steal from, and easy grouping.',
     retail: 'Busy spots meant waiting for spawns or fighting over them.',
@@ -307,8 +327,9 @@ export const SYSTEMS: SystemCard[] = [
   },
   {
     id: 'leaderboards',
+    icon: 100671514,
     name: 'Leaderboards',
-    category: 'activities',
+    category: 'community',
     stage: 'start',
     pitch: 'See where you stand in QB, level, enlightenment, pets and more.',
     retail: 'Did not exist.',
@@ -319,8 +340,9 @@ export const SYSTEMS: SystemCard[] = [
 
   {
     id: 'events',
+    icon: 100671217,
     name: 'Live Events',
-    category: 'activities',
+    category: 'community',
     stage: 'start',
     pitch: 'Regular events run by staff, where everyone can join in.',
     retail: 'Live events were rare, story-driven and over quickly.',
@@ -331,8 +353,9 @@ export const SYSTEMS: SystemCard[] = [
   // ---- Quality of life ---------------------------------------------------------------------------
   {
     id: 'lifestone',
+    icon: 100674860,
     name: 'Personal Lifestone',
-    category: 'qol',
+    category: 'community',
     stage: 'road',
     feature: 'personalLifestone',
     pitch: 'Set a lifestone anywhere you are about to hunt.',
@@ -341,8 +364,9 @@ export const SYSTEMS: SystemCard[] = [
   },
   {
     id: 'qol',
+    icon: 100668117,
     name: 'Active Development',
-    category: 'qol',
+    category: 'community',
     stage: 'start',
     pitch: 'A team that is still building, and listens.',
     retail: 'Retail updates ended when the servers closed.',
