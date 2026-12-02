@@ -70,6 +70,13 @@ namespace ACE.Server.Managers.CommunityGoals
     }
 
     /// <summary>A setting the active bonus changed: what it was, and what the goal set it to.</summary>
+    /// <summary>A bonus engine multiplier a goal switches on while its bonus runs (BonusReward name, multiplier).</summary>
+    public sealed class GoalBonus
+    {
+        public string Reward { get; set; }
+        public double Mult { get; set; } = 2;
+    }
+
     public sealed class AppliedSetting
     {
         public string Key { get; set; }
@@ -149,6 +156,17 @@ namespace ACE.Server.Managers.CommunityGoals
 
         public List<GoalSetting> Settings { get; set; } = new();
 
+        /// <summary>Bonus engine multipliers while the bonus runs (stack with other bonuses, capped). The way to give a goal a
+        /// bonus since 2026-12-02; Settings stays for anything else and refuses the multiplier settings.</summary>
+        public List<GoalBonus> Bonuses { get; set; } = new();
+
+        /// <summary>NPCs that take hand-ins / show progress for this goal, set from the portal (no world DB edit). An NPC with
+        /// the CommunityGoalId property still works too.</summary>
+        public List<uint> NpcWcids { get; set; } = new();
+
+        /// <summary>Optional text for players (public Events page, /goals).</summary>
+        public string Description { get; set; }
+
         /// <summary><see cref="GoalCurrency"/>, or null for no contributor reward.</summary>
         public string RewardCurrency { get; set; }
 
@@ -167,6 +185,7 @@ namespace ACE.Server.Managers.CommunityGoals
 
         public DateTime? RoundStartedUtc { get; set; }
         public DateTime? ActiveUntilUtc { get; set; }
+        public DateTime? ActiveSinceUtc { get; set; }
         public DateTime? CooldownUntilUtc { get; set; }
 
         /// <summary>The settings the active bonus changed (empty unless Active).</summary>

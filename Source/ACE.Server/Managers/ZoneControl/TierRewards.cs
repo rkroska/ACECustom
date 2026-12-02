@@ -104,6 +104,9 @@ namespace ACE.Server.Managers.ZoneControl
                 if (!(earned > 0))
                     return;
 
+                // bonus engine (pcoins, T11+ only): before the fraction carry, so x1.5 still averages right. Nothing live = unchanged.
+                earned = ACE.Server.Managers.Bonuses.BonusEngine.ApplyFractional(ACE.Server.Managers.Bonuses.BonusReward.PCoins, killTier, earned, player.Account?.AccountId ?? 0);
+
                 var (whole, fraction) = TierRewardScale.AddCoins(player.GetProperty(PropertyFloat.PrestigeCoinFraction) ?? 0, earned);
 
                 if (fraction > 0)

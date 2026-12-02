@@ -577,6 +577,7 @@ namespace ACE.Server.Managers
             SafeTick("WeaponScalingCommands.PushTick", ACE.Server.Command.Handlers.WeaponScalingCommands.PushTick);
             SafeTick("RiftManager.Tick", Rifts.RiftManager.Tick);
             SafeTick("CommunityGoalManager.Tick", CommunityGoals.CommunityGoalManager.Tick);
+            SafeTick("BonusManager.Tick", Bonuses.BonusManager.Tick);
 
             ServerPerformanceMonitor.RegisterEventEnd(ServerPerformanceMonitor.MonitorType.UpdateGameWorld_Entire);
             ServerPerformanceMonitor.RegisterCumulativeEvents();

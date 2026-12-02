@@ -1245,6 +1245,8 @@ namespace ACE.Server.Command.Handlers
             }
 
             var redCoinsAwarded = (long)Math.Round(redComboCount * coinMult, MidpointRounding.AwayFromZero);
+            // bonus engine (clap): capped per account per event (Bonuses page, default 2,000 extra coins)
+            redCoinsAwarded = ACE.Server.Managers.Bonuses.BonusEngine.Apply(ACE.Server.Managers.Bonuses.BonusReward.Clap, 99, redCoinsAwarded, session.Player.Account?.AccountId ?? 0);
             session.Player.BankedEnlightenedCoins += redCoinsAwarded;
 
             // Blue Aetheria + Falatacot Trinkets
@@ -1284,6 +1286,7 @@ namespace ACE.Server.Command.Handlers
 
             // Award 3 Weakly Enlightened Coins per crafting unit
             var blueCoinsAwarded = (long)Math.Round(blueComboCount * 3 * coinMult, MidpointRounding.AwayFromZero);
+            blueCoinsAwarded = ACE.Server.Managers.Bonuses.BonusEngine.Apply(ACE.Server.Managers.Bonuses.BonusReward.Clap, 99, blueCoinsAwarded, session.Player.Account?.AccountId ?? 0);
             session.Player.BankedWeaklyEnlightenedCoins += blueCoinsAwarded; // Replace with the actual property for Weakly Enlightened Coins
 
 

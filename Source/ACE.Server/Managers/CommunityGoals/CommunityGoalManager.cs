@@ -116,6 +116,7 @@ namespace ACE.Server.Managers.CommunityGoals
                 log.Error($"[CommunityGoal] the stored goals ({StoreKey}) could not be read; community goals are off until fixed and @goal reload: {ex.Message}");
             }
             RebuildIndex();
+            Publish();
         }
 
         private static CommunityGoalStore Normalize(CommunityGoalStore s)
@@ -129,6 +130,8 @@ namespace ACE.Server.Managers.CommunityGoals
                 g.Settings ??= new();
                 g.Contributors ??= new();
                 g.Applied ??= new();
+                g.Bonuses ??= new();
+                g.NpcWcids ??= new();
                 g.State ??= GoalState.Off;
             }
             return s;
@@ -144,6 +147,60 @@ namespace ACE.Server.Managers.CommunityGoals
             else
                 DatabaseManager.ShardConfig.AddString(StoreKey, json, "Community goals (JSON, CommunityGoalManager)");
             _dirty = false;
+            Publish();
+        }
+
+        /// <summary>NPC wcid -> goal id, for goals that are running (not off); rebuilt on every save / load.</summary>
+        private static volatile Dictionary<uint, string> _npcIndex = new();
+
+        /// <summary>Public view of the running goals (no lock needed to read; the Events page and /bonus use it).</summary>
+        private static volatile List<CommunityGoal> _publicGoals = new();
+
+        public static IReadOnlyList<CommunityGoal> PublicGoals => _publicGoals;
+
+        /// <summary>Under _lock: the NPC index, the public goal list, and the live goal bonuses for the bonus engine.</summary>
+        private static void Publish()
+        {
+            var npcs = new Dictionary<uint, string>();
+            foreach (var g in _store.Goals.Where(g => g.State != GoalState.Off))
+                foreach (var w in g.NpcWcids)
+                    npcs.TryAdd(w, g.Id);
+            _npcIndex = npcs;
+
+            _publicGoals = _store.Goals.Where(g => g.State != GoalState.Off)
+                .Select(g => JsonConvert.DeserializeObject<CommunityGoal>(JsonConvert.SerializeObject(g, JsonSettings), JsonSettings))
+                .Select(g => { g.Contributors = new Dictionary<uint, GoalContributor>(); return g; })
+                .ToList();
+
+            var sources = new List<ACE.Server.Managers.Bonuses.BonusSourceEntry>();
+            foreach (var g in _store.Goals.Where(g => g.State == GoalState.Active && g.ActiveUntilUtc.HasValue && g.Bonuses.Count > 0))
+            {
+                var rules = new List<ACE.Server.Managers.Bonuses.BonusRule>();
+                foreach (var b in g.Bonuses)
+                    if (ACE.Server.Managers.Bonuses.BonusRewards.TryParse(b.Reward, out var r))
+                        rules.Add(new ACE.Server.Managers.Bonuses.BonusRule { Reward = r, Mult = b.Mult });
+                sources.Add(new ACE.Server.Managers.Bonuses.BonusSourceEntry
+                {
+                    Key = $"goal-{g.Id}-{g.Completions}",
+                    Name = g.Name,
+                    Kind = ACE.Server.Managers.Bonuses.BonusSource.Goal,
+                    StartUtc = g.ActiveSinceUtc ?? DateTime.UtcNow.AddMinutes(-1),
+                    EndUtc = g.ActiveUntilUtc.Value,
+                    Mults = ACE.Server.Managers.Bonuses.BonusSourceEntry.MultsFrom(rules),
+                });
+            }
+            ACE.Server.Managers.Bonuses.BonusManager.SetGoalSources(sources);
+        }
+
+        /// <summary>The goal an NPC belongs to: its CommunityGoalId property, else a running goal that lists its wcid. Null = none.</summary>
+        public static string GoalIdFor(WorldObject npc)
+        {
+            if (npc == null)
+                return null;
+            var id = npc.GetProperty(PropertyString.CommunityGoalId);
+            if (!string.IsNullOrEmpty(id))
+                return id;
+            return _npcIndex.TryGetValue(npc.WeenieClassId, out var g) ? g : null;
         }
 
         private static void RebuildIndex()
@@ -289,7 +346,7 @@ namespace ACE.Server.Managers.CommunityGoals
         /// </summary>
         public static void HandleGive(Player player, WorldObject npc, WorldObject item, bool itemWasEquipped, int amount)
         {
-            var goalId = npc.GetProperty(PropertyString.CommunityGoalId);
+            var goalId = GoalIdFor(npc);
             var messages = new List<string>();
             string reply;
             long took = 0;
@@ -395,20 +452,24 @@ namespace ACE.Server.Managers.CommunityGoals
             return goal.Contributors.TryGetValue(accountId, out var c) ? c.Count : 0;
         }
 
-        /// <summary>A server message when the round passes 25 / 50 / 75 percent.</summary>
+        /// <summary>A server message (and Discord post) when the round passes a percent of the Bonuses page list (default 10 / 50 /
+        /// 90). One message per hand-in, for the highest mark crossed; the target itself has its own message.</summary>
         private static void Milestones(CommunityGoal goal, long before, List<string> messages)
         {
             if (goal.Target <= 0)
                 return;
-            foreach (var pct in new[] { 75, 50, 25 })
+            // compared as percentages, not a rounded-down mark: with a target of 2, the 75 percent mark is NOT 1
+            var pct = ACE.Server.Managers.Bonuses.BonusRules.CrossedMilestone(before, goal.Progress, goal.Target, ACE.Server.Managers.Bonuses.BonusManager.GoalPercents());
+            if (pct <= 0 || CommunityGoalRules.IsReached(goal.Progress, goal.Target))
+                return;
+            var text = pct switch
             {
-                // compared as percentages, not a rounded-down mark: with a target of 2, the 75 percent mark is NOT 1
-                if (CommunityGoalRules.CrossedPercent(before, goal.Progress, goal.Target, pct))
-                {
-                    messages.Add($"[Community Goal] {goal.Name} is {pct} percent done: {goal.Progress:N0} / {goal.Target:N0}.");
-                    return;
-                }
-            }
+                <= 15 => $"{pct} percent of the way there!",
+                >= 45 and <= 55 => "halfway there!",
+                >= 85 => $"almost there - {pct} percent!",
+                _ => $"{pct} percent done!",
+            };
+            messages.Add($"[Community Goal] {goal.Name} is {text} {goal.Progress:N0} / {goal.Target:N0}.");
         }
 
         // ================================================================== activation and end
@@ -461,13 +522,15 @@ namespace ACE.Server.Managers.CommunityGoals
             if (!wasWaiting)
                 PayContributors(goal, now);
 
-            if (goal.DurationHours > 0 && goal.Applied.Count > 0)
+            if (goal.DurationHours > 0 && (goal.Applied.Count > 0 || goal.Bonuses.Count > 0))
             {
                 goal.State = GoalState.Active;
+                goal.ActiveSinceUtc = now;
                 goal.ActiveUntilUtc = now.AddHours(goal.DurationHours);
+                var what = BonusText(goal);
                 messages.Add(wasWaiting
-                    ? $"[Community Goal] The {goal.Name} bonus is now on for {CommunityGoalRules.Span(TimeSpan.FromHours(goal.DurationHours))}!"
-                    : $"[Community Goal] {goal.Name} is reached! {goal.Progress:N0} / {goal.Target:N0}. The bonus is on for {CommunityGoalRules.Span(TimeSpan.FromHours(goal.DurationHours))}!");
+                    ? $"[Community Goal] The {goal.Name} bonus is now on for {CommunityGoalRules.Span(TimeSpan.FromHours(goal.DurationHours))}!{what}"
+                    : $"[Community Goal] {goal.Name} is reached! {goal.Progress:N0} / {goal.Target:N0}. The bonus is on for {CommunityGoalRules.Span(TimeSpan.FromHours(goal.DurationHours))}!{what}");
             }
             else
             {
@@ -498,6 +561,7 @@ namespace ACE.Server.Managers.CommunityGoals
             }
             goal.Applied = new List<AppliedSetting>();
             goal.ActiveUntilUtc = null;
+            goal.ActiveSinceUtc = null;
             _dirty = true;
 
             if (endedText != null)
@@ -526,6 +590,7 @@ namespace ACE.Server.Managers.CommunityGoals
             goal.RoundStartedUtc = now;
             goal.CooldownUntilUtc = null;
             goal.ActiveUntilUtc = null;
+            goal.ActiveSinceUtc = null;
             _dirty = true;
         }
 
@@ -681,16 +746,34 @@ namespace ACE.Server.Managers.CommunityGoals
         }
 
         /// <summary>Starts a goal (a fresh round). Under no lock; takes it.</summary>
-        public static string Start(string id) => Edit(s =>
+        public static string Start(string id)
         {
-            var g = s.Goals.FirstOrDefault(x => x.Id == id);
-            if (g == null) return $"No goal {id}.";
-            if (g.State == GoalState.Active || g.State == GoalState.Waiting) return $"{id} is {g.State}; end it first.";
-            var problem = Validate(g);
-            if (problem != null) return problem;
-            StartRound(g, DateTime.UtcNow);
-            return null;
-        });
+            string message = null;
+            var error = Edit(s =>
+            {
+                var g = s.Goals.FirstOrDefault(x => x.Id == id);
+                if (g == null) return $"No goal {id}.";
+                if (g.State == GoalState.Active || g.State == GoalState.Waiting) return $"{id} is {g.State}; end it first.";
+                var problem = Validate(g);
+                if (problem != null) return problem;
+                StartRound(g, DateTime.UtcNow);
+                message = $"[Community Goal] A new community goal has started: {g.Name}! {Describe(g)} - {g.Target:N0} needed.{BonusText(g)}";
+                return null;
+            });
+            if (error == null && message != null)
+                Broadcast(message);
+            return error;
+        }
+
+        /// <summary>" Reward: Kill luminance (T11+) x2 for 1d 0h." or "" (ASCII).</summary>
+        public static string BonusText(CommunityGoal g)
+        {
+            if (g.Bonuses == null || g.Bonuses.Count == 0)
+                return "";
+            var rules = g.Bonuses.Where(b => ACE.Server.Managers.Bonuses.BonusRewards.TryParse(b.Reward, out _))
+                .Select(b => { ACE.Server.Managers.Bonuses.BonusRewards.TryParse(b.Reward, out var r); return new ACE.Server.Managers.Bonuses.BonusRule { Reward = r, Mult = b.Mult }; });
+            return $" Bonus: {ACE.Server.Managers.Bonuses.BonusRules.Describe(rules)} for {CommunityGoalRules.Span(TimeSpan.FromHours(g.DurationHours))}.";
+        }
 
         /// <summary>Stops a goal: ends its bonus now if it is on (settings back), and stops counting.</summary>
         public static string Stop(string id)
@@ -760,6 +843,18 @@ namespace ACE.Server.Managers.CommunityGoals
             }
         }
 
+        /// <summary>Settings a goal may not switch through the old Settings path (Fable review 8.8): they are reward multipliers,
+        /// and only goal Bonuses are capped with the rest of the bonus engine.</summary>
+        public static bool IsMultiplierSetting(string key)
+        {
+            if (string.IsNullOrEmpty(key))
+                return false;
+            var k = key.ToLowerInvariant();
+            return k == "luminance_modifier" || k == "quest_lum_modifier" || k == "coin_reward_mult" || k == "coin_clap_mult"
+                || k == "creature_variant_chance" || k == "deeds_loot_luck_chance" || k == "xp_modifier" || k == "quest_xp_modifier"
+                || (k.StartsWith("pet_breeding_") && k.Contains("mutation")) || k.StartsWith("zc_pcoin_");
+        }
+
         /// <summary>Null when a goal can start, else what is missing (ASCII).</summary>
         public static string Validate(CommunityGoal g)
         {
@@ -772,8 +867,17 @@ namespace ACE.Server.Managers.CommunityGoals
                 var type = SettingType(s.Key);
                 if (type == null) return $"{g.Id}: {s.Key} is not a number or true/false server setting.";
                 if (!CommunityGoalRules.TryParse(type, s.Value, out _)) return $"{g.Id}: {s.Value} is not a valid {type} for {s.Key}.";
+                if (IsMultiplierSetting(s.Key)) return $"{g.Id}: {s.Key} is a reward multiplier - use a goal bonus instead (it is capped with every other bonus).";
             }
-            if (g.Settings.Count == 0 && !g.HasReward) return $"{g.Id}: give it a setting or a reward, or reaching it does nothing.";
+            var cap = ACE.Server.Managers.Bonuses.BonusManager.Snapshot().Cap;
+            foreach (var b in g.Bonuses)
+            {
+                if (!ACE.Server.Managers.Bonuses.BonusRewards.TryParse(b.Reward, out _)) return $"{g.Id}: unknown bonus reward {b.Reward}.";
+                if (!double.IsFinite(b.Mult) || b.Mult < 1 || b.Mult > cap) return $"{g.Id}: the {b.Reward} multiplier must be between 1 and {cap:0.##}.";
+            }
+            if (g.Bonuses.GroupBy(b => b.Reward, StringComparer.OrdinalIgnoreCase).Any(x => x.Count() > 1)) return $"{g.Id}: each bonus reward can appear once.";
+            if (g.Bonuses.Count > 0 && g.DurationHours <= 0) return $"{g.Id}: a goal with a bonus needs a bonus length above 0 hours.";
+            if (g.Settings.Count == 0 && g.Bonuses.Count == 0 && !g.HasReward) return $"{g.Id}: give it a bonus, a setting or a reward, or reaching it does nothing.";
             if (g.HasReward && !GoalCurrency.IsValid(g.RewardCurrency)) return $"{g.Id}: unknown reward currency {g.RewardCurrency}.";
             return null;
         }
@@ -801,7 +905,7 @@ namespace ACE.Server.Managers.CommunityGoals
         /// <summary>A player used a goal NPC: its goal's progress and this account's part, as a tell (ASCII).</summary>
         public static void ShowProgress(Player player, WorldObject npc)
         {
-            var goalId = npc.GetProperty(PropertyString.CommunityGoalId);
+            var goalId = GoalIdFor(npc);
             CommunityGoal goal;
             long mine;
             lock (_lock)
@@ -873,6 +977,8 @@ namespace ACE.Server.Managers.CommunityGoals
             log.Info(message);
             foreach (var p in PlayerManager.GetAllOnline())
                 p.Session?.Network.EnqueueSend(new GameMessageSystemChat(message, ChatMessageType.Broadcast));
+            // the same text on Discord, when the Bonuses page has a channel set (0 = none)
+            ACE.Server.Managers.Bonuses.BonusManager.AnnounceDiscordOnly(message);
         }
     }
 }

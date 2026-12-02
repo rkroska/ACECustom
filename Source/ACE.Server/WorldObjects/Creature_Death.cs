@@ -406,6 +406,10 @@ namespace ACE.Server.WorldObjects
                 // (the common case: the killer is standing here) it runs on the world queue, between landblock ticks.
                 var xpGrant = baseXp > 0 ? (long)Math.Round(baseXp * damagePercent) : 0L;
                 var lumGrant = luminanceAward != null ? (long)Math.Round(luminanceAward.Value * damagePercent) : 0L;
+                // bonus engine (kill_lum, T11+ only): this damager's share, before the fellowship / allegiance split, so every
+                // share of it comes out multiplied. Nothing live = unchanged.
+                if (lumGrant > 0)
+                    lumGrant = ACE.Server.Managers.Bonuses.BonusEngine.ApplyLum(ACE.Server.Managers.Bonuses.BonusReward.KillLum, zcKillTier, lumGrant, player.Account?.AccountId ?? 0);
                 var hasLum = luminanceAward != null;
                 var tierForGrant = monsterTier;
                 var killTierForGrant = zcKillTier;
@@ -1151,7 +1155,9 @@ namespace ACE.Server.WorldObjects
         private List<WorldObject> GenerateTreasure(DamageHistoryInfo killer, Corpse corpse)
         {
             // QB Deeds (15k QB): the killer's loot luck - every quality / grade roll of this kill rolled twice, the better kept
-            using var deedsLuck = DeedsLootLuck.Scope(Player.RollDeedsLootLuck(killer));   // (deeds_loot_luck_chance: one roll per kill)
+            // (deeds_loot_luck_chance: one roll per kill); a live Luck bonus (bonus engine, T11+) adds one more roll: best of 3
+            using var deedsLuck = DeedsLootLuck.Scope(ACE.Server.Managers.Bonuses.BonusEngine.LuckRolls(Player.RollDeedsLootLuck(killer),
+                ACE.Server.Managers.ZoneControl.TierRewardScale.KillTier(this)));
 
             var droppedItems = new List<WorldObject>();
             var tier = PrestigeManager.GetKillScalingMonsterTier(this);
