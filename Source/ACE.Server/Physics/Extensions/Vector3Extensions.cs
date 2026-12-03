@@ -16,6 +16,14 @@ namespace ACE.Server.Physics.Extensions
             return !float.IsNaN(v.X) && !float.IsNaN(v.Y) && !float.IsNaN(v.Z);
         }
 
+        /// <summary>
+        /// True when no component is NaN or +/-Infinity (IsValid only rejects NaN).
+        /// </summary>
+        public static bool IsFinite(this Vector3 v)
+        {
+            return float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
+        }
+
         public static double Length2D(this Vector3 v)
         {
             return new Vector2(v.X, v.Y).Length();

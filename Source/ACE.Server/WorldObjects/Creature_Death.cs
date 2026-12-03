@@ -810,6 +810,32 @@ namespace ACE.Server.WorldObjects
         }
 
         /// <summary>
+        /// Second try for a monster corpse that physics refused at the death spot: place it at the killing
+        /// player's position, same landblock and same layer only. Runs only on the failure path, so a corpse
+        /// that spawns normally is never moved. Loot rights (KillerId) are unchanged.
+        /// </summary>
+        private void TrySpawnCorpseAtKiller(Corpse corpse, DamageHistoryInfo killer)
+        {
+            if (corpse.Location == null || killer?.TryGetPetOwnerOrAttacker() is not Player looter || looter.Location == null)
+                return;
+
+            if (looter.Location.LandblockId.Landblock != corpse.Location.LandblockId.Landblock
+                || VariationManager.NormalizeBase(looter.Location.Variation) != VariationManager.NormalizeBase(corpse.Location.Variation))
+                return;
+
+            var original = corpse.Location;
+            corpse.Location = new Position(looter.Location) { Variation = original.Variation };
+
+            if (corpse.PhysicsObj != null)
+                corpse.PhysicsObj.Velocity = System.Numerics.Vector3.Zero;
+
+            if (corpse.EnterWorld())
+                log.Warn($"[CORPSE] {corpse.Name} (0x{corpse.Guid}) could not spawn at {original}; placed at {looter.Name}'s position {corpse.Location} instead");
+            else
+                log.Warn($"[CORPSE] {corpse.Name} (0x{corpse.Guid}) could not spawn at {original} or at {looter.Name}'s position {corpse.Location}");
+        }
+
+        /// <summary>
         /// Create a corpse for both creatures and players currently
         /// </summary>
         protected void CreateCorpse(DamageHistoryInfo killer, bool hadVitae = false)
@@ -1083,7 +1109,10 @@ namespace ACE.Server.WorldObjects
             // persist the original creature velocity (only used for falling) to corpse
             corpse.PhysicsObj.Velocity = PhysicsObj.Velocity;
 
-            corpse.EnterWorld();
+            // Monster corpses only: when the death spot can't hold the corpse (e.g. a large model wedged into a wall),
+            // retry once at the killing player's feet so the loot isn't lost. Player corpses keep the old behaviour.
+            if (!corpse.EnterWorld() && player == null)
+                TrySpawnCorpseAtKiller(corpse, killer);
 
             if (player != null)
             {
