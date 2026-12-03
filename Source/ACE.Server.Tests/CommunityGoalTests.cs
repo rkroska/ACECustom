@@ -185,6 +185,25 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void RecoverActive_OldRecordWithoutWritten_PutsTheBonusBack()
+        {
+            var a = Rec();
+            a.Written = null;
+            Assert.AreEqual(ActiveRecovery.PutBonusBack, CommunityGoalRules.RecoverActive("1", a));
+        }
+
+        /// <summary>A ends (K 2 -> 1), B takes K over (1 -> 3) in the same tick, crash before any write: the database holds
+        /// A's 2. Restoring puts 1 back, then B's record (Original 1, not written) puts its 3 on.</summary>
+        [TestMethod]
+        public void Recover_HandOverBeforeAnyWrite_EndsOnTheNewBonus()
+        {
+            var aEnd = new AppliedSetting { Key = "k", Type = "double", Original = "1", Applied = "2" };
+            var b = new AppliedSetting { Key = "k", Type = "double", Original = "1", Applied = "3" };
+            Assert.AreEqual(RestoreRecovery.PutOriginalBack, CommunityGoalRules.RecoverRestoring("2", aEnd, heldByActiveGoal: true));
+            Assert.AreEqual(ActiveRecovery.PutBonusBack, CommunityGoalRules.RecoverActive("1", b));
+        }
+
+        [TestMethod]
         public void RecoverActive_BonusValueOrOtherValue_DoesNothing()
         {
             Assert.AreEqual(ActiveRecovery.Nothing, CommunityGoalRules.RecoverActive("2", Rec()));
@@ -198,7 +217,8 @@ namespace ACE.Server.Tests
             Assert.AreEqual(RestoreRecovery.PutOriginalBack, CommunityGoalRules.RecoverRestoring("2", Rec(), heldByActiveGoal: false));
             Assert.AreEqual(RestoreRecovery.Confirm, CommunityGoalRules.RecoverRestoring("1", Rec(), false));
             Assert.AreEqual(RestoreRecovery.Drop, CommunityGoalRules.RecoverRestoring("3", Rec(), false));
-            Assert.AreEqual(RestoreRecovery.Drop, CommunityGoalRules.RecoverRestoring("2", Rec(), heldByActiveGoal: true));
+            Assert.AreEqual(RestoreRecovery.PutOriginalBack, CommunityGoalRules.RecoverRestoring("2", Rec(), heldByActiveGoal: true));
+            Assert.AreEqual(RestoreRecovery.Drop, CommunityGoalRules.RecoverRestoring("1", Rec(), heldByActiveGoal: true));
             Assert.AreEqual(RestoreRecovery.Drop, CommunityGoalRules.RecoverRestoring(null, Rec(), false));
         }
 
@@ -216,7 +236,7 @@ namespace ACE.Server.Tests
             Assert.AreEqual("2", plan[0].Applied);
             Assert.AreEqual("false", plan[1].Original);
             Assert.AreEqual("true", plan[1].Applied);
-            Assert.IsFalse(plan[0].Written);
+            Assert.IsNull(plan[0].Written);
         }
 
         [TestMethod]
@@ -250,7 +270,7 @@ namespace ACE.Server.Tests
             Assert.AreEqual("g1", back.Restoring[0].GoalId);
 
             var old = JsonConvert.DeserializeObject<AppliedSetting>("{\"Key\":\"k\",\"Original\":\"1\",\"Applied\":\"2\"}", settings);
-            Assert.IsFalse(old.Written, "records stored before this change read as not confirmed, so a restart still puts the bonus back");
+            Assert.IsNull(old.Written, "records stored before this change are told apart at startup");
         }
     }
 }

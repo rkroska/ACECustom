@@ -81,6 +81,38 @@ namespace ACE.Server.Managers.CommunityGoals
                 if (_loadFailed)
                     return;
 
+                // Bonus ends whose put-back was not confirmed written before the stop: finish them first. A goal that took the
+                // same setting over right after recorded the old value as its own, so putting the old value back here lets the
+                // active pass below see that goal's lost write too.
+                foreach (var r in _store.Restoring.ToList())
+                {
+                    var now = CurrentValue(r.Key, r.Type);
+                    var held = _store.Goals.Any(g => g.State == GoalState.Active && g.Applied.Any(a => SameSetting(a.Key, r.Key)));
+                    switch (CommunityGoalRules.RecoverRestoring(now, r, held))
+                    {
+                        case RestoreRecovery.PutOriginalBack:
+                            if (CommunityGoalRules.TryParse(r.Type, r.Original, out var o) && Set(r.Key, r.Type, o))
+                            {
+                                log.Info($"[CommunityGoal] {r.GoalId}: put {r.Key} back to {r.Original} after the restart (the bonus had ended)");
+                                if (held)
+                                {
+                                    _store.Restoring.Remove(r);   // the active goal's own record takes it from here
+                                    _dirty = true;
+                                }
+                            }
+                            else
+                                log.Error($"[CommunityGoal] {r.GoalId}: could not put {r.Key} back to {r.Original} after the restart; kept to retry");
+                            break;
+                        case RestoreRecovery.Confirm:
+                            break;
+                        default:
+                            log.Info($"[CommunityGoal] {r.GoalId}: {r.Key} is {now}; nothing to put back");
+                            _store.Restoring.Remove(r);
+                            _dirty = true;
+                            break;
+                    }
+                }
+
                 // A bonus that was on when the server stopped: the database may hold the old value (the setting write runs
                 // after the store save, a crash can lose it). Put the bonus value back where that write was never confirmed;
                 // once it was, the old value means an admin put it back by hand, and it stays. An expired bonus is ended by
@@ -90,6 +122,12 @@ namespace ACE.Server.Managers.CommunityGoals
                     foreach (var a in goal.Applied)
                     {
                         var now = CurrentValue(a.Key, a.Type);
+                        // stored before Written existed: the old code wrote at once, so the bonus value now means it landed
+                        if (a.Written == null && now == a.Applied)
+                        {
+                            a.Written = true;
+                            _dirty = true;
+                        }
                         switch (CommunityGoalRules.RecoverActive(now, a))
                         {
                             case ActiveRecovery.PutBonusBack when CommunityGoalRules.TryParse(a.Type, a.Applied, out var v) && Set(a.Key, a.Type, v):
@@ -102,25 +140,6 @@ namespace ACE.Server.Managers.CommunityGoals
                     }
                 }
 
-                // Bonus ends whose put-back was not confirmed written before the stop: finish them.
-                foreach (var r in _store.Restoring.ToList())
-                {
-                    var now = CurrentValue(r.Key, r.Type);
-                    var held = _store.Goals.Any(g => g.State == GoalState.Active && g.Applied.Any(a => SameSetting(a.Key, r.Key)));
-                    switch (CommunityGoalRules.RecoverRestoring(now, r, held))
-                    {
-                        case RestoreRecovery.PutOriginalBack when CommunityGoalRules.TryParse(r.Type, r.Original, out var o) && Set(r.Key, r.Type, o):
-                            log.Info($"[CommunityGoal] {r.GoalId}: put {r.Key} back to {r.Original} after the restart (the bonus had ended)");
-                            break;
-                        case RestoreRecovery.Confirm:
-                            break;
-                        default:
-                            log.Info($"[CommunityGoal] {r.GoalId}: {r.Key} is {now}; nothing to put back");
-                            _store.Restoring.Remove(r);
-                            _dirty = true;
-                            break;
-                    }
-                }
                 if (_dirty)
                     Save();
             }
@@ -473,7 +492,7 @@ namespace ACE.Server.Managers.CommunityGoals
             if (goal.State == GoalState.Active)
                 return $"{goal.Name} is already reached and its bonus is on for {Left(goal.ActiveUntilUtc)}. Come back after it ends.";
             if (goal.State == GoalState.Waiting)
-                return $"{goal.Name} is already reached. Its bonus starts as soon as another bonus ends.";
+                return $"{goal.Name} is already reached. Its bonus starts as soon as it can.";
             if (goal.State == GoalState.Cooldown)
                 return $"{goal.Name} opens again in {Left(goal.CooldownUntilUtc)}.";
             if (player.IsMule || player.IsOlthoiPlayer)
@@ -620,6 +639,13 @@ namespace ACE.Server.Managers.CommunityGoals
                         goal.Applied.Remove(a);
                         _dirty = true;
                     }
+                }
+                if (goal.Applied.Count == 0 && goal.Bonuses.Count == 0)
+                {
+                    // nothing could be switched on: no bonus after all (the "bonus is on" line is not sent)
+                    messages.RemoveAt(messages.Count - 1);
+                    messages.Add($"[Community Goal] {goal.Name} is reached! {goal.Progress:N0} / {goal.Target:N0}.");
+                    EndBonus(goal, now, messages, null);
                 }
             }
             else
@@ -870,12 +896,12 @@ namespace ACE.Server.Managers.CommunityGoals
             }
             var changed = false;
             foreach (var goal in _store.Goals.Where(g => g.State == GoalState.Active))
-                foreach (var a in goal.Applied.Where(a => !a.Written && SameSetting(a.Key, key)))
-                    if (CurrentValue(a.Key, a.Type) == a.Applied)
-                    {
-                        a.Written = true;
-                        changed = true;
-                    }
+                foreach (var a in goal.Applied.Where(a => a.Written != true && SameSetting(a.Key, key)))
+                {
+                    // the write landed (a value changed by hand since then is the admin's, and is not retried)
+                    a.Written = true;
+                    changed = true;
+                }
             if (_store.Restoring.RemoveAll(r => SameSetting(r.Key, key)) > 0)
                 changed = true;
             if (changed)
@@ -889,7 +915,7 @@ namespace ACE.Server.Managers.CommunityGoals
         private static void ConfirmPending()
         {
             foreach (var goal in _store.Goals.Where(g => g.State == GoalState.Active))
-                foreach (var a in goal.Applied.Where(a => !a.Written))
+                foreach (var a in goal.Applied.Where(a => a.Written != true))
                     Confirm(a.Key);
             foreach (var r in _store.Restoring)
                 Confirm(r.Key);
@@ -1098,7 +1124,7 @@ namespace ACE.Server.Managers.CommunityGoals
             switch (goal.State)
             {
                 case GoalState.Active: return $"{goal.Name} was reached! Its bonus is on for {Left(goal.ActiveUntilUtc)}.";
-                case GoalState.Waiting: return $"{goal.Name} was reached. Its bonus starts when the bonus now on ends.";
+                case GoalState.Waiting: return $"{goal.Name} was reached. Its bonus starts as soon as it can.";
                 case GoalState.Cooldown: return $"{goal.Name} opens again in {Left(goal.CooldownUntilUtc)}.";
                 case GoalState.Off: return $"{goal.Name} is not running right now.";
             }

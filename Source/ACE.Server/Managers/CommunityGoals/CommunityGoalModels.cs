@@ -93,9 +93,9 @@ namespace ACE.Server.Managers.CommunityGoals
         /// <summary>
         /// True once the database is confirmed to hold <see cref="Applied"/> (the activation write landed). After a restart, a
         /// setting holding <see cref="Original"/> again was then put back by hand and is left alone; while false it is a lost
-        /// write and the bonus value is put back.
+        /// write and the bonus value is put back. Null on records stored before this field existed.
         /// </summary>
-        public bool Written { get; set; }
+        public bool? Written { get; set; }
 
         /// <summary>The goal this record belongs to (set on records in <see cref="CommunityGoalStore.Restoring"/>).</summary>
         public string GoalId { get; set; }
@@ -221,16 +221,16 @@ namespace ACE.Server.Managers.CommunityGoals
         public List<AppliedSetting> Restoring { get; set; } = new();
     }
 
-    /// <summary>
-    /// The pure rules: how much of a hand-in or a completion counts, and when a round's timers have run out. No database,
-    /// no world - unit tested (CommunityGoalTests).
-    /// </summary>
     /// <summary>What startup recovery does with one setting of a bonus that was on when the server stopped.</summary>
     public enum ActiveRecovery { Nothing, PutBonusBack, LeftReverted }
 
     /// <summary>What startup recovery does with a setting whose put-back at a bonus end was not confirmed written.</summary>
     public enum RestoreRecovery { Drop, PutOriginalBack, Confirm }
 
+    /// <summary>
+    /// The pure rules: how much of a hand-in or a completion counts, and when a round's timers have run out. No database,
+    /// no world - unit tested (CommunityGoalTests).
+    /// </summary>
     public static class CommunityGoalRules
     {
         /// <summary>
@@ -242,22 +242,23 @@ namespace ACE.Server.Managers.CommunityGoals
         {
             if (a == null || current == null || current != a.Original || current == a.Applied)
                 return ActiveRecovery.Nothing;
-            return a.Written ? ActiveRecovery.LeftReverted : ActiveRecovery.PutBonusBack;
+            return a.Written == true ? ActiveRecovery.LeftReverted : ActiveRecovery.PutBonusBack;
         }
 
         /// <summary>
-        /// A bonus end whose put-back was not confirmed written. Another active goal that holds the setting owns it now (drop);
-        /// still the bonus value: put the old value back; the old value: confirm it is written; anything else was set by hand
-        /// (drop).
+        /// A bonus end whose put-back was not confirmed written. Still the bonus value: put the old value back (also when
+        /// another active goal took the setting over - its own write was lost as well, and its record starts from the old
+        /// value); the old value: confirm it is written, unless another active goal owns it now; anything else was set by
+        /// hand (drop).
         /// </summary>
         public static RestoreRecovery RecoverRestoring(string current, AppliedSetting r, bool heldByActiveGoal)
         {
-            if (r == null || current == null || heldByActiveGoal)
+            if (r == null || current == null)
                 return RestoreRecovery.Drop;
-            if (current == r.Original)
-                return RestoreRecovery.Confirm;
             if (current == r.Applied)
-                return RestoreRecovery.PutOriginalBack;
+                return RestoreRecovery.PutOriginalBack;   // even when another goal holds it now: that goal's write was lost too
+            if (current == r.Original && !heldByActiveGoal)
+                return RestoreRecovery.Confirm;
             return RestoreRecovery.Drop;
         }
 
