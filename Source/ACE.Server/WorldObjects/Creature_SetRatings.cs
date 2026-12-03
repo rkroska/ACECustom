@@ -160,7 +160,10 @@ namespace ACE.Server.WorldObjects
             if (maxPieces < 2)
                 return null;
             var full = SetRatings.Pct(set, maxPieces, settings);   // the last count factor applies, as worn
-            if (full <= 0)
+            // a tuned factor list can give a partial set more than a full one ("1,0"): keep the block while any count gives a bonus
+            var bestPieces = Enumerable.Range(2, maxPieces - 1).OrderByDescending(n => SetRatings.Pct(set, n, settings)).ThenBy(n => n).First();
+            var best = SetRatings.Pct(set, bestPieces, settings);
+            if (best <= 0)
                 return null;
 
             var name = SetRatings.DisplayName(set);
@@ -183,7 +186,9 @@ namespace ACE.Server.WorldObjects
             }
             else
                 lines.Add($"{name} Set");
-            lines.Add($"  Full set: {SetRatings.Describe(set, full)}");
+            lines.Add(full > 0
+                ? $"  Full set: {SetRatings.Describe(set, full)}"
+                : $"  Best: {SetRatings.Describe(set, best)} with {bestPieces} pieces");
             return string.Join("\n", lines);
         }
     }

@@ -76,7 +76,9 @@ namespace ACE.Server.Tests
             Assert.AreEqual(0, SetRatings.ToRating(SetLine.CritDamage, 12, 400));
             Assert.AreEqual(900, SetRatings.ToRating(SetLine.DamageResist, 99, 0));   // held at 90% less
             Assert.AreEqual(0, SetRatings.ToRating(SetLine.DamageResist, 0, 300));
-            Assert.AreEqual(0, SetRatings.ToRating(SetLine.DamageResist, 10, -500));  // deeply negative rating: basis floored at 1, never flips sign
+            // deeply negative rating: the retail curve clamps at -99, so the bonus starts from the clamp and never makes damage worse
+            var deep = SetRatings.ToRating(SetLine.DamageResist, 10, -500);
+            Assert.IsTrue(deep >= 0 && -500 + deep >= -99, $"deep={deep}");
         }
 
         [TestMethod]
@@ -198,6 +200,20 @@ namespace ACE.Server.Tests
             Assert.AreEqual("90% less damage taken", SetRatings.Describe(EquipmentSet.Defenders, 95));
             Assert.AreEqual("85% less damage taken", SetRatings.Describe(EquipmentSet.Defenders, 85));
             Assert.AreEqual("+95% damage with melee attacks", SetRatings.Describe(EquipmentSet.Soldiers, 95));
+        }
+
+        [TestMethod]
+        public void RetailCurve_StartsFromTheClampAtMinus99()
+        {
+            // CodeRabbit PR 648: GetNegativeRatingMod(allowBug) clamps at -99; -150 DRR + 50% must land on -98 (mod 100 -> 50)
+            Assert.AreEqual(52, SetRatings.ToRating(SetLine.DamageResist, 50, -150));
+            Assert.AreEqual(1, SetRatings.ToRating(SetLine.DamageResist, 50, -99));
+            foreach (var r in new[] { -60, 0, 400 })
+            {
+                var basis = 100.0 + r;
+                Assert.AreEqual((int)System.Math.Round(basis * 0.1 / 0.9, System.MidpointRounding.AwayFromZero),
+                    SetRatings.ToRating(SetLine.DamageResist, 10, r), $"R={r}");
+            }
         }
     }
 }

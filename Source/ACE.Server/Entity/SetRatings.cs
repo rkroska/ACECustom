@@ -145,7 +145,10 @@ namespace ACE.Server.Entity
                     var p = Math.Min(pct, MaxReductionPct) / 100.0;
                     if (baseRating >= 0 || retailNegativeCurve)
                     {
-                        value = basis * p / (1.0 - p);
+                        // GetNegativeRatingMod clamps the rating at -99, so start from the clamped mod (basis >= 1), then
+                        // subtract the real base rating; equals basis * p / (1 - p) for every base rating above -99
+                        double retailTarget = 100.0 / basis * (1.0 - p);
+                        value = 100.0 / retailTarget - 100.0 - baseRating;
                         break;
                     }
                     // reverse formula below 0: mod = (100 - R) / 100 (> 1); invert the target mod back to a rating
