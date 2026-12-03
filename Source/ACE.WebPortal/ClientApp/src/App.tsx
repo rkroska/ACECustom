@@ -38,6 +38,7 @@ import DressingRoomGuide from './components/dressing-room/DressingRoomGuide'
 import QuestBuilder from './components/quest-builder/QuestBuilder'
 
 import PortalSecurity from './components/PortalSecurity'
+import MenuLayout from './components/MenuLayout'
 
 import AuditLog from './components/AuditLog'
 import PyrealLedger from './components/PyrealLedger'
@@ -440,6 +441,12 @@ function App() {
         } />
 
 
+
+        <Route path="/menu-layout" element={
+          <ProtectedRoute pageKey="menu-layout">
+            <MenuLayout />
+          </ProtectedRoute>
+        } />
 
         <Route path="/weenie" element={
 

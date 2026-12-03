@@ -236,8 +236,19 @@ keep running the old copy of the mod until something replaces them.
 
 ## Menu entries
 
-- `section` groups entries under a heading. With none, they go under **Community**, between the player pages and the
-  admin tools. Lower `order` comes first, then title.
+- `section` groups entries under a heading in the player menu. With none, they go under **Community**, between the
+  player pages and the admin tools. Lower `order` comes first, then title.
+- A heading holds at most 40 characters: a longer `section` is cut, and control characters become spaces.
+- What a mod registers is only the default. An Admin can move any mod page on **Admin Tools > Server Management >
+  Menu Layout**: to the player menu or Admin Tools, under an existing or new heading, in any order. The choice is
+  saved on the server (`ace_auth.portal_mod_menu_layout`) and survives restarts and mod reloads; **Reset to mod
+  default** removes it. A page nobody moved stays where its mod put it.
+- Only the Menu Layout page puts a mod page in Admin Tools. A `section` named like a built-in admin heading (such as
+  `Content Tools`) is still a player-menu heading.
+- **Where a page is listed never changes who sees it.** That is `minAccess`, so set it for the people who should see
+  the page wherever an Admin puts it. A page open to guests or players stays open to them under Admin Tools.
+- `/api/mods/pages` returns the caller's pages in menu order, each with its `area` (`player` or `admin`) and the
+  heading it is listed under in `section`.
 - `icon` is one of: `puzzle` (default), `calendar`, `schedule`, `trophy`, `game`, `party`, `event`, `map`, `star`,
   `swords`, `fish`, `gift`, `users`, `chart`, `scroll`, `clock`, `shield`. Unknown names get the puzzle piece.
 - The portal reads the list when the menu first appears, when a mod page is opened and when the login changes. After

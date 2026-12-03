@@ -76,6 +76,9 @@ namespace ACE.Database.Models.Auth
                     case "wenlcoins":
                         sql = LeaderboardInlineSql.SelfPlacementBankedInt64((ushort)PropertyInt64.BankedWeaklyEnlightenedCoins, accountId);
                         break;
+                    case "pcoins":
+                        sql = LeaderboardInlineSql.SelfPlacementBankedInt64((ushort)PropertyInt64.BankedPrestigeCoins, accountId);
+                        break;
                     case "mkeys":
                         sql = LeaderboardInlineSql.SelfPlacementBankedInt64((ushort)PropertyInt64.BankedMythicalKeys, accountId);
                         break;
