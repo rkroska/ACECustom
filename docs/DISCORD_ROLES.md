@@ -57,11 +57,12 @@ scope: the Discord Roles page then shows a link that adds just that scope withou
 - Roles that carry the **Administrator** permission can't be given from the portal (give them in Discord itself), and
   that includes the Retired Dev role when retiring; giving a role with other moderator permissions shows a warning in the
   preview first.
-- A preview stays good only while nothing it showed changes: if someone saves different roles under Settings, or a
-  role being given picks up moderator permissions (on the role or in a channel), before it is confirmed, the change is
-  refused and has to be previewed again. The change itself works from each member's roles at the moment it runs, not
-  as they were in the preview: if someone's roles changed in between (say they got another Dev role), it does what the
-  change means for them now (retiring takes that role away too). Preview again to see that exactly.
+- Confirming checks the preview again: if someone saved different roles under Settings, or a role being given picked
+  up moderator permissions (on the role or in a channel), the change is refused and has to be previewed again. Changes
+  to the members themselves do not make a preview stale. When the change starts, it reads everyone's roles from Discord
+  once and works through the list from that reading: if someone's roles changed after the preview (say they got another
+  Dev role), it does what the change means for them then (retiring takes that role away too). Preview again right
+  before confirming to see exactly that.
 - **Event role**: post the Join/Leave Event buttons in a channel (they keep working after restarts), or remove the
   Event role from everyone after an event.
 
