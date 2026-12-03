@@ -47,7 +47,7 @@ namespace ACE.Server.Controllers
                 pages = PortalAccessManager.GetPageAccessList(CurrentAccessLevel),
                 canEdit = true,
                 userAccessLevel = (int)CurrentAccessLevel,
-                pageAccess = PortalAccessManager.GetAccessMap(CurrentAccessLevel),
+                pageAccess = PortalAccessManager.GetAccessMap(CurrentAccessLevel, CurrentAccountId),
                 hasCustomLevels = true,
                 storage = "database",
             });
