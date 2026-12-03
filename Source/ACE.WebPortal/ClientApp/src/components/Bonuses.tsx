@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Sparkles, Plus, Trash2, Save, Power, RefreshCw, Play, Square, Clock } from 'lucide-react'
 import { api } from '../services/api'
 import PageHeader from './common/PageHeader'
@@ -500,15 +500,19 @@ function SettingsTab({ data, ro, send }: TabProps) {
   const [itemTokens, setItemTokens] = useState(s.exclusions.itemBountyTokens !== false)
   const [why, setWhy] = useState('')
   const [whyResult, setWhyResult] = useState<string | null>(null)
+  // bumped on every lookup and input change: only the newest lookup may write its answer
+  const whySeq = useRef(0)
 
   const lookup = async () => {
+    const seq = ++whySeq.current
     const t = why.trim()
     const wcid = Number(t)
     if (!/^\d+$/.test(t) || !Number.isSafeInteger(wcid) || wcid <= 0) { setWhyResult('Enter an NPC wcid (a whole number above 0).'); return }
     try {
       const r = await api.get<{ reason?: string | null }>(`/api/bonuses/why/${wcid}`)
+      if (seq !== whySeq.current) return
       setWhyResult(r?.reason ? `Not boosted: ${r.reason}` : 'Quest bonuses apply to this NPC (if it is a non-attackable NPC).')
-    } catch (e) { setWhyResult(e instanceof Error ? e.message : 'Lookup failed.') }
+    } catch (e) { if (seq === whySeq.current) setWhyResult(e instanceof Error ? e.message : 'Lookup failed.') }
   }
 
   return (
@@ -562,7 +566,7 @@ function SettingsTab({ data, ro, send }: TabProps) {
           {idError && <span className="text-xs text-red-400 self-center">{idError}</span>}
           <button className={btnGray} disabled={ro} onClick={() => send('/api/bonuses/recompute', {}, 'Converter check re-run.')}><RefreshCw className="w-3 h-3" /> Re-check NPCs</button>
           <span className="flex items-center gap-1 ml-auto">
-            <input className={`${input} w-32`} value={why} placeholder="NPC wcid" onChange={e => setWhy(e.target.value)} />
+            <input className={`${input} w-32`} value={why} placeholder="NPC wcid" onChange={e => { whySeq.current++; setWhy(e.target.value) }} />
             <button className={btnGray} onClick={lookup}>Why?</button>
           </span>
         </div>
