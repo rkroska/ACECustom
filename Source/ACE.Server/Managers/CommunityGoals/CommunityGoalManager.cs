@@ -93,12 +93,9 @@ namespace ACE.Server.Managers.CommunityGoals
                         case RestoreRecovery.PutOriginalBack:
                             if (CommunityGoalRules.TryParse(r.Type, r.Original, out var o) && Set(r.Key, r.Type, o))
                             {
+                                // kept even when an active goal took the setting over, until that goal's write is confirmed:
+                                // another stop before then finds the same old bonus value and repeats this hand-over
                                 log.Info($"[CommunityGoal] {r.GoalId}: put {r.Key} back to {r.Original} after the restart (the bonus had ended)");
-                                if (held)
-                                {
-                                    _store.Restoring.Remove(r);   // the active goal's own record takes it from here
-                                    _dirty = true;
-                                }
                             }
                             else
                                 log.Error($"[CommunityGoal] {r.GoalId}: could not put {r.Key} back to {r.Original} after the restart; kept to retry");
@@ -676,7 +673,8 @@ namespace ACE.Server.Managers.CommunityGoals
                 {
                     // kept in Restoring until the database is confirmed to hold the old value, so a crash before the write
                     // still knows to put it back
-                    _store.Restoring.RemoveAll(r => SameSetting(r.Key, a.Key));
+                    // added, never replacing an older entry for the same setting: that older bonus value may still be the one
+                    // in the database (two bonuses ended before any write landed); all go once a write is confirmed
                     _store.Restoring.Add(new AppliedSetting { Key = a.Key, Type = a.Type, Original = a.Original, Applied = a.Applied, GoalId = goal.Id });
                     restored.Add(a.Key);
                     log.Info($"[CommunityGoal] {goal.Id}: {a.Key} back to {a.Original}");

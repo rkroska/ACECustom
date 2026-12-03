@@ -203,6 +203,23 @@ namespace ACE.Server.Tests
             Assert.AreEqual(ActiveRecovery.PutBonusBack, CommunityGoalRules.RecoverActive("1", b));
         }
 
+        /// <summary>A (1 -> 2) and then B (1 -> 3) both ended before any write: whichever value the database holds, walking
+        /// the kept entries in order ends on the old value 1.</summary>
+        [TestMethod]
+        public void RecoverRestoring_TwoEndsBeforeAnyWrite_EndOnTheOldValue()
+        {
+            var aEnd = new AppliedSetting { Key = "k", Type = "double", Original = "1", Applied = "2" };
+            var bEnd = new AppliedSetting { Key = "k", Type = "double", Original = "1", Applied = "3" };
+            foreach (var db in new[] { "2", "3" })
+            {
+                var current = db;
+                foreach (var r in new[] { aEnd, bEnd })
+                    if (CommunityGoalRules.RecoverRestoring(current, r, false) == RestoreRecovery.PutOriginalBack)
+                        current = r.Original;
+                Assert.AreEqual("1", current, $"database held {db}");
+            }
+        }
+
         [TestMethod]
         public void RecoverActive_BonusValueOrOtherValue_DoesNothing()
         {
