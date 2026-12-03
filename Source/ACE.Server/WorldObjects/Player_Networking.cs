@@ -24,9 +24,6 @@ namespace ACE.Server.WorldObjects
             PlayerManager.SwitchPlayerFromOfflineToOnline(this);
             Teleporting = true;
 
-            // reward tier (2026-11-17): know the player's best tier gem before their first kill, not only from the first heartbeat
-            RefreshOwnedGemTier();
-
             // Never log in inside a Jail Escape trial copy (0x00C0 variations 2-10): trials live in memory only, so
             // after a restart the copy is empty and its exit portal does nothing. Still jailed goes to the jail
             // spawn; otherwise to the release spot in the jail, free to walk out.
@@ -95,6 +92,10 @@ namespace ACE.Server.WorldObjects
             // ledger is given one - here, before SendSelf tells the client about the character and its pack (it keeps an
             // item's ItemUseable from that first look)
             ItemBounties.OnLogin(this);
+
+            // the Triune retire (2026-11-22): the one-time move of the retired counters onto the augmentations, the gem renames
+            // and the hunting numbers - before the description goes out, so the hunting numbers it carries match the moved counts
+            ACE.Server.Managers.ZoneControl.AugMove.OnLogin(this);
 
             // SendSelf will trigger the entrance into portal space
             SendSelf();

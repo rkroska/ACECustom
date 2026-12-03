@@ -26,6 +26,7 @@ namespace ACE.Server.Controllers
                 ["attr"] = "Attributes",
                 ["enlcoins"] = "Banked enlightened coins",
                 ["wenlcoins"] = "Banked weakly enlightened coins",
+                ["pcoins"] = "Banked prestige coins",
                 ["mkeys"] = "Banked mythic keys",
                 ["lkeys"] = "Banked legendary keys",
                 ["pets"] = "Pet species",

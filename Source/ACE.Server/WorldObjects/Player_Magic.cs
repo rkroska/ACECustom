@@ -191,6 +191,7 @@ namespace ACE.Server.WorldObjects
             MagicState.SetWindupParams(targetGuid, spell, casterItem);
 
             StartPos = new Physics.Common.Position(PhysicsObj.Position);
+            StartPosTime = DateTime.UtcNow;
 
             if (RecordCast.Enabled)
                 RecordCast.OnCastTargetedSpell(spell, target);
@@ -218,8 +219,13 @@ namespace ACE.Server.WorldObjects
                 var actionChain = new ActionChain();
                 actionChain.AddDelaySeconds(rotateTime);
 
+                var castNum = MagicState.CastNum;
                 actionChain.AddAction(this, ActionType.PlayerMagic_FinishCast, () =>
                 {
+                    // the cast ended during the turn (NPK windup move fizzle) or a newer cast started: this chain is stale
+                    if (!IsCurrentCast(castNum))
+                        return;
+
                     // ensure target still exists
                     targetCategory = GetTargetCategory(targetGuid, spell, out target);
 
@@ -381,6 +387,7 @@ namespace ACE.Server.WorldObjects
             MagicState.OnCastStart();
 
             StartPos = new Physics.Common.Position(PhysicsObj.Position);
+            StartPosTime = DateTime.UtcNow;
 
             if (!CreatePlayerSpell(spell))
                 MagicState.OnCastDone();
@@ -425,8 +432,118 @@ namespace ACE.Server.WorldObjects
             Success
         }
 
-        public static float Windup_MaxMove = 6.0f;
-        public static float Windup_MaxMoveSq = Windup_MaxMove * Windup_MaxMove;
+        /// <summary>This caster's windup move cap in metres, 0 = none (see WindupMoveCap).</summary>
+        private float CurrentWindupMoveCap => WindupMoveCap.Get(PlayerKillerStatus, ServerConfig.npk_windup_max_move.Value);
+
+        // after-cast catch-up guard (see WindupMoveCap): where the last NPK cast started, when it landed, and its cap
+        private Physics.Common.Position windupGuardOrigin;
+        private DateTime windupGuardLandTime;
+        private float windupGuardCap;
+        private bool windupGuardLogged;
+
+        /// <summary>True while the cast numbered <paramref name="castNum"/> (MagicState.CastNum when its chain was built) is still
+        /// the one in progress. NPK cast chains check this so a chain left over from a fizzled cast cannot land the next one.</summary>
+        private bool IsCurrentCast(int castNum) => MagicState.IsCasting && MagicState.CastNum == castNum;
+
+        // the cast whose mid-cast fizzle is already queued, so a burst of positions queues it once
+        private Physics.Common.Position windupMoveFailQueuedFor;
+
+        /// <summary>
+        /// Mid-cast check, run after every accepted client position (Player.UpdateObjectPhysics). NPKs only: their position is
+        /// whatever the client reports, so checking only when the spell lands lets an out-and-back run through. PKs (FastTick)
+        /// keep their existing server-physics checks unchanged.
+        /// </summary>
+        public void CheckWindupMoveDuringCast()
+        {
+            if (FastTick || !MagicState.IsCasting || StartPos == null || PhysicsObj == null)
+                return;
+
+            var cap = CurrentWindupMoveCap;
+            if (cap <= 0)
+                return;
+
+            // early in the cast, a client position is the client catching the server up on where the cast really started (the
+            // server's StartPos is its last report, which can lag), so it becomes the start point instead of counting as movement
+            if (WindupMoveCap.MovesStartPoint((DateTime.UtcNow - StartPosTime).TotalSeconds))
+            {
+                StartPos = new Physics.Common.Position(PhysicsObj.Position);
+                return;
+            }
+
+            if (!WindupMoveCap.MovedTooFar(StartPos.Distance(PhysicsObj.Position), cap))
+                return;
+
+            var castStart = StartPos;
+            if (ReferenceEquals(windupMoveFailQueuedFor, castStart))
+                return;
+            windupMoveFailQueuedFor = castStart;
+
+            // this runs inside the physics update; end the cast through the action queue, as the rest of the cast code does
+            var chain = new ActionChain();
+            chain.AddAction(this, ActionType.PlayerMagic_FinishCast, () =>
+            {
+                // that cast already ended, or a new one started with its own start position
+                if (!MagicState.IsCasting || !ReferenceEquals(StartPos, castStart))
+                    return;
+
+                // FailCast shows the message through DoCastSpell_Inner, which treats this recorded violation as moved too far even
+                // if a later position came back inside the cap. During the pre-cast turn there are no cast parameters yet (so
+                // nothing is spent either) and FailCast skips DoCastSpell_Inner, so send the message here
+                if (MagicState.CastSpellParams == null)
+                    Session.Network.EnqueueSend(new GameMessageSystemChat("Your movement disrupted spell casting!", ChatMessageType.Magic));
+
+                FailCast();
+            });
+            chain.EnqueueChain();
+        }
+
+        /// <summary>
+        /// After-cast catch-up guard, called by UpdatePosition. For a few seconds after an NPK cast lands, a client position must be
+        /// within run reach of where the cast started. A client that stopped reporting positions during the windup (so the server
+        /// still had it at the start when the spell landed) and then catches up is refused; the caller sends it back.
+        /// </summary>
+        public bool WindupCatchUpRefuses(ACE.Entity.Position newPosition)
+        {
+            var origin = windupGuardOrigin;
+            if (origin == null || newPosition == null)
+                return false;
+
+            var secondsSinceLand = (DateTime.UtcNow - windupGuardLandTime).TotalSeconds;
+
+            // window over, a teleport since (recall spells, portals), or now a PK with server physics: stop guarding
+            if (secondsSinceLand > WindupMoveCap.GuardSeconds || LastTeleportTime >= windupGuardLandTime || FastTick)
+            {
+                windupGuardOrigin = null;
+                return false;
+            }
+
+            var runSpeed = WindupMoveCap.MaxRunSpeed;
+
+            // every position the guard accepts is within its allowance, so a server location beyond it means the server moved the
+            // player itself (a relocation that skips Teleport): stop guarding instead of pinning them there
+            if (Location != null)
+            {
+                var serverDist = (float)Math.Sqrt(origin.Distance2DSquared(new Physics.Common.Position(Location)));
+                if (WindupMoveCap.CatchUpTooFar(serverDist, windupGuardCap, runSpeed, secondsSinceLand))
+                {
+                    windupGuardOrigin = null;
+                    return false;
+                }
+            }
+
+            var groundDist = (float)Math.Sqrt(origin.Distance2DSquared(new Physics.Common.Position(newPosition)));
+
+            if (!WindupMoveCap.CatchUpTooFar(groundDist, windupGuardCap, runSpeed, secondsSinceLand))
+                return false;
+
+            if (!windupGuardLogged)
+            {
+                windupGuardLogged = true;
+                log.Warn($"[WINDUP GUARD] {Name} position {groundDist:N1} m from the cast start {secondsSinceLand:N2}s after the cast landed " +
+                    $"(allowed {WindupMoveCap.CatchUpAllowance(windupGuardCap, runSpeed, secondsSinceLand):N1} m, cap {windupGuardCap:N1}) - refused and sent back");
+            }
+            return true;
+        }
 
         public bool VerifyBusy()
         {
@@ -1006,7 +1123,12 @@ namespace ACE.Server.WorldObjects
 
                         var actionChain = new ActionChain();
                         actionChain.AddDelaySeconds(rotateTime);
-                        actionChain.AddAction(this, ActionType.PlayerMagic_DoCastSpell, () => DoCastSpell(spell, casterItem, magicSkill, manaUsed, target, castingPreCheckStatus, false));
+                        var castNum = MagicState.CastNum;
+                        actionChain.AddAction(this, ActionType.PlayerMagic_DoCastSpell, () =>
+                        {
+                            if (IsCurrentCast(castNum))
+                                DoCastSpell(spell, casterItem, magicSkill, manaUsed, target, castingPreCheckStatus, false);
+                        });
                         actionChain.EnqueueChain();
                     }
                     else
@@ -1076,6 +1198,9 @@ namespace ACE.Server.WorldObjects
 
         private Physics.Common.Position StartPos { get; set; }
 
+        /// <summary>When the current cast's StartPos was first set (cast start), for the NPK start settle window.</summary>
+        private DateTime StartPosTime { get; set; }
+
         private void DoCastSpell_Inner(Spell spell, WorldObject casterItem, uint manaUsed, WorldObject target, CastingPreCheckStatus castingPreCheckStatus, bool finishCast = true)
         {
             if (RecordCast.Enabled)
@@ -1114,8 +1239,14 @@ namespace ACE.Server.WorldObjects
             // check windup move distance cap
             var dist = StartPos.Distance(PhysicsObj.Position);
 
-            // only PKs affected by these caps?
-            if (dist > Windup_MaxMove && PlayerKillerStatus != PlayerKillerStatus.NPK)
+            // PKs: fixed 6 m. NPKs: npk_windup_max_move, 0 = uncapped (retail ACE default)
+            var windupCap = CurrentWindupMoveCap;
+
+            // the mid-cast check already caught this cast moving too far (its queued fizzle may not have run yet, and the player
+            // may be back inside the cap by now): the spell must not land
+            var windupViolated = !FastTick && windupCap > 0 && StartPos != null && ReferenceEquals(windupMoveFailQueuedFor, StartPos);
+
+            if (windupViolated || WindupMoveCap.MovedTooFar(dist, windupCap))
             {
                 //player.Session.Network.EnqueueSend(new GameEventWeenieError(player.Session, WeenieError.YouHaveMovedTooFar));
                 Session.Network.EnqueueSend(new GameMessageSystemChat("Your movement disrupted spell casting!", ChatMessageType.Magic));
@@ -1126,6 +1257,15 @@ namespace ACE.Server.WorldObjects
                     FinishCast();
 
                 return;
+            }
+
+            // arm the after-cast catch-up guard (NPK with a cap only; PKs have server physics)
+            if (!FastTick && windupCap > 0)
+            {
+                windupGuardOrigin = new Physics.Common.Position(StartPos);
+                windupGuardLandTime = DateTime.UtcNow;
+                windupGuardCap = windupCap;
+                windupGuardLogged = false;
             }
 
             var pk_error = CheckPKStatusVsTarget(target, spell);
@@ -1434,7 +1574,15 @@ namespace ACE.Server.WorldObjects
             MagicState.SetCastParams(spell, casterItem, magicSkill, manaUsed, target, castingPreCheckStatus);
 
             if (!FastTick)
-                spellChain.AddAction(this, ActionType.PlayerMagic_DoCastSpell, () => DoCastSpell(MagicState));
+            {
+                // tie the landing to this cast: after a mid-cast fizzle the player may already be casting the next spell
+                var castNum = MagicState.CastNum;
+                spellChain.AddAction(this, ActionType.PlayerMagic_DoCastSpell, () =>
+                {
+                    if (IsCurrentCast(castNum))
+                        DoCastSpell(MagicState);
+                });
+            }
 
             spellChain.EnqueueChain();
 
@@ -1597,7 +1745,15 @@ namespace ACE.Server.WorldObjects
             MagicState.SetCastParams(spell, null, magicSkill, manaUsed, null, castingPreCheckStatus);
 
             if (!FastTick)
-                spellChain.AddAction(this, ActionType.PlayerMagic_DoCastSpell, () => DoCastSpell(MagicState));
+            {
+                // tie the landing to this cast: after a mid-cast fizzle the player may already be casting the next spell
+                var castNum = MagicState.CastNum;
+                spellChain.AddAction(this, ActionType.PlayerMagic_DoCastSpell, () =>
+                {
+                    if (IsCurrentCast(castNum))
+                        DoCastSpell(MagicState);
+                });
+            }
 
             spellChain.EnqueueChain();
 
@@ -1779,7 +1935,7 @@ namespace ACE.Server.WorldObjects
             {
                 var dist = StartPos.Distance(PhysicsObj.Position);
 
-                if (dist > Windup_MaxMove && PlayerKillerStatus != PlayerKillerStatus.NPK)
+                if (WindupMoveCap.MovedTooFar(dist, CurrentWindupMoveCap))
                 {
                     FailCast();
                     return false;
@@ -2076,6 +2232,11 @@ namespace ACE.Server.WorldObjects
             // same way.
             var weapon        = procWeapon ?? GetEquippedWand();
 
+            // Crushing Blow bonus: the REAL proc status. fromProc here is true only for a Zone Control proc (the caller's
+            // zcProc), so a retail proc ring reads as a hand cast on the crit mirror below. lowTierItem is the proccing
+            // item of every proc and null for a hand cast: a proc keeps the card as its crit multiplier and gets no bonus.
+            var ringRealProc  = lowTierItem != null;
+
             // THE canonical endgame gate (owner 2026-09-10). Rings are cast by a PLAYER, so this is the
             // GEAR half of the split: ZC-stamped caster = T11 rules anywhere, retail caster = retail
             // math anywhere. A ring's damage is applied by THIS method and never reaches
@@ -2117,6 +2278,13 @@ namespace ACE.Server.WorldObjects
             var losEnabled    = (losIndoor || losOutdoor) && sightOrigin.PhysicsObj?.CurCell != null;
             var originIndoors = IsInteriorCell(sightOrigin);
             var sightObj      = losEnabled ? CreateRingSightObject() : null;
+
+            // Salvage Bag weapon traits (owner 2026-11-28): a ring's damage never reaches SpellProjectile.DamageTarget, so the
+            // Feeble bane is read here, once: on the item the ring came from - the proccing item of a Cast on Strike ring
+            // (lowTierItem: the real item for every proc, as SpellProjectile reads its launcher), else the wand of a hand
+            // cast. Not for an Explosive Arrow ring (flatDamage): its amount is the arrow's own hit, which already carries
+            // the bow's Feeble (DamageEvent).
+            var ringFeebleMod = flatDamage > 0f ? 1.0f : ACE.Server.Entity.WeaponTraits.DamageDealtMod(lowTierItem ?? weapon, this);
 
             foreach (var creature in visibleCreatures)
             {
@@ -2196,7 +2364,9 @@ namespace ACE.Server.WorldObjects
                     // not the wearer's own War / Void skill (2026-10-06)
                     var jewelProc = fromProc && (weapon?.GetProperty((PropertyInt)ACE.Server.Managers.ZoneControl.ZoneModifiers.JewelProcPowerPct) ?? 0) > 0;
                     var resisted = TryResistSpell(creature, spell, fromProc && (procBaseDamage > 0 || jewelProc) ? weapon : null, true);
-                    if (resisted && !(Overpower != null && Creature.GetOverpower(this, creature)))
+                    // Overpower lands an ordinary resist, never a hit-gate block (the gate already told the player in TryResistSpell)
+                    if (resisted && !(Overpower != null && Creature.GetOverpower(this, creature)
+                            && ACE.Server.Managers.ZoneControl.TierHitGate.CanHit(this, creature, out _)))
                     {
                         dbgResist++;
                         continue;
@@ -2205,7 +2375,7 @@ namespace ACE.Server.WorldObjects
                     // --- 1. Intercept Enchantment Projectiles (e.g., debuffs like Shroud of Darkness) ---
                     if (spell.MetaSpellType == ACE.Entity.Enum.SpellType.EnchantmentProjectile)
                     {
-                        CreateEnchantment(creature, this, weapon, spell, false, fromProc, zcHandCast: !fromProc);
+                        CreateEnchantment(creature, this, weapon, spell, false, fromProc, zcHandCast: !fromProc, zcRealProc: ringRealProc);
                         DoSpellEffects(spell, this, creature, true);
                         dbgHit++;
                         continue;
@@ -2217,6 +2387,7 @@ namespace ACE.Server.WorldObjects
                     var skillBonus       = 0.0f;
                     var isPvP            = creature is Player;
                     float? lifeCritMod   = null;   // a PvE endgame Life ring's crit mod - applied once the base is final (see below)
+                    var crushCritMult    = 1.0f;   // Crushing Blow as a crit-damage bonus (CrushCritBonus): on the final crit, below
 
                     // Life projectiles (e.g. 3818 - Curse of Raven Fury) take their damage from the vital
                     // the caster drained at cast time, NOT from the spell's Min/Max — those are near-zero
@@ -2247,12 +2418,18 @@ namespace ACE.Server.WorldObjects
                             // halved-min rule (an endgame PvP Life ring still crits off the pre-aug base, as on master).
                             // only the life / PvP branches use the mod here; the war/void PvE crit reads it
                             // once in the unified block below (review 2026-09-04: it was computed twice)
+                            // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on a PvE Life ring that mirrors melee the wand's
+                            // card leaves the race against the floor and multiplies the final crit instead (crushCritMult, below)
+                            var lifeMirror = isLifeProjectile && !isPvP && Creature.ZcSpellCritMirrorsMelee(this, weapon, creature, fromProc);
+                            var lifeCrushAsBonus = ACE.Server.Managers.ZoneControl.CrushCritBonus.SpellFlag(lifeMirror, ringRealProc);
                             var earlyMod = isLifeProjectile || isPvP
-                                ? GetWeaponCritDamageMod(HandCastParityWeapon(weapon, this), this as Creature, attackSkill, creature)
+                                ? GetWeaponCritDamageMod(HandCastParityWeapon(weapon, this), this as Creature, attackSkill, creature, lifeCrushAsBonus)
                                 : 0f;
+                            if (lifeCrushAsBonus)
+                                crushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, this), this as Creature, true);
                             // Zone Control spell crits mirror melee for LIFE rings too (owner 2026-10-04): the crit floor and the
                             // aug crit term with the caster's life augs (war / void rings take theirs in the block below)
-                            if (isLifeProjectile && !isPvP && Creature.ZcSpellCritMirrorsMelee(this, weapon, creature, fromProc))
+                            if (lifeMirror)
                             {
                                 earlyMod = Math.Max(earlyMod,
                                     ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.GetSpellCritDamageBonus(weapon, this, EffectiveLifeAugCount));
@@ -2410,7 +2587,11 @@ namespace ACE.Server.WorldObjects
                     var zcCritMirror = Creature.ZcSpellCritMirrorsMelee(this, weapon, creature, fromProc);
                     if (criticalHit && !isLifeProjectile && !isPvP)
                     {
-                        var ringCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, this), this as Creature, attackSkill, creature);
+                        // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on the mirror path the wand's card leaves the race
+                        // against the floor and multiplies the final crit instead (crushCritMult, below)
+                        var ringCrushAsBonus = ACE.Server.Managers.ZoneControl.CrushCritBonus.SpellFlag(zcCritMirror, ringRealProc);
+                        var ringCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, this), this as Creature, attackSkill, creature, ringCrushAsBonus);
+                        crushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, this), this as Creature, ringCrushAsBonus);
                         if (zcCritMirror)
                         {
                             ringCritDamageMod = Math.Max(ringCritDamageMod,
@@ -2473,6 +2654,11 @@ namespace ACE.Server.WorldObjects
 
                         finalDamage *= damageRatingMod * damageResistRatingMod * critDamageOnTop;
 
+                        // Crushing Blow as a crit-damage bonus (owner 2026-11-26): x (1 + bonus) on the final crit, after the crit
+                        // compression folded into damageResistRatingMod above (1 off the mirror path)
+                        if (criticalHit)
+                            finalDamage *= crushCritMult;
+
                         // QB Deeds (3k-15k QB): the separate damage step (x1.02-x1.10) on war / void rings against monsters, as on the projectile path
                         if (spell.School == MagicSchool.WarMagic || spell.School == MagicSchool.VoidMagic)
                             finalDamage *= GetDeedsDamageMod(this, creature);
@@ -2510,6 +2696,20 @@ namespace ACE.Server.WorldObjects
                             ACE.Server.Managers.ZoneControl.ZoneControlManager.AttackKindOfSpell(this, weapon, spell, fromProc));   // per attack type (2026-10-12)
                         if (ringTakenMult != 1f)
                             finalDamage *= ringTakenMult;
+                    }
+
+                    // Salvage Bag weapon traits (owner 2026-11-28, mirrors SpellProjectile / DamageEvent): Feeble on the ring's
+                    // weapon lowers it; Vulnerable on a weapon a player in the ring wields raises what that player takes.
+                    if (finalDamage > 0 && spell.IsHarmful)
+                    {
+                        if (ringFeebleMod != 1.0f)
+                            finalDamage *= ringFeebleMod;
+                        if (creature is Player ringTraitTarget)
+                        {
+                            var ringVulnerableMod = ACE.Server.Entity.WeaponTraits.DamageTakenMod(ringTraitTarget);
+                            if (ringVulnerableMod != 1.0f)
+                                finalDamage *= ringVulnerableMod;
+                        }
                     }
 
                     if (finalDamage <= 0) continue;

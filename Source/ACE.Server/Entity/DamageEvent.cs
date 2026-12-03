@@ -83,6 +83,10 @@ namespace ACE.Server.Entity
         public float SneakAttackMod;
         public float HeritageMod;
         public float PkDamageMod;
+        /// <summary>Salvage Bag weapon traits (2026-11-28): what the Feeble bane on the attacker's weapon did to this hit,
+        /// and what the Vulnerable bane on a weapon the defender wields did. 1 = nothing. For /debugdamage.</summary>
+        public float WeaponTraitDealtMod = 1.0f;
+        public float WeaponTraitTakenMod = 1.0f;
 
         public float DamageRatingMod;
 
@@ -93,6 +97,9 @@ namespace ACE.Server.Entity
 
         public float CriticalDamageRatingMod;
         public float CriticalDamageResistanceRatingMod;
+        /// <summary>Crushing Blow as a crit-damage bonus (CrushCritBonus, owner 2026-11-26): the multiplier on a crit's final damage,
+        /// after crit compression. 1 = none (no card, not a crit, or off the endgame path).</summary>
+        public float CrushCritBonusMod = 1.0f;
         /// <summary>Crit compression (Creature.ZcCritResistMod) fired: the crit's final multiple of a max normal hit, which
         /// replaced CriticalDamageResistanceRatingMod. 0 = not compressed.</summary>
         public float ZcCritRatio;
@@ -169,6 +176,9 @@ namespace ACE.Server.Entity
 
         /// <summary>pet_combat_endgame_damage_dealt_multiplier applied when a CombatPet hits a v11+ zone monster (1 if not applicable).</summary>
         public float DebugCombatPetEndgameDamageDealtMultiplier = 1.0f;
+
+        /// <summary>Bond scaling by tier (pet_bond_tier_scaling_*) applied when a CombatPet hits a zone monster above tier 11 (1 if not applicable).</summary>
+        public float DebugCombatPetBondTierMultiplier = 1.0f;
 
         /// <summary>Owner resistance mod computed via Player.GetResistanceMod when defender is a CombatPet (NaN if not computed).</summary>
         public float DebugCombatPetOwnerResistanceMod = float.NaN;
@@ -542,6 +552,11 @@ namespace ACE.Server.Entity
                     // Pre-series baseline (9d128e912) was exactly the `else` branch below.
                     var endgameCrit = ACE.Server.Managers.ZoneControl.ZoneControlManager.EndgameRulesApply(attacker, Weapon);
 
+                    // Crushing Blow as a crit-damage bonus (owner 2026-11-26): the same gate under which GetWeaponCritDamageMod
+                    // took the card out of CritX (a player, ZC gear, not locked, not a caster); multiplies the FINAL crit damage
+                    // below, after crit compression
+                    CrushCritBonusMod = WorldObject.CrushCritFinalMult(Weapon, attacker, spellCrushAsBonus: null);   // null = a swing
+
                     // the full non-crit ceiling, ALL flats included, normal rating chain
                     var maxNormalHit = endgameCrit
                         ? (BaseDamageMod.MaxDamage + DebugLuminanceFlatDamageBonus + WeaponScalingFlatBonus)
@@ -726,6 +741,11 @@ namespace ACE.Server.Entity
             // calculate final output damage
             Damage = DamageBeforeMitigation * ArmorMod * ShieldMod * ResistanceMod * DamageResistanceRatingMod;
 
+            // Crushing Blow as a crit-damage bonus (owner 2026-11-26): x (1 + bonus) on the crit's final damage, after the crit
+            // compression folded into DamageResistanceRatingMod above (1 off the endgame path)
+            if (IsCritical)
+                Damage *= CrushCritBonusMod;
+
             // Shield Arc charm (owner 2026-10-22): sword and shield's own damage bonus on a monster (1 when it does not apply)
             if (playerAttacker != null && playerDefender == null)
             {
@@ -810,6 +830,7 @@ namespace ACE.Server.Entity
             // rescale to a v11+ monster's defenses; this is the pet system's own knob for that gap. Applied to the
             // finished hit, after DamageMitigated is booked, and only against a zone-governed monster at v11+.
             DebugCombatPetEndgameDamageDealtMultiplier = 1.0f;
+            DebugCombatPetBondTierMultiplier = 1.0f;
             if (Damage > 0 && attacker is CombatPet && !(defender is Pet))
             {
                 var dealtMult = (float)ServerConfig.pet_combat_endgame_damage_dealt_multiplier.Value;
@@ -819,6 +840,39 @@ namespace ACE.Server.Entity
                     DebugCombatPetEndgameDamageDealtMultiplier = dealtMult;
                     Damage *= dealtMult;
                 }
+
+                // Bond scaling by tier (owner 2026-11-30): a monster's tier defenses cut pet damage more each tier above
+                // 11; a pet closes that gap in step with its bond (PetBondTierScaling). Every number is a live property.
+                if (ServerConfig.pet_bond_tier_scaling_enabled.Value && attacker is CombatPet bondPet)
+                {
+                    var gap = ACE.Server.Managers.ZoneControl.ZoneControlManager.PetTierGapFor(defender, out var monsterTier);
+                    var firstTier = (int)Math.Max(12, ServerConfig.pet_bond_tier_scaling_first_tier.Value);
+                    if (gap > 1.0 && monsterTier >= firstTier)
+                    {
+                        var needed = PetBondTierScaling.BondNeeded(monsterTier, ServerConfig.pet_bond_tier_scaling_bond_first_tier.Value,
+                            ServerConfig.pet_bond_tier_scaling_bond_per_tier.Value, firstTier);
+                        var bondMult = (float)PetBondTierScaling.Multiplier(gap, bondPet.GetBondLevelForTierScaling(), needed,
+                            ServerConfig.pet_bond_tier_scaling_max_gap.Value);
+                        if (bondMult > 1.0f && !float.IsNaN(bondMult) && !float.IsInfinity(bondMult))
+                        {
+                            DebugCombatPetBondTierMultiplier = bondMult;
+                            Damage *= bondMult;
+                        }
+                    }
+                }
+            }
+
+            // Salvage Bag weapon traits (owner 2026-11-28): the Feeble bane lowers a hit made with that weapon. Applied to the
+            // finished hit like the pet multiplier above; the gauntlets' pct-HP amount below is never scaled by it. Health
+            // hits only, like True Damage below.
+            // Whether the hit landed is read BEFORE the trait: with bag_trait_feeble_damage at 1 the normal hit becomes 0,
+            // and key 44, Life on Hit and the zone's damage-taken multiplier below must not be switched off by a bane.
+            var landedBeforeTraits = Damage > 0;
+            if (Damage > 0 && playerAttacker != null && DamageType != DamageType.Stamina && DamageType != DamageType.Mana)
+            {
+                WeaponTraitDealtMod = WeaponTraits.DamageDealtMod(Weapon, playerAttacker);
+                if (WeaponTraitDealtMod != 1.0f)
+                    Damage *= WeaponTraitDealtMod;
             }
 
             // TRUE DAMAGE (owner 2026-10-01, the main Zone Control monster damage): the zone's fixed amount on top of the
@@ -840,12 +894,24 @@ namespace ACE.Server.Entity
                 }
             }
 
+            // Salvage Bag weapon traits (owner 2026-11-28): the Vulnerable bane on a weapon the defender wields raises the
+            // whole landed hit, normal part and True Damage. Health hits only: a stamina or mana hit is not scaled.
+            if (Damage > 0 && playerDefender != null && DamageType != DamageType.Stamina && DamageType != DamageType.Mana)
+            {
+                WeaponTraitTakenMod = WeaponTraits.DamageTakenMod(playerDefender);
+                if (WeaponTraitTakenMod != 1.0f)
+                {
+                    Damage *= WeaponTraitTakenMod;
+                    TrueDamage *= WeaponTraitTakenMod;
+                }
+            }
+
             // Zone Control pct-HP damage special (key 44, gauntlets): flat pct of the defender's max HP,
             // added AFTER DamageMitigated is booked so no crit/armor/DRR/pet mitigation touches it (and the
             // mitigation figure does not go negative). Player attacker vs a zone-profiled monster only;
             // the NO-KILL rule, immune bool and per-character cooldown live in Player.ZcTryPctHpDamage.
             var pctHpAdd = 0f;
-            if (Damage > 0 && playerAttacker != null && playerDefender == null)
+            if (landedBeforeTraits && playerAttacker != null && playerDefender == null)
             {
                 pctHpAdd = playerAttacker.ZcTryPctHpDamage(defender);
                 playerAttacker.ZcTryLifeOnHit(defender);            // key 48 Life on Hit (heals the attacker; cooldown inside)
@@ -854,13 +920,15 @@ namespace ACE.Server.Entity
             // zone / tier / rank DAMAGE TAKEN multiplier (owner 2026-10-05, stat monster_damage_taken_mult): the whole landed hit
             // on a Zone Control monster, key 44 included - the "more HP" knob. 1.0 unless set. Key 44 is only ever scaled DOWN
             // by it: above 1 its NO-KILL amount would become a killing blow.
-            var takenMult = Damage > 0 && playerDefender == null
+            var takenMult = landedBeforeTraits && playerDefender == null
                 ? ACE.Server.Managers.ZoneControl.ZoneControlManager.MonsterDamageTakenMultFor(defender,
                     // per attack type (owner 2026-10-12): a player's swing is melee, a shot is missile
                     playerAttacker == null ? ACE.Server.Managers.ZoneControl.ZoneControlManager.ZcAttackKind.None
                     : CombatType == CombatType.Missile ? ACE.Server.Managers.ZoneControl.ZoneControlManager.ZcAttackKind.Missile
                     : ACE.Server.Managers.ZoneControl.ZoneControlManager.ZcAttackKind.Melee) : 1f;
-            DamageBeforeZoneTaken = Damage;
+            // An Explosive Arrow's splash starts from this value. The defender's own Vulnerable factor is taken out of it:
+            // it belongs to this target only, and each splash target takes its own (Player.ApplyRingSpellAreaDamage).
+            DamageBeforeZoneTaken = WeaponTraitTakenMod > 0f && WeaponTraitTakenMod != 1.0f ? Damage / WeaponTraitTakenMod : Damage;
             Damage = Damage * takenMult + pctHpAdd * Math.Min(takenMult, 1f);
 
             //Console.WriteLine($"[DEBUG] Final Damage: {Damage}");
@@ -1231,6 +1299,9 @@ namespace ACE.Server.Entity
             else if (CriticalDamageResistanceRatingMod != 0.0f && CriticalDamageResistanceRatingMod != 1.0f)
                 info += $"CriticalDamageResistanceRatingMod: {CriticalDamageResistanceRatingMod}\n";
 
+            if (IsCritical && CrushCritBonusMod != 1.0f)
+                info += $"CrushCritBonusMod: {CrushCritBonusMod:F4} (Crushing Blow, on the final crit)\n";
+
             if (PkDamageResistanceMod != 0.0f && PkDamageResistanceMod != 1.0f)
                 info += $"PkDamageResistanceMod: {PkDamageResistanceMod}\n";
 
@@ -1245,6 +1316,10 @@ namespace ACE.Server.Entity
             // final damage
             info += $"DamageBeforeMitigation: {DamageBeforeMitigation}\n";
             info += $"DamageMitigated: {DamageMitigated}\n";
+            if (WeaponTraitDealtMod != 1.0f)
+                info += $"WeaponTraitDealtMod: {WeaponTraitDealtMod:F4} (Feeble, on the finished hit)\n";
+            if (WeaponTraitTakenMod != 1.0f)
+                info += $"WeaponTraitTakenMod: {WeaponTraitTakenMod:F4} (Vulnerable, on the whole landed hit)\n";
             info += $"Damage: {Damage}\n";
 
             info += "----";
@@ -1297,7 +1372,7 @@ namespace ACE.Server.Entity
                 ? $"baseRolled={BaseDamage:F2} range={BaseDamageMod.Range} bonus={BaseDamageMod.DamageBonus} lumFlat={DebugLuminanceFlatDamageBonus}"
                 : $"baseRolled={BaseDamage:F2} lumFlat={DebugLuminanceFlatDamageBonus}";
             return
-                $"[CombatPetOutgoing] pet={pet.Name} petWcid={pet.WeenieClassId} tgt={defender.Name} tgtWcid={defender.WeenieClassId} {CombatType} {DamageType} evade={Evaded} crit={IsCritical} {baseLine} preMit={DamageBeforeMitigation:F2} endgameDealtMult={DebugCombatPetEndgameDamageDealtMultiplier:F2} final={Damage:F2}";
+                $"[CombatPetOutgoing] pet={pet.Name} petWcid={pet.WeenieClassId} tgt={defender.Name} tgtWcid={defender.WeenieClassId} {CombatType} {DamageType} evade={Evaded} crit={IsCritical} {baseLine} preMit={DamageBeforeMitigation:F2} endgameDealtMult={DebugCombatPetEndgameDamageDealtMultiplier:F2} final={Damage:F2} bondTierMult={DebugCombatPetBondTierMultiplier:F2}";
         }
 
         private string BuildExtensiveDebugLog(Creature attacker, Creature defender)
@@ -1355,6 +1430,8 @@ namespace ACE.Server.Entity
 
             sb.AppendLine(
                 $"final: prePetPhysicalMit={DebugDamagePrePetPhysicalMitigation:F4} petCritMult={DebugCombatPetCritDamageTakenMultiplier:F4} petPhysicalMult={DebugCombatPetPhysicalMitigationMultiplier:F4} Damage={Damage:F4} mitigated(from preArmor pipeline)={DamageMitigated:F4}");
+            if (WeaponTraitDealtMod != 1.0f || WeaponTraitTakenMod != 1.0f)   // Salvage Bag banes: Feeble (attacker's weapon), Vulnerable (defender's)
+                sb.AppendLine($"weaponTraits: dealtMod={WeaponTraitDealtMod:F4} takenMod={WeaponTraitTakenMod:F4} (in final Damage and trueDamage)");
             sb.AppendLine($"defenderHealth: current={defender.Health.Current} max={defender.Health.MaxValue}");
             // mob->player only (2026-09-02): the pct-of-max-HP floor, the pre-floor damage, and whether the floor won
             if (defender is Player)

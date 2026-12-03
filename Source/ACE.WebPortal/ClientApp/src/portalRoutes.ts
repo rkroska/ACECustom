@@ -25,8 +25,11 @@ import {
   Coins,
   Landmark,
   SlidersHorizontal,
+  Gauge,
+  LayoutList,
   Wifi,
 } from 'lucide-react'
+import { headingKey } from './modPages'
 
 export interface PortalRouteDefinition {
   key: string
@@ -51,6 +54,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'audit-log', path: '/audit', label: 'Audit Log', section: 'Monitoring', icon: ClipboardList },
   { key: 'pyreal-ledger', path: '/audit/pyreals', label: 'Pyreal Ledger', section: 'Monitoring', icon: Coins },
   { key: 'economy', path: '/audit/economy', label: 'Economy', section: 'Monitoring', icon: Landmark },
+  { key: 'kill-rates', path: '/audit/kill-rates', label: 'Kill Rates', section: 'Monitoring', icon: Gauge },
   { key: 'map', path: '/map', label: '3D Showroom', section: 'Content Tools', icon: Globe, placeholder: false },
   { key: 'combat-calculator', path: '/combat-calculator', label: 'Combat Calculator', section: 'Content Tools', icon: Swords },
   { key: 'pet-breeding', path: '/pet-breeding', label: 'Pet Breeding', section: 'Content Tools', icon: Heart },
@@ -66,5 +70,17 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'events', path: '/events', label: 'Server Events', section: 'Server Management', icon: Calendar },
   { key: 'portal-security', path: '/portal-security', label: 'Portal Security', section: 'Server Management', icon: Shield },
   { key: 'patch-notes-admin', path: '/patch-notes/manage', label: 'Manage Patch Notes', section: 'Server Management', icon: FileText },
+  { key: 'menu-layout', path: '/menu-layout', label: 'Menu Layout', section: 'Server Management', icon: LayoutList },
 ]
+
+/** Entries the menu lists at the top, outside Admin Tools. */
+export const TOP_LEVEL_ROUTE_KEYS = ['characters', 'leaderboards', 'pet-guide', 'dressing-room']
+
+/** The portal's own Admin Tools headings, in menu order. Mod pages can be placed under them. */
+export const ADMIN_HEADINGS = Array.from(
+  new Set(PORTAL_ROUTES.filter(r => !TOP_LEVEL_ROUTE_KEYS.includes(r.key)).map(r => r.section ?? 'Other')),
+)
+
+export const builtInAdminHeading = (name: string) =>
+  ADMIN_HEADINGS.find(h => headingKey(h) === headingKey(name.trim()))
 

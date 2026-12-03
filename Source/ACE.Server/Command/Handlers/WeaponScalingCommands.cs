@@ -112,7 +112,8 @@ namespace ACE.Server.Command.Handlers
             sb.Append("|grades=").Append(string.Join(",",
                 Managers.WeaponScaling.WeaponScalingManager.GradeBands
                     .Select(b => $"{b.Grade}~{F(cfg.GradeWeights != null && cfg.GradeWeights.TryGetValue(b.Grade, out var gw) ? gw : 0)}")));
-            // 5-field tier rows since 2026-08-15 (charm gates); the plugin parses 3 or 5.
+            // 5-field tier rows since 2026-08-15 (charm gates); the plugin parses 3 or 5. Since the 2026-11-22 Triune retire field 4
+            // (Triune) is always 0 and field 5 is the attack school's AUG count (4,500 at T16), not a charm count.
             sb.Append("|tiers=").Append(string.Join(",",
                 cfg.Tiers.Select(t => $"{t.Tier}~{t.Cap}~{t.MinWieldAugs}~{t.MinWieldTriune}~{t.MinWieldSkillCharm}")));
             sb.Append("|scripts=").Append(string.Join(",",
@@ -143,7 +144,7 @@ namespace ACE.Server.Command.Handlers
 
         [CommandHandler("weaponscale", AccessLevel.Developer, CommandHandlerFlag.None, 0,
             "Weapon Scaling config (plugin fallback).",
-            "show | enable on|off | tier <t> cap|minwield|minwieldcreature|minwieldlife|minwieldtriune|minwieldskillcharm <n> | tier add <t> [cap] [minwield] | tier remove <t> | "
+            "show | enable on|off | tier <t> cap|minwield|minwieldcreature|minwieldlife|minwieldskillcharm <n> | tier add <t> [cap] [minwield] | tier remove <t> | "
             + "script <name> kmin|kmax <v> | script add <name> [kmin] [kmax] | script remove <name> | "
             + "kc min|max <v> | sync on|off | reset | reload")]
         public static void HandleWeaponScale(Session session, params string[] parameters)
@@ -157,10 +158,9 @@ namespace ACE.Server.Command.Handlers
                 Msg("  /weaponscale enable on|off       master switch; off = static-base-only combat (current behavior)");
                 Msg("  /weaponscale tier <t> cap <n>    scaling stops growing at n item augs for tier-t weapons");
                 Msg("  /weaponscale tier <t> minwield <n>   item augs required to WIELD tier-t weapons (economy gate)");
-                Msg("  /weaponscale tier <t> minwieldcreature <n> Creature augs required to wield (T11-T15; also the hit gate)");
-                Msg("  /weaponscale tier <t> minwieldlife <n>     Life augs required to wield (T11-T15)");
-                Msg("  /weaponscale tier <t> minwieldtriune <n>   Triune Weave count required to wield (T16+ charm gate)");
-                Msg("  /weaponscale tier <t> minwieldskillcharm <n>   weapon-family charm count (RETIRED 2026-10-05: no longer stamped)");
+                Msg("  /weaponscale tier <t> minwieldcreature <n> Creature augs required to wield (also the hit gate)");
+                Msg("  /weaponscale tier <t> minwieldlife <n>     Life augs required to wield (also the hit gate)");
+                Msg("  /weaponscale tier <t> minwieldskillcharm <n>   the attack skills' aug count at the tier's start (2,000 at T11 ... 4,500 at T16; not a hit check)");
                 Msg("  /weaponscale tier add <t> [cap] [minwield] | tier remove <t>");
                 Msg("  /weaponscale script <name> kmin <v> | kmax <v> | variance <v>   per-loot-script k range + Scheme C family variance");
                 Msg("  /weaponscale script <name> ladder <anchorS> | ladder clear   seed/drop the 16-rung grade ladder (+18 pct per grade)");
@@ -202,9 +202,10 @@ namespace ACE.Server.Command.Handlers
                     var cfg = WeaponScalingManager.Current;
                     var sb = new StringBuilder();
                     sb.AppendLine($"Weapon Scaling: {(cfg.Enabled ? "Enabled" : "Disabled")} (kc {cfg.KcMin:0.###}-{cfg.KcMax:0.###}, tighten {cfg.TightenStrength:0.###})");
-                    sb.AppendLine("  tier | cap | item | creature | life | triune | skillcharm");
+                    // Current is always Normalized, and Normalize always folds the Triune column: one form only
+                    sb.AppendLine("  tier | cap | item | creature | life | attack skill augs");
                     foreach (var t in cfg.Tiers)
-                        sb.AppendLine($"  T{t.Tier} | {t.Cap:N0} | {t.MinWieldAugs:N0} | {t.MinWieldCreature:N0} | {t.MinWieldLife:N0} | {t.MinWieldTriune:N0} | {t.MinWieldSkillCharm:N0}");
+                        sb.AppendLine($"  T{t.Tier} | {t.Cap:N0} | {t.MinWieldAugs:N0} | {t.MinWieldCreature:N0} | {t.MinWieldLife:N0} | {t.MinWieldSkillCharm:N0}");
                     sb.AppendLine("  script | kmin | kmax | variance | ladder");
                     foreach (var s in cfg.Scripts.OrderBy(s => s.Key, StringComparer.OrdinalIgnoreCase))
                         sb.AppendLine($"  {s.Key} | {s.Value.KMin:0.###} | {s.Value.KMax:0.###} | {s.Value.Variance:0.###} | "
@@ -310,13 +311,13 @@ namespace ACE.Server.Command.Handlers
                     }
                     if (args.Length < 4 || !int.TryParse(args[1], out var tier) || !int.TryParse(args[3], out var value))
                     {
-                        Msg("Usage: /weaponscale tier <t> cap|minwield|minwieldcreature|minwieldlife|minwieldtriune|minwieldskillcharm <n>  |  tier add <t> [cap] [minwield]  |  tier remove <t>");
+                        Msg("Usage: /weaponscale tier <t> cap|minwield|minwieldcreature|minwieldlife|minwieldskillcharm <n>  |  tier add <t> [cap] [minwield]  |  tier remove <t>");
                         return;
                     }
                     var field = args[2].ToLowerInvariant();
                     if (field != "cap" && field != "minwield" && field != "minwieldcreature" && field != "minwieldlife" && field != "minwieldtriune" && field != "minwieldskillcharm")
                     {
-                        Msg("tier: field must be cap, minwield, minwieldcreature, minwieldlife, minwieldtriune, or minwieldskillcharm.");
+                        Msg("tier: field must be cap, minwield, minwieldcreature, minwieldlife, or minwieldskillcharm.");
                         return;
                     }
                     if (value < 0)
@@ -324,14 +325,17 @@ namespace ACE.Server.Command.Handlers
                         Msg($"tier: {field} must be 0 or more.");
                         return;
                     }
-                    // a stored 0 means UNSET for these two at T11+ (WeaponScalingManager.Normalize re-seeds the ladder), so it is refused
-                    // rather than reported as set and silently undone
-                    // the same at T16+: Normalize re-seeds a T16+ row whose Triune AND (retired) charm are both 0
-                    var t16Row = tier >= 16 ? WeaponScalingManager.GetTier(tier) : null;
-                    if (value < 1 && t16Row != null
-                        && ((field == "minwieldtriune" && t16Row.MinWieldSkillCharm == 0) || (field == "minwieldskillcharm" && t16Row.MinWieldTriune == 0)))
+                    // Triune is retired (2026-11-22): its gate lives in Creature / Item / Life now, so the column cannot be set any more
+                    if (field == "minwieldtriune")
                     {
-                        Msg($"tier: at T16+ minwieldtriune and minwieldskillcharm cannot both be 0 (read as unset and re-seeded to the default ladder).");
+                        Msg("tier: minwieldtriune is retired - the Triune gate now lives in minwieldcreature / minwield / minwieldlife (+N on all three).");
+                        return;
+                    }
+                    // a stored 0 means UNSET for these three at T11+ (WeaponScalingManager.Normalize re-seeds the ladder), so it is
+                    // refused rather than reported as set and silently undone.
+                    if (value < 1 && tier >= 11 && field == "minwieldskillcharm")
+                    {
+                        Msg($"tier: at T11+ minwieldskillcharm (the attack skills' aug count) cannot be 0 (read as unset and re-seeded to the default ladder).");
                         return;
                     }
                     if ((field == "minwieldcreature" || field == "minwieldlife") && tier >= 11 && value < 1)
@@ -349,7 +353,6 @@ namespace ACE.Server.Command.Handlers
                         else if (field == "minwield") row.MinWieldAugs = value;
                         else if (field == "minwieldcreature") row.MinWieldCreature = value;
                         else if (field == "minwieldlife") row.MinWieldLife = value;
-                        else if (field == "minwieldtriune") row.MinWieldTriune = value;
                         else row.MinWieldSkillCharm = value;
                     });
                     Msg(found ? $"Tier T{tier} {field} = {value:N0}." : $"Tier T{tier} not found (use tier add).");
@@ -870,7 +873,25 @@ namespace ACE.Server.Command.Handlers
             if (c.Bite.HasValue) { wo.CriticalFrequency = c.Bite.Value; applied.Add($"bite {c.Bite.Value:0.##}"); }
 
             // Crushing Blow: card value IS the final crit multiplier; engine computes 1 + CriticalMultiplier.
-            if (c.Crush.HasValue) { wo.SetProperty(PropertyFloat.CriticalMultiplier, c.Crush.Value - 1.0); applied.Add($"crush {c.Crush.Value:0.##}x"); }
+            if (c.Crush.HasValue)
+            {
+                wo.SetProperty(PropertyFloat.CriticalMultiplier, c.Crush.Value - 1.0);
+                // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on Zone Control gear the bonus reads the card's recorded
+                // GRADE (CrushCritBonus), so a T11+ forge records one - the value's place on the tier's band, held to 0-1000.
+                // Without it the forged card would race like a crafted multiplier and never show the bonus.
+                // Only a value INSIDE the tier's band gets a grade (CodeRabbit #632, CrushCritBonus.ForgeGrade): outside it the
+                // weapon keeps the entered multiplier as a plain crafted one, and the result line says so.
+                var crushNote = "";
+                if (tier >= 11)
+                {
+                    var (lo, hi) = ZoneStatResolver.WeaponResolveBand(ZoneStatResolver.SpecCrush, tier);
+                    if (ACE.Server.Managers.ZoneControl.CrushCritBonus.ForgeGrade(c.Crush.Value, lo, hi) is int grade)
+                        ZoneStatResolver.AddLine(wo, ZoneStatResolver.WeaponCrushKey, grade);
+                    else
+                        crushNote = FormattableString.Invariant($" (outside tier {tier}'s {Math.Min(lo, hi):0.##}-{Math.Max(lo, hi):0.##}x band: no card grade recorded, so no crit bonus)");
+                }
+                applied.Add($"crush {c.Crush.Value:0.##}x{crushNote}");
+            }
 
             if (c.ShieldCleave.HasValue) { wo.IgnoreShield = c.ShieldCleave.Value; applied.Add($"shieldcleave {c.ShieldCleave.Value:0.##}"); }
 
@@ -1155,7 +1176,7 @@ namespace ACE.Server.Command.Handlers
             "Classes: sword sword_ms dagger dagger_ms axe mace spear staff ua cleaver spear2h bow crossbow atlatl wand\n" +
             "cards: proc (Cast on Strike, BOTH slots) procarc procring (one slot only) procrate=0-1 procdmg=<n> procspellcraft=<n> procaugcap=<n> procvariance=0-1 rend (matching rend imbue)\n" +
             "rendpower=1.5-10 cleave=1-10 (melee) split=1-10 splitrange=0-50 splitdmg=0-1 (bows) bite=0-1 (crit chance)\n" +
-            "crush=2-10 (crit damage mult) armorrend=0-1 shieldcleave=0-1 spellarmorrend=0-1 (wands) slayer=1.5-10 slayertype=<name|all>\n" +
+            "crush=2-10 (crit damage mult; tier 11+ also records its grade on the tier band, for the Crushing Blow crit bonus) armorrend=0-1 shieldcleave=0-1 spellarmorrend=0-1 (wands) slayer=1.5-10 slayertype=<name|all>\n" +
             "premade[=bis|avg] = the drop-equivalent set for the tier: Rending, Slayer (all creatures), Biting Strike, Crushing Blow; bis = band top, avg = drop roll; other card keys ignored\n" +
             "bag = mint into a 102-slot \"Weapon Pack\" instead of loose in the main pack (costs one pack slot, reused across runs)\n" +
             "force = mint even if you already hold that exact weapon at that tier (default is to skip it, so repeat presses cannot stack sets)")]
@@ -1329,9 +1350,7 @@ namespace ACE.Server.Command.Handlers
             var ownTier = ZoneRare.OwnTier(playerTier, enabled);
             Msg($"zcrare: your tier (highest tier whose monsters you can hit) = {(hitTier > 0 ? "T" + hitTier : "below T11")}");
             if (playerTier < hitTier)
-                Msg(player.OwnedGemTier >= TierHitGate.MinGatedVariation
-                    ? $"zcrare: rare odds count you at T{playerTier} - the highest tier gem you own"
-                    : $"zcrare: rare odds count you at T{playerTier} - you own no tier gem, and T11 needs none");
+                Msg($"zcrare: rare odds count you at T{playerTier} - T{playerTier + 1} also asks Enlightenment {TierHitGate.MinEnlightenment(playerTier + 1):N0} (you have {player.Enlightenment:N0})");
             Msg($"zcrare: tiers with an enabled zone = {(enabled.Count > 0 ? string.Join(", ", enabled.Select(t => "T" + t)) : "(none)")}");
             Msg($"zcrare: your own tier for rare odds = {(ownTier > 0 ? "T" + ownTier : "none - no enabled zone tier at or below your tier, so no kill rolls a rare for you")}");
             Msg($"zcrare: settings - Pristine 1 in {ACE.Server.Managers.ServerConfig.zc_rare_pristine_odds.Value} (0 = off), Ascendant 1 in {ACE.Server.Managers.ServerConfig.zc_rare_ascendant_odds.Value} (0 = off), "

@@ -133,12 +133,18 @@ namespace ACE.Server.WorldObjects
                     // checked again at the bind: the stone may have passed its time (before the heartbeat rots it) or been
                     // blocked by an admin during the animation - it already told the player why
                 }
+                else if (IsPersonalLifestone && player.IsWithinUseRadiusOf(this) && Player.PersonalLifestoneBlockReason(player.Location) != null)
+                {
+                    // the player stands across a blocked line from the stone (e.g. a step into T10 or a house yard)
+                    player.Session.Network.EnqueueSend(new GameMessageSystemChat("The stone will not bind you where you stand. Step closer to it and try again.", ChatMessageType.Broadcast));
+                }
                 else if (player.IsWithinUseRadiusOf(this))
                 {
-                    // Personal Lifestone: bind to the STONE's own spot - the one checked when it rose and again by
-                    // CheckPersonalLifestoneAccess - never to where the player stands (that can be across a blocked line,
-                    // e.g. a step into T10 or a house yard). Lifestone Tie records the stone's spot too.
-                    player.Sanctuary = new Position(IsPersonalLifestone ? Location : player.Location);
+                    // Every lifestone, personal ones too (owner 2026-11-28), binds to where the PLAYER stands: a spot a
+                    // player's body is known to fit. The stone's own spot can refuse a player (a smaller body), and a
+                    // death point a player cannot be placed at left logins in no landblock at all. A personal stone first
+                    // checks that spot against the area rules (the branch above).
+                    player.Sanctuary = new Position(player.Location);
                     if (IsPersonalLifestone)
                         player.RecordPersonalLifestoneSpot(PositionType.Sanctuary, player.Sanctuary);   // for /plstone audit
                     player.Session.Network.EnqueueSend(new GameMessageSystemChat(GetProperty(PropertyString.UseMessage), ChatMessageType.Magic));

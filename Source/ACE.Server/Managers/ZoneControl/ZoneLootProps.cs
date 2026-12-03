@@ -27,7 +27,13 @@ namespace ACE.Server.Managers.ZoneControl
     ///   58900 Gear Grade 0-1000 | 58901 Properties used | 58902 Properties limit | 58903 All Creatures slayer (1)
     ///   58904 T11+ cloak proc (ZcCloakProc: 1 Calming Breeze, 2 Smoke Screen, 3 Artful Dodger, 4 Asheron's Grace) - the panel
     ///         hides the cloak's retail proc spell / weave, so a loot rule reads this instead
+    ///   58905 weapon traits (2026-11-28): the WeaponTraitFlags a Salvage Bag put on a weapon - fillers Scholar 1, Fortunate 2,
+    ///         Chronicler 4; banes Impoverished 256, Unlucky 512, Feeble 1024, Vulnerable 2048. Absent = none. "Properties
+    ///         used" (58901) counts each trait, so this is what tells a plugin which they are (a bane is not a card).
+    ///   58906 Chronicler's kill count (only on a weapon that carries Chronicler)
     ///   58999 format version - present on every tier 11+ item, so a loot profile can tell an old server from a new one.
+    /// A line or card a Bag of Madness pushed past its max (2026-11-26) sends its real grade, up to 1250 (= max + 25% of the
+    /// range), and its real value; Gear Grade (58900) counts such a line as 1000 and stays 0-1000.
     /// Catalog keys are 19-54 (legacy core resists c1..c4 report as their Always Rolled twins 50-53); weapon keys are
     /// -11..-30. Both are stable (saved records), so these ids are too. NEVER renumber: loot profiles in the wild use them.
     /// </summary>
@@ -44,6 +50,8 @@ namespace ACE.Server.Managers.ZoneControl
         public const int PropertiesLimitId = 58902;
         public const int SlayerAllCreaturesId = 58903;
         public const int CloakProcId = 58904;
+        public const int WeaponTraitsId = 58905;
+        public const int WeaponKillsId = 58906;
         public const int VersionId = 58999;
 
         public const int BlockMin = 58000;
@@ -146,6 +154,16 @@ namespace ACE.Server.Managers.ZoneControl
 
             if (wo.GetProperty(PropertyBool.SlayerAllCreatures) == true)
                 ints[(PropertyInt)SlayerAllCreaturesId] = 1;
+
+            // Salvage Bag weapon traits (2026-11-28): the flags, and Chronicler's count
+            if (weapon)
+            {
+                var traits = WeaponTraits.FlagsOf(wo);
+                if (traits != WeaponTraitFlags.None)
+                    ints[(PropertyInt)WeaponTraitsId] = (int)traits;
+                if ((traits & WeaponTraitFlags.Chronicler) != 0)
+                    ints[(PropertyInt)WeaponKillsId] = wo.GetProperty(PropertyInt.ZcWeaponKills) ?? 0;
+            }
 
             // T11+ cloak proc (2026-10-28): which of the four, while the system owns the cloak (ZcCloakProcs)
             var cloakProc = ZcCloakProcs.Classify(wo);

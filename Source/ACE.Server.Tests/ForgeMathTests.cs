@@ -765,6 +765,50 @@ namespace ACE.Server.Tests
             }
         }
 
+        /// <summary>Salvage Bag weapon traits (2026-11-28) are outside the forge: they are not in either item's count, so
+        /// they can't shift how many cards the forge keeps; only the MAIN item's use up room under the tier's limit.</summary>
+        [TestMethod]
+        public void Properties_WeaponTraits_AreOutsideTheDraw_AndOnlyTheMainsUseTheLimit()
+        {
+            // traits on the second item change nothing at all: the same rolls give the same result
+            var main = Zone(5, 1, (28, 500), (29, 500));
+            var feeder = Zone(5, 1, (19, 500), (31, 500));
+            var padded = Zone(5, 1, (19, 500), (31, 500));
+            padded.TraitSlots = 3;                                 // three banes stacked on the weapon that is destroyed
+            Assert.AreEqual(3, padded.PropertyCount, "traits are not in the count the forge draws from");
+            var rngA = new Random(7);
+            var rngB = new Random(7);
+            for (var i = 0; i < 500; i++)
+            {
+                var a = Forge(main, feeder, Config(), () => rngA.NextDouble()).Result;
+                var b = Forge(main, padded, Config(), () => rngB.NextDouble()).Result;
+                CollectionAssert.AreEqual(a.PoolKeys.ToList(), b.PoolKeys.ToList());
+                Assert.AreEqual(0, b.TraitSlots, "the result keeps the main item's traits, never the other's");
+            }
+
+            // traits on the main item: kept (the result is a copy of it), and they use the limit
+            var traited = Zone(5, 1, (28, 500), (29, 500));
+            traited.TraitSlots = 2;                                // 1 fixed + 2 movable + 2 traits = 5 of 5
+            var rich = Zone(5, 1, (19, 500), (31, 500), (32, 500));
+            var rng = new Random(3);
+            var counts = new HashSet<int>();
+            for (var i = 0; i < 2000; i++)
+            {
+                var r = Forge(traited, rich, Config(), () => rng.NextDouble()).Result;
+                Assert.AreEqual(2, r.TraitSlots);
+                Assert.IsTrue(r.PropertyCount + r.TraitSlots <= 5, $"over the limit: {r.PropertyCount} + {r.TraitSlots} traits");
+                counts.Add(r.PropertyCount);
+            }
+            // both items count 3 and 4 without the traits; the limit leaves room for 3 beside the main's two traits
+            CollectionAssert.AreEquivalent(new[] { 3 }, counts.ToList());
+            // without the traits the same pair forges to 3 or 4
+            var plain = Zone(5, 1, (28, 500), (29, 500));
+            counts.Clear();
+            for (var i = 0; i < 2000; i++)
+                counts.Add(Forge(plain, rich, Config(), () => rng.NextDouble()).Result.PropertyCount);
+            CollectionAssert.AreEquivalent(new[] { 3, 4 }, counts.ToList());
+        }
+
         [TestMethod]
         public void Properties_EveryCountInTheRangeTurnsUp()
         {
