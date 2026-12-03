@@ -285,7 +285,9 @@ namespace ACE.Server.Tests
         public void Defaults_T10DipShipsOffAtTenPctCappedAtT15()
         {
             Assert.IsFalse(ServerConfig.zc_t10_dip_enabled.Default, "the T10 dip ships OFF");
-            Assert.AreEqual(0.02, ServerConfig.zc_t10_dip_step.Default, 1e-9);
+            Assert.AreEqual(0.03, ServerConfig.zc_t10_dip_step.Default, 1e-9);
+            Assert.AreEqual(0.55, TierRewardScale.BelowZoneCredit(15, ServerConfig.zc_t10_dip_step.Default, ServerConfig.zc_t10_dip_max_tier.Default), 1e-9, "default: T15 keeps 55");
+            Assert.AreEqual(0.97, TierRewardScale.BelowZoneCredit(11, ServerConfig.zc_t10_dip_step.Default, ServerConfig.zc_t10_dip_max_tier.Default), 1e-9, "default: T11 keeps 97");
             Assert.AreEqual(15L, ServerConfig.zc_t10_dip_max_tier.Default);
         }
 
