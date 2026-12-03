@@ -246,6 +246,7 @@ namespace ACE.Server.Managers.Bonuses
                 Sources = sources,
                 AccountCaps = caps,
                 BountyTokens = new HashSet<uint>(_store.Exclusions.BountyTokenWcids),
+                ItemBountyTokens = _store.Exclusions.ItemBountyTokens,
             });
         }
 

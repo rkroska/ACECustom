@@ -24,7 +24,8 @@ namespace ACE.Server.Command.Handlers
             "Shows the bonuses running right now (bonus week, community goal bonuses, events).", "/bonuses")]
         public static void HandleBonus(Session session, params string[] parameters)
         {
-            void Msg(string line) => CommandHandlerHelper.WriteOutputInfo(session, line);
+            // stored text (event, week and goal names, quest flags) may come from a hand-edited store: ASCII only
+            void Msg(string line) => CommandHandlerHelper.WriteOutputInfo(session, BonusRules.Ascii(line, 1000));
             var lines = BonusManager.PlayerLines();
             if (lines.Count == 0)
                 Msg("No bonuses are running right now.");

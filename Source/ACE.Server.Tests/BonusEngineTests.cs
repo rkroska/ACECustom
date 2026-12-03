@@ -286,6 +286,20 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void ItemBountyTokens_DefaultsOn_AndRoundTrips()
+        {
+            var old = Newtonsoft.Json.JsonConvert.DeserializeObject<BonusStore>("{\"Exclusions\":{\"BountyTokenWcids\":[1]}}", BonusManager.JsonSettings);
+            Assert.IsTrue(old.Exclusions.ItemBountyTokens, "a store saved before the setting keeps today's behaviour");
+            old.Exclusions.ItemBountyTokens = false;
+            var back = Newtonsoft.Json.JsonConvert.DeserializeObject<BonusStore>(BonusManager.Serialize(old), BonusManager.JsonSettings);
+            Assert.IsFalse(back.Exclusions.ItemBountyTokens);
+            BonusEngine.ResetForTests();
+            Assert.IsTrue(BonusEngine.ItemBountyTokensBoosted);
+            BonusEngine.Publish(new BonusEngine.Snapshot { Enabled = true, ItemBountyTokens = false });
+            Assert.IsFalse(BonusEngine.ItemBountyTokensBoosted);
+        }
+
+        [TestMethod]
         public void StoreBytes_CountsUtf8()
         {
             Assert.AreEqual(3, BonusManager.StoreBytes("abc"));

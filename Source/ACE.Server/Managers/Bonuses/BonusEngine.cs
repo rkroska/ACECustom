@@ -22,6 +22,8 @@ namespace ACE.Server.Managers.Bonuses
             /// <summary>Per-account cap on the extra, indexed by reward (0 = none).</summary>
             public long[] AccountCaps { get; init; } = new long[BonusRewards.Count];
             public HashSet<uint> BountyTokens { get; init; } = new();
+            /// <summary>ExclusionSettings.ItemBountyTokens: the Bounty bonus also applies to item bounty token payouts.</summary>
+            public bool ItemBountyTokens { get; init; } = true;
         }
 
         private static volatile Snapshot _snap = new Snapshot();
@@ -48,6 +50,9 @@ namespace ACE.Server.Managers.Bonuses
         public static int LuckRolls(bool deedsLuck, int tier) => 1 + (deedsLuck ? 1 : 0) + (Mult(BonusReward.Luck, tier) > 1.0 ? 1 : 0);
 
         public static bool IsBountyToken(uint wcid) => _snap.BountyTokens.Contains(wcid);
+
+        /// <summary>Whether a completed item bounty's token payout may take the Bounty bonus (Bonuses page setting).</summary>
+        public static bool ItemBountyTokensBoosted => _snap.ItemBountyTokens;
 
         /// <summary>
         /// A coin / token amount after the live multiplier for an account, random-rounded, with the per-account cap on the extra.

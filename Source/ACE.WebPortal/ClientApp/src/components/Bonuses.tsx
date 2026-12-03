@@ -13,7 +13,7 @@ interface BonusEvent { id: string; name: string; source: string; sourceId?: stri
 interface Store {
   enabled: boolean; cap: number; accountCaps: Record<string, number>; rotation: Rotation; weeks: Week[]; events: BonusEvent[]
   announce: { inGame: boolean; discordChannelId: number; goalPercents: number[] }
-  exclusions: { addNpcs: number[]; allowNpcs: number[]; bountyTokenWcids: number[] }
+  exclusions: { addNpcs: number[]; allowNpcs: number[]; bountyTokenWcids: number[]; itemBountyTokens?: boolean }
 }
 interface EffectiveRow { reward: string; label: string; effective: number; parts: { key: string; name: string; kind: string; mult: number; endUtc: string }[] }
 interface Paid { eventKey: string; reward: string; total: number; accounts: number; topAccountId: number; topExtra: number }
@@ -497,6 +497,7 @@ function SettingsTab({ data, ro, send }: TabProps) {
   const [add, setAdd] = useState(s.exclusions.addNpcs.join(', '))
   const [allow, setAllow] = useState(s.exclusions.allowNpcs.join(', '))
   const [tokens, setTokens] = useState(s.exclusions.bountyTokenWcids.join(', '))
+  const [itemTokens, setItemTokens] = useState(s.exclusions.itemBountyTokens !== false)
   const [why, setWhy] = useState('')
   const [whyResult, setWhyResult] = useState<string | null>(null)
 
@@ -549,8 +550,12 @@ function SettingsTab({ data, ro, send }: TabProps) {
           <span>Always allow (NPC wcids)<textarea className={`${input} w-full h-20`} value={allow} disabled={ro} onChange={e => setAllow(e.target.value)} /></span>
           <span>Bounty token wcids (Bounty Reward bonus)<textarea className={`${input} w-full h-20`} value={tokens} disabled={ro} onChange={e => setTokens(e.target.value)} /></span>
         </div>
+        <label className="flex items-center gap-2 mt-3 text-xs text-neutral-400">
+          <input type="checkbox" checked={itemTokens} disabled={ro} onChange={e => setItemTokens(e.target.checked)} />
+          Bounty Reward bonus also multiplies tokens from completed item bounties (off = item bounties always pay x1)
+        </label>
         <div className="flex flex-wrap gap-2 mt-3">
-          <button className={btnBlue} disabled={ro} onClick={() => { const bad = badIds(add, allow, tokens); setIdError(bad); if (!bad) send('/api/bonuses/exclusions', { addNpcs: parseIds(add), allowNpcs: parseIds(allow), bountyTokenWcids: parseIds(tokens) }) }}><Save className="w-3 h-3" /> Save exclusions</button>
+          <button className={btnBlue} disabled={ro} onClick={() => { const bad = badIds(add, allow, tokens); setIdError(bad); if (!bad) send('/api/bonuses/exclusions', { addNpcs: parseIds(add), allowNpcs: parseIds(allow), bountyTokenWcids: parseIds(tokens), itemBountyTokens: itemTokens }) }}><Save className="w-3 h-3" /> Save exclusions</button>
           {idError && <span className="text-xs text-red-400 self-center">{idError}</span>}
           <button className={btnGray} disabled={ro} onClick={() => send('/api/bonuses/recompute', {}, 'Converter check re-run.')}><RefreshCw className="w-3 h-3" /> Re-check NPCs</button>
           <span className="flex items-center gap-1 ml-auto">

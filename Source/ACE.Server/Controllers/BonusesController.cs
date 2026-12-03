@@ -260,7 +260,7 @@ namespace ACE.Server.Web.Controllers
             foreach (var w in d.Weeks)
             {
                 var id = (w.Id ?? "").Trim().ToLowerInvariant();
-                if (id.Length == 0 || id.Length > 40 || !id.All(c => char.IsLetterOrDigit(c) || c == '-')) return $"Week id '{w.Id}': letters, digits and '-' only.";
+                if (id.Length == 0 || id.Length > 40 || !id.All(c => (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return $"Week id '{BonusRules.Ascii(w.Id, 40)}': a-z, 0-9 and '-' only.";
                 if (!ids.Add(id)) return $"Two weeks have the id {id}.";
                 if (string.IsNullOrWhiteSpace(w.Name)) return $"{id}: give it a name.";
                 if (!double.IsFinite(w.Weight) || w.Weight < 0 || w.Weight > 100) return $"{id}: the weight must be 0 to 100.";
@@ -391,6 +391,8 @@ namespace ACE.Server.Web.Controllers
             public List<uint> AddNpcs { get; set; }
             public List<uint> AllowNpcs { get; set; }
             public List<uint> BountyTokenWcids { get; set; }
+            /// <summary>Null = leave as it is.</summary>
+            public bool? ItemBountyTokens { get; set; }
         }
 
         [HttpPost("exclusions")]
@@ -405,6 +407,8 @@ namespace ACE.Server.Web.Controllers
                 s.Exclusions.AddNpcs = add;
                 s.Exclusions.AllowNpcs = allow;
                 s.Exclusions.BountyTokenWcids = (d.BountyTokenWcids ?? new()).Distinct().ToList();
+                if (d.ItemBountyTokens.HasValue)
+                    s.Exclusions.ItemBountyTokens = d.ItemBountyTokens.Value;
                 return null;
             });
         });

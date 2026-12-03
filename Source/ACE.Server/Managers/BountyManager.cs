@@ -675,7 +675,8 @@ namespace ACE.Server.Managers
         /// </summary>
         public static void PayItemBounty(Player player, uint wcid, int amount, string completeLine)
         {
-            amount = BonusAmount(player, wcid, amount, true);
+            // the Bounty bonus on item bounty tokens is a Bonuses page setting (default on)
+            amount = BonusAmount(player, wcid, amount, ACE.Server.Managers.Bonuses.BonusEngine.ItemBountyTokensBoosted);
             var given = 0;
             var names = new ItemNames(wcid);
             var result = DeliverResult.Broken;

@@ -143,6 +143,9 @@ namespace ACE.Server.Managers.Bonuses
         public List<uint> AllowNpcs { get; set; } = new();
         /// <summary>Bounty reward wcids the bounty bonus multiplies (item bounty rows like Hyssop stay x1).</summary>
         public List<uint> BountyTokenWcids { get; set; } = new() { 300101211, 227190187 };
+        /// <summary>Whether the Bounty reward bonus also multiplies bounty tokens paid by completed ITEM bounties (Bounty Ledger,
+        /// region item bounties). True = the original behaviour; false = item bounties always pay x1 (Caleb 2026-12-03: live setting).</summary>
+        public bool ItemBountyTokens { get; set; } = true;
     }
 
     public sealed class BonusStore
