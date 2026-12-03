@@ -182,7 +182,8 @@ namespace ACE.Server.WorldObjects
                         : "  Now: none here (zone locked)");
                 }
                 else
-                    lines.Add(all.Pct > 0 ? $"  Now: {SetRatings.Describe(set, all.Pct)}" : "  Now: no bonus (2 pieces needed)");
+                    lines.Add(all.Pct > 0 ? $"  Now: {SetRatings.Describe(set, all.Pct)}"
+                        : all.Pieces < 2 ? "  Now: no bonus (2 pieces needed)" : "  Now: no bonus at this piece count");
             }
             else
                 lines.Add($"{name} Set");
