@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
-import { useLocation, useNavigationType, useSearchParams } from 'react-router-dom'
+import { parsePath, useLocation, useNavigationType, useSearchParams } from 'react-router-dom'
 import {
   ArrowDown,
   ArrowUp,
@@ -59,6 +59,17 @@ function styleBreakdown(c: KillRateCharacter): string {
     .sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0))
     .map(([k, v]) => `${k} ${Math.round(((v ?? 0) / Math.max(1, total)) * 100)}%`)
     .join(', ')
+}
+
+/** The address bar's query, split the way the router splits it (from the first '?', so a '?' inside a value stays). */
+function addressQuery(): URLSearchParams {
+  return new URLSearchParams(parsePath(window.location.hash.slice(1)).search ?? '')
+}
+
+/** The address bar's page path, normalised the way the router normalises it (an empty path is '/'; '#audit/x' is '/audit/x'). */
+function addressPath(): string {
+  const path = parsePath(window.location.hash.slice(1)).pathname || '/'
+  return path.startsWith('/') || path.startsWith('.') ? path : `/${path}`
 }
 
 /** The window from the URL (?hours=); anything not offered falls back to 24. */
@@ -236,6 +247,7 @@ const BTN = 'inline-flex items-center gap-1.5 rounded-lg bg-neutral-800 hover:bg
  */
 export default function KillRates() {
   const [params, setParams] = useSearchParams()
+  const location = useLocation()
   const hours = parseHours(params.get('hours'))
   const tier = parseTier(params.get('tier'))
   const urlQ = params.get('q') ?? ''
@@ -297,8 +309,11 @@ export default function KillRates() {
     return () => controller.abort()
   }, [hours, tick])
 
-  // the URLs this page wrote and has not seen land yet, oldest first (see the search box below)
-  const ownWrites = useRef<string[]>([])
+  // the numbers of the URL writes this page made and has not seen land yet, oldest first (see the search box below). A
+  // number per write, not the query text: the same query can be written twice (A -> B -> A), and text can't tell the
+  // copies apart
+  const ownWrites = useRef<number[]>([])
+  const writeSeq = useRef(0)
   /**
    * Sets URL settings; anything but the page itself goes back to page 1. A click (window, filter, sort, page) adds a history
    * entry so Back undoes it; typing and corrections replace the current entry (push = false), so Back is not one step per key.
@@ -315,7 +330,10 @@ export default function KillRates() {
     ) => {
       // built on the address bar, not the rendered params: the router applies URL changes as transitions, so the rendered
       // params can lag a click still in flight, and a write built on them would undo it (the page lives in a HashRouter)
-      const current = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
+      // the address bar has already left this page (a sidebar click still rendering): a write now would resolve against
+      // this page's path and replace the page the user went to
+      if (addressPath() !== location.pathname) return
+      const current = addressQuery()
       if (Object.entries(changes).every(([key, value]) => current.get(key) === value)) return
       if (opts.expectSearch !== undefined && current.toString() !== opts.expectSearch) return
       const next = new URLSearchParams(current)
@@ -332,26 +350,30 @@ export default function KillRates() {
       }
       // a click that changes nothing (the chip already on, the page already shown) adds no history entry
       if (next.toString() === current.toString()) return
-      ownWrites.current.push(next.toString())
-      setParams(next, { replace: !push })
+      const id = ++writeSeq.current
+      ownWrites.current.push(id)
+      setParams(next, { replace: !push, state: { killRatesWrite: id } })
     },
-    [setParams],
+    [setParams, location.pathname],
   )
 
   // the search box types locally and reaches the URL 200 ms after the last key. Every navigation the page did not make
   // itself (the sidebar link, Back / Forward, an edited address) refills the box from the URL; the page's own writes never
   // do, so a URL catching up late can't overwrite keys typed meanwhile. Clear filters empties the box itself.
-  const location = useLocation()
   const navType = useNavigationType()
-  const search = location.search.replace(/^\?/, '')
   const [qInput, setQInput] = useState(urlQ)
   useEffect(() => {
-    // an own write landed: forget it and the older ones (writes land in order); later ones are still on their way
-    const at = ownWrites.current.indexOf(search)
+    // an own write landed (its number rides in the location state): forget it and the older ones, since writes land in
+    // order and a skipped render spends them too; later ones are still on their way. A new navigation the page did not
+    // make carries no number, even to the same query as a write still on its way. Only Back / Forward (POP) reaches an
+    // existing entry, which may carry a number from an earlier visit, and POP always refills, so an old number can't
+    // block a refill.
+    const id = (location.state as { killRatesWrite?: number } | null)?.killRatesWrite
+    const at = id === undefined ? -1 : ownWrites.current.indexOf(id)
     if (at >= 0) ownWrites.current.splice(0, at + 1)
-    // Back / Forward always refill, even onto a URL the page once wrote itself
+    // Back / Forward always refill, even onto an entry the page once wrote itself
     if (at < 0 || navType === 'POP') setQInput(urlQ)
-  }, [location.key, search, urlQ, navType])
+  }, [location.key, location.state, urlQ, navType])
   useEffect(() => {
     if (qInput === urlQ) return
     const t = setTimeout(() => setParam({ q: qInput === '' ? null : qInput }, false), 200)
@@ -595,7 +617,7 @@ export default function KillRates() {
           onChange={v => {
             // the window already in the address bar (an explicit ?hours=24 is the default window too): a re-click keeps
             // the URL, its sort, page and history as they are
-            if (parseHours(new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('hours')) === v) return
+            if (parseHours(addressQuery().get('hours')) === v) return
             // a sort on one hour or day column belongs to its window: it is dropped on a switch, so it can't vanish in a
             // shorter window and come back in a longer one (a day start can also equal an hour start). Summary sorts stay.
             setParam({ hours: v === DEFAULT_HOURS ? null : v }, true, { dropColumnSort: true })
