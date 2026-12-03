@@ -50,6 +50,9 @@ namespace ACE.Server.Managers.Bonuses
             Formatting = Formatting.None,
             DateTimeZoneHandling = DateTimeZoneHandling.Utc,
             NullValueHandling = NullValueHandling.Include,
+            // Replace, not Newtonsoft's default Reuse: the models pre-fill some lists (GoalPercents 10/50/90, the bounty token
+            // wcids), and Reuse APPENDS the stored values to them, so every load + save doubled those lists.
+            ObjectCreationHandling = ObjectCreationHandling.Replace,
             Converters = { new StringEnumConverter() },
         };
 
@@ -134,6 +137,11 @@ namespace ACE.Server.Managers.Bonuses
             s.Exclusions.AddNpcs ??= new List<uint>();
             s.Exclusions.AllowNpcs ??= new List<uint>();
             s.Exclusions.BountyTokenWcids ??= new List<uint>();
+            // heal stores saved before ObjectCreationHandling.Replace, where these lists grew by repeats on every save
+            s.Announce.GoalPercents = s.Announce.GoalPercents.Distinct().OrderBy(p => p).ToList();
+            s.Exclusions.AddNpcs = s.Exclusions.AddNpcs.Distinct().ToList();
+            s.Exclusions.AllowNpcs = s.Exclusions.AllowNpcs.Distinct().ToList();
+            s.Exclusions.BountyTokenWcids = s.Exclusions.BountyTokenWcids.Distinct().ToList();
             if (!double.IsFinite(s.Cap) || s.Cap < 1) s.Cap = 1;
             if (s.Cap > BonusRules.MaxCap) s.Cap = BonusRules.MaxCap;
             return s;

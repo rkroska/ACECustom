@@ -66,6 +66,7 @@ namespace ACE.Server.Managers.CommunityGoals
             Formatting = Formatting.None,
             DateTimeZoneHandling = DateTimeZoneHandling.Utc,
             NullValueHandling = NullValueHandling.Include,
+            ObjectCreationHandling = ObjectCreationHandling.Replace,   // never append stored list items to model defaults
         };
 
         // ================================================================== load / save

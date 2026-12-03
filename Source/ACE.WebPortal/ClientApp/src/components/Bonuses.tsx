@@ -30,7 +30,7 @@ interface Overview {
   nextBoundaryUtc: string; paid: Paid[]; converter: { computedUtc?: string | null; lastError?: string | null; count: number }
   goals: Goal[]; goalsLoadFailed: boolean; goalCurrencies: { key: string; label: string }[]; maxCap: number
 }
-interface Change { whenUtc?: string; when?: string; actor: string; action: string; detail: string }
+interface Change { changedAtUtc?: string; whenUtc?: string; when?: string; actor: string; action: string; detail: string }
 
 const TABS = ['Live', 'Rotation', 'Events', 'Goals', 'Settings', 'History'] as const
 type Tab = typeof TABS[number]
@@ -560,7 +560,7 @@ function HistoryTab() {
         <thead><tr className={label}><th className="text-left py-1">When</th><th className="text-left">Who</th><th className="text-left">What</th><th className="text-left">Detail</th></tr></thead>
         <tbody>{rows.map((r, i) => (
           <tr key={i} className="border-t border-neutral-800/60 text-neutral-300">
-            <td className="py-1.5 whitespace-nowrap pr-3">{fmtDate(r.whenUtc ?? r.when)}</td><td className="pr-3">{r.actor}</td><td className="pr-3">{r.action}</td><td>{r.detail}</td>
+            <td className="py-1.5 whitespace-nowrap pr-3">{fmtDate(r.changedAtUtc ?? r.whenUtc ?? r.when)}</td><td className="pr-3">{r.actor}</td><td className="pr-3">{r.action}</td><td>{r.detail}</td>
           </tr>))}</tbody>
       </table>
     </div>

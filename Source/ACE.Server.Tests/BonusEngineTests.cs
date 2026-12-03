@@ -358,6 +358,23 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Store_RoundTrip_DoesNotGrowPrefilledLists()
+        {
+            // found in game 2026-12-02: Newtonsoft's default Reuse appended the stored GoalPercents to the model's 10/50/90,
+            // so the list grew by 3 on every save + load
+            var s = BonusManager.Normalize(new BonusStore());
+            for (var i = 0; i < 4; i++)
+                s = BonusManager.Normalize(Newtonsoft.Json.JsonConvert.DeserializeObject<BonusStore>(BonusManager.Serialize(s), BonusManager.JsonSettings));
+            CollectionAssert.AreEqual(new List<int> { 10, 50, 90 }, s.Announce.GoalPercents);
+            Assert.AreEqual(2, s.Exclusions.BountyTokenWcids.Count);
+
+            // a store already saved with repeats heals on load
+            var dup = new BonusStore();
+            dup.Announce.GoalPercents = new List<int> { 10, 50, 90, 10, 50, 90 };
+            CollectionAssert.AreEqual(new List<int> { 10, 50, 90 }, BonusManager.Normalize(dup).Announce.GoalPercents);
+        }
+
+        [TestMethod]
         public void Store_Normalize_FixesNullsAndCap()
         {
             var s = BonusManager.Normalize(new BonusStore { Weeks = null, Events = null, Announce = null, Exclusions = null, Cap = 99 });
