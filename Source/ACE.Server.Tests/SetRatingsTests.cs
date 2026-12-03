@@ -171,5 +171,33 @@ namespace ACE.Server.Tests
             var max = SetRatings.MaxCountedPieces(s.CountFactors);
             Assert.AreEqual(9.0, SetRatings.Pct(EquipmentSet.Soldiers, max, s), 1e-9);
         }
+
+        [TestMethod]
+        public void NegativeResist_UsesTheConsumersCurve()
+        {
+            // CodeRabbit PR 648: allow_negative_rating_curve off reads R < 0 as (100 - R) / 100; -50 DRR + 10% must give 1.50 -> 1.35
+            static double Rev(int r) => r >= 0 ? 100.0 / (100 + r) : (100.0 - r) / 100.0;
+            foreach (var r in new[] { -80, -50, -10, 0, 40 })
+            {
+                var x = SetRatings.ToRating(SetLine.DamageResist, 10, r, retailNegativeCurve: false);
+                Assert.AreEqual(0.90, Rev(r + x) / Rev(r), 0.01, $"R={r}");
+            }
+            Assert.AreEqual(15, SetRatings.ToRating(SetLine.DamageResist, 10, -50, retailNegativeCurve: false));
+            // retail curve (on): 100 / (100 + R) everywhere above -100
+            foreach (var r in new[] { -50, -10 })
+            {
+                var x = SetRatings.ToRating(SetLine.DamageResist, 10, r);
+                Assert.AreEqual(0.90, Neg(r + x) / Neg(r), 0.02, $"R={r}");
+            }
+        }
+
+        [TestMethod]
+        public void Describe_ShowsTheCappedReduction()
+        {
+            // CodeRabbit PR 648: ToRating holds reductions at 90%, so the ID panel must not promise more
+            Assert.AreEqual("90% less damage taken", SetRatings.Describe(EquipmentSet.Defenders, 95));
+            Assert.AreEqual("85% less damage taken", SetRatings.Describe(EquipmentSet.Defenders, 85));
+            Assert.AreEqual("+95% damage with melee attacks", SetRatings.Describe(EquipmentSet.Soldiers, 95));
+        }
     }
 }

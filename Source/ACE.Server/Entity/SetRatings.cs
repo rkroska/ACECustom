@@ -124,8 +124,13 @@ namespace ACE.Server.Entity
         /// <summary>The percent <paramref name="pieces"/> worn pieces of this set give.</summary>
         public static double Pct(EquipmentSet set, int pieces, Settings s) => FullPct(set, s) * CountFactor(pieces, s.CountFactors);
 
-        /// <summary>The extra rating that gives exactly <paramref name="pct"/> on top of <paramref name="baseRating"/>.</summary>
-        public static int ToRating(SetLine line, double pct, int baseRating)
+        /// <summary>
+        /// The extra rating that gives exactly <paramref name="pct"/> on top of <paramref name="baseRating"/>.
+        /// <paramref name="retailNegativeCurve"/>: how the consumer reads a NEGATIVE resist rating - true = 100 / (100 + R)
+        /// (Creature.GetNegativeRatingMod with allowBug, i.e. allow_negative_rating_curve on), false = the reverse formula
+        /// (100 - R) / 100. Ratings of 0 and up read the same either way.
+        /// </summary>
+        public static int ToRating(SetLine line, double pct, int baseRating, bool retailNegativeCurve = true)
         {
             if (pct <= 0 || KindOf(line) == SetLineKind.FinalCrit)
                 return 0;
@@ -138,7 +143,16 @@ namespace ACE.Server.Entity
                     break;
                 case SetLineKind.Negative:
                     var p = Math.Min(pct, MaxReductionPct) / 100.0;
-                    value = basis * p / (1.0 - p);
+                    if (baseRating >= 0 || retailNegativeCurve)
+                    {
+                        value = basis * p / (1.0 - p);
+                        break;
+                    }
+                    // reverse formula below 0: mod = (100 - R) / 100 (> 1); invert the target mod back to a rating
+                    double curMod = (100.0 - baseRating) / 100.0;
+                    double targetMod = curMod * (1.0 - p);
+                    double newResist = targetMod >= 1.0 ? 100.0 - 100.0 * targetMod : 100.0 / targetMod - 100.0;
+                    value = newResist - baseRating;
                     break;
                 default:
                     // Creature.GetPositiveRatingMod: (100 + R) / 100 for R >= 0, 100 / (100 - R) below 0. Invert the target mod
@@ -241,6 +255,8 @@ namespace ACE.Server.Entity
         {
             if (!Lines.TryGetValue(set, out var def))
                 return "";
+            if (KindOf(def.Line) == SetLineKind.Negative)
+                pct = Math.Min(pct, MaxReductionPct);   // what ToRating actually applies
             var v = FormatPct(pct);
             return def.Line switch
             {

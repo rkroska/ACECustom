@@ -109,7 +109,15 @@ namespace ACE.Server.WorldObjects
         }
 
         /// <summary>The extra rating a set gives on this line, on top of <paramref name="baseRating"/> (the rating without it).</summary>
-        public int GetSetRating(SetLine line, int baseRating) => SetRatings.ToRating(line, GetSetPct(line), baseRating);
+        public int GetSetRating(SetLine line, int baseRating) => SetRatings.ToRating(line, GetSetPct(line), baseRating, UsesRetailNegativeCurve(line));
+
+        /// <summary>Damage and nether resist go through GetNegativeRatingMod(r, allow_negative_rating_curve); crit (damage)
+        /// resist through GetNegativeRatingMod(r), the reverse formula below 0.</summary>
+        private static bool UsesRetailNegativeCurve(SetLine line) => line switch
+        {
+            SetLine.DamageResist or SetLine.NetherResist or SetLine.ElementResist => ServerConfig.allow_negative_rating_curve.Value,
+            _ => false,
+        };
 
         /// <summary>Dexterous (owner 2026-12-02): x (1 + p) on a crit's FINAL damage, after the Zone Control crit compression
         /// - applied next to Crushing Blow's final-crit bonus on every player crit path. 1 for non-players / no set.</summary>
@@ -132,7 +140,7 @@ namespace ACE.Server.WorldObjects
             var totals = GetSetRatingTotals();
             if (totals.ByElement.Count == 0)
                 return 0;
-            return SetRatings.ToRating(SetLine.ElementResist, totals.GetElement(damageType), baseRating);
+            return SetRatings.ToRating(SetLine.ElementResist, totals.GetElement(damageType), baseRating, UsesRetailNegativeCurve(SetLine.ElementResist));
         }
 
         /// <summary>
