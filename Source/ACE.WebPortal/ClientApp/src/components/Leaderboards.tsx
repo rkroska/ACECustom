@@ -58,7 +58,7 @@ type BoardGroup = { title: string; ids: string[] }
 
 const BOARD_GROUPS: BoardGroup[] = [
   { title: 'Progression', ids: ['level', 'enl', 'attr', 'augs', 'title', 'deaths'] },
-  { title: 'Wealth', ids: ['bank', 'lum', 'enlcoins', 'wenlcoins', 'mkeys', 'lkeys'] },
+  { title: 'Wealth', ids: ['bank', 'lum', 'enlcoins', 'wenlcoins', 'pcoins', 'mkeys', 'lkeys'] },
   { title: 'Account', ids: ['qb'] },
   { title: 'Pets', ids: ['pets', 'shinies', 'bond', 'sumbond', 'potency', 'mutations', 'summutations', 'litters'] },
   { title: 'Discipline', ids: ['jails', 'notguilty'] },
@@ -89,6 +89,7 @@ function formatScore(boardId: string, score: number): string {
     boardId === 'attr' ||
     boardId === 'enlcoins' ||
     boardId === 'wenlcoins' ||
+    boardId === 'pcoins' ||
     boardId === 'mkeys' ||
     boardId === 'lkeys'
   ) {
