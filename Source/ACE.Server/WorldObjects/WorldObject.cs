@@ -195,6 +195,11 @@ namespace ACE.Server.WorldObjects
 
             PhysicsObj.set_weenie_obj(new WeenieObject(this));
 
+            // ILT: an item model reused as a creature (Sour Grapes) can have its one collision sphere off to the side,
+            // which jams it against walls when it turns (PartArray.CenterOffsetCollisionSphere)
+            if (this is Creature && this is not Player)
+                PhysicsObj.PartArray?.CenterOffsetCollisionSphere();
+
             PhysicsObj.SetMotionTableID(MotionTableId);
 
             PhysicsObj.SetScaleStatic(ObjScale ?? 1.0f);
