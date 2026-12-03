@@ -321,17 +321,13 @@ namespace ACE.Server.Managers
             ServerConfig.SetValue(nameof(ServerConfig.discord_active_dev_role_ids), DiscordRolePlanner.FormatIdList(settings.ActiveRoleIds));
             ServerConfig.SetValue(nameof(ServerConfig.discord_role_log_channel), (long)settings.LogChannelId);
 
-            // write them to the database now rather than at the next 5-minute pass (SaveNow writes every queued setting), then
-            // check each of the four really went in
-            string[] savedKeys =
-            {
+            // write them to the database now rather than at the next 5-minute pass, and confirm (inside the save lock) that all
+            // four really went in
+            var saved = await Task.Run(() => ServerConfig.SaveAllNow(
                 nameof(ServerConfig.discord_event_role_id), nameof(ServerConfig.discord_retired_dev_role_id),
-                nameof(ServerConfig.discord_active_dev_role_ids), nameof(ServerConfig.discord_role_log_channel),
-            };
-            await Task.Run(() => ServerConfig.SaveNow(nameof(ServerConfig.discord_role_log_channel))).ConfigureAwait(false);
-            var unsaved = savedKeys.Where(ServerConfig.IsPendingSave).ToList();
-            if (unsaved.Count > 0)
-                log.Warn($"[DiscordRoles] Settings changed but not written to the database yet ({string.Join(", ", unsaved)}); the next property pass writes them.");
+                nameof(ServerConfig.discord_active_dev_role_ids), nameof(ServerConfig.discord_role_log_channel))).ConfigureAwait(false);
+            if (!saved)
+                log.Warn("[DiscordRoles] Settings changed, but writing them to the database couldn't be confirmed yet; the next property pass writes any that are left.");
 
             var activeNames = settings.ActiveRoleIds.Count == 0 ? "none" : string.Join(", ", settings.ActiveRoleIds.Select(r => RoleName(guild, r)));
             var logChannel = settings.LogChannelId == 0 ? "the admin audit channel" : "#" + (guild.GetTextChannel(settings.LogChannelId)?.Name ?? IdText(settings.LogChannelId));

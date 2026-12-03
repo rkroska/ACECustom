@@ -247,6 +247,22 @@ namespace ACE.Server.Managers
             finally { System.Threading.Monitor.Exit(FlushLock); }
         }
 
+        /// <summary>
+        /// SaveNow for several keys at once: true only when every one of them has really been written, checked inside the save
+        /// lock (no other pass can be half way through one of them). False when the lock wasn't free within 2 s: not confirmed.
+        /// </summary>
+        public static bool SaveAllNow(params string[] keys)
+        {
+            if (!System.Threading.Monitor.TryEnter(FlushLock, TimeSpan.FromSeconds(2)))
+                return false;
+            try
+            {
+                WriteUpdatesToDbLocked();
+                return keys.All(key => !IsPendingSave(key));
+            }
+            finally { System.Threading.Monitor.Exit(FlushLock); }
+        }
+
         /// <summary>The property worker's pass (and the shutdown flush): write, then reload, under the save lock - so no save
         /// can complete between the reload reading a row and checking whether that key is still queued, and put the old row
         /// back over a value that was just saved.</summary>
