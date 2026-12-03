@@ -376,7 +376,15 @@ export default function KillRates() {
   }, [location.key, location.state, urlQ, navType])
   useEffect(() => {
     if (qInput === urlQ) return
-    const t = setTimeout(() => setParam({ q: qInput === '' ? null : qInput }, false), 200)
+    // armed on the address bar's history entry and query: a navigation before it fires (Back / Forward, a click, the
+    // sidebar) changes them, and the write is skipped instead of landing over the place the user went to. If the box
+    // still differs from the URL once that navigation renders, this effect arms again.
+    const armedEntry = (window.history.state as { key?: string } | null)?.key
+    const armedOn = addressQuery().toString()
+    const t = setTimeout(() => {
+      if ((window.history.state as { key?: string } | null)?.key !== armedEntry) return
+      setParam({ q: qInput === '' ? null : qInput }, false, { expectSearch: armedOn })
+    }, 200)
     return () => clearTimeout(t)
   }, [qInput, urlQ, setParam])
 
