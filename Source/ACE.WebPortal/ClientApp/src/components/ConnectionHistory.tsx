@@ -36,10 +36,12 @@ const RANGES = [1, 3, 7, 14]
 
 // one plain sentence over the whole period: how many of the player's own disconnects fell on each side
 function summarize(entries: Entry[], days: number) {
-  const own = entries.filter(e => !e.beforeLogin && !e.serverWide)
+  // a stuck-loading rescue is not a disconnect: the player stayed online, so it gets its own count
+  const own = entries.filter(e => !e.beforeLogin && !e.serverWide && e.kind !== 'StuckLoading')
+  const stuck = entries.filter(e => e.kind === 'StuckLoading').length
   const restarts = entries.filter(e => e.serverWide).length
   const period = days === 1 ? 'the last 24 hours' : `the last ${days} days`
-  if (own.length === 0 && restarts === 0) return null
+  if (own.length === 0 && restarts === 0 && stuck === 0) return null
   const counts: Record<string, number> = {}
   for (const e of own) counts[e.side] = (counts[e.side] ?? 0) + 1
   const parts: string[] = []
@@ -51,9 +53,10 @@ function summarize(entries: Entry[], days: number) {
   add(counts.unknown, 'with no known cause')
   const total = `${own.length} disconnect${own.length === 1 ? '' : 's'}`
   const restartText = restarts ? ` The server restarted ${restarts} time${restarts === 1 ? '' : 's'}.` : ''
+  const stuckText = stuck ? ` The server moved you in ${stuck} time${stuck === 1 ? '' : 's'} when your game was stuck loading.` : ''
   const shared = own.filter(e => (e.othersDropped ?? 0) >= 5).length
   const sharedText = shared ? ` ${shared} of your drops happened while many other players dropped too, which points at the server or the internet between you, not your home.` : ''
-  return `In ${period}: ${total}${parts.length ? ` (${parts.join(', ')})` : ''}.${restartText}${sharedText}`
+  return `In ${period}: ${total}${parts.length ? ` (${parts.join(', ')})` : ''}.${restartText}${stuckText}${sharedText}`
 }
 
 function formatTime(iso: string) {
@@ -71,6 +74,7 @@ export default function ConnectionHistory() {
     let cancelled = false
     setLoading(true)
     setError(null)
+    setData(null)   // never show the previous range's entries under the new range (or under an error)
     api.get<HistoryResponse>(`/api/connectionhistory?days=${days}`)
       .then(res => { if (!cancelled) setData(res) })
       .catch(err => { if (!cancelled) setError(err instanceof Error ? err.message : 'Could not load connection history.') })

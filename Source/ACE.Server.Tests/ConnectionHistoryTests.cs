@@ -84,6 +84,37 @@ namespace ACE.Server.Tests
             Assert.AreEqual("ForcedLogOffRequested", ConnectionHistory.ClassifyEnd("ForcedLogOffRequested", "booted by an admin"));
             Assert.AreEqual("NetworkTimeout", ConnectionHistory.ClassifyEnd("NetworkTimeout", null));
             Assert.AreEqual("None", ConnectionHistory.ClassifyEnd("None", ""));
+
+            // the no-player branch in NetworkSession now terminates with this extra reason
+            Assert.AreEqual(ConnectionHistory.KindRetransmitFlood,
+                ConnectionHistory.ClassifyEnd("AbnormalSequenceReceived", "disconnected to prevent retransmit flood (Requested sequence: 12)"));
+            Assert.AreEqual("AbnormalSequenceReceived", ConnectionHistory.ClassifyEnd("AbnormalSequenceReceived", ""));
+        }
+
+        [TestMethod]
+        public void KindColumn_FitsEveryReasonName()
+        {
+            var longest = Enum.GetNames(typeof(SessionTerminationReason)).Max(n => n.Length);
+            Assert.IsTrue(longest <= ConnectionHistory.KindMaxLength, $"a {longest}-character reason does not fit Kind ({ConnectionHistory.KindMaxLength})");
+            Assert.IsTrue(ConnectionHistory.KindRetransmitFlood.Length <= ConnectionHistory.KindMaxLength);
+        }
+
+        [TestMethod]
+        public void StuckLoadingText_DoesNotStateAFixedDelay()
+        {
+            var (_, explanation, _) = ConnectionHistory.Explain(ConnectionHistory.KindStuckLoading);
+            Assert.IsFalse(explanation.Contains("second"), "the recovery delay is a live setting (portal_stuck_recovery_seconds)");
+        }
+
+        [TestMethod]
+        public void RetransmitFloodRecords_OnePerAccountPerMinute()
+        {
+            // RecordRetransmitFlood throttles with ShouldStoreIpOnly keyed by account id and a 1 minute window
+            var seen = new ConcurrentDictionary<string, DateTime>();
+            var t0 = new DateTime(2026, 12, 2, 20, 0, 0, DateTimeKind.Utc);
+            var window = TimeSpan.FromMinutes(1);
+            var stored = Enumerable.Range(0, 30).Count(i => ConnectionHistory.ShouldStoreIpOnly(seen, "42", ConnectionHistory.KindRetransmitFlood, t0.AddSeconds(i * 5), window));
+            Assert.AreEqual(3, stored, "150 seconds of repeated logoffs: at 0, 60 and 120 seconds");
         }
 
         [TestMethod]

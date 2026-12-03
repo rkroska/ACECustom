@@ -307,7 +307,11 @@ namespace ACE.Server.Network
             Player = null;
 
             if (!ServerManager.ShutdownInProgress)
-            { 
+            {
+                // back at character select: no character is in the world, so a later session end must not name one
+                // (a shutdown skips this branch and keeps the name, which is what LastCharacterName is for)
+                LastCharacterName = null;
+
                 Network.EnqueueSend(new GameMessageCharacterLogOff());
 
                 CheckCharactersForDeletion();

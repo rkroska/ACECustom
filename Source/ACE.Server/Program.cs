@@ -346,9 +346,6 @@ namespace ACE.Server
             log.Info("Initializing Character Tracker...");
             CharacterTracker.EnsureDatabaseMigrated();
 
-            log.Info("Initializing Connection History...");
-            ConnectionHistory.Initialize();
-
             log.Info("Initializing Patch Notes...");
             PatchNotesManager.EnsureDatabaseMigrated();
 
@@ -363,6 +360,10 @@ namespace ACE.Server
 
             log.Info("Starting PropertyManager...");
             PropertyManager.Initialize();
+
+            // after PropertyManager: connection_history_enabled must be the stored value, not the code default
+            log.Info("Initializing Connection History...");
+            ConnectionHistory.Initialize();
 
             log.Info("Ensuring enlightenment tier database table...");
             EnlightenmentTierManager.EnsureTableCreated();

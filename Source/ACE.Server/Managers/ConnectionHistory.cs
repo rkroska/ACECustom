@@ -35,6 +35,9 @@ namespace ACE.Server.Managers
         private static readonly TimeSpan IpOnlyRepeatWindow = TimeSpan.FromMinutes(10);
         private const int MaxQueue = 20000;
 
+        /// <summary>Width of the Kind column; the longest SessionTerminationReason name is 52 characters.</summary>
+        public const int KindMaxLength = 64;
+
         public sealed class Event
         {
             public long Id { get; set; }
@@ -45,10 +48,17 @@ namespace ACE.Server.Managers
             public string CharacterName { get; set; }
             public string Ip { get; set; }
             public string Detail { get; set; }
+
+            /// <summary>Failed inserts so far (writer only).</summary>
+            internal int Attempts;
         }
+
+        private const int MaxInsertAttempts = 3;
 
         private static readonly ConcurrentQueue<Event> queue = new ConcurrentQueue<Event>();
         private static readonly ConcurrentDictionary<string, DateTime> lastIpOnly = new ConcurrentDictionary<string, DateTime>();
+        private static readonly ConcurrentDictionary<string, DateTime> lastFlood = new ConcurrentDictionary<string, DateTime>();
+        private static readonly TimeSpan FloodRepeatWindow = TimeSpan.FromMinutes(1);
         private static Timer flushTimer;
         private static int ready;
         private static int flushing;
@@ -94,7 +104,7 @@ namespace ACE.Server.Managers
                         Side.YourGame);
                 case KindStuckLoading:
                     return ("Stuck loading",
-                        "Your game didn't finish loading the area in time, so the server moved you in after 20 seconds. If you still see portal space, recall or relog.",
+                        "Your game didn't finish loading the area in time, so the server moved you in. If you still see portal space, recall or relog.",
                         Side.YourGame);
                 case "ClientVersionIncorrect":
                 case "DATsPatchingDisabled":
@@ -261,7 +271,7 @@ namespace ACE.Server.Managers
                         CREATE TABLE IF NOT EXISTS `connection_event` (
                             `Id` bigint NOT NULL AUTO_INCREMENT,
                             `EventTime` datetime(6) NOT NULL,
-                            `Kind` varchar(40) NOT NULL,
+                            `Kind` varchar(64) NOT NULL,
                             `AccountId` int unsigned DEFAULT NULL,
                             `AccountName` varchar(255) DEFAULT NULL,
                             `CharacterName` varchar(255) DEFAULT NULL,
@@ -272,6 +282,21 @@ namespace ACE.Server.Managers
                             KEY `IX_connection_event_Ip` (`Ip`, `EventTime`),
                             KEY `IX_connection_event_Time` (`EventTime`)
                         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+
+                    // tables made before Kind was widened: the longest reason name (52 characters) didn't fit in 40
+                    var conn = context.Database.GetDbConnection();
+                    conn.Open();
+                    using (var cmd = conn.CreateCommand())
+                    {
+                        cmd.CommandText = "SELECT CHARACTER_MAXIMUM_LENGTH FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'connection_event' AND COLUMN_NAME = 'Kind'";
+                        var len = cmd.ExecuteScalar();
+                        if (len != null && len != DBNull.Value && Convert.ToInt64(len) < KindMaxLength)
+                        {
+                            cmd.CommandText = $"ALTER TABLE `connection_event` MODIFY `Kind` varchar({KindMaxLength}) NOT NULL";
+                            cmd.ExecuteNonQuery();
+                            log.Info($"[CONNECTION HISTORY] Widened connection_event.Kind to {KindMaxLength}.");
+                        }
+                    }
                 }
                 Interlocked.Exchange(ref ready, 1);
             }
@@ -324,6 +349,47 @@ namespace ACE.Server.Managers
             Enqueue(new Event { Utc = DateTime.UtcNow, Kind = KindStuckLoading, AccountId = accountId, AccountName = accountName, CharacterName = characterName, Ip = ip, Detail = landblock });
         }
 
+        /// <summary>
+        /// Call when the server logs a character off to stop a retransmit flood (NetworkSession). That logoff goes back to
+        /// character select without ending the session, so RecordSessionEnd never sees it. One row per account per minute,
+        /// since every further out-of-cache request repeats the logoff.
+        /// </summary>
+        public static void RecordRetransmitFlood(uint accountId, string accountName, string characterName, string ip, string detail)
+        {
+            try
+            {
+                if (!Enabled || Volatile.Read(ref ready) == 0 || accountId == 0)
+                    return;
+                if (!ShouldStoreIpOnly(lastFlood, accountId.ToString(), KindRetransmitFlood, DateTime.UtcNow, FloodRepeatWindow))
+                    return;
+                Enqueue(new Event { Utc = DateTime.UtcNow, Kind = KindRetransmitFlood, AccountId = accountId, AccountName = accountName, CharacterName = characterName, Ip = ip, Detail = Truncate(detail, 255) });
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[CONNECTION HISTORY] Record failed: {ex.Message}");
+            }
+        }
+
+        /// <summary>
+        /// Stops the background writer and writes whatever is still queued. Call once at shutdown, before the process exits,
+        /// or the "Server shutting down" rows queued in the last few seconds are lost.
+        /// </summary>
+        public static void Shutdown()
+        {
+            if (Volatile.Read(ref ready) == 0)
+                return;
+
+            flushTimer?.Dispose();
+            flushTimer = null;
+
+            // a timer flush may be running: let it finish (Flush skips while one is in progress), then write the rest
+            SpinWait.SpinUntil(() => Volatile.Read(ref flushing) == 0, TimeSpan.FromSeconds(10));
+            Flush();
+
+            if (!queue.IsEmpty)
+                log.Warn($"[CONNECTION HISTORY] {queue.Count} events not written at shutdown.");
+        }
+
         private static void Enqueue(Event e)
         {
             if (queue.Count >= MaxQueue)
@@ -345,26 +411,36 @@ namespace ACE.Server.Managers
                     using var context = new ShardDbContext();
                     var conn = context.Database.GetDbConnection();
                     conn.Open();
-                    while (queue.TryDequeue(out var e))
+                    // peek, insert, then dequeue: a failed insert leaves the event queued for the next flush (only this
+                    // method dequeues, guarded by 'flushing'). After MaxInsertAttempts it is dropped, so one bad row can't
+                    // block the queue for good.
+                    while (queue.TryPeek(out var e))
                     {
-                        using var cmd = conn.CreateCommand();
-                        cmd.CommandText = "INSERT INTO connection_event (EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail) VALUES (@t, @k, @a, @an, @c, @ip, @d)";
-                        AddParam(cmd, "@t", e.Utc);
-                        AddParam(cmd, "@k", e.Kind);
-                        AddParam(cmd, "@a", (object)e.AccountId ?? DBNull.Value);
-                        AddParam(cmd, "@an", (object)e.AccountName ?? DBNull.Value);
-                        AddParam(cmd, "@c", (object)e.CharacterName ?? DBNull.Value);
-                        AddParam(cmd, "@ip", (object)e.Ip ?? DBNull.Value);
-                        AddParam(cmd, "@d", (object)e.Detail ?? DBNull.Value);
-                        cmd.ExecuteNonQuery();
+                        try
+                        {
+                            InsertEvent(conn, e);
+                        }
+                        catch
+                        {
+                            if (++e.Attempts >= MaxInsertAttempts)
+                            {
+                                queue.TryDequeue(out _);
+                                log.Warn($"[CONNECTION HISTORY] Dropped a {e.Kind} event after {e.Attempts} failed inserts.");
+                            }
+                            throw;
+                        }
+                        queue.TryDequeue(out _);
                     }
                 }
 
-                // forget old one-per-window keys, and prune old rows once a day
+                // forget old one-per-window keys (only if not refreshed meanwhile), and prune old rows once a day
                 var now = DateTime.UtcNow;
                 foreach (var kv in lastIpOnly)
                     if (now - kv.Value > IpOnlyRepeatWindow)
-                        lastIpOnly.TryRemove(kv.Key, out _);
+                        lastIpOnly.TryRemove(kv);
+                foreach (var kv in lastFlood)
+                    if (now - kv.Value > FloodRepeatWindow)
+                        lastFlood.TryRemove(kv);
 
                 if (now - lastCleanup > TimeSpan.FromDays(1))
                 {
@@ -384,6 +460,20 @@ namespace ACE.Server.Managers
             {
                 Interlocked.Exchange(ref flushing, 0);
             }
+        }
+
+        private static void InsertEvent(DbConnection conn, Event e)
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "INSERT INTO connection_event (EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail) VALUES (@t, @k, @a, @an, @c, @ip, @d)";
+            AddParam(cmd, "@t", e.Utc);
+            AddParam(cmd, "@k", Truncate(e.Kind, KindMaxLength));
+            AddParam(cmd, "@a", (object)e.AccountId ?? DBNull.Value);
+            AddParam(cmd, "@an", (object)e.AccountName ?? DBNull.Value);
+            AddParam(cmd, "@c", (object)e.CharacterName ?? DBNull.Value);
+            AddParam(cmd, "@ip", (object)e.Ip ?? DBNull.Value);
+            AddParam(cmd, "@d", (object)e.Detail ?? DBNull.Value);
+            cmd.ExecuteNonQuery();
         }
 
         // ---------------------------------------------------------------- reading (portal)
