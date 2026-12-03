@@ -102,8 +102,9 @@ namespace ACE.Server.Managers.ZoneControl
         public const int NoKiller = -1;
 
         /// <summary>
-        /// Share of a below-T11 kill's XP / luminance a player of <paramref name="ownTier"/> keeps: 1 - step x (tier - 10), the
-        /// tier counted no higher than <paramref name="maxTier"/>. 1.0 for a player below T11, for a step of 0 or less (or NaN) and
+        /// Share of a T10 kill's XP / luminance a player of <paramref name="ownTier"/> keeps. The cut grows by one more step each
+        /// tier (owner 2026-12-03: T11 98, T12 94, T13 88 pct at a 0.02 step): 1 - step x n(n+1)/2 with n = tier - 10, the tier
+        /// counted no higher than <paramref name="maxTier"/>. 1.0 for a player below T11, for a step of 0 or less (or NaN) and
         /// for a max tier below 11. Never below 0.
         /// </summary>
         public static double BelowZoneCredit(int ownTier, double step, long maxTier)
@@ -112,7 +113,8 @@ namespace ACE.Server.Managers.ZoneControl
                 return 1.0;
 
             var counted = Math.Min(ownTier, (int)Math.Min(maxTier, int.MaxValue));
-            return Math.Clamp(1.0 - step * (counted - BelowZoneTier), 0.0, 1.0);
+            var n = (double)(counted - BelowZoneTier);
+            return Math.Clamp(1.0 - step * n * (n + 1) / 2.0, 0.0, 1.0);
         }
 
         /// <summary>
