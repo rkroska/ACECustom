@@ -93,6 +93,17 @@ public partial class Account
         }
     }
 
+    /// <summary>
+    /// The account's completed quest names, for counting many at once (case-insensitive, as the database compares them).
+    /// Null when they can't be read.
+    /// </summary>
+    public HashSet<string> GetCompletedQuestNames()
+    {
+        QuestCountCache ??= this.GetAccountQuests();
+
+        return QuestCountCache?.Where(x => x.NumTimesCompleted >= 1 && x.Quest != null).Select(x => x.Quest).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
     public void UpdateAccountQuestsCacheByQuestName(string questName, uint numCompletions)
     {
         if (QuestCountCache == null)
