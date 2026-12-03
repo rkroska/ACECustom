@@ -140,7 +140,8 @@ set still count. The rating numbers on the character panel include the bonus.
 273 active characters (logged in within 30 days of the copy) wearing 5+ T9+ armour pieces: 141 T9, 63 T10, 69 T11+ (band =
 median worn piece tier).
 
-Exact sets need no model: +10% damage is +10% damage of that type; 10% less damage taken is +11% effective health; 20% less
+These sets need no model (close to exact; AdditiveCombine with recklessness / sneak attack moves the final hit slightly, see
+Exactness above): +10% damage is +10% damage of that type; 10% less damage taken is +11% effective health; 20% less
 from an element is +25% effective health against it; Hearty +10% max health is +10% (Fortify included).
 
 The crit sets depend on each player's weapon and crit stats. First model (10% base crit, crits 2.5x a normal hit) was
@@ -161,7 +162,7 @@ Findings:
 - At T11+ crit compression shrinks any crit damage rating gain to the power 0.233: +15% crit damage rating is about +3.3% on
   the crit, so Dexterous as built is worth +1-2%. Players at the 1.5x floor get nothing.
 - Swift +3 is worth +5% at T9/T10 and +2% at T11+ (crits are only ~1.9x a normal hit there). 4 of 267 chars are at 97%+ crit
-  chance, where Swift adds nothing.
+  chance, where Swift only adds the points left to the 100% cap (nothing at 100%).
 - Multiplicative crit chance would reach the 100% cap sooner than flat points (x1.15 at 60% = +9 points).
 
 Options looked at (owner picked final crit +12% and Swift +5 on 2026-12-02):
