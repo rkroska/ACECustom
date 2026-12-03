@@ -20,6 +20,7 @@ const Sidebar: React.FC = () => {
   const charactersRoute = visibleRoutes.find(r => r.key === 'characters');
   const leaderboardsRoute = visibleRoutes.find(r => r.key === 'leaderboards');
   const petGuideRoute = visibleRoutes.find(r => r.key === 'pet-guide');
+  const playerToolsRoute = visibleRoutes.find(r => r.key === 'player-tools');
   const dressingRoomRoute = visibleRoutes.find(r => r.key === 'dressing-room');
   const adminRoutes = visibleRoutes.filter(r => !TOP_LEVEL_ROUTE_KEYS.includes(r.key));
 
@@ -73,6 +74,12 @@ const Sidebar: React.FC = () => {
             const Icon = petGuideRoute.icon;
             return Icon ? <Icon className="w-4 h-4" /> : null;
           })()} label={petGuideRoute.label} />
+        )}
+        {playerToolsRoute && (
+          <SidebarItem to={playerToolsRoute.path} icon={(() => {
+            const Icon = playerToolsRoute.icon;
+            return Icon ? <Icon className="w-4 h-4" /> : null;
+          })()} label={playerToolsRoute.label} />
         )}
         {dressingRoomRoute && (
           <SidebarItem to={dressingRoomRoute.path} icon={(() => {

@@ -37,6 +37,8 @@ namespace ACE.Server.Managers
         public const string ZoneControl = "zone-control";
         public const string KillRates = "kill-rates";
         public const string DiscordRoles = "discord-roles";
+        /// <summary>Manage Player Tools: add, change, hide and order the tools on the public Player Tools page.</summary>
+        public const string PlayerToolsAdmin = "player-tools-admin";
     }
 
     public sealed class PortalPageDefinition
@@ -153,6 +155,8 @@ namespace ACE.Server.Managers
             new(PortalPages.PatchNotesAdmin, "Patch Notes", "/patch-notes/manage", "Server Management", DefaultRestrictedPageMinLevel),
             // owner 2026-12-02: admin accounts only by default (Portal Security can change it)
             new(PortalPages.DiscordRoles, "Discord Roles", "/discord-roles", "Server Management", (int)AccessLevel.Admin),
+            // owner 2026-12-03: "allows for the expansion of new player tools to be added by admins" (Portal Security can change it)
+            new(PortalPages.PlayerToolsAdmin, "Manage Player Tools", "/tools/manage", "Server Management", (int)AccessLevel.Admin),
             new(PortalPages.CorpseFinder, "Corpse Finder", "/corpse-finder", "Monitoring", DefaultRestrictedPageMinLevel),
             new(PortalPages.PetNaming, "Name Approvals", "/pet-names", "Monitoring", DefaultRestrictedPageMinLevel),
         };

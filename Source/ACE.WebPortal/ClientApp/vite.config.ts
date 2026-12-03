@@ -29,6 +29,12 @@ export default defineConfig({
         changeOrigin: true,
         secure: false,
       },
+      // Player Tools pages the server keeps, framed by the portal (PlayerToolView).
+      '/player-tools': {
+        target: 'http://localhost:5001',
+        changeOrigin: true,
+        secure: false,
+      },
       '/hubs': {
         target: 'http://localhost:5001',
         ws: true,
