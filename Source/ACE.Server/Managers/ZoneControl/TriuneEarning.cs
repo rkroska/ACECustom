@@ -130,6 +130,9 @@ namespace ACE.Server.Managers.ZoneControl
         // per player: the own tier's "Creature, Item and Life are full" as their client last got it in full - a kill that fills
         // the tier must send the zero skill rates at once, not on the next full push
         private static readonly ConditionalWeakTable<Player, StrongBox<bool>> SentTierDone = new();
+        // per player: "an attack skill can still grow here" as their client last got it in full - a skill reaching its ceiling
+        // (or bought up to the floor) must send the skill pace at once, not on the next full push
+        private static readonly ConditionalWeakTable<Player, StrongBox<bool>> SentSkillsGrow = new();
         // per player: the own tier their client last got in full - the first push after moving up (a kill, a settings edit,
         // a login) sends the whole new tier, not only the kill count
         private static readonly ConditionalWeakTable<Player, StrongBox<int>> SentOwnTier = new();
@@ -748,8 +751,8 @@ namespace ACE.Server.Managers.ZoneControl
                     full = true;
                 if (on && EnsureRollTier(player, killTier))
                     full = true;
-                // Creature / Item / Life at the tier's end: the tier is done - no roll, no pool share, no attack-skill gain (owner
-                // 2026-11-29: a player held back only by Enlightenment never farms the attack skills here)
+                // Creature / Item / Life at the tier's end: the tier is done - no roll, no pool share (owner 2026-11-29). The T15+
+                // attack-skill gain at the gem pace goes on (owner 2026-11-30): it only lands from the tier's floor (4,000) up
                 var tierDone = AugRoll.TierDone(player, cfg, killTier);
                 if (roll)
                     AugRoll.Roll(player, cfg, killTier, row, AugRoll.OddsFor(row, pool, kills));
@@ -760,11 +763,12 @@ namespace ACE.Server.Managers.ZoneControl
                 }
                 else if (on && !RollsDone(player, row))
                     GrantRewards(player, cfg, killTier, row, value);
-                // read again: this kill's reward may have just filled the tier - then it gains no attack skill either
+                // read again: this kill's reward may have just filled the tier
                 tierDone = AugRoll.TierDone(player, cfg, killTier);
                 // T15+ attack skills: +1 straight onto the aug at the gem pace (the kill count BEFORE this kill, as the gem roll) -
-                // not with the kill roll on, which grows them itself (no floor)
-                if (!pool && !roll && !cfg.GemsAsLoot && !tierDone)
+                // not with the kill roll on, which grows them itself (no floor). Full Creature / Item / Life do not stop it
+                // (owner 2026-11-30): the floor and the ceiling still do
+                if (!pool && !roll && !cfg.GemsAsLoot)
                     SchoolGems.AutoGain(player, cfg, killTier, row, kills);
                 var canStillEarn = on && !tierDone && (pool || roll || !RollsDone(player, row));
 
@@ -777,7 +781,7 @@ namespace ACE.Server.Managers.ZoneControl
                 // the band line goes out after this kill's reward, so it reads in the order it happened. It covers the rewards
                 // and the school gems alike (all ride the same weekly count) - and only a player who can still earn one of them
                 // (read again: this kill may have just used the tier's last roll). The T15+ kill roll: only its own augs count.
-                if (!canStillEarn && (roll || tierDone || !SchoolGems.CanEarnAny(player, cfg, killTier)))
+                if (!canStillEarn && (roll || !SchoolGems.CanEarnAny(player, cfg, killTier)))
                     return;
                 // the T15+ kill roll with no band-2 odds: the first line already means "nothing more this week"
                 // (and band 2's end says nothing again)
@@ -793,8 +797,11 @@ namespace ACE.Server.Managers.ZoneControl
                     player.SendMessage($"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, stored)}).", ChatMessageType.Broadcast);
                 else if (kills < b1 && after >= b1)
                     // the T15+ kill roll: band 2 may be set faster or slower than band 1 - say its chance, not a direction
+                    // only the attack skills can still gain (Creature / Item / Life full or their rewards used): their chances set the pace
                     player.SendMessage(roll
                         ? $"Your kills here now have a 1 in {row.RollOdds2:N0} chance each until the week turns ({NextResetText(cfg, stored)})."
+                        : !canStillEarn ? (!(GemChance2(row) > 0) ? $"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, stored)})."
+                            : $"Your hunting now earns augmentations at {PoolPace(GemChance1(row), GemChance2(row))} until the week turns ({NextResetText(cfg, stored)}).")
                         : !(Rate2(row) > 0) ? $"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, stored)})."
                         : $"Your hunting now earns augmentations at {PoolPace(Rate1(row), Rate2(row))} until the week turns ({NextResetText(cfg, stored)}).", ChatMessageType.Broadcast);
             }
@@ -948,6 +955,13 @@ namespace ACE.Server.Managers.ZoneControl
             var kills = (long)Math.Floor(roll ? WeekRollKills(player, cfg) : WeekKills(player, cfg));
             var values = new Dictionary<PropertyInt64, long> { [PropertyInt64.AugHuntWeekKills] = kills };
             var schools = row != null && row.Points > 0 && SchoolGems.GemsDropAt(cfg, own) && !AugMove.AwaitsMove(player);
+            // the T15+ attack-skill pace: also with C/I/L full (owner 2026-11-30), only while a skill sits from the floor up to
+            // under the ceiling (what AutoGain can grow)
+            var skillsGrow = schools && !rollBands && SchoolGems.CanEarnAny(player, cfg, own);
+            var sentGrow = SentSkillsGrow.GetValue(player, _ => new StrongBox<bool>(skillsGrow));
+            if (sentGrow.Value != skillsGrow)
+                full = true;
+            sentGrow.Value = skillsGrow;
             // the pool's need moves with every kill (and every luminance buy): sent each time, like the kill count
             if (pool)
                 values[PropertyInt64.AugPoolNeed] = tierDone ? 0 : ToWire(AugPool.NeedLeft(player, cfg, own));   // C/I/L full: the tier is done
@@ -967,8 +981,6 @@ namespace ACE.Server.Managers.ZoneControl
                 // C/I/L full: the pool takes no more kills (no value a kill, no ETA on the card)
                 values[PropertyInt64.AugPoolValuePerKill1] = pool && !roll && !tierDone ? ToWire(AugPool.ValueOfRate(cfg, row, Rate1(row))) : 0;
                 values[PropertyInt64.AugPoolValuePerKill2] = pool && !roll && !tierDone ? ToWire(AugPool.ValueOfRate(cfg, row, Rate2(row))) : 0;
-                // C/I/L full: the attack skills gain nothing more here either (no skill ETA on the card)
-                var skillsGrow = schools && !rollBands && !tierDone;
                 values[PropertyInt64.AugHuntKillsPerSchool1] = skillsGrow ? KillsPer(GemChance1(row)) : 0;
                 values[PropertyInt64.AugHuntKillsPerSchool2] = skillsGrow ? KillsPer(GemChance2(row)) : 0;
                 var stored = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
@@ -1185,7 +1197,9 @@ namespace ACE.Server.Managers.ZoneControl
                 var floor = GemFloor(cfg, own);
                 var ceiling = GemCeiling(cfg, own);
                 lines.Add($"  Attack skills ({floor:N0} needed to grow here): {string.Join(", ", SchoolGems.Schools.Select(sc => SchoolSoFar(sc.Name, SchoolGems.Power(player, sc), floor, ceiling)))}."
-                    + (AugRoll.TierDone(player, cfg, own) ? " Creature, Item and Life are full for this tier: they grow no more here." : ""));
+                    + (!AugRoll.TierDone(player, cfg, own) ? ""
+                        : SchoolGems.CanEarnAny(player, cfg, own) ? " Creature, Item and Life are full for this tier; attack skills still grow here."
+                        : " Creature, Item and Life are full for this tier."));
             }
 
             return lines;
