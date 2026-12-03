@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS `bonus_change_log` (
   KEY `ix_changed_at` (`changed_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS `bonus_paid` (
-  `event_key` VARCHAR(64) NOT NULL,
+  `event_key` VARCHAR(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
   `account_id` INT UNSIGNED NOT NULL,
   `reward` VARCHAR(32) NOT NULL,
   `extra` BIGINT NOT NULL,
