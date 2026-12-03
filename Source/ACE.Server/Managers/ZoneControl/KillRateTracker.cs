@@ -39,11 +39,12 @@ namespace ACE.Server.Managers.ZoneControl
     ///
     /// What counts: a T11-T25 Zone Control kill (the Prestige Coin kill) or a T10 kill (owner 2026-12-03: a creature that
     /// dies on Thaelaryn Island below the endgame variations, the "t10" bounty region, ZoneControlManager.RegionAt; counted at
-    /// tier 10, it earns no coins), of a creature that pays kill XP or luminance, credited to the top damager (a pet's kill to
-    /// its owner), online, not a mule or an Olthoi player. Fellowship and Zone Share sharers are not counted - the killer only,
-    /// as creature_kills and coins do. Counting does not depend on the zone paying coins, on the coin falloff, or on the
-    /// zonecontrol_enabled switch. A character with no T11+ own tier (TierRewardScale.OwnTier 0) has own tier T10 here
-    /// (<see cref="KillRateStore.ReportOwnTier"/>). A T11+ character's T10 kills are off-tier kills, like any other tier's.
+    /// tier 10, it earns no coins; rift variations there are not counted), of a creature that pays kill XP or luminance,
+    /// credited to the top damager (a pet's kill to its owner), online, not a mule or an Olthoi player. Fellowship and Zone
+    /// Share sharers are not counted - the killer only, as creature_kills and coins do. Counting does not depend on the zone
+    /// paying coins, on the coin falloff, or on the zonecontrol_enabled switch. A character with no T11+ own tier
+    /// (TierRewardScale.OwnTier 0) has own tier T10 here (<see cref="KillRateStore.ReportOwnTier"/>). A T11+ character's T10
+    /// kills are off-tier kills, like any other tier's.
     ///
     /// Per character: the last <see cref="KillRateStore.HoursKept"/> UTC clock hours, each with kills per kill tier, the first
     /// and last kill time (to mark part hours) and the character's own tier that hour (TierRewardScale.OwnTier, read once per

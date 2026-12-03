@@ -52,8 +52,11 @@ namespace ACE.Server.Managers.ZoneControl
                 var killTier = TierRewardScale.KillTier(victim);
 
                 // staff kill rates also count T10 (Thaelaryn Island) kills, which pay no coins; the region test is a landblock
-                // lookup, and only for kills outside the T11+ zones
-                var rateTier = KillRateStore.TrackedTier(killTier, killTier == 0 ? ZoneControlManager.RegionAt(victim) : null);
+                // lookup, and only for kills outside the T11+ zones. Every negative variation is rift space (RiftManager: -1000 and
+                // below a Greater Rift run, its own tiered system; -1..-999 rift design layouts admins build): never T10 hunting,
+                // even on a landblock the region holds.
+                var countsRegion = killTier == 0 && !ACE.Server.Managers.Rifts.RiftManager.IsRiftVariation(victim.Location?.Variation);
+                var rateTier = KillRateStore.TrackedTier(killTier, countsRegion ? ZoneControlManager.RegionAt(victim) : null);
                 if (rateTier == 0)
                     return;
 
