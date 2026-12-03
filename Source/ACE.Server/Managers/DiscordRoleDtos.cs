@@ -125,8 +125,11 @@ namespace ACE.Server.Managers
         /// <summary>remove-event only: everyone who has the Event role.</summary>
         public bool AllEventMembers { get; set; }
 
-        /// <summary>Starting a change: the PlanKey of the preview that was confirmed (refused when the roles, or the moderator
-        /// permissions of the roles being given, changed since).</summary>
+        /// <summary>remove-role only: everyone who has the role (e.g. an old Event role after Settings changed it).</summary>
+        public bool AllWithRole { get; set; }
+
+        /// <summary>Starting a change: the PlanKey of the preview that was confirmed (refused when the roles, the moderator
+        /// permissions of the roles being given, or the people changed since).</summary>
         public string PlanKey { get; set; }
     }
 
@@ -165,7 +168,8 @@ namespace ACE.Server.Managers
         /// <summary>Things to know before confirming, e.g. the role being given carries moderator permissions.</summary>
         public List<string> Warnings { get; set; } = new();
 
-        /// <summary>Send back when starting the change: proves it still gives and takes the roles shown here.</summary>
+        /// <summary>Send back when starting the change, with UserIds: proves it still gives and takes the roles shown here, to
+        /// these people.</summary>
         public string PlanKey { get; set; }
     }
 

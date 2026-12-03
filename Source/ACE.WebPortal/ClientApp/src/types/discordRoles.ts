@@ -86,6 +86,8 @@ export interface DiscordRoleChangeRequest {
   roleId?: string
   /** remove-event only: everyone who has the Event role. */
   allEventMembers?: boolean
+  /** remove-role only: everyone who has the role. */
+  allWithRole?: boolean
   /** Starting a change: the planKey of the confirmed preview. */
   planKey?: string
 }

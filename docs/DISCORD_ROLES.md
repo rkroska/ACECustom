@@ -53,18 +53,24 @@ scope: the Discord Roles page then shows a link that adds just that scope withou
 - **Retired devs**: **Make active** puts someone back (Retired Dev off, a Dev role on).
 - **Find a member: change their roles**: search by username, nickname or ID; each result shows the member's roles.
   Take one away with its x, give one from the list, or make them an active dev.
-- **Give or take a role for many people**: pick give or take away, a role, and paste a list of people.
+- **Give or take a role for many people**: pick give or take away, a role, and paste a list of people. Taking a role
+  away can also go to **everyone who has it** (no list needed), for example an old Event role after Settings changed it.
 - Roles that carry the **Administrator** permission can't be given from the portal (give them in Discord itself), and
   that includes the Retired Dev role when retiring; giving a role with other moderator permissions shows a warning in the
   preview first.
-- Confirming checks the preview again: if someone saved different roles under Settings, or a role being given picked
-  up moderator permissions (on the role or in a channel), the change is refused and has to be previewed again. Changes
-  to the members themselves do not make a preview stale. When the change starts, it reads everyone's roles from Discord
+- Confirming checks the preview again: if someone saved different roles under Settings, a role being given picked up
+  moderator permissions (on the role or in a channel), or the list of people is not the one the preview showed, the
+  change is refused and has to be previewed again. While it runs, it checks the given roles again before each grant and
+  stops (listing who wasn't changed) if their moderator permissions changed. Changes to the members themselves do not
+  make a preview stale. When the change starts, it reads everyone's roles from Discord
   once and works through the list from that reading: if someone's roles changed after the preview (say they got another
   Dev role), it does what the change means for them then (retiring takes that role away too). Preview again right
   before confirming to see exactly that.
 - **Event role**: post the Join/Leave Event buttons in a channel (they keep working after restarts), or remove the
-  Event role from everyone after an event.
+  Event role from everyone after an event. The text can use `{role}` for the role and may be up to 4,096 characters once
+  each `{role}` is filled in. A post belongs to the Event role it was made for: if Settings change the Event role, old
+  posts answer that they are out of date and change nothing. Delete them in Discord, post new ones, and take the old
+  role away with **Give or take a role for many people** > Take away > **Everyone who has it**.
 
 Bulk changes run in the background with a progress bar; Discord's rate limits make large batches take a minute or
 two. If Discord fails partway through someone, the result says which of their roles did change; running the same change

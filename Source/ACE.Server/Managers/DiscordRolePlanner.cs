@@ -123,16 +123,24 @@ namespace ACE.Server.Managers
         }
     }
 
-    /// <summary>One channel overwrite for a role: the channel's name and the permission bits it allows the role.</summary>
+    /// <summary>One channel overwrite for a role: the channel (name, ID, category) and the permission bits it allows the role.</summary>
     public sealed class DiscordChannelAllow
     {
         public string Channel { get; }
         public ulong Allow { get; }
 
-        public DiscordChannelAllow(string channel, ulong allow)
+        /// <summary>0 when not known (tests). Two channels can share a name; the ID tells them apart.</summary>
+        public ulong ChannelId { get; }
+
+        /// <summary>The category the channel sits in, or null.</summary>
+        public string Category { get; }
+
+        public DiscordChannelAllow(string channel, ulong allow, ulong channelId = 0, string category = null)
         {
             Channel = channel ?? "";
             Allow = allow;
+            ChannelId = channelId;
+            Category = string.IsNullOrWhiteSpace(category) ? null : category;
         }
     }
 
@@ -473,15 +481,57 @@ namespace ACE.Server.Managers
             return result;
         }
 
-        /// <summary>The channel overwrites that allow a role a risky permission, as "#name (Manage Messages, ...)", sorted so the
-        /// same overwrites always give the same list.</summary>
+        /// <summary>The channel overwrites that allow a role a risky permission, as "#name in Category (Manage Messages, ...)" for
+        /// people to read, sorted so the same overwrites always give the same list.</summary>
         public static IReadOnlyList<string> RiskyChannelAllows(IEnumerable<DiscordChannelAllow> allows) =>
             (allows ?? Enumerable.Empty<DiscordChannelAllow>())
-                .Select(a => (a.Channel, Names: RiskyPermissionNames(a.Allow)))
+                .Select(a => (Item: a, Names: RiskyPermissionNames(a.Allow)))
                 .Where(a => a.Names.Count > 0)
-                .Select(a => $"#{a.Channel} ({string.Join(", ", a.Names)})")
+                .Select(a => $"#{a.Item.Channel}{(a.Item.Category == null ? "" : " in " + a.Item.Category)} ({string.Join(", ", a.Names)})")
                 .OrderBy(text => text, StringComparer.Ordinal)
                 .ToList();
+
+        /// <summary>The same overwrites by channel ID ("123:Manage Messages,Pin Messages"), sorted: what a confirmation key compares,
+        /// since two channels can share a name.</summary>
+        public static IReadOnlyList<string> RiskyChannelAllowKeys(IEnumerable<DiscordChannelAllow> allows) =>
+            (allows ?? Enumerable.Empty<DiscordChannelAllow>())
+                .Select(a => (a.ChannelId, Names: RiskyPermissionNames(a.Allow)))
+                .Where(a => a.Names.Count > 0)
+                .Select(a => $"{a.ChannelId}:{string.Join(",", a.Names)}")
+                .OrderBy(text => text, StringComparer.Ordinal)
+                .ToList();
+
+        /// <summary>
+        /// Whether a role at (position, id) ranks above another the way Discord orders roles: the higher position, and on equal
+        /// positions the older role (the lower ID).
+        /// </summary>
+        public static bool RanksAbove(int position, ulong id, int otherPosition, ulong otherId) =>
+            position > otherPosition || (position == otherPosition && id < otherId);
+
+        /// <summary>Start of the Join/Leave Event button IDs: "ilt-event-role:join:&lt;role id&gt;".</summary>
+        public const string EventButtonPrefix = "ilt-event-role:";
+
+        /// <summary>A Join or Leave Event button's ID. The role is part of it, so a post made for an earlier Event role never hands
+        /// out (or takes away) a later one.</summary>
+        public static string EventButtonId(bool join, ulong roleId) => $"{EventButtonPrefix}{(join ? "join" : "leave")}:{roleId}";
+
+        /// <summary>Reads a Join/Leave Event button ID; roleId is 0 for an ID without one. False for any other button.</summary>
+        public static bool TryParseEventButton(string customId, out bool join, out ulong roleId)
+        {
+            join = false;
+            roleId = 0;
+            if (string.IsNullOrEmpty(customId) || !customId.StartsWith(EventButtonPrefix, StringComparison.Ordinal))
+                return false;
+
+            var parts = customId.Substring(EventButtonPrefix.Length).Split(':');
+            if (parts[0] != "join" && parts[0] != "leave")
+                return false;
+
+            join = parts[0] == "join";
+            if (parts.Length > 1 && !TryParseId(parts[1], out roleId))
+                roleId = 0;
+            return true;
+        }
 
         /// <summary>The names of the risky permissions in a role's permission bits (empty = fine for a role anyone can take).</summary>
         public static IReadOnlyList<string> RiskyPermissionNames(ulong permissions) =>

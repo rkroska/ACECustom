@@ -33,12 +33,13 @@ namespace ACE.Server.Managers
         private static readonly ILog log = LogManager.GetLogger(typeof(DiscordRoleManager));
 
         public const string EventCommandName = "event";
-        public const string JoinButtonId = "ilt-event-role:join";
-        public const string LeaveButtonId = "ilt-event-role:leave";
 
         /// <summary>Up to this many people are read one at a time; more and the whole member list is read once.</summary>
         private const int MaxFetchOneByOne = 10;
         private const int MaxJobsKept = 20;
+
+        /// <summary>Discord's JSON error code for Missing Access (Discord.Net names it DiscordErrorCode.MissingPermissions).</summary>
+        private const int MissingAccessCode = 50001;
         private static readonly TimeSpan PlayerCooldown = TimeSpan.FromSeconds(3);
 
         private const string MembersIntentHelp =
@@ -58,6 +59,7 @@ namespace ACE.Server.Managers
         private static readonly SemaphoreSlim _commandGate = new(1, 1);
         private static volatile bool _eventCommandActive;
         private static volatile string _commandProblem;
+        private static volatile bool _commandScopeMissing;   // Discord said Missing Access to /event: show the scope link
         private static volatile string _runningJobId;
 
         // how the /event syncs went, for FollowEventRoleSetting (guarded by _syncStateLock)
@@ -192,7 +194,6 @@ namespace ACE.Server.Managers
             status.GuildName = guild.Name;
 
             var me = guild.CurrentUser;
-            var botHierarchy = me?.Hierarchy ?? 0;
             status.BotName = me == null ? _client?.CurrentUser?.Username : me.Nickname ?? me.Username;
             status.BotCanManageRoles = me != null && me.GuildPermissions.ManageRoles;
 
@@ -205,7 +206,7 @@ namespace ACE.Server.Managers
                     Color = role.Color.RawValue == 0 ? null : "#" + role.Color.RawValue.ToString("x6", CultureInfo.InvariantCulture),
                     Position = role.Position,
                     Managed = role.IsManaged,
-                    BotCanAssign = status.BotCanManageRoles && !role.IsManaged && role.Position < botHierarchy,
+                    BotCanAssign = status.BotCanManageRoles && !role.IsManaged && BotRanksAbove(guild, role),
                     RiskyPermissions = DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue).ToList(),
                     Administrator = IsAdministratorRole(role),
                 });
@@ -229,7 +230,8 @@ namespace ACE.Server.Managers
             if (commandProblem != null)
             {
                 status.Problems.Add(commandProblem);
-                status.CommandsScopeUrl = CommandsScopeUrl();
+                if (_commandScopeMissing)
+                    status.CommandsScopeUrl = CommandsScopeUrl();
             }
 
             return status;
@@ -259,7 +261,7 @@ namespace ACE.Server.Managers
                     problems.Add($"The {what} (ID {roleId}) no longer exists in Discord. Pick it again under Settings.");
                 else if (role.IsManaged)
                     problems.Add($"The {what} ({role.Name}) belongs to a bot or an integration, so nobody can hand it out. Pick another under Settings.");
-                else if (role.Position >= me.Hierarchy)
+                else if (!BotRanksAbove(guild, role))
                     problems.Add($"The bot can't hand out the {what} ({role.Name}): its highest role has to be above it. In Discord: Server Settings > Roles, drag {botRole} above {role.Name}.");
             }
 
@@ -319,10 +321,17 @@ namespace ACE.Server.Managers
             ServerConfig.SetValue(nameof(ServerConfig.discord_active_dev_role_ids), DiscordRolePlanner.FormatIdList(settings.ActiveRoleIds));
             ServerConfig.SetValue(nameof(ServerConfig.discord_role_log_channel), (long)settings.LogChannelId);
 
-            // write them to the database now rather than at the next 5-minute pass
-            var saved = await Task.Run(() => ServerConfig.SaveNow(nameof(ServerConfig.discord_role_log_channel))).ConfigureAwait(false);
-            if (!saved)
-                log.Warn("[DiscordRoles] Settings changed but not written to the database yet; the next property pass writes them.");
+            // write them to the database now rather than at the next 5-minute pass (SaveNow writes every queued setting), then
+            // check each of the four really went in
+            string[] savedKeys =
+            {
+                nameof(ServerConfig.discord_event_role_id), nameof(ServerConfig.discord_retired_dev_role_id),
+                nameof(ServerConfig.discord_active_dev_role_ids), nameof(ServerConfig.discord_role_log_channel),
+            };
+            await Task.Run(() => ServerConfig.SaveNow(nameof(ServerConfig.discord_role_log_channel))).ConfigureAwait(false);
+            var unsaved = savedKeys.Where(ServerConfig.IsPendingSave).ToList();
+            if (unsaved.Count > 0)
+                log.Warn($"[DiscordRoles] Settings changed but not written to the database yet ({string.Join(", ", unsaved)}); the next property pass writes them.");
 
             var activeNames = settings.ActiveRoleIds.Count == 0 ? "none" : string.Join(", ", settings.ActiveRoleIds.Select(r => RoleName(guild, r)));
             var logChannel = settings.LogChannelId == 0 ? "the admin audit channel" : "#" + (guild.GetTextChannel(settings.LogChannelId)?.Name ?? IdText(settings.LogChannelId));
@@ -379,10 +388,12 @@ namespace ACE.Server.Managers
                 }
 
                 _commandProblem = null;
+                _commandScopeMissing = false;
                 NoteSync(attempted, SyncOutcome.Done);
             }
-            catch (HttpException ex) when (ex.HttpCode == HttpStatusCode.Forbidden)
+            catch (HttpException ex) when (ex.HttpCode == HttpStatusCode.Forbidden && (int?)ex.DiscordCode == MissingAccessCode)
             {
+                _commandScopeMissing = true;
                 _commandProblem = "Discord wouldn't let the bot add the /event command (Missing Access): the bot was invited without the " +
                                   "applications.commands scope. Open the link below, pick the ILT server, then press Sync /event command.";
                 NoteSync(attempted, SyncOutcome.Refused);
@@ -390,7 +401,9 @@ namespace ACE.Server.Managers
             }
             catch (Exception ex)
             {
+                // anything else, a 403 from something in between included: tried again with the backoff
                 _commandProblem = $"Couldn't update the /event command: {ex.Message}";
+                _commandScopeMissing = false;
                 NoteSync(attempted, SyncOutcome.Failed);
                 log.Error($"[DiscordRoles] /{EventCommandName} update failed", ex);
             }
@@ -453,15 +466,16 @@ namespace ACE.Server.Managers
 
         private static Task OnButton(SocketMessageComponent component)
         {
-            var customId = component.Data.CustomId;
-            if (customId != JoinButtonId && customId != LeaveButtonId)
+            if (!DiscordRolePlanner.TryParseEventButton(component.Data.CustomId, out var join, out var postRoleId))
                 return Task.CompletedTask;
 
-            _ = Task.Run(() => SetEventRoleAsync(component, customId == JoinButtonId));
+            _ = Task.Run(() => SetEventRoleAsync(component, join, postRoleId));
             return Task.CompletedTask;
         }
 
-        private static async Task SetEventRoleAsync(SocketInteraction interaction, bool join)
+        /// <param name="postRoleId">For the Join/Leave buttons: the Event role the post was made for (0 = a post without one).
+        /// Null for /event.</param>
+        private static async Task SetEventRoleAsync(SocketInteraction interaction, bool join, ulong? postRoleId = null)
         {
             try
             {
@@ -472,7 +486,7 @@ namespace ACE.Server.Managers
                 }
 
                 await interaction.DeferAsync(ephemeral: true).ConfigureAwait(false);
-                var reply = await ChangeEventRoleAsync(interaction, join).ConfigureAwait(false);
+                var reply = await ChangeEventRoleAsync(interaction, join, postRoleId).ConfigureAwait(false);
                 await interaction.FollowupAsync(reply, ephemeral: true, allowedMentions: AllowedMentions.None).ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -493,13 +507,23 @@ namespace ACE.Server.Managers
             }
         }
 
-        private static async Task<string> ChangeEventRoleAsync(SocketInteraction interaction, bool join)
+        private static async Task<string> ChangeEventRoleAsync(SocketInteraction interaction, bool join, ulong? postRoleId)
         {
             var guild = TryGetGuild();
             if (guild == null || interaction.GuildId != guild.Id || interaction.User is not SocketGuildUser member)
                 return "The Event role can only be changed inside the ILT Discord server.";
 
             var settings = CurrentSettings();
+
+            // a Join/Leave post made for an earlier Event role: never give or take a role other than the one it was made for,
+            // and never the old one either (a button ID is not proof of anything): point to the current way in
+            if (postRoleId.HasValue && postRoleId.Value != settings.EventRoleId)
+            {
+                log.Info($"[DiscordRoles] {member.Username} pressed {(join ? "Join" : "Leave")} on an out-of-date Event post (role {postRoleId.Value}).");
+                return "This post is out of date: the Event role has changed. Use /event join or /event leave, or the newest Join/Leave " +
+                       "Event post. If you still have the old event role, ask staff to take it off.";
+            }
+
             var role = settings.EventRoleId == 0 ? null : guild.GetRole(settings.EventRoleId);
             var problem = EventRoleProblem(guild, role, joining: join);
             if (problem != null)
@@ -554,7 +578,7 @@ namespace ACE.Server.Managers
             var me = guild.CurrentUser;
             if (me == null || !me.GuildPermissions.ManageRoles)
                 return "the bot is missing the Manage Roles permission";
-            if (role.Position >= me.Hierarchy)
+            if (!BotRanksAbove(guild, role))
                 return $"the bot's highest role isn't above {role.Name}";
 
             return null;
@@ -608,20 +632,24 @@ namespace ACE.Server.Managers
 
             var title = string.IsNullOrWhiteSpace(request.Title) ? DefaultPanelTitle : request.Title.Trim();
             var text = string.IsNullOrWhiteSpace(request.Description) ? DefaultPanelText : request.Description.Trim();
-            if (title.Length > 256)
-                throw new DiscordRolesException("The title can be at most 256 characters.");
-            if (text.Length > 4000)
-                throw new DiscordRolesException("The text can be at most 4,000 characters.");
+            if (title.Length > EmbedBuilder.MaxTitleLength)
+                throw new DiscordRolesException($"The title can be at most {EmbedBuilder.MaxTitleLength} characters.");
+
+            // measured after {role} is filled in: each one becomes the role's mention, which is longer
+            var description = text.Replace("{role}", role.Mention);
+            if (description.Length > EmbedBuilder.MaxDescriptionLength)
+                throw new DiscordRolesException($"The text can be at most {EmbedBuilder.MaxDescriptionLength.ToString("N0", CultureInfo.InvariantCulture)} " +
+                                                "characters once each {role} is filled in. Shorten it.");
 
             var embed = new EmbedBuilder()
                 .WithTitle(title)
-                .WithDescription(text.Replace("{role}", role.Mention))
+                .WithDescription(description)
                 .WithColor(role.Color.RawValue != 0 ? role.Color : new Color(46, 125, 50))
                 .Build();
 
             var buttons = new ComponentBuilder()
-                .WithButton("Join Event", JoinButtonId, ButtonStyle.Success)
-                .WithButton("Leave Event", LeaveButtonId, ButtonStyle.Secondary)
+                .WithButton("Join Event", DiscordRolePlanner.EventButtonId(true, role.Id), ButtonStyle.Success)
+                .WithButton("Leave Event", DiscordRolePlanner.EventButtonId(false, role.Id), ButtonStyle.Secondary)
                 .Build();
 
             var message = await channel.SendMessageAsync(embed: embed, components: buttons, allowedMentions: AllowedMentions.None).ConfigureAwait(false);
@@ -673,10 +701,12 @@ namespace ACE.Server.Managers
             if (DiscordRolePlanner.TryParseSnowflake(text, out var userId))
             {
                 var user = await _client.Rest.GetGuildUserAsync(guild.Id, userId).ConfigureAwait(false);
-                var found = new List<DiscordMemberDto>();
                 if (user != null)
-                    found.Add(ToMemberDto(ToMemberInfo(user)));
-                return found;
+                    return new List<DiscordMemberDto> { ToMemberDto(ToMemberInfo(user)) };
+
+                // a mention means that ID and nothing else; a bare number can also be someone's username
+                if (text.StartsWith("<", StringComparison.Ordinal))
+                    return new List<DiscordMemberDto>();
             }
 
             try
@@ -703,12 +733,11 @@ namespace ACE.Server.Managers
             // one reading of the roles being given: the warnings shown and the key checked at the start always agree
             var risks = ReadGivenRoleRisks(guild, plan);
             preview.Warnings = WarningsFor(risks);
-            preview.PlanKey = ConfirmKey(plan, risks);
 
             var targetIds = new List<ulong>();
             Dictionary<ulong, IGuildUser> members = null;
 
-            if (request.AllEventMembers || !string.IsNullOrWhiteSpace(request.Lookup))
+            if (request.AllEventMembers || request.AllWithRole || !string.IsNullOrWhiteSpace(request.Lookup))
             {
                 var all = await FetchAllMembersAsync(guild).ConfigureAwait(false);
                 members = new Dictionary<ulong, IGuildUser>();
@@ -719,6 +748,8 @@ namespace ACE.Server.Managers
 
                 if (request.AllEventMembers)
                     targetIds.AddRange(infos.Where(m => m.HasRole(plan.Settings.EventRoleId)).Select(m => m.Id));
+                if (request.AllWithRole)
+                    targetIds.AddRange(infos.Where(m => m.HasRole(plan.RoleId)).Select(m => m.Id));
 
                 if (!string.IsNullOrWhiteSpace(request.Lookup))
                 {
@@ -772,6 +803,9 @@ namespace ACE.Server.Managers
             }
 
             preview.UserIds = preview.Changes.Select(c => c.UserId).ToList();
+
+            // the people who would really change are the reviewed set: the change has to start with exactly them
+            preview.PlanKey = ConfirmKey(plan, risks, ParseIds(preview.UserIds));
             return preview;
         }
 
@@ -780,16 +814,18 @@ namespace ACE.Server.Managers
         {
             var guild = RequireGuild();
             var plan = PrepareRequest(guild, request);
-            if (string.IsNullOrEmpty(request.PlanKey))
-                throw new DiscordRolesException("Preview the change first.");
-            if (request.PlanKey != ConfirmKey(plan, ReadGivenRoleRisks(guild, plan)))
-                throw new DiscordRolesException("The roles this change gives or takes, or their moderator permissions, changed since the preview. Preview it again.");
-
             var userIds = ParseIds(request.UserIds);
             if (userIds.Count == 0)
                 throw new DiscordRolesException("No one to change.");
             if (userIds.Count > DiscordRolePlanner.MaxUsersPerRequest)
                 throw new DiscordRolesException($"That's {userIds.Count} people; one change can name at most {DiscordRolePlanner.MaxUsersPerRequest}.");
+
+            if (string.IsNullOrEmpty(request.PlanKey))
+                throw new DiscordRolesException("Preview the change first.");
+            var risks = ReadGivenRoleRisks(guild, plan);
+            if (request.PlanKey != ConfirmKey(plan, risks, userIds))
+                throw new DiscordRolesException("This isn't the change the preview showed any more: the roles it gives or takes, their moderator " +
+                                                "permissions, or the people changed. Preview it again.");
 
             if (!_jobGate.Wait(0))
                 throw new DiscordRolesException("Another role change is still running. Wait for it to finish, then try again.", busy: true);
@@ -815,7 +851,7 @@ namespace ACE.Server.Managers
                 string summary = null;
                 try
                 {
-                    summary = await RunJobAsync(job, plan, userIds).ConfigureAwait(false);
+                    summary = await RunJobAsync(job, plan, userIds, RiskText(risks)).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
@@ -841,14 +877,17 @@ namespace ACE.Server.Managers
             !string.IsNullOrEmpty(id) && _jobs.TryGetValue(id, out var job) ? job.Snapshot() : null;
 
         /// <summary>Makes the changes and returns the summary for the log channel (posted by the caller).</summary>
-        private static async Task<string> RunJobAsync(RoleJob job, PreparedChange plan, List<ulong> userIds)
+        /// <param name="confirmedRisks">RiskText of the roles being given when the change was confirmed.</param>
+        private static async Task<string> RunJobAsync(RoleJob job, PreparedChange plan, List<ulong> userIds, string confirmedRisks)
         {
             var guild = RequireGuild();
             var members = await FetchMembersAsync(guild, userIds).ConfigureAwait(false);
             var reason = $"Web portal Discord Roles: {DiscordRolePlanner.ActionKey(plan.Action)} by {job.StartedBy}";
+            string stopped = null;
 
-            foreach (var userId in userIds)
+            for (var i = 0; i < userIds.Count; i++)
             {
+                var userId = userIds[i];
                 if (!members.TryGetValue(userId, out var user))
                 {
                     job.RecordFailed(IdText(userId), IdText(userId), "not in the Discord server");
@@ -861,6 +900,22 @@ namespace ACE.Server.Managers
                 {
                     job.RecordUnchanged(IdText(userId), member.Label, member.IsBot ? DiscordRolePlanner.BotReason : DiscordRolePlanner.UnchangedReason(plan.Action));
                     continue;
+                }
+
+                // a role being given picked up (or lost) moderator permissions while this ran: the admin confirmed something
+                // else, so stop before giving it to anyone else (what was given stays given and is listed)
+                if (change.Add.Count > 0 && RiskText(ReadGivenRoleRisks(guild, plan)) != confirmedRisks)
+                {
+                    stopped = "A role this change gives had its moderator permissions changed while it ran, so it stopped. " +
+                              "Preview it again to finish.";
+                    for (var j = i; j < userIds.Count; j++)
+                    {
+                        var leftId = userIds[j];
+                        var leftName = members.TryGetValue(leftId, out var leftUser) ? ToMemberInfo(leftUser).Label : IdText(leftId);
+                        job.RecordFailed(IdText(leftId), leftName, "not changed: the change stopped before them");
+                    }
+
+                    break;
                 }
 
                 // the calls that went through, so a member who fails halfway is reported as such
@@ -892,7 +947,7 @@ namespace ACE.Server.Managers
                 }
             }
 
-            job.Finish();
+            job.Finish(stopped);
 
             var result = job.Snapshot();
             log.Info($"[DiscordRoles] Job {result.Id} ({result.Action}) by {result.StartedBy}: {result.Changed.Count} changed, {result.Unchanged.Count} already right, {result.Failed.Count} failed.");
@@ -937,6 +992,8 @@ namespace ACE.Server.Managers
 
             if (request.AllEventMembers && action != DiscordRoleAction.RemoveEvent)
                 throw new DiscordRolesException("\"Everyone with the Event role\" only goes with removing the Event role.");
+            if (request.AllWithRole && action != DiscordRoleAction.RemoveRole)
+                throw new DiscordRolesException("\"Everyone who has it\" only goes with taking a role away.");
 
             CheckBotCanManage(guild, DiscordRolePlanner.RolesTouched(action, settings, roleId));
 
@@ -966,8 +1023,11 @@ namespace ACE.Server.Managers
             /// <summary>On the role itself.</summary>
             public IReadOnlyList<string> Permissions { get; init; }
 
-            /// <summary>Through channel overwrites, as "#name (Manage Messages, ...)".</summary>
+            /// <summary>Through channel overwrites, as "#name in Category (Manage Messages, ...)" for the warnings.</summary>
             public IReadOnlyList<string> Channels { get; init; }
+
+            /// <summary>The same by channel ID, for the key (two channels can share a name).</summary>
+            public IReadOnlyList<string> ChannelKeys { get; init; }
         }
 
         /// <summary>Reads the moderator permissions of every role the change gives, once, in role ID order.</summary>
@@ -980,38 +1040,36 @@ namespace ACE.Server.Managers
                 if (role == null)
                     continue;
 
+                var allows = ChannelAllows(guild, givenId);
                 risks.Add(new GivenRoleRisk
                 {
                     Id = givenId,
                     Name = role.Name,
                     Permissions = DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue),
-                    Channels = DiscordRolePlanner.RiskyChannelAllows(ChannelAllows(guild, givenId)),
+                    Channels = DiscordRolePlanner.RiskyChannelAllows(allows),
+                    ChannelKeys = DiscordRolePlanner.RiskyChannelAllowKeys(allows),
                 });
             }
 
             return risks;
         }
 
+        /// <summary>The moderator permissions of the roles being given, as one comparable text (role and channel IDs, sorted).</summary>
+        private static string RiskText(IReadOnlyList<GivenRoleRisk> risks) =>
+            string.Join("\n", risks.SelectMany(risk =>
+                risk.Permissions.Select(name => $"{risk.Id}:{name}").Concat(risk.ChannelKeys.Select(channel => $"{risk.Id}:#{channel}"))));
+
         /// <summary>
-        /// What the preview showed, as a key: the roles the change gives and takes (DiscordRolePlanner.PlanKey) and the moderator
-        /// permissions each given role carries, on the role or through a channel. Starting the change compares it, so a confirmed
-        /// preview never runs with other roles, or without a warning a fresh preview would show. Same permissions, same key.
+        /// What the preview showed, as a key: the roles the change gives and takes (DiscordRolePlanner.PlanKey), the moderator
+        /// permissions each given role carries (on the role or through a channel, by ID), and the people who would really change
+        /// (the preview's UserIds; people it would leave alone are not part of it). Starting the change compares it, so a confirmed
+        /// preview never runs with other roles, other people, or without a warning a fresh preview would show.
         /// </summary>
-        private static string ConfirmKey(PreparedChange plan, IReadOnlyList<GivenRoleRisk> risks)
+        private static string ConfirmKey(PreparedChange plan, IReadOnlyList<GivenRoleRisk> risks, IEnumerable<ulong> userIds)
         {
             var key = DiscordRolePlanner.PlanKey(plan.Action, plan.Settings, plan.RoleId);
-
-            var risky = new List<string>();
-            foreach (var risk in risks)
-            {
-                risky.AddRange(risk.Permissions.Select(name => $"{risk.Id}:{name}"));
-                risky.AddRange(risk.Channels.Select(channel => $"{risk.Id}:{channel}"));
-            }
-
-            if (risky.Count == 0)
-                return key;
-
-            var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", risky))));
+            var people = string.Join(",", userIds.Distinct().OrderBy(id => id));
+            var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(RiskText(risks) + "\npeople:" + people)));
             return $"{key} !{digest.Substring(0, 16)}";
         }
 
@@ -1034,11 +1092,29 @@ namespace ACE.Server.Managers
 
                     if (!result.TryGetValue(overwrite.TargetId, out var list))
                         result[overwrite.TargetId] = list = new List<DiscordChannelAllow>();
-                    list.Add(new DiscordChannelAllow(channel.Name, overwrite.Permissions.AllowValue));
+
+                    var category = channel is INestedChannel nested && nested.CategoryId is ulong categoryId ? guild.GetChannel(categoryId)?.Name : null;
+                    list.Add(new DiscordChannelAllow(channel.Name, overwrite.Permissions.AllowValue, channel.Id, category));
                 }
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Whether the bot's highest role ranks above this role, in Discord's order (position, then the older role on a tie);
+        /// the server owner outranks every role. Only then can the bot give it or take it away.
+        /// </summary>
+        private static bool BotRanksAbove(SocketGuild guild, SocketRole role)
+        {
+            var me = guild.CurrentUser;
+            if (me == null || role == null)
+                return false;
+            if (guild.OwnerId == me.Id)
+                return true;
+
+            var top = me.Roles.OrderByDescending(r => r.Position).ThenBy(r => r.Id).FirstOrDefault();
+            return top != null && top.Id != role.Id && DiscordRolePlanner.RanksAbove(top.Position, top.Id, role.Position, role.Id);
         }
 
         private static bool IsAdministratorRole(SocketRole role) =>
@@ -1076,7 +1152,7 @@ namespace ACE.Server.Managers
                     throw new DiscordRolesException("@everyone isn't a role anyone can be given or lose.");
                 if (role.IsManaged)
                     throw new DiscordRolesException($"{role.Name} can't be handed out by anyone (it belongs to a bot or an integration).");
-                if (role.Position >= me.Hierarchy)
+                if (!BotRanksAbove(guild, role))
                     throw new DiscordRolesException($"The bot can't hand out {role.Name}: its highest role has to be above it. In Discord: Server Settings > Roles, drag {BotRoleName(me)} above {role.Name}.");
             }
         }

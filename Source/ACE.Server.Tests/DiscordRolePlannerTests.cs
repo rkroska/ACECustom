@@ -300,6 +300,52 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void RiskyChannelAllows_NameTheCategory_AndTheKeysUseChannelIds()
+        {
+            const ulong manageMessages = 1UL << 13;
+            var allows = new[]
+            {
+                new DiscordChannelAllow("staff", manageMessages, 111, "Moderation"),
+                new DiscordChannelAllow("staff", manageMessages, 222, "Events"),
+            };
+
+            CollectionAssert.AreEqual(new[] { "#staff in Events (Manage Messages)", "#staff in Moderation (Manage Messages)" },
+                DiscordRolePlanner.RiskyChannelAllows(allows).ToArray());
+            CollectionAssert.AreEqual(new[] { "111:Manage Messages", "222:Manage Messages" },
+                DiscordRolePlanner.RiskyChannelAllowKeys(allows).ToArray(), "same name, told apart by ID");
+        }
+
+        [TestMethod]
+        public void RanksAbove_UsesPositionThenTheOlderRole()
+        {
+            Assert.IsTrue(DiscordRolePlanner.RanksAbove(6, 900, 5, 100), "higher position");
+            Assert.IsFalse(DiscordRolePlanner.RanksAbove(5, 100, 6, 900), "lower position");
+            Assert.IsTrue(DiscordRolePlanner.RanksAbove(5, 100, 5, 900), "a tie: the older (lower ID) role ranks above");
+            Assert.IsFalse(DiscordRolePlanner.RanksAbove(5, 900, 5, 100), "a tie the other way round");
+            Assert.IsFalse(DiscordRolePlanner.RanksAbove(5, 100, 5, 100), "a role doesn't rank above itself");
+        }
+
+        [TestMethod]
+        public void EventButtons_CarryTheirRole()
+        {
+            var join = DiscordRolePlanner.EventButtonId(true, EventRole);
+            var leave = DiscordRolePlanner.EventButtonId(false, EventRole);
+
+            Assert.IsTrue(DiscordRolePlanner.TryParseEventButton(join, out var isJoin, out var roleId));
+            Assert.IsTrue(isJoin);
+            Assert.AreEqual(EventRole, roleId);
+
+            Assert.IsTrue(DiscordRolePlanner.TryParseEventButton(leave, out isJoin, out roleId));
+            Assert.IsFalse(isJoin);
+            Assert.AreEqual(EventRole, roleId);
+
+            Assert.IsTrue(DiscordRolePlanner.TryParseEventButton("ilt-event-role:join", out isJoin, out roleId), "an ID without a role");
+            Assert.AreEqual(0UL, roleId);
+            Assert.IsFalse(DiscordRolePlanner.TryParseEventButton("someone-else:join:1", out _, out _));
+            Assert.IsFalse(DiscordRolePlanner.TryParseEventButton("ilt-event-role:dance:1", out _, out _));
+        }
+
+        [TestMethod]
         public void RiskyPermissionNames_IncludesPinMessagesAndBypassSlowmode()
         {
             CollectionAssert.AreEqual(new[] { "Pin Messages" }, DiscordRolePlanner.RiskyPermissionNames(1UL << 51).ToArray());

@@ -370,6 +370,7 @@ export default function DiscordRoles() {
   const [bulkAction, setBulkAction] = useState<'add-role' | 'remove-role'>('add-role')
   const [bulkRoleId, setBulkRoleId] = useState('')
   const [bulkText, setBulkText] = useState('')
+  const [bulkEveryone, setBulkEveryone] = useState(false)
   const lastQuery = useRef('')
   const searchSeq = useRef(0)
 
@@ -1019,24 +1020,40 @@ export default function DiscordRoles() {
                   })}
               </select>
             </div>
-            <textarea
-              value={bulkText}
-              onChange={(e) => setBulkText(e.target.value)}
-              rows={4}
-              placeholder={'someone, 123456789012345678\nAnother Display Name'}
-              aria-label="People to give the role to or take it from"
-              className={`${inputClass} font-mono`}
-            />
+            {bulkAction === 'remove-role' && (
+              <label className="flex items-center gap-2 mb-3 text-sm text-neutral-300 cursor-pointer">
+                <input type="checkbox" checked={bulkEveryone} onChange={(e) => setBulkEveryone(e.target.checked)} />
+                Everyone who has it (for example an old Event role after Settings changed it)
+              </label>
+            )}
+            {!(bulkAction === 'remove-role' && bulkEveryone) && (
+              <textarea
+                value={bulkText}
+                onChange={(e) => setBulkText(e.target.value)}
+                rows={4}
+                placeholder={'someone, 123456789012345678\nAnother Display Name'}
+                aria-label="People to give the role to or take it from"
+                className={`${inputClass} font-mono`}
+              />
+            )}
             <div className="mt-3">
               <button
                 onClick={() =>
-                  preview(
-                    { action: bulkAction, roleId: bulkPicked, lookup: bulkText },
-                    `${bulkAction === 'add-role' ? 'Give' : 'Take away'} ${roleName(bulkPicked)}`,
-                    () => setBulkText(''),
-                  )
+                  bulkAction === 'remove-role' && bulkEveryone
+                    ? preview(
+                        { action: 'remove-role', roleId: bulkPicked, allWithRole: true },
+                        `Take ${roleName(bulkPicked)} away from everyone who has it`,
+                        () => setBulkEveryone(false),
+                      )
+                    : preview(
+                        { action: bulkAction, roleId: bulkPicked, lookup: bulkText },
+                        `${bulkAction === 'add-role' ? 'Give' : 'Take away'} ${roleName(bulkPicked)}`,
+                        () => setBulkText(''),
+                      )
                 }
-                disabled={!bulkPicked || !bulkText.trim() || busy || jobRunning}
+                disabled={
+                  !bulkPicked || (!(bulkAction === 'remove-role' && bulkEveryone) && !bulkText.trim()) || busy || jobRunning
+                }
                 className={blueButton}
               >
                 <Search className="w-4 h-4" />
