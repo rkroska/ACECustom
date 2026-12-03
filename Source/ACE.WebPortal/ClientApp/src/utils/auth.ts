@@ -18,6 +18,8 @@ export const DEFAULT_RESTRICTED_PAGE_MIN_LEVEL = 4;
 export const canAccessPage = (userLevel: number | null, pageAccess: Record<string, boolean> | null, pageKey: string): boolean => {
   if (pageKey === 'map' || pageKey === 'pet-breeding' || pageKey === 'pet-guide' || pageKey === 'dressing-room' || pageKey === 'active-bonuses' || pageKey === 'patch-notes') return true;
   if (userLevel === null) return false;
+  // Admins only, whatever Portal Security says: the server fixes it too (ModMenuLayoutController).
+  if (pageKey === 'menu-layout') return userLevel === 5;
   if (pageAccess && pageKey in pageAccess) return pageAccess[pageKey];
   // Fallback when server has not sent pageAccess (older build)
   if (pageKey === 'characters' || pageKey === 'leaderboards') return true;
