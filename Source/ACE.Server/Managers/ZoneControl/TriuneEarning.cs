@@ -20,7 +20,8 @@ using ACE.Server.WorldObjects;
 namespace ACE.Server.Managers.ZoneControl
 {
     /// <summary>One tier's Triune pace (owner 2026-11-01): a player killing FloorKph around the clock reaches the tier's Points in
-    /// SlowWeeks; CeilingKph around the clock reaches it in FastWeeks; kills past the ceiling in a week earn nothing.</summary>
+    /// SlowWeeks; CeilingKph around the clock reaches it in FastWeeks; kills past the ceiling in a week earn nothing - except
+    /// the T15+ attack skills, which keep the ceiling band's pace there (owner 2026-12-03, unless 'skillstop on').</summary>
     public class TriuneTierRow
     {
         public int Tier { get; set; }
@@ -40,7 +41,8 @@ namespace ACE.Server.Managers.ZoneControl
         /// 0 = off (the old system as before).</summary>
         public double RollOdds { get; set; }
         /// <summary>T15+ kill roll: the SECOND weekly band's odds (the next (CeilingKph - FloorKph) x 168 kills); kills past the
-        /// ceiling roll nothing. 0 = no rolls in band 2. Always 0 on T11-T14 (no bands there).</summary>
+        /// ceiling roll these odds for the attack skills only (owner 2026-12-03, AugRoll.SkillOnlyOddsFor; 'skillstop on' or
+        /// 'rollattack 0' = nothing there). 0 = no rolls in band 2 or past it. Always 0 on T11-T14 (no bands there).</summary>
         public double RollOdds2 { get; set; }
     }
 
@@ -51,7 +53,9 @@ namespace ACE.Server.Managers.ZoneControl
     ///   - a T11+ Zone Control kill that pays XP or lum, credited to the TOP DAMAGER (a pet's kill counts for its owner);
     ///   - only at the player's OWN tier (the tier they are in) - one tier below earns nothing, no dip;
     ///   - per tier, two weekly bands: the first FloorKph x 168 kills pay Points / SlowWeeks between them, the next
-    ///     (CeilingKph - FloorKph) x 168 kills pay Points / FastWeeks - Points / SlowWeeks, kills past that pay nothing;
+    ///     (CeilingKph - FloorKph) x 168 kills pay Points / FastWeeks - Points / SlowWeeks, kills past that pay nothing - except
+    ///     the T15+ attack skills, which keep the second band's pace there (owner 2026-12-03, SkillChance; 'skillstop on' =
+    ///     they stop too);
     ///   - the week turns at a fixed local time (default Friday 12:00 US Eastern), checked lazily on the next kill;
     ///   - a whole reward (3 x that value, carried as a fraction in PropertyFloat.AugDripFraction) rolls ONE of Creature / Item /
     ///     Life among those with rolls left this tier (Points rolls each) and adds +1 straight onto its LumAug count - unless
@@ -111,6 +115,11 @@ namespace ACE.Server.Managers.ZoneControl
             public double RollAttackShare { get; set; } = 0.8;
             /// <summary>T11-T14 kill roll safety cap: own-tier kills that roll per character per clock hour (0 = no cap).</summary>
             public int RollMaxPerHour { get; set; } = 1000;
+            /// <summary>T15+ attack skills past both weekly bands (owner 2026-12-03: "remove the stop on schools only, not the
+            /// slowdown, just the hard stop"): false (default) = they keep the second band's pace for the rest of the week;
+            /// true ('/zonecontrol triune skillstop on') = they stop with Creature / Item / Life until the week turns, the rule
+            /// before. Creature / Item / Life always stop there.</summary>
+            public bool SkillsStopWeekly { get; set; }
         }
 
         // limits for every number a command or a hand-edited store can set (review 2026-11-01: finite and bounded, never NaN /
@@ -133,6 +142,9 @@ namespace ACE.Server.Managers.ZoneControl
         // per player: "an attack skill can still grow here" as their client last got it in full - a skill reaching its ceiling
         // (or bought up to the floor) must send the skill pace at once, not on the next full push
         private static readonly ConditionalWeakTable<Player, StrongBox<bool>> SentSkillsGrow = new();
+        // per player: "the T15+ kill roll still rolls past both weekly bands" (AugRoll.RollsPastBands) as their client last got it
+        // in full - the last attack skill reaching the tier's end must send the zero past-the-bands odds at once
+        private static readonly ConditionalWeakTable<Player, StrongBox<bool>> SentRollsPastBands = new();
         // per player: the own tier their client last got in full - the first push after moving up (a kill, a settings edit,
         // a login) sends the whole new tier, not only the kill count
         private static readonly ConditionalWeakTable<Player, StrongBox<int>> SentOwnTier = new();
@@ -404,6 +416,26 @@ namespace ACE.Server.Managers.ZoneControl
             killsBefore = Math.Max(0, killsBefore);
             var b1 = Band1Kills(r);
             return Math.Min(1.0, GemChance1(r) * Overlap(killsBefore, 0, b1) + GemChance2(r) * Overlap(killsBefore, b1, b1 + Band2Kills(r)));
+        }
+
+        /// <summary>
+        /// One attack skill's chance per kill past both weekly bands (owner 2026-12-03): the second band's chance for the rest
+        /// of the week - the slowdown stays, the hard stop goes - or 0 with 'skillstop on' (SkillsStopWeekly). Creature / Item /
+        /// Life (KillValue) still stop there.
+        /// </summary>
+        public static double SkillChancePastBands(Config cfg, TriuneTierRow r) => r == null || cfg == null || cfg.SkillsStopWeekly ? 0.0 : GemChance2(r);
+
+        /// <summary>
+        /// One attack skill's chance on the next kill when <paramref name="killsBefore"/> own-tier kills are already counted this
+        /// week: the gem bands (GemChance), then SkillChancePastBands for every kill past them. What the T15+ skill gains and
+        /// corpse gems roll.
+        /// </summary>
+        public static double SkillChance(Config cfg, TriuneTierRow r, double killsBefore)
+        {
+            if (r == null) return 0.0;
+            killsBefore = Math.Max(0, killsBefore);
+            var end = Band1Kills(r) + Band2Kills(r);
+            return Math.Min(1.0, GemChance(r, killsBefore) + SkillChancePastBands(cfg, r) * Overlap(killsBefore, end, double.PositiveInfinity));
         }
 
         /// <summary>The school count a gem earned at <paramref name="tier"/> can raise a school to. T11-T14: the
@@ -755,7 +787,15 @@ namespace ACE.Server.Managers.ZoneControl
                 // attack-skill gain at the gem pace goes on (owner 2026-11-30): it only lands from the tier's floor (4,000) up
                 var tierDone = AugRoll.TierDone(player, cfg, killTier);
                 if (roll)
-                    AugRoll.Roll(player, cfg, killTier, row, AugRoll.OddsFor(row, pool, kills));
+                {
+                    // past both T15+ weekly bands the roll goes on at the second band's odds for the attack skills only (owner
+                    // 2026-12-03: "remove the stop on schools only, not the slowdown, just the hard stop")
+                    var odds = AugRoll.OddsFor(row, pool, kills);
+                    if (odds >= 1)
+                        AugRoll.Roll(player, cfg, killTier, row, odds);
+                    else
+                        AugRoll.Roll(player, cfg, killTier, row, AugRoll.SkillOnlyOddsFor(cfg, row, pool, kills), skillsOnly: true);
+                }
                 else if (on && pool)
                 {
                     if (!tierDone)
@@ -767,7 +807,8 @@ namespace ACE.Server.Managers.ZoneControl
                 tierDone = AugRoll.TierDone(player, cfg, killTier);
                 // T15+ attack skills: +1 straight onto the aug at the gem pace (the kill count BEFORE this kill, as the gem roll) -
                 // not with the kill roll on, which grows them itself (no floor). Full Creature / Item / Life do not stop it
-                // (owner 2026-11-30): the floor and the ceiling still do
+                // (owner 2026-11-30): the floor and the ceiling still do. Past both weekly bands it keeps the second band's pace
+                // (owner 2026-12-03) unless 'skillstop' is on
                 if (!pool && !roll && !cfg.GemsAsLoot)
                     SchoolGems.AutoGain(player, cfg, killTier, row, kills);
                 var canStillEarn = on && !tierDone && (pool || roll || !RollsDone(player, row));
@@ -794,7 +835,20 @@ namespace ACE.Server.Managers.ZoneControl
                 var stored = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
                 // the end first: a kill that crosses both lines (an empty slow band) says the rewards stopped
                 if (kills < b2 && after >= b2)
-                    player.SendMessage($"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, stored)}).", ChatMessageType.Broadcast);
+                {
+                    // past both bands only Creature / Item / Life stop (owner 2026-12-03): the attack skills keep the second band's
+                    // pace - unless 'skillstop' is on, band 2 gave them nothing, or none of them can grow here
+                    var skillsGoOn = roll
+                        ? AugRoll.RollsPastBands(cfg, row, AugRoll.OpenMask(player, cfg, killTier), AugPool.Counters)
+                        : SkillChancePastBands(cfg, row) > 0 && SchoolGems.CanEarnAny(player, cfg, killTier);
+                    if (!skillsGoOn)
+                        player.SendMessage($"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, stored)}).", ChatMessageType.Broadcast);
+                    else if (canStillEarn)
+                        player.SendMessage($"Creature, Item and Life earn nothing more here until the week turns ({NextResetText(cfg, stored)}). "
+                            + (roll ? "Attack skills keep the same chance." : cfg.GemsAsLoot ? "Attack skill gems keep dropping at the same pace." : "Attack skills keep growing at the same pace."),
+                            ChatMessageType.Broadcast);
+                    // else only the attack skills were still earning here: they go on as they were, nothing to say
+                }
                 else if (kills < b1 && after >= b1)
                     // the T15+ kill roll: band 2 may be set faster or slower than band 1 - say its chance, not a direction
                     // only the attack skills can still gain (Creature / Item / Life full or their rewards used): their chances set the pace
@@ -875,7 +929,7 @@ namespace ACE.Server.Managers.ZoneControl
             PropertyInt64.AugPoolTargetItem, PropertyInt64.AugPoolTargetSchool, PropertyInt64.AugPoolSchoolFloor, PropertyInt64.AugPoolNeed,
             PropertyInt64.AugPoolValuePerKill1, PropertyInt64.AugPoolValuePerKill2, PropertyInt64.AugHuntKillsPerSchool1,
             PropertyInt64.AugHuntKillsPerSchool2, PropertyInt64.AugPoolEntryCreature, PropertyInt64.AugPoolEntryItem,
-            PropertyInt64.AugPoolTierValue, PropertyInt64.AugRollAttackPermille,
+            PropertyInt64.AugPoolTierValue, PropertyInt64.AugRollAttackPermille, PropertyInt64.AugHuntSchoolsPastBands,
         };
 
         /// <summary>A number for the wire: rounded, NaN / Infinity / negative = 0, at most long.MaxValue / 2 (never a cast overflow).</summary>
@@ -962,6 +1016,13 @@ namespace ACE.Server.Managers.ZoneControl
             if (sentGrow.Value != skillsGrow)
                 full = true;
             sentGrow.Value = skillsGrow;
+            // the T15+ kill roll past both bands rolls for the attack skills only (owner 2026-12-03): its odds go on the card only
+            // while Roll would grant them (AugRoll.RollsPastBands: the tier not done and an attack skill still open)
+            var rollsPast = rollBands && AugRoll.RollsPastBands(cfg, row, AugRoll.OpenMask(player, cfg, own), AugPool.Counters);
+            var sentPast = SentRollsPastBands.GetValue(player, _ => new StrongBox<bool>(rollsPast));
+            if (sentPast.Value != rollsPast)
+                full = true;
+            sentPast.Value = rollsPast;
             // the pool's need moves with every kill (and every luminance buy): sent each time, like the kill count
             if (pool)
                 values[PropertyInt64.AugPoolNeed] = tierDone ? 0 : ToWire(AugPool.NeedLeft(player, cfg, own));   // C/I/L full: the tier is done
@@ -983,6 +1044,10 @@ namespace ACE.Server.Managers.ZoneControl
                 values[PropertyInt64.AugPoolValuePerKill2] = pool && !roll && !tierDone ? ToWire(AugPool.ValueOfRate(cfg, row, Rate2(row))) : 0;
                 values[PropertyInt64.AugHuntKillsPerSchool1] = skillsGrow ? KillsPer(GemChance1(row)) : 0;
                 values[PropertyInt64.AugHuntKillsPerSchool2] = skillsGrow ? KillsPer(GemChance2(row)) : 0;
+                // past both weekly bands (owner 2026-12-03): the attack skills keep the second band's pace - kills per +1 per
+                // school, or the T15+ kill roll's 1 in N (only a hit that picks an attack skill counts); 0 = they stop there too
+                values[PropertyInt64.AugHuntSchoolsPastBands] = skillsGrow ? KillsPer(SkillChancePastBands(cfg, row))
+                    : rollsPast ? ToWire(AugRoll.SkillOnlyOddsFor(cfg, row, false, double.PositiveInfinity)) : 0;
                 var stored = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
                 values[PropertyInt64.AugHuntWeekResetAt] = ToUnix(NextResetUtc(cfg, kills > 0 ? stored : 0, DateTime.UtcNow));
                 // whole kills: a band end of 5.25 means kill 6 is the last at that band's odds (OddsFor reads kills BEFORE < end)
@@ -1086,7 +1151,7 @@ namespace ACE.Server.Managers.ZoneControl
         ///     Kills this week: 12,400
         ///       First 33,600 kills:    1 reward per 134 kills   &lt;- you are here (21,200 kills left)
         ///       After 33,600 kills:    1 reward per 269 kills
-        ///       Beyond 67,200 kills:   no rewards until the week resets
+        ///       Beyond 67,200 kills:   no rewards until the week resets (attack skills keep growing)
         ///     Week resets Friday 12:00 Eastern (in 2 days 4 hours).
         ///     This tier so far: Creature 6,312 of 6,500, Item 4,298 of 4,500, Life 4,305 of 4,500.
         /// </summary>
@@ -1146,7 +1211,11 @@ namespace ACE.Server.Managers.ZoneControl
                 if (second)
                 {
                     lines.Add($"    After {r1:N0} kills:    a 1 in {row.RollOdds2:N0} chance each{Here(wk >= r1 && wk < r2, r2 - wk)}");
-                    lines.Add($"    Beyond {r2:N0} kills:   nothing until the week resets{Here(wk >= r2, 0)}");
+                    // past both bands (owner 2026-12-03): the same roll goes on, but only a hit that picks an attack skill adds
+                    var skillsPast = AugRoll.RollsPastBands(cfg, row, AugRoll.OpenMask(player, cfg, own), AugPool.Counters);
+                    lines.Add($"    Beyond {r2:N0} kills:   "
+                        + (skillsPast ? $"the same 1 in {row.RollOdds2:N0}, attack skills only (Creature, Item and Life wait for the reset)" : "nothing until the week resets")
+                        + Here(wk >= r2, 0));
                 }
                 else
                     lines.Add($"    Beyond {r1:N0} kills:   nothing until the week resets{Here(wk >= r1, 0)}");
@@ -1178,7 +1247,11 @@ namespace ACE.Server.Managers.ZoneControl
             {
                 lines.Add($"    First {b1:N0} kills:    {RewardPace(Rate1(row))}{Here(kills < b1, b1 - kills)}");
                 lines.Add($"    After {b1:N0} kills:    {RewardPace(Rate2(row))}{Here(kills >= b1 && kills < b2, b2 - kills)}");
-                lines.Add($"    Beyond {b2:N0} kills:   no rewards until the week resets{Here(kills >= b2, 0)}");
+                // the rewards stop there; the attack skills keep the second band's pace (owner 2026-12-03) unless 'skillstop' is on
+                var skillsPast = gems && SkillChancePastBands(cfg, row) > 0 && SchoolGems.CanEarnAny(player, cfg, own);
+                lines.Add($"    Beyond {b2:N0} kills:   no rewards until the week resets"
+                    + (!skillsPast ? "" : cfg.GemsAsLoot ? " (attack skill gems keep dropping)" : " (attack skills keep growing)")
+                    + Here(kills >= b2, 0));
             }
             var storedStart = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
             var (when, left) = NextResetParts(cfg, kills > 0 ? storedStart : 0);
