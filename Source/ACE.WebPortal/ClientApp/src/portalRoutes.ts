@@ -28,6 +28,7 @@ import {
   Gauge,
   LayoutList,
   Wifi,
+  MessageCircle,
 } from 'lucide-react'
 import { headingKey } from './modPages'
 
@@ -71,6 +72,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'portal-security', path: '/portal-security', label: 'Portal Security', section: 'Server Management', icon: Shield },
   { key: 'patch-notes-admin', path: '/patch-notes/manage', label: 'Manage Patch Notes', section: 'Server Management', icon: FileText },
   { key: 'menu-layout', path: '/menu-layout', label: 'Menu Layout', section: 'Server Management', icon: LayoutList },
+  { key: 'discord-roles', path: '/discord-roles', label: 'Discord Roles', section: 'Server Management', icon: MessageCircle },
 ]
 
 /** Entries the menu lists at the top, outside Admin Tools. */
