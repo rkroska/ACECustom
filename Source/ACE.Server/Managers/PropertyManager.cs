@@ -82,7 +82,7 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>The current name of a key (an old renamed name maps to its new one).</summary>
-        private static string CanonicalKey(string key) => key != null && RenamedKeys.TryGetValue(key, out var renamed) ? renamed : key;
+        public static string CanonicalKey(string key) => key != null && RenamedKeys.TryGetValue(key, out var renamed) ? renamed : key;
 
         /// <summary>Retrieve the property info by key (an old renamed key resolves to its current name).</summary>
         private static PropertyInfo? GetPropertyInfo<T>(string key) where T : notnull

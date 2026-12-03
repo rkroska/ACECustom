@@ -515,7 +515,7 @@ namespace ACE.Server.Managers.CommunityGoals
         private static void TryActivate(CommunityGoal goal, DateTime now, List<string> messages)
         {
             var holder = _store.Goals.FirstOrDefault(o => o != goal && o.State == GoalState.Active
-                && o.Applied.Any(a => goal.Settings.Any(s => string.Equals(s.Key, a.Key, StringComparison.OrdinalIgnoreCase))));
+                && o.Applied.Any(a => goal.Settings.Any(s => SameSetting(s.Key, a.Key))));
             if (holder != null)
             {
                 if (goal.State != GoalState.Waiting)
@@ -723,6 +723,10 @@ namespace ACE.Server.Managers.CommunityGoals
 
         /// <summary>"double", "long" or "bool" for a server setting key, null when there is no such setting (strings are not
         /// supported: a goal only switches numbers and switches).</summary>
+        /// <summary>Two setting names for the same server setting (an old renamed name and its new one count as one).</summary>
+        public static bool SameSetting(string a, string b) =>
+            string.Equals(ServerConfig.CanonicalKey(a?.Trim()), ServerConfig.CanonicalKey(b?.Trim()), StringComparison.OrdinalIgnoreCase);
+
         public static string SettingType(string key)
         {
             if (string.IsNullOrWhiteSpace(key))
@@ -898,10 +902,12 @@ namespace ACE.Server.Managers.CommunityGoals
             if (g.Target <= 0) return $"{g.Id}: set a target above 0.";
             if (g.Kind == GoalKind.Item && g.Wcids.Count == 0) return $"{g.Id}: an item goal needs at least one wcid.";
             if (g.Kind == GoalKind.Quest && string.IsNullOrWhiteSpace(g.Quest)) return $"{g.Id}: a quest goal needs a quest flag.";
-            foreach (var s in g.Settings)
+            for (var i = 0; i < g.Settings.Count; i++)
             {
+                var s = g.Settings[i];
                 var type = SettingType(s.Key);
                 if (type == null) return $"{g.Id}: {s.Key} is not a number or true/false server setting.";
+                if (g.Settings.Take(i).Any(o => SameSetting(o.Key, s.Key))) return $"{g.Id}: {s.Key} is listed twice (or under its old name).";
                 if (!CommunityGoalRules.TryParse(type, s.Value, out _)) return $"{g.Id}: {s.Value} is not a valid {type} for {s.Key}.";
                 if (IsMultiplierSetting(s.Key)) return $"{g.Id}: {s.Key} is a reward multiplier - use a goal bonus instead (it is capped with every other bonus).";
             }

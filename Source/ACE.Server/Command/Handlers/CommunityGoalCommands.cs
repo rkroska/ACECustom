@@ -130,7 +130,7 @@ namespace ACE.Server.Command.Handlers
                         if (type == null) return $"{key} is not a number or true/false server setting (see @showprops).";
                         if (CommunityGoalManager.IsMultiplierSetting(key)) return $"{key} is a reward multiplier - use a goal bonus instead (it is capped with every other bonus).";
                         if (!CommunityGoalRules.TryParse(type, value, out var parsed)) return $"{value} is not a valid {type} for {key}.";
-                        g.Settings.RemoveAll(s => s.Key == key);
+                        g.Settings.RemoveAll(s => CommunityGoalManager.SameSetting(s.Key, key));
                         g.Settings.Add(new GoalSetting { Key = key, Value = CommunityGoalRules.Format(parsed) });
                         return null;
                     });
