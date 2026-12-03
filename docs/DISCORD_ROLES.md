@@ -41,8 +41,9 @@ scope: the Discord Roles page then shows a link that adds just that scope withou
   posted (default: the admin audit channel, `Chat.AdminAuditId`). Saving registers `/event` in the Discord server (and
   removes it again if the Event role is cleared). The Event role is refused if it carries moderator permissions
   (Manage Messages, Pin Messages, Kick Members and the like), either on the role itself or through a channel's
-  permission settings; seeing and writing in a channel is fine. If the role picks up such permissions later, nobody new
-  gets it, but players can still drop it with `/event leave` or the Leave Event button.
+  permission settings; seeing and writing in a channel is fine. If the role picks up such permissions later, `/event
+  join` and the Join Event button stop handing it out (an admin can still give it from this page, after a warning), and
+  players can still drop it with `/event leave` or the Leave Event button.
 - **Active devs**: everyone holding an active Dev role. Tick the ones who are no longer active and press **Retire
   selected**: they lose every active Dev role and get Retired Dev. A preview shows exactly who changes before anything
   happens.
@@ -58,7 +59,9 @@ scope: the Discord Roles page then shows a link that adds just that scope withou
   preview first.
 - A preview stays good only while nothing it showed changes: if someone saves different roles under Settings, or a
   role being given picks up moderator permissions (on the role or in a channel), before it is confirmed, the change is
-  refused and has to be previewed again.
+  refused and has to be previewed again. The change itself works from each member's roles at the moment it runs, not
+  as they were in the preview: if someone's roles changed in between (say they got another Dev role), it does what the
+  change means for them now (retiring takes that role away too). Preview again to see that exactly.
 - **Event role**: post the Join/Leave Event buttons in a channel (they keep working after restarts), or remove the
   Event role from everyone after an event.
 

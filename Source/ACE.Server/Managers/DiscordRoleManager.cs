@@ -698,9 +698,12 @@ namespace ACE.Server.Managers
             var preview = new DiscordPreviewDto
             {
                 Action = DiscordRolePlanner.ActionKey(plan.Action),
-                Warnings = WarningsFor(guild, plan),
-                PlanKey = ConfirmKey(guild, plan),
             };
+
+            // one reading of the roles being given: the warnings shown and the key checked at the start always agree
+            var risks = ReadGivenRoleRisks(guild, plan);
+            preview.Warnings = WarningsFor(risks);
+            preview.PlanKey = ConfirmKey(plan, risks);
 
             var targetIds = new List<ulong>();
             Dictionary<ulong, IGuildUser> members = null;
@@ -779,7 +782,7 @@ namespace ACE.Server.Managers
             var plan = PrepareRequest(guild, request);
             if (string.IsNullOrEmpty(request.PlanKey))
                 throw new DiscordRolesException("Preview the change first.");
-            if (request.PlanKey != ConfirmKey(guild, plan))
+            if (request.PlanKey != ConfirmKey(plan, ReadGivenRoleRisks(guild, plan)))
                 throw new DiscordRolesException("The roles this change gives or takes, or their moderator permissions, changed since the preview. Preview it again.");
 
             var userIds = ParseIds(request.UserIds);
@@ -954,26 +957,55 @@ namespace ACE.Server.Managers
             return new PreparedChange { Action = action, Settings = settings, RoleId = roleId };
         }
 
-        /// <summary>
-        /// What the preview showed, as a key: the roles the change gives and takes (DiscordRolePlanner.PlanKey) and the moderator
-        /// permissions each given role carries, on the role or through a channel. Starting the change compares it, so a confirmed
-        /// preview never runs with other roles, or without a warning a fresh preview would show. Same permissions, same key.
-        /// </summary>
-        private static string ConfirmKey(SocketGuild guild, PreparedChange plan)
+        /// <summary>The moderator permissions one role being given carries, read once (see ReadGivenRoleRisks).</summary>
+        private sealed class GivenRoleRisk
         {
-            var key = DiscordRolePlanner.PlanKey(plan.Action, plan.Settings, plan.RoleId);
+            public ulong Id { get; init; }
+            public string Name { get; init; }
 
-            var risky = new List<string>();
+            /// <summary>On the role itself.</summary>
+            public IReadOnlyList<string> Permissions { get; init; }
+
+            /// <summary>Through channel overwrites, as "#name (Manage Messages, ...)".</summary>
+            public IReadOnlyList<string> Channels { get; init; }
+        }
+
+        /// <summary>Reads the moderator permissions of every role the change gives, once, in role ID order.</summary>
+        private static List<GivenRoleRisk> ReadGivenRoleRisks(SocketGuild guild, PreparedChange plan)
+        {
+            var risks = new List<GivenRoleRisk>();
             foreach (var givenId in DiscordRolePlanner.RolesGiven(plan.Action, plan.Settings, plan.RoleId).OrderBy(id => id))
             {
                 var role = guild.GetRole(givenId);
                 if (role == null)
                     continue;
 
-                foreach (var name in DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue))
-                    risky.Add($"{givenId}:{name}");
-                foreach (var channel in DiscordRolePlanner.RiskyChannelAllows(ChannelAllows(guild, givenId)))
-                    risky.Add($"{givenId}:{channel}");
+                risks.Add(new GivenRoleRisk
+                {
+                    Id = givenId,
+                    Name = role.Name,
+                    Permissions = DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue),
+                    Channels = DiscordRolePlanner.RiskyChannelAllows(ChannelAllows(guild, givenId)),
+                });
+            }
+
+            return risks;
+        }
+
+        /// <summary>
+        /// What the preview showed, as a key: the roles the change gives and takes (DiscordRolePlanner.PlanKey) and the moderator
+        /// permissions each given role carries, on the role or through a channel. Starting the change compares it, so a confirmed
+        /// preview never runs with other roles, or without a warning a fresh preview would show. Same permissions, same key.
+        /// </summary>
+        private static string ConfirmKey(PreparedChange plan, IReadOnlyList<GivenRoleRisk> risks)
+        {
+            var key = DiscordRolePlanner.PlanKey(plan.Action, plan.Settings, plan.RoleId);
+
+            var risky = new List<string>();
+            foreach (var risk in risks)
+            {
+                risky.AddRange(risk.Permissions.Select(name => $"{risk.Id}:{name}"));
+                risky.AddRange(risk.Channels.Select(channel => $"{risk.Id}:{channel}"));
             }
 
             if (risky.Count == 0)
@@ -1012,23 +1044,16 @@ namespace ACE.Server.Managers
         private static bool IsAdministratorRole(SocketRole role) =>
             (role.Permissions.RawValue & DiscordRolePlanner.AdministratorPermission) != 0;
 
-        /// <summary>What the admin should know before confirming: the role being given carries moderator permissions.</summary>
-        private static List<string> WarningsFor(SocketGuild guild, PreparedChange plan)
+        /// <summary>What the admin should know before confirming: a role being given carries moderator permissions.</summary>
+        private static List<string> WarningsFor(IReadOnlyList<GivenRoleRisk> risks)
         {
             var warnings = new List<string>();
-            foreach (var givenId in DiscordRolePlanner.RolesGiven(plan.Action, plan.Settings, plan.RoleId))
+            foreach (var risk in risks)
             {
-                var role = guild.GetRole(givenId);
-                if (role == null)
-                    continue;
-
-                var risky = DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue);
-                if (risky.Count > 0)
-                    warnings.Add($"{role.Name} carries moderator permissions ({string.Join(", ", risky)}): everyone listed below would get them.");
-
-                var riskyChannels = DiscordRolePlanner.RiskyChannelAllows(ChannelAllows(guild, role.Id));
-                if (riskyChannels.Count > 0)
-                    warnings.Add($"Channel permissions give {role.Name} moderator permissions in {DiscordRolePlanner.JoinWithLimit(riskyChannels, 300)}: everyone listed below would get them there.");
+                if (risk.Permissions.Count > 0)
+                    warnings.Add($"{risk.Name} carries moderator permissions ({string.Join(", ", risk.Permissions)}): everyone listed below would get them.");
+                if (risk.Channels.Count > 0)
+                    warnings.Add($"Channel permissions give {risk.Name} moderator permissions in {DiscordRolePlanner.JoinWithLimit(risk.Channels, 300)}: everyone listed below would get them there.");
             }
 
             return warnings;
