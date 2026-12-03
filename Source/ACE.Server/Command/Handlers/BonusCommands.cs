@@ -67,7 +67,7 @@ namespace ACE.Server.Command.Handlers
                     error = BonusManager.Edit(actor, "settings", $"engine {sub}", s => { s.Enabled = sub == "on"; return null; });
                     break;
                 case "cap":
-                    if (!double.TryParse(Arg(1), NumberStyles.Float, CultureInfo.InvariantCulture, out var cap) || cap < 1 || cap > BonusRules.MaxCap)
+                    if (!double.TryParse(Arg(1), NumberStyles.Float, CultureInfo.InvariantCulture, out var cap) || !double.IsFinite(cap) || cap < 1 || cap > BonusRules.MaxCap)
                     { Msg($"Cap must be between 1 and {BonusRules.MaxCap}."); return; }
                     error = BonusManager.Edit(actor, "settings", $"cap x{cap}", s => { s.Cap = cap; return null; });
                     break;
@@ -98,9 +98,10 @@ namespace ACE.Server.Command.Handlers
                 case "next":
                 {
                     var wid = Arg(1);
+                    if (string.IsNullOrEmpty(wid)) { Msg(Usage); return; }   // 'none' clears the forced pick, nothing else does
                     error = BonusManager.Edit(actor, "rotation", $"next pick {wid}", s =>
                     {
-                        if (wid == null || wid == "none") { s.Rotation.NextPickId = null; return null; }
+                        if (wid == "none") { s.Rotation.NextPickId = null; return null; }
                         if (!s.Weeks.Any(w => w.Id == wid)) return $"No week {wid}.";
                         s.Rotation.NextPickId = wid;
                         return null;

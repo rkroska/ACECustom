@@ -59,10 +59,10 @@ namespace ACE.Server.Web.Controllers
         {
             if (!HasPortalAccess(PortalPages.Bonuses))
                 return Forbid();
-            if (write && !CanEditNow())
-                return StatusCode(403, new { message = "Changing bonuses needs Developer access or higher." });
             try
             {
+                if (write && !CanEditNow())
+                    return StatusCode(403, new { message = "Changing bonuses needs Developer access or higher." });
                 return f();
             }
             catch (Exception ex)
@@ -109,6 +109,7 @@ namespace ACE.Server.Web.Controllers
                 loadFailed = BonusManager.LoadFailed,
                 nowUtc = DateTime.UtcNow,
                 store,
+                discordChannelText = store.Announce.DiscordChannelId.ToString(System.Globalization.CultureInfo.InvariantCulture),   // 18-digit ids lose precision as a JS number
                 rewards = BonusRewards.All.Select(r => new { key = r.ToString(), label = BonusRewards.Label(r), minTier = BonusRewards.MinTier(r), isFlag = BonusRewards.IsFlag(r), isAmount = BonusRewards.IsAmount(r) }),
                 effective = BonusManager.Effective(),
                 nextBoundaryUtc = BonusRules.LastBoundary(store.Rotation, DateTime.UtcNow).AddDays(7),
@@ -444,7 +445,7 @@ namespace ACE.Server.Web.Controllers
         public IActionResult SaveGoal(string id, [FromBody] GoalDto d) => Write(() =>
         {
             id = (id ?? "").Trim().ToLowerInvariant();
-            if (id.Length == 0 || id.Length > 40 || !id.All(c => char.IsLetterOrDigit(c) || c == '-')) return "Goal id: letters, digits and '-' only.";
+            if (!CommunityGoalRules.IsValidId(id)) return "Goal id: up to 32 of a-z, 0-9, '-' and '_'.";
             if (d == null) return "Nothing sent.";
             if (string.IsNullOrWhiteSpace(d.Name)) return "Give the goal a name.";
             foreach (var b in d.Bonuses ?? new())
@@ -459,7 +460,7 @@ namespace ACE.Server.Web.Controllers
                     Name = BonusRules.Ascii(d.Name, 60),
                     Kind = d.Kind,
                     Wcids = d.Wcids ?? new(),
-                    Quest = string.IsNullOrWhiteSpace(d.Quest) ? null : d.Quest.Trim(),
+                    Quest = string.IsNullOrWhiteSpace(d.Quest) ? null : ACE.Server.Managers.QuestManager.GetQuestName(d.Quest.Trim()),   // as @goal create: no '@' suffix
                     Target = d.Target,
                     MaxPerAccount = Math.Max(0, d.MaxPerAccount),
                     DurationHours = d.DurationHours,

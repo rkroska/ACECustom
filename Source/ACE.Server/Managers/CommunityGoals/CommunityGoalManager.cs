@@ -498,6 +498,8 @@ namespace ACE.Server.Managers.CommunityGoals
                 return $"I only collect {ItemList(goal)} for {goal.Name}.";
             if (itemWasEquipped)
                 return $"Take off your {item.Name} and hand it to me from your pack.";
+            if (item.UnlimitedUse)
+                return $"I cannot take your {item.Name} for {goal.Name}.";   // never used up, so it could be handed in again and again
             return null;
         }
 
@@ -1073,7 +1075,7 @@ namespace ACE.Server.Managers.CommunityGoals
                 if (!double.IsFinite(b.Mult) || b.Mult < 1 || b.Mult > cap) return $"{g.Id}: the {b.Reward} multiplier must be between 1 and {cap:0.##}.";
             }
             if (g.Bonuses.GroupBy(b => b.Reward, StringComparer.OrdinalIgnoreCase).Any(x => x.Count() > 1)) return $"{g.Id}: each bonus reward can appear once.";
-            if (g.Bonuses.Count > 0 && g.DurationHours <= 0) return $"{g.Id}: a goal with a bonus needs a bonus length above 0 hours.";
+            if ((g.Bonuses.Count > 0 || g.Settings.Count > 0) && g.DurationHours <= 0) return $"{g.Id}: a goal with a bonus or a server setting needs a bonus length above 0 hours.";
             if (g.Settings.Count == 0 && g.Bonuses.Count == 0 && !g.HasReward) return $"{g.Id}: give it a bonus, a setting or a reward, or reaching it does nothing.";
             if (g.HasReward && !GoalCurrency.IsValid(g.RewardCurrency)) return $"{g.Id}: unknown reward currency {g.RewardCurrency}.";
             return null;

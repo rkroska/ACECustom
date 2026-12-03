@@ -137,7 +137,7 @@ namespace ACE.Server.Command.Handlers
                     break;
 
                 case "unset":
-                    error = EditGoal(id, g => g.Settings.RemoveAll(s => s.Key == Arg(2)) > 0 ? null : $"{id} does not change {Arg(2)}.");
+                    error = EditGoal(id, g => g.Settings.RemoveAll(s => CommunityGoalManager.SameSetting(s.Key, Arg(2))) > 0 ? null : $"{id} does not change {Arg(2)}.");
                     break;
 
                 case "reward":

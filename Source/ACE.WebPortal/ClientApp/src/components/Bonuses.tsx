@@ -28,7 +28,7 @@ interface Goal {
 interface Overview {
   canEdit: boolean; loadFailed: boolean; nowUtc: string; store: Store; rewards: RewardMeta[]; effective: EffectiveRow[]
   nextBoundaryUtc: string; paid: Paid[]; converter: { computedUtc?: string | null; lastError?: string | null; count: number }
-  goals: Goal[]; goalsLoadFailed: boolean; goalCurrencies: { key: string; label: string }[]; maxCap: number
+  goals: Goal[]; goalsLoadFailed: boolean; discordChannelText: string; goalCurrencies: { key: string; label: string }[]; maxCap: number
 }
 interface Change { changedAtUtc?: string; whenUtc?: string; when?: string; actor: string; action: string; detail: string }
 
@@ -161,7 +161,7 @@ export default function Bonuses() {
         {tab === 'Rotation' && <RotationTab data={data} ro={ro} send={send} />}
         {tab === 'Events' && <EventsTab data={data} now={now} ro={ro} send={send} />}
         {tab === 'Goals' && <GoalsTab data={data} ro={ro} send={send} />}
-        {tab === 'Settings' && <SettingsTab data={data} ro={ro} send={send} />}
+        {tab === 'Settings' && <SettingsTab key={JSON.stringify(data.store) + data.discordChannelText} data={data} ro={ro} send={send} />}
         {tab === 'History' && <HistoryTab />}
       </div>
     </div>
@@ -351,7 +351,7 @@ function EventsTab({ data, now = Date.now(), ro, send }: TabProps) {
 // ---------------------------------------------------------------- Goals
 
 const emptyGoal = (): Goal => ({
-  id: '', name: '', kind: 'quest', wcids: [], quest: '', target: 100, maxPerAccount: 0, durationHours: 24, cooldownHours: 0, windowHours: 0,
+  id: '', name: '', kind: 'quest', wcids: [], quest: '', target: 100, maxPerAccount: 1, durationHours: 24, cooldownHours: 0, windowHours: 0,
   settings: [], bonuses: [{ reward: 'KillLum', mult: 2 }], npcWcids: [], description: '', rewardCurrency: null, rewardAmount: 0,
   state: 'off', progress: 0, contributors: 0, completions: 0,
 })
@@ -380,8 +380,8 @@ function GoalsTab({ data, ro, send }: TabProps) {
             <div className="ml-auto flex gap-2">
               <button className={btnGray} disabled={ro} onClick={() => { setEditing(g); setIsNew(false) }}>Edit</button>
               {(g.state === 'off' || g.state === 'cooldown') && <button className={btnBlue} disabled={ro} onClick={() => send(`/api/bonuses/goals/${g.id}/start`, {}, 'Goal started and announced.')}><Play className="w-3 h-3" /> Start</button>}
-              {g.state === 'collecting' && <button className={btnGray} disabled={ro} onClick={() => send(`/api/bonuses/goals/${g.id}/stop`, {}, 'Stopped.')}><Square className="w-3 h-3" /> Stop</button>}
-              {(g.state === 'active' || g.state === 'waiting') && <button className={btnRed} disabled={ro} onClick={() => confirm('End the goal\'s bonus now?') && send(`/api/bonuses/goals/${g.id}/endnow`, {}, 'Ended.')}>End bonus</button>}
+              {g.state !== 'off' && <button className={btnGray} disabled={ro} onClick={() => confirm(`Stop ${g.name}? It stops counting (and a bonus that is on ends).`) && send(`/api/bonuses/goals/${g.id}/stop`, {}, 'Stopped.')}><Square className="w-3 h-3" /> Stop</button>}
+              {g.state === 'active' && <button className={btnRed} disabled={ro} onClick={() => confirm('End the goal\'s bonus now?') && send(`/api/bonuses/goals/${g.id}/endnow`, {}, 'Ended.')}>End bonus</button>}
               {g.state === 'off' && <button className={btnRed} disabled={ro} onClick={() => confirm(`Delete ${g.name}?`) && send(`/api/bonuses/goals/${g.id}`, undefined, 'Deleted.', 'delete')}><Trash2 className="w-3 h-3" /></button>}
             </div>
           </div>
@@ -393,7 +393,7 @@ function GoalsTab({ data, ro, send }: TabProps) {
             {g.state === 'collecting' && (
               <span className="ml-auto flex items-center gap-1">
                 Set progress <input type="number" className={`${input} w-28`} value={progress[g.id] ?? g.progress} disabled={ro} onChange={e => setProgress({ ...progress, [g.id]: +e.target.value })} />
-                <button className={btnGray} disabled={ro} onClick={() => send(`/api/bonuses/goals/${g.id}/progress`, { progress: progress[g.id] ?? g.progress }, 'Progress set.')}>Set</button>
+                <button className={btnGray} disabled={ro} onClick={async () => { if (await send(`/api/bonuses/goals/${g.id}/progress`, { progress: progress[g.id] ?? g.progress }, 'Progress set.')) setProgress(p => { const n = { ...p }; delete n[g.id]; return n }) }}>Set</button>
               </span>
             )}
           </div>
@@ -422,7 +422,7 @@ function GoalEditor({ goal, isNew, data, ro, onCancel, onSave }: { goal: Goal; i
           <input className={input} placeholder="Description for players (website, /goals)" value={g.description ?? ''} disabled={ro} onChange={e => set({ description: e.target.value })} />
           <div className="flex items-center gap-2">
             Requirement
-            <select className={input} value={g.kind} disabled={ro} onChange={e => set({ kind: e.target.value })}>
+            <select className={input} value={g.kind} disabled={ro} onChange={e => set({ kind: e.target.value, maxPerAccount: e.target.value === 'quest' ? 1 : 0 })}>
               <option value="quest">Quest completions (quest flag)</option>
               <option value="item">Items handed in (wcids)</option>
             </select>
@@ -469,7 +469,7 @@ function SettingsTab({ data, ro, send }: TabProps) {
   const [cap, setCap] = useState(s.cap)
   const [caps, setCaps] = useState<Record<string, number>>(s.accountCaps ?? {})
   const [inGame, setInGame] = useState(s.announce.inGame)
-  const [channel, setChannel] = useState(s.announce.discordChannelId ? String(s.announce.discordChannelId) : '')
+  const [channel, setChannel] = useState(data.discordChannelText && data.discordChannelText !== '0' ? data.discordChannelText : '')
   const [pct, setPct] = useState(s.announce.goalPercents.join(', '))
   const [test, setTest] = useState('Bonus announcements are wired up.')
   const [add, setAdd] = useState(s.exclusions.addNpcs.join(', '))

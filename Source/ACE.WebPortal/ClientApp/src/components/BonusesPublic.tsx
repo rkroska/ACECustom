@@ -57,11 +57,11 @@ export default function BonusesPublic() {
                 <Target className="w-4 h-4 text-amber-300" />
                 <span className="font-bold text-white">{g.name}</span>
                 <span className="text-xs text-neutral-400 ml-auto">
-                  {g.state === 'active' && g.activeUntilUtc ? `Reached! Bonus ${left(g.activeUntilUtc)}` : `${g.progress.toLocaleString()} / ${g.target.toLocaleString()}`}
+                  {g.state === 'active' && g.activeUntilUtc ? `Reached! Bonus ${left(g.activeUntilUtc)}` : g.state === 'waiting' ? 'Reached! Bonus starting soon' : `${g.progress.toLocaleString()} / ${g.target.toLocaleString()}`}
                 </span>
               </div>
               {g.description && <div className="text-sm text-neutral-300 mt-2">{g.description}</div>}
-              {g.howTo && <div className="text-xs text-neutral-500 mt-1">How to help: {g.howTo}</div>}
+              {g.howTo && g.state !== 'waiting' && g.state !== 'active' && <div className="text-xs text-neutral-500 mt-1">How to help: {g.howTo}</div>}
               {g.reward && <div className="text-xs text-amber-200/80 mt-1">Unlocks: {g.reward}</div>}
               <div className="w-full h-2 bg-neutral-800 rounded-full mt-3 overflow-hidden">
                 <div className="h-full bg-amber-400" style={{ width: `${Math.min(100, (g.progress / Math.max(1, g.target)) * 100)}%` }} />
