@@ -44,6 +44,10 @@ namespace ACE.Server.Tests
                 var arrow = origin + s0 * t + new Vector3(0, 0, -0.5f * Gravity * t * t);
                 var meet = target + vel * t;
                 Assert.IsTrue(Vector3.Distance(arrow, meet) < 0.05f * Math.Max(1f, Vector3.Distance(origin, meet)), $"shot {i}: misses by {Vector3.Distance(arrow, meet)}");
+
+                // Any positive t "intercepts" by construction ((H+P*t)/t), so the intercept check alone cannot catch a wrong
+                // root. A real impact time also gives a launch speed equal to the projectile speed.
+                Assert.AreEqual(30f, s0.Length(), 1.5f, $"shot {i}: launch speed {s0.Length()} is not the projectile speed (t {t})");
             }
 
             Assert.IsTrue(solved > 1000, $"only {solved} shots had a solution; the probe needs real cases");
@@ -63,6 +67,34 @@ namespace ACE.Server.Tests
             Assert.IsTrue(Vector3.Distance(arrow, target + vel * t) < 0.05f);
             // (the launch speed comes out within ~1-2% of 30 - the quartic's own precision, unchanged by this fix)
             Assert.AreEqual(30f, s0.Length(), 1f, "launch speed is about the projectile speed");
+        }
+
+        /// <summary>
+        /// The quartic's gravity terms had the opposite sign to the velocity rebuilt from its roots, so a target moving
+        /// vertically, or well above or below, got an arc launched at the wrong speed (about 32.6 for 30).
+        /// </summary>
+        [TestMethod]
+        public void VerticallyMovingTarget_LaunchesAtProjectileSpeed()
+        {
+            var origin = new Vector3(0, 0, 1.2f);
+            var target = new Vector3(25, 5, -8);
+            var vel = new Vector3(3, 0, 6);
+
+            var n = Trajectory.solve_ballistic_arc(origin, 30f, target, vel, Gravity, out var s0, out _, out var t);
+
+            Assert.IsTrue(n > 0);
+            var arrow = origin + s0 * t + new Vector3(0, 0, -0.5f * Gravity * t * t);
+            Assert.IsTrue(Vector3.Distance(arrow, target + vel * t) < 0.05f);
+            Assert.AreEqual(30f, s0.Length(), 0.3f, "launch speed is the projectile speed");
+        }
+
+        [TestMethod]
+        public void IsFinite_RejectsNaNAndInfinity()
+        {
+            Assert.IsTrue(ACE.Server.Physics.Extensions.Vector3Extensions.IsFinite(new Vector3(1, -2, 3)));
+            Assert.IsFalse(ACE.Server.Physics.Extensions.Vector3Extensions.IsFinite(new Vector3(float.NaN, 0, 0)));
+            Assert.IsFalse(ACE.Server.Physics.Extensions.Vector3Extensions.IsFinite(new Vector3(0, float.PositiveInfinity, 0)));
+            Assert.IsFalse(ACE.Server.Physics.Extensions.Vector3Extensions.IsFinite(new Vector3(0, 0, float.NegativeInfinity)));
         }
     }
 
