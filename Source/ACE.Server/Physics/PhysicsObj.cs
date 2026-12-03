@@ -154,7 +154,7 @@ namespace ACE.Server.Physics
             }
 
             var heldBack = curCellNullHeldBack > 0 ? $" ({curCellNullHeldBack} more since the last one)" : "";
-            log.Warn($"{Name} ({ID:X8}).UpdateObjectInternal({quantum}) - avoided CurCell=null from {Position} {Position.Frame.Origin} to {newPos.Frame.Origin}{heldBack}");
+            log.Warn($"{Name} ({ID:X8}).UpdateObjectInternal({quantum}) - avoided CurCell=null from {Position} to {newPos}{heldBack}");
 
             curCellNullHeldBack = 0;
             nextCurCellNullLog = now + CurCellNullLogSeconds;
