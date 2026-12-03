@@ -29,6 +29,11 @@ namespace ACE.Server.WorldObjects
         /// OnDeath ahead of its credit, for SchoolGems.AddToCorpse's roll later on the same death. Not saved; null = not taken.</summary>
         internal double? TriuneWeekKillsAtDeath;
 
+        /// <summary>The Triune settings TriuneEarning read at this death (null = not read): SchoolGems.AddToCorpse uses the same
+        /// ones, so a settings edit between the death and the corpse cannot give a kill both the direct gain and a corpse gem,
+        /// or neither.</summary>
+        internal ACE.Server.Managers.ZoneControl.TriuneEarning.Config TriuneConfigAtDeath;
+
         /// <summary>
         /// Called when a monster or player dies, in conjunction with Die()
         /// </summary>
@@ -170,6 +175,11 @@ namespace ACE.Server.WorldObjects
 
         private bool dieEntered = false;
 
+        /// <summary>Salvage Bag weapon traits: the killer's Fortunate / Unlucky multiplier on this creature's bag roll, read
+        /// for the kill in <see cref="Die(DamageHistoryInfo, DamageHistoryInfo)"/> and used when the corpse is made. 1 = the
+        /// plain roll. It can be written from the world loop and read on this creature's thread: Volatile on both sides.</summary>
+        private double killerBagChanceMult = 1.0;
+
         /// <summary>
         /// Performs the full death sequence for non-Player creatures
         /// </summary>
@@ -197,6 +207,29 @@ namespace ACE.Server.WorldObjects
 
                         playerKiller.CreatureKills = (playerKiller.CreatureKills ?? 0) + 1;
                     }
+                }
+
+                // Salvage Bag weapon traits (owner 2026-11-28): the killer's wielded weapons are read for this kill - the
+                // Fortunate / Unlucky multiplier of its bag roll (the corpse rolls it a death animation later) and
+                // Chronicler's count. The kill is the top damager's, as for every other kill credit (a pet's kill counts
+                // for its owner); a player's death is nobody's.
+                if (!(this is Player) && topDamager.TryGetPetOwnerOrAttacker() is Player traitKiller)
+                {
+                    // A player's EquippedObjects is a plain Dictionary that equip and unequip change, so it is read ONLY
+                    // where the killer may be written (review 2026-11-29: a read from this creature's thread could run
+                    // beside an equip on the killer's). RunOnThreadFor runs this now when this thread owns the killer -
+                    // the usual case, and then the weapons are the ones held at the kill - and otherwise on the world
+                    // queue between landblock ticks. Accepted for that case: a weapon swapped in that tick takes the
+                    // credit, and if the queue is backed up until the corpse rolls, the roll is the plain one (1.0).
+                    LandblockManager.RunOnThreadFor(traitKiller, ActionType.CreatureDeath_GrantKillXp, () =>
+                    {
+                        try
+                        {
+                            Volatile.Write(ref killerBagChanceMult, ACE.Server.Entity.WeaponTraits.BagDropMultiplier(traitKiller));
+                            ACE.Server.Entity.WeaponTraits.CountKill(traitKiller, ACE.Server.Entity.WeaponTraits.ChroniclerWeapons(traitKiller));
+                        }
+                        catch (Exception ex) { log.Warn($"[WEAPON TRAITS] traits of {traitKiller.Name} could not be read, plain roll and no count: {ex.Message}"); }
+                    });
                 }
             }
 
@@ -1468,8 +1501,10 @@ namespace ACE.Server.WorldObjects
                     && effectiveTreasure.Tier >= LootGenerationFactory.ZoneLootSetMinTier)
                 {
                     // a bag roll never aborts the corpse: a bad stat must not stop every kill (and its respawn) in the zone
+                    // weapon traits (owner 2026-11-28): the killer's Fortunate / Unlucky multiplier on the 1-in-bag_odds
+                    // chance, as read at the kill (Die) - 1 when nobody's weapon changes it
                     WorldObject essence = null;
-                    try { essence = GearEssences.TryRollDrop(zoneLoot, killer?.Name, this); }
+                    try { essence = GearEssences.TryRollDrop(zoneLoot, killer?.Name, this, Volatile.Read(ref killerBagChanceMult)); }
                     catch (Exception ex) { log.Error($"[ZONELOOT] SALVAGE BAG: roll failed for {Name} ({WeenieClassId}): {ex}"); }
                     if (essence != null)
                     {

@@ -4,7 +4,8 @@ import { User, LogOut } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
 import { getRoleName } from '../../utils/auth';
 import { cn } from '../../utils/cn';
-import { PORTAL_ROUTES, PortalRouteDefinition } from '../../portalRoutes';
+import { ADMIN_HEADINGS, PORTAL_ROUTES, PortalRouteDefinition, TOP_LEVEL_ROUTE_KEYS, builtInAdminHeading } from '../../portalRoutes';
+import { ModPage, groupByHeading, modPageIcon, modPagePath, useModPages } from '../../modPages';
 import logo from '../../assets/logo.svg';
 
 const Sidebar: React.FC = () => {
@@ -20,18 +21,33 @@ const Sidebar: React.FC = () => {
   const leaderboardsRoute = visibleRoutes.find(r => r.key === 'leaderboards');
   const petGuideRoute = visibleRoutes.find(r => r.key === 'pet-guide');
   const dressingRoomRoute = visibleRoutes.find(r => r.key === 'dressing-room');
-  const topLevelKeys = ['characters', 'leaderboards', 'pet-guide', 'dressing-room'];
-  const adminRoutes = visibleRoutes.filter(r => !topLevelKeys.includes(r.key));
+  const adminRoutes = visibleRoutes.filter(r => !TOP_LEVEL_ROUTE_KEYS.includes(r.key));
 
+  // Pages added by server mods, already placed and ordered by the server (mod's registration, or Menu Layout).
+  const { pages: modPages } = useModPages();
+  const modSections = useMemo(
+    () => groupByHeading(modPages.filter(p => p.area !== 'admin'), p => p.section),
+    [modPages]
+  );
+
+  // Admin Tools: each heading's built-in pages, then the mod pages placed there.
   const sections = useMemo(() => {
-    const grouped = new Map<string, PortalRouteDefinition[]>();
-    for (const route of adminRoutes) {
-      const section = route.section ?? 'Other';
-      if (!grouped.has(section)) grouped.set(section, []);
-      grouped.get(section)!.push(route);
+    const grouped = new Map<string, { routes: PortalRouteDefinition[]; mods: ModPage[] }>();
+    const group = (name: string) => {
+      if (!grouped.has(name)) grouped.set(name, { routes: [], mods: [] });
+      return grouped.get(name)!;
+    };
+    for (const route of adminRoutes) group(route.section ?? 'Other').routes.push(route);
+    for (const [heading, pages] of groupByHeading(modPages.filter(p => p.area === 'admin'), p => p.section)) {
+      group(builtInAdminHeading(heading) ?? heading).mods.push(...pages);
     }
-    return Array.from(grouped.entries());
-  }, [adminRoutes]);
+    // The portal's headings keep their places, even one that only a mod page is under here; added ones follow in order.
+    const place = (name: string) => {
+      const at = ADMIN_HEADINGS.indexOf(name);
+      return at < 0 ? ADMIN_HEADINGS.length : at;
+    };
+    return Array.from(grouped.entries()).sort((a, b) => place(a[0]) - place(b[0]));
+  }, [adminRoutes, modPages]);
 
   return (
     <div className="w-64 bg-neutral-950 border-r border-neutral-800 flex flex-col z-10 shadow-2xl">
@@ -65,6 +81,15 @@ const Sidebar: React.FC = () => {
           })()} label={dressingRoomRoute.label} />
         )}
 
+        {modSections.map(([section, pages]) => (
+          <div key={`mod-${section}`}>
+            <NavSection label={section} />
+            <div className="space-y-1">
+              {pages.map(page => <ModPageItem key={`${page.mod}/${page.key}`} page={page} />)}
+            </div>
+          </div>
+        ))}
+
         {sections.length > 0 && (
           <>
             <div className="h-px bg-neutral-800/50 my-6 mx-2" />
@@ -74,7 +99,7 @@ const Sidebar: React.FC = () => {
               </h2>
             </div>
 
-            {sections.map(([section, routes]) => (
+            {sections.map(([section, { routes, mods }]) => (
               <div key={section}>
                 <NavSection label={section} />
                 <div className="space-y-1">
@@ -89,6 +114,7 @@ const Sidebar: React.FC = () => {
                       />
                     );
                   })}
+                  {mods.map(page => <ModPageItem key={`${page.mod}/${page.key}`} page={page} />)}
                 </div>
               </div>
             ))}
@@ -181,6 +207,11 @@ const SidebarItem: React.FC<{ to: string; icon: React.ReactNode; label: string }
       )}
     </NavLink>
   );
+};
+
+const ModPageItem: React.FC<{ page: ModPage }> = ({ page }) => {
+  const Icon = modPageIcon(page.icon);
+  return <SidebarItem to={modPagePath(page)} icon={<Icon className="w-4 h-4" />} label={page.title} />;
 };
 
 const NavSection: React.FC<{ label: string; className?: string }> = ({ label, className }) => (

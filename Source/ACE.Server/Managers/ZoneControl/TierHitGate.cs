@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 
 using ACE.Entity.Enum;
-using ACE.Entity.Enum.Properties;
 using ACE.Server.Entity;
 using ACE.Server.Managers.WeaponScaling;
 using ACE.Server.Network.GameMessages.Messages;
@@ -89,11 +88,12 @@ namespace ACE.Server.Managers.ZoneControl
             if (row == null)
                 return true;
 
-            // Effective counts, so growth charms count toward the gate exactly as they do everywhere
-            // else (Creature_Properties: Effective* = raw luminance + Triune Weave).
-            var creature = (long)player.EffectiveCreatureAugCount;
-            var item = (long)player.EffectiveItemAugCount;
-            var triune = player.GetProperty(PropertyInt64.TriuneWeaveCount) ?? 0;
+            // ONE stat per school (owner 2026-11-22): the LumAug counts hold everything - bought, earned, and the retired
+            // Triune Weave / school charms moved there at login. Creature, Item and Life only (owner 2026-11-29): the attack
+            // skills (War / Void / Melee / Missile) are never asked.
+            var creature = player.EffectiveCreatureAugCount;
+            var item = player.EffectiveItemAugCount;
+            var life = player.EffectiveLifeAugCount;
 
             // EVERY unmet requirement, one per line under a plain lead line (owner 2026-09-01).
             //
@@ -102,14 +102,13 @@ namespace ACE.Server.Managers.ZoneControl
             // time - one grind turned into two, reading as the goalposts moving. The message is the
             // only feedback the gate ever gives, so it has to be complete.
             //
-            // Requirements the player already MEETS are left out, and so is any counter this tier does
-            // not ask for at all (MinWieldTriune is 0 below T16 - printing "0 of 0" is noise). The list
-            // is exactly what is still to do.
+            // Requirements the player already MEETS are left out, and so is any counter this tier does not ask for at all.
+            // The list is exactly what is still to do.
             var needCreature = Short(creature, row.MinWieldCreature);
             var needItem = Short(item, row.MinWieldAugs);
-            var needTriune = Short(triune, row.MinWieldTriune);
+            var needLife = Short(life, row.MinWieldLife);
 
-            if (!needCreature && !needItem && !needTriune)
+            if (!needCreature && !needItem && !needLife)
                 return true;
 
             // Built ONLY on a block - the pass path above allocates nothing. Lines are newline-joined
@@ -118,7 +117,7 @@ namespace ACE.Server.Managers.ZoneControl
             var sb = new System.Text.StringBuilder("You are not powerful enough to fight this creature.");
             if (needCreature) sb.Append('\n').Append($"Creature augmentations: {creature:N0} of {row.MinWieldCreature:N0}");
             if (needItem) sb.Append('\n').Append($"Item augmentations: {item:N0} of {row.MinWieldAugs:N0}");
-            if (needTriune) sb.Append('\n').Append($"Triune Weave: {triune:N0} of {row.MinWieldTriune:N0}");
+            if (needLife) sb.Append('\n').Append($"Life augmentations: {life:N0} of {row.MinWieldLife:N0}");
             reason = sb.ToString();
             return false;
         }
@@ -127,16 +126,18 @@ namespace ACE.Server.Managers.ZoneControl
         private static bool Short(long have, int need) => need > 0 && have < need;
 
         /// <summary>
-        /// Do these counters meet this tier row's gate? The same three comparisons CanHit makes, so "which tier is this
-        /// player" and "can this player hit that monster" can never drift apart. The counts are the EFFECTIVE ones
-        /// (luminance augs + Triune Weave) for Creature and Item, and the raw Triune Weave count.
+        /// Do these counts meet this tier row's gate? The same comparisons CanHit makes, so "which tier is this player" and
+        /// "can this player hit that monster" can never drift apart: Creature, Item and Life at every tier (owner 2026-11-29:
+        /// the attack skills are never asked). <paramref name="enlightenment"/> null = the hit gate (no Enlightenment asked);
+        /// a value = the reward tier, which also asks the tier's Enlightenment (MinEnlightenment).
         /// </summary>
-        internal static bool MeetsTier(long creature, long item, long triune, WeaponScalingTier row)
+        internal static bool MeetsTier(long creature, long item, long life, WeaponScalingTier row, int? enlightenment = null)
         {
             return row != null
                 && !Short(creature, row.MinWieldCreature)
                 && !Short(item, row.MinWieldAugs)
-                && !Short(triune, row.MinWieldTriune);
+                && !Short(life, row.MinWieldLife)
+                && (enlightenment == null || enlightenment.Value >= MinEnlightenment(row.Tier));
         }
 
         /// <summary>
@@ -144,8 +145,9 @@ namespace ACE.Server.Managers.ZoneControl
         /// stops at the first one that is not met, or at a gap in the table - a tier is only earned through the ones below it.
         /// Rows under T11 (the stored table carries a T10 row) are ignored, and so are rows past the top of the ladder
         /// (the tier-add command accepts any number): no player is ever a tier that has no content.
+        /// <paramref name="enlightenment"/>: see MeetsTier.
         /// </summary>
-        internal static int HighestTier(long creature, long item, long triune, IEnumerable<WeaponScalingTier> rows)
+        internal static int HighestTier(long creature, long item, long life, IEnumerable<WeaponScalingTier> rows, int? enlightenment = null)
         {
             if (rows == null)
                 return 0;
@@ -154,7 +156,7 @@ namespace ACE.Server.Managers.ZoneControl
             var expected = MinGatedVariation;
             foreach (var row in rows.Where(r => r != null && r.Tier >= MinGatedVariation && r.Tier <= ZoneRare.MaxTier).OrderBy(r => r.Tier))
             {
-                if (row.Tier != expected || !MeetsTier(creature, item, triune, row))
+                if (row.Tier != expected || !MeetsTier(creature, item, life, row, enlightenment))
                     break;
 
                 best = row.Tier;
@@ -164,9 +166,8 @@ namespace ACE.Server.Managers.ZoneControl
         }
 
         /// <summary>
-        /// The highest tier this player can fight: the top variation whose monsters their swings and spells can land on.
-        /// 0 = not yet T11. Life augs are NOT part of it - they gate wielding T11-T15 gear and the portal gems, never the
-        /// hit gate - so this is "what can you fight", not "what can you wear".
+        /// The highest tier this player can fight: the top variation whose monsters they can land on. 0 = not yet T11.
+        /// Creature, Item and Life at every tier (owner 2026-11-29).
         /// </summary>
         public static int PlayerTier(Player player)
         {
@@ -176,66 +177,37 @@ namespace ACE.Server.Managers.ZoneControl
             return HighestTier(
                 player.EffectiveCreatureAugCount,
                 player.EffectiveItemAugCount,
-                player.GetProperty(PropertyInt64.TriuneWeaveCount) ?? 0,
+                player.EffectiveLifeAugCount,
                 WeaponScalingManager.Current.Tiers);
         }
 
-        // ---- reward tier: capped at the highest tier gem the player owns (owner 2026-11-17) ----------------------------
-
-        /// <summary>The Tou Tou Endgame Portal Gems: v11 is 777700029, v12-v25 are 777705120-777705133. Bonded and attuned with
-        /// unlimited uses, so owning one means the player passed that tier's gem requirements and can enter the tier.</summary>
-        public const uint GemT11Wcid = 777700029;
-        public const uint GemT12Wcid = 777705120;
-
-        /// <summary>The tier a weenie class id is the portal gem of, or 0 when it is not a tier gem.</summary>
-        public static int GemTier(uint wcid)
-        {
-            if (wcid == GemT11Wcid)
-                return MinGatedVariation;
-            if (wcid >= GemT12Wcid && wcid <= GemT12Wcid + (uint)(ZoneRare.MaxTier - 12))
-                return 12 + (int)(wcid - GemT12Wcid);
-            return 0;
-        }
-
-        /// <summary>The highest tier gem among these weenie class ids, 0 when there is none. Stops looking once a gem at
-        /// <paramref name="stopAt"/> or higher is found (a gem above the hit tier never raises the reward tier).</summary>
-        internal static int HighestGemTier(IEnumerable<uint> wcids, int stopAt = int.MaxValue)
-        {
-            var best = 0;
-            if (wcids == null)
-                return best;
-            foreach (var wcid in wcids)
-            {
-                best = Math.Max(best, GemTier(wcid));
-                if (best >= stopAt)
-                    break;
-            }
-            return best;
-        }
+        // ---- reward tier: Creature / Item / Life plus the tier's Enlightenment (owner 2026-11-29) ------------------------
 
         /// <summary>
-        /// The tier a player is rewarded as (owner 2026-11-17: "these should align", then "use whichever the highest gem they
-        /// have is"): the lower of the tier they can hit (PlayerTier) and the highest tier gem they own. Before this a player
-        /// who could hit a tier but whose gem refused them (short on Life augs or Enlightenment) was counted at that tier, and
-        /// every kill in the tier they could actually reach was cut by the tier dip. Feeds TierRewardScale.OwnTier (coins, kill
-        /// tasks, bounties, own-tier Triune and school gems) and the rare odds.
-        ///
-        /// T11 is the floor (owner 2026-11-17): T11 is reached without its gem, so anyone who can hit T11 counts as at least
-        /// T11 and the gem cap only bites from T12.
-        ///
-        /// The gem tier is the one last found in the player's pack (Player.OwnedGemTier, read at login and on every heartbeat)
-        /// - inventory is only read on the player's thread, and this is also called from a dying monster's thread (the rare
-        /// roll). If it has never been read the hit tier alone is used.
+        /// The Enlightenment a tier asks: the same numbers the tier's Watch Envoy and portal gem check (T13 200, T14 250,
+        /// T15 300, T16 325; T17+ ask nothing new, so they stay at 325). T11-T12 ask none.
         /// </summary>
-        public static int RewardTier(Player player) => player == null ? 0 : RewardTier(PlayerTier(player), player.OwnedGemTier);
-
-        /// <summary>The rule itself: the hit tier, capped at the gem tier floored at T11. A gem tier below 0 = unknown, no cap.</summary>
-        internal static int RewardTier(int hitTier, int gemTier)
+        public static int MinEnlightenment(int tier) => tier switch
         {
-            if (gemTier < 0)
-                return hitTier;
-            return Math.Min(hitTier, Math.Max(gemTier, MinGatedVariation));
-        }
+            >= 16 => 325,
+            15 => 300,
+            14 => 250,
+            13 => 200,
+            _ => 0,
+        };
+
+        /// <summary>
+        /// The tier a player is rewarded as (owner 2026-11-29: "Your tier becomes the highest tier where you meet both the
+        /// Creature/Item/Life numbers and that tier's Enlightenment"). Never above PlayerTier. Feeds TierRewardScale.OwnTier
+        /// (coins, kill tasks, bounties, the kill roll, own-tier hunting rewards and school gems) and the rare odds. Replaces
+        /// the 2026-11-17 cap at the highest tier gem in the pack: selling a gem no longer lowers the reward tier.
+        /// </summary>
+        public static int RewardTier(Player player) => player == null ? 0 : HighestTier(
+            player.EffectiveCreatureAugCount,
+            player.EffectiveItemAugCount,
+            player.EffectiveLifeAugCount,
+            WeaponScalingManager.Current.Tiers,
+            player.Enlightenment);
 
         /// <summary>
         /// CanHit plus the player-facing message. Every blocked swing says why - deliberately not

@@ -138,6 +138,13 @@ namespace ACE.Server.WorldObjects.Managers
         /// copy lands without the landing tick a cast gets. A flag and not a parameter, so Add keeps its signature.</summary>
         [ThreadStatic] public static bool ZcHoldLandingTick;
 
+        /// <summary>Set by WorldObject.CreateEnchantment around its Add (same thread, set and cleared in one go): the
+        /// enchantment being added comes from a PROC or an item's own spell, not the player's hand cast.
+        /// Creature.ZcStoreDotSnapshot reads it for the Crushing Blow bonus, which is the hand cast's only
+        /// (CrushCritBonus.SpellFlag). A flag and not a parameter, like <see cref="ZcHoldLandingTick"/>, so Add keeps its
+        /// signature. False for every other caller of Add (the Pandemic charm's spread copies are copies of a hand cast).</summary>
+        [ThreadStatic] public static bool ZcDotFromProc;
+
         public virtual AddEnchantmentResult Add(Spell spell, WorldObject caster, WorldObject weapon, bool equip = false)
         {
             var result = new AddEnchantmentResult();

@@ -23,6 +23,12 @@ export default defineConfig({
         changeOrigin: true,
         secure: false,
       },
+      // Mod pages' own files, framed by the portal (ModPageFrame).
+      '/mods': {
+        target: 'http://localhost:5001',
+        changeOrigin: true,
+        secure: false,
+      },
       '/hubs': {
         target: 'http://localhost:5001',
         ws: true,

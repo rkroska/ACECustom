@@ -196,6 +196,10 @@ namespace ACE.Server.Entity
             public SortedSet<int> PoolKeys = new();
             /// <summary>Property slots used by things the forge never moves (Reinforced, a weapon's rend, Cast on Strike, a locked property...).</summary>
             public int FixedSlots;
+            /// <summary>Property slots used by the weapon's Salvage Bag traits (2026-11-28). Outside the forge's draw and outside
+            /// <see cref="PropertyCount"/>: the result keeps the MAIN item's traits, so only the main item's come off the
+            /// room under the limit.</summary>
+            public int TraitSlots;
             /// <summary>Record keys whose grade the forge never changes on the main item: the property a Bag of Locking locked.</summary>
             public SortedSet<int> FrozenKeys = new();
             /// <summary>
@@ -205,7 +209,8 @@ namespace ACE.Server.Entity
             public SortedSet<int> NoGainKeys = new();
             /// <summary>The tier's limit on properties for an item of this tier; int.MaxValue = no limit.</summary>
             public int PropertyCap = int.MaxValue;
-            /// <summary>How many properties the item has, as its appraisal counts them.</summary>
+            /// <summary>How many properties the item has, as its appraisal counts them - less its weapon traits
+            /// (<see cref="TraitSlots"/>), which the forge neither moves nor draws from.</summary>
             public int PropertyCount => PoolKeys.Count + FixedSlots;
             /// <summary>Stat lines the forge leaves exactly as the main item has them (tier 11+ armour: its armour level,
             /// protections and ratings belong to its properties, not to a roll).</summary>
@@ -251,6 +256,7 @@ namespace ACE.Server.Entity
                     ZcGrades = new SortedDictionary<int, int>(ZcGrades),
                     PoolKeys = new SortedSet<int>(PoolKeys),
                     FixedSlots = FixedSlots,
+                    TraitSlots = TraitSlots,
                     FrozenKeys = new SortedSet<int>(FrozenKeys),
                     NoGainKeys = new SortedSet<int>(NoGainKeys),
                     PropertyCap = PropertyCap,
@@ -536,7 +542,11 @@ namespace ACE.Server.Entity
                     var lo = Math.Min(main.PropertyCount, feeder.PropertyCount);
                     var hi = Math.Max(main.PropertyCount, feeder.PropertyCount);
                     var count = lo + PickIndex(Draw(), hi - lo + 1);
-                    count = Math.Min(count, r.PropertyCap);
+                    // The count drawn here is of the properties the forge can draw (PropertyCount: pool keys + fixed slots).
+                    // Weapon traits are outside it on purpose: the result keeps the MAIN item's traits on top of what is
+                    // drawn (so its shown total can pass the parents' own PropertyCount range by those traits), the other
+                    // item's never raise the draw, and the main's use the tier's limit too.
+                    count = Math.Min(count, r.PropertyCap == int.MaxValue ? int.MaxValue : Math.Max(0, r.PropertyCap - main.TraitSlots));
                     var free = Math.Max(0, Math.Min(count - main.FixedSlots, pool.Count));
 
                     var remaining = new List<int>(pool);

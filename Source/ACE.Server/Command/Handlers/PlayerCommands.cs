@@ -480,27 +480,40 @@ namespace ACE.Server.Command.Handlers
             }
         }
 
-        [CommandHandler("aug", AccessLevel.Player, CommandHandlerFlag.None, "Handles Augmentation Reporting", "")]
+        /// <summary>
+        /// /aug (and /augs, and the old /triune): every augmentation count - one number per school (owner 2026-11-22: luminance
+        /// bought, kills and gems all sit on it) - then this week's hunting rewards (TriuneEarning.StatusLines).
+        /// </summary>
+        [CommandHandler("aug", AccessLevel.Player, CommandHandlerFlag.None, "Shows your augmentations and this week's hunting rewards", "")]
         public static void HandleAugmentReport(Session session, params string[] parameters)
         {
-            session.Network.EnqueueSend(new GameMessageSystemChat($"---------------------------", ChatMessageType.Broadcast));
-            session.Network.EnqueueSend(new GameMessageSystemChat($"Advanced Augmentation Levels:", ChatMessageType.Broadcast));
-            session.Network.EnqueueSend(new GameMessageSystemChat($"Creature:{session.Player.LuminanceAugmentCreatureCount:N0}", ChatMessageType.Broadcast));
-            session.Network.EnqueueSend(new GameMessageSystemChat($"Item:{session.Player.LuminanceAugmentItemCount:N0}", ChatMessageType.Broadcast));
-            session.Network.EnqueueSend(new GameMessageSystemChat($"Life:{session.Player.LuminanceAugmentLifeCount:N0}", ChatMessageType.Broadcast));
-            session.Network.EnqueueSend(new GameMessageSystemChat($"War:{session.Player.LuminanceAugmentWarCount:N0}", ChatMessageType.Broadcast));
-            session.Network.EnqueueSend(new GameMessageSystemChat($"Void:{session.Player.LuminanceAugmentVoidCount:N0}", ChatMessageType.Broadcast));
-            session.Network.EnqueueSend(new GameMessageSystemChat($"Duration: {session.Player.LuminanceAugmentSpellDurationCount:N0}", ChatMessageType.Broadcast));
-            session.Network.EnqueueSend(new GameMessageSystemChat($"Specialization: {session.Player.LuminanceAugmentSpecializeCount:N0}", ChatMessageType.Broadcast));
-            session.Network.EnqueueSend(new GameMessageSystemChat($"Summon: {session.Player.LuminanceAugmentSummonCount:N0}", ChatMessageType.Broadcast));
-            session.Network.EnqueueSend(new GameMessageSystemChat($"Melee: {session.Player.LuminanceAugmentMeleeCount:N0}", ChatMessageType.Broadcast));
-            session.Network.EnqueueSend(new GameMessageSystemChat($"Missile: {session.Player.LuminanceAugmentMissileCount:N0}", ChatMessageType.Broadcast));
-            session.Network.EnqueueSend(new GameMessageSystemChat($"Triune Weave: {session.Player.TriuneWeaveCount:N0} (adds +{session.Player.TriuneWeaveCount:N0} to Creature, Item, and Life)", ChatMessageType.Broadcast));
-            session.Network.EnqueueSend(new GameMessageSystemChat($"Battlemage's Wrath Charm: {session.Player.GetProperty(PropertyInt64.BattlemagesWrathCharmCount) ?? 0:N0}", ChatMessageType.Broadcast));
-            session.Network.EnqueueSend(new GameMessageSystemChat($"Nether Veil Charm: {session.Player.GetProperty(PropertyInt64.NetherVeilCharmCount) ?? 0:N0}", ChatMessageType.Broadcast));
-            session.Network.EnqueueSend(new GameMessageSystemChat($"Crashing Steel Charm: {session.Player.GetProperty(PropertyInt64.CrashingSteelCharmCount) ?? 0:N0}", ChatMessageType.Broadcast));
-            session.Network.EnqueueSend(new GameMessageSystemChat($"True Shot Charm: {session.Player.GetProperty(PropertyInt64.TrueShotCharmCount) ?? 0:N0}", ChatMessageType.Broadcast));
+            var player = session?.Player;
+            if (player == null)
+                return;
+
+            void Say(string line) => session.Network.EnqueueSend(new GameMessageSystemChat(line, ChatMessageType.Broadcast));
+
+            Say("---------------------------");
+            Say("Advanced Augmentation Levels:");
+            // the counts every gate reads: a character not moved yet (the move off) still shows its Triune / charm power
+            Say($"Creature: {player.EffectiveCreatureAugCount:N0}");
+            Say($"Item: {player.EffectiveItemAugCount:N0}");
+            Say($"Life: {player.EffectiveLifeAugCount:N0}");
+            Say($"War: {player.EffectiveWarAugCount:N0}");
+            Say($"Void: {player.EffectiveVoidAugCount:N0}");
+            Say($"Melee: {player.EffectiveMeleeAugCount:N0}");
+            Say($"Missile: {player.EffectiveMissileAugCount:N0}");
+            Say($"Duration: {player.LuminanceAugmentSpellDurationCount ?? 0:N0}");
+            Say($"Specialization: {player.LuminanceAugmentSpecializeCount ?? 0:N0}");
+            Say($"Summon: {player.LuminanceAugmentSummonCount ?? 0:N0}");
+
+            // one message per line: the client is not relied on to break a line inside one message
+            foreach (var line in ACE.Server.Managers.ZoneControl.TriuneEarning.StatusLines(player))
+                Say(line);
         }
+
+        [CommandHandler("augs", AccessLevel.Player, CommandHandlerFlag.None, "Shows your augmentations and this week's hunting rewards", "")]
+        public static void HandleAugmentReportAlias(Session session, params string[] parameters) => HandleAugmentReport(session, parameters);
 
         //custom commands
         /// <summary>
@@ -1368,6 +1381,10 @@ namespace ACE.Server.Command.Handlers
             session.Network.EnqueueSend(new GameMessageSystemChat($"[BONUS] Your XP multiplier from Equipment is: x{player.GetXPAndLuminanceModifier(XpType.Kill):N2}", ChatMessageType.System));
             session.Network.EnqueueSend(new GameMessageSystemChat($"[BONUS] Your XP multiplier from Enlightenment is: x{player.GetEnglightenmentXPBonus():N2}", ChatMessageType.System));
             session.Network.EnqueueSend(new GameMessageSystemChat($"[BONUS] Your Total XP multiplier is: x{player.GetTotalXPBonusMultiplier():N2}", ChatMessageType.System));
+            // Salvage Bag weapon traits (2026-11-28): Scholar / Impoverished on a wielded weapon scale KILL XP only, on top of the total
+            var traitXp = ACE.Server.Entity.WeaponTraits.KillXpMultiplier(player);
+            if (traitXp != 1.0)
+                session.Network.EnqueueSend(new GameMessageSystemChat($"[BONUS] Your kill XP multiplier from weapon traits is: x{traitXp:N2} (on top of the total, kill XP only)", ChatMessageType.System));
         }
 
         [CommandHandler("xp", AccessLevel.Player, CommandHandlerFlag.RequiresWorld, 0, "Handles Experience Checks", "Leave blank for level, pass first 3 letters of attribute for specific attribute cost")]
@@ -1653,6 +1670,7 @@ namespace ACE.Server.Command.Handlers
             ["litters"] = "Top 25 Accounts by Litters Bred:",
             ["enlcoins"] = "Top 25 Players by Banked Enlightened Coins:",
             ["wenlcoins"] = "Top 25 Players by Banked Weakly Enlightened Coins:",
+            ["pcoins"] = "Top 25 Players by Banked Prestige Coins:",
             ["mkeys"] = "Top 25 Players by Banked Mythic Keys:",
             ["lkeys"] = "Top 25 Players by Banked Legendary Keys:",
             ["jails"] = "Top 25 Characters by Times Jailed:",
@@ -1673,7 +1691,7 @@ namespace ACE.Server.Command.Handlers
             return minutes > 0 ? $"{minutes}m {secs}s" : $"{secs}s";
         }
 
-        [CommandHandler("top", AccessLevel.Player, CommandHandlerFlag.None, "Show current leaderboards", "top qb|level|enl|title|augs|deaths|bank|lum|attr|bond(s)|sumbond(s)|enlcoins|wenlcoins|mkeys|lkeys|jails|notguilty|pets|shinies|potency|mutations|summutations|litters|jailbreak")]
+        [CommandHandler("top", AccessLevel.Player, CommandHandlerFlag.None, "Show current leaderboards", "top qb|level|enl|title|augs|deaths|bank|lum|attr|bond(s)|sumbond(s)|enlcoins|wenlcoins|pcoins|mkeys|lkeys|jails|notguilty|pets|shinies|potency|mutations|summutations|litters|jailbreak")]
         public static async void DisplayTop(Session session, params string[] parameters)
         {
             try
@@ -1688,6 +1706,7 @@ namespace ACE.Server.Command.Handlers
                 if (key == "bonds") key = "bond";
                 else if (key == "sumbonds") key = "sumbond";
                 else if (key == "toppotency") key = "potency";
+                else if (key == "prestige" || key == "prestigecoins") key = "pcoins";
 
                 // in-game boards follow the leaderboard_active_days setting (the web page lets the viewer choose)
                 var activeDays = ActiveWindow.LeaderboardDefault;
@@ -1724,7 +1743,7 @@ namespace ACE.Server.Command.Handlers
 
                 if (!TopBoardHeadings.TryGetValue(key, out var heading))
                 {
-                    session.Network.EnqueueSend(new GameMessageSystemChat("[TOP] Unknown leaderboard. Use: qb, level, enl, title, augs, deaths, bank, lum, attr, bond(s), sumbond(s), pets, shinies, potency, mutations, summutations, litters, jailbreak", ChatMessageType.Broadcast));
+                    session.Network.EnqueueSend(new GameMessageSystemChat("[TOP] Unknown leaderboard. Use: qb, level, enl, title, augs, deaths, bank, lum, attr, enlcoins, wenlcoins, pcoins, mkeys, lkeys, jails, notguilty, bond(s), sumbond(s), pets, shinies, potency, mutations, summutations, litters, jailbreak", ChatMessageType.Broadcast));
                     return;
                 }
 
@@ -1902,9 +1921,8 @@ namespace ACE.Server.Command.Handlers
                 petDevice = activePet.TryGetSummoningDevice()
                     ?? player.FindObject(activePet.SummoningDeviceGuid.Full, Player.SearchLocations.Everywhere) as PetDevice;
             }
-            else if (CommandHandlerHelper.GetSelected(session) is PetDevice selectedDevice &&
-                     selectedDevice.IsCombatPetDevice() &&
-                     player.GetAllPossessions().Any(item => item.Guid.Full == selectedDevice.Guid.Full))
+            else if (CommandHandlerHelper.GetSelectedOwnedItem(session) is PetDevice selectedDevice &&
+                     selectedDevice.IsCombatPetDevice())
             {
                 petDevice = selectedDevice;
             }
@@ -2107,8 +2125,7 @@ namespace ACE.Server.Command.Handlers
                 return;
             }
 
-            var selected = CommandHandlerHelper.GetSelected(session);
-            var item = selected == null ? null : player.FindObject(selected.Guid.Full, Player.SearchLocations.MyInventory | Player.SearchLocations.MyEquippedItems);
+            var item = CommandHandlerHelper.GetSelectedOwnedItem(session);
             if (item == null)
             {
                 Reply("Select the weapon or caster you want to rename. It must be in your pack or wielded.");

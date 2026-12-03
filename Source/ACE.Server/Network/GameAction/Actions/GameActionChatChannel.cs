@@ -108,11 +108,18 @@ namespace ACE.Server.Network.GameAction.Actions
 
                         var fellowshipMembers = session.Player.Fellowship.GetFellowshipMembers();
 
+                        // Each other fellow gets the message once, unless they squelch the sender (or filter fellowship
+                        // chat with @filter). The sender's own "You say" echo goes out once, after the loop: it used to
+                        // be the loop's else branch, so the sender got one extra echo for every fellow who squelched them.
                         foreach (var fellowmember in fellowshipMembers.Values)
-                            if (fellowmember.Session != session && !fellowmember.SquelchManager.Squelches.Contains(session.Player, ChatMessageType.Fellowship))
-                                fellowmember.Session.Network.EnqueueSend(new GameEventChannelBroadcast(fellowmember.Session, groupChatType, session.Player.Name, message));
-                            else
-                                session.Network.EnqueueSend(new GameEventChannelBroadcast(session, groupChatType, "", message));
+                        {
+                            if (fellowmember.Session == session || fellowmember.SquelchManager.Squelches.Contains(session.Player, ChatMessageType.Fellowship))
+                                continue;
+
+                            fellowmember.Session.Network.EnqueueSend(new GameEventChannelBroadcast(fellowmember.Session, groupChatType, session.Player.Name, message));
+                        }
+
+                        session.Network.EnqueueSend(new GameEventChannelBroadcast(session, groupChatType, "", message));
                     }
                     break;
                 case Channel.Vassals:
