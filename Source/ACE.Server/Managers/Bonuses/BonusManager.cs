@@ -69,11 +69,12 @@ namespace ACE.Server.Managers.Bonuses
         {
             lock (_lock)
             {
+                // capped rewards stay x1 until the stored counters are in memory (the tick retries a failed read). Set before
+                // Load so a failed store keeps the gate shut until a later load works and its counters are read.
+                BonusEngine.PaidSeeded = false;
                 Load();
                 if (_loadFailed)
                     return;
-                // capped rewards stay x1 until the stored counters are in memory (the tick retries a failed read)
-                BonusEngine.PaidSeeded = false;
             }
             SeedPaid();
             BonusQuestRules.RecomputeAsync();
@@ -88,7 +89,12 @@ namespace ACE.Server.Managers.Bonuses
             {
                 List<string> keys;
                 lock (_lock)
+                {
+                    // an unreadable store has no events to seed: reading nothing must not open the cap gate
+                    if (_loadFailed)
+                        return;
                     keys = _store.Events.Select(e => e.Id).Concat(_goalSources.Select(g => g.Key)).ToList();
+                }
                 BonusEngine.SeedPaid(BonusDb.LoadPaid(keys));
                 BonusEngine.PaidSeeded = true;
             }
@@ -513,10 +519,18 @@ namespace ACE.Server.Managers.Bonuses
 
         public static string Reload(string actor)
         {
+            bool failed;
             lock (_lock)
+            {
+                // the reloaded store may hold events whose counters are not in memory: gate capped rewards until they are read
+                BonusEngine.PaidSeeded = false;
                 Load();
+                failed = _loadFailed;
+            }
+            if (!failed)
+                Task.Run(SeedPaid);
             Task.Run(() => BonusDb.LogChange(actor, "reload", null, null, null));
-            return _loadFailed ? "Still unreadable - see the server log." : null;
+            return failed ? "Still unreadable - see the server log." : null;
         }
 
         /// <summary>A manual event that starts now. Returns the error or null; the id comes back in <paramref name="id"/>.</summary>

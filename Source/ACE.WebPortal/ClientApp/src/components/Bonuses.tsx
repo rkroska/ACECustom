@@ -502,8 +502,11 @@ function SettingsTab({ data, ro, send }: TabProps) {
   const [whyResult, setWhyResult] = useState<string | null>(null)
 
   const lookup = async () => {
+    const t = why.trim()
+    const wcid = Number(t)
+    if (!/^\d+$/.test(t) || !Number.isSafeInteger(wcid) || wcid <= 0) { setWhyResult('Enter an NPC wcid (a whole number above 0).'); return }
     try {
-      const r = await api.get<{ reason?: string | null }>(`/api/bonuses/why/${parseInt(why, 10)}`)
+      const r = await api.get<{ reason?: string | null }>(`/api/bonuses/why/${wcid}`)
       setWhyResult(r?.reason ? `Not boosted: ${r.reason}` : 'Quest bonuses apply to this NPC (if it is a non-attackable NPC).')
     } catch (e) { setWhyResult(e instanceof Error ? e.message : 'Lookup failed.') }
   }

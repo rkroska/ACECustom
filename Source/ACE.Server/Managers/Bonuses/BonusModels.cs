@@ -358,5 +358,14 @@ namespace ACE.Server.Managers.Bonuses
             var t = new string(chars).Trim();
             return t.Length > max ? t.Substring(0, max) : t;
         }
+
+        /// <summary>Client-safe multi-line text: keeps "\n" and printable 7-bit ASCII (indentation too), drops everything else (carriage returns included).</summary>
+        public static string AsciiLines(string s, int max = 4000)
+        {
+            if (string.IsNullOrEmpty(s))
+                return s;
+            var t = new string(s.Where(c => c == '\n' || (c >= 32 && c < 127)).ToArray()).TrimEnd();
+            return t.Length > max ? t.Substring(0, max) : t;
+        }
     }
 }

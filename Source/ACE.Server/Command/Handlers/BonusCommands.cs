@@ -43,7 +43,7 @@ namespace ACE.Server.Command.Handlers
 
         public static void Run(Session session, string[] parameters)
         {
-            void Msg(string line) => CommandHandlerHelper.WriteOutputInfo(session, line);
+            void Msg(string line) => CommandHandlerHelper.WriteOutputInfo(session, BonusRules.AsciiLines(line));   // store text can be hand-edited
             var actor = session?.Player?.Name ?? "console";
             string Arg(int i) => parameters.Length > i ? parameters[i] : null;
             var sub = parameters[0].ToLowerInvariant();

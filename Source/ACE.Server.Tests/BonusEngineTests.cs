@@ -286,6 +286,13 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void AsciiLines_KeepsNewlinesAndIndent_DropsTheRest()
+        {
+            Assert.AreEqual("  Wek  x2\nnext", BonusRules.AsciiLines("  Wéek — x2\r\nnext ★"));
+            Assert.AreEqual(5, BonusRules.AsciiLines("abcdefgh", 5).Length);
+        }
+
+        [TestMethod]
         public void ItemBountyTokens_DefaultsOn_AndRoundTrips()
         {
             var old = Newtonsoft.Json.JsonConvert.DeserializeObject<BonusStore>("{\"Exclusions\":{\"BountyTokenWcids\":[1]}}", BonusManager.JsonSettings);
