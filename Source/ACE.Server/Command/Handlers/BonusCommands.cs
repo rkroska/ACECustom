@@ -10,7 +10,7 @@ using ACE.Server.Network;
 
 namespace ACE.Server.Command.Handlers
 {
-    /// <summary>Bonus engine (2026-12-02): /bonus for players, @bonus for admins. The portal Bonuses page does the same and more.</summary>
+    /// <summary>Bonus engine (2026-12-02): /bonuses for players (/bonus is the XP multiplier command), @bonusadmin for admins. The portal Bonuses page does the same and more.</summary>
     public static class BonusCommands
     {
         private const string Usage =
@@ -20,8 +20,8 @@ namespace ACE.Server.Command.Handlers
             "@bonusadmin why <npcWcid> | recompute | reload | discord <channelId, 0 = off> | percents <10,50,90> | accountcap <Reward> <amount>\n" +
             "Rewards: " + "KillLum PCoins Bounty BountyKills BountyDrops QuestLum QuestCoins QuestEnl Clap Luck Shiny Mutation";
 
-        [CommandHandler("bonus", AccessLevel.Player, CommandHandlerFlag.RequiresWorld,
-            "Shows the bonuses running right now (bonus week, community goal bonuses, events).", "/bonus")]
+        [CommandHandler("bonuses", AccessLevel.Player, CommandHandlerFlag.RequiresWorld,
+            "Shows the bonuses running right now (bonus week, community goal bonuses, events).", "/bonuses")]
         public static void HandleBonus(Session session, params string[] parameters)
         {
             void Msg(string line) => CommandHandlerHelper.WriteOutputInfo(session, line);

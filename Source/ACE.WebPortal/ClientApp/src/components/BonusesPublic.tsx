@@ -36,7 +36,7 @@ export default function BonusesPublic() {
       {!data && !error && <div className="text-neutral-500 text-sm">Loading...</div>}
       {data && (
         <div className="flex flex-col gap-4 max-w-4xl">
-          {data.bonuses.length === 0 && <div className={`${card} text-neutral-400 text-sm`}>No bonuses are running right now. Bonus weeks start without warning - check back, or type /bonus in game.</div>}
+          {data.bonuses.length === 0 && <div className={`${card} text-neutral-400 text-sm`}>No bonuses are running right now. Bonus weeks start without warning - check back, or type /bonuses in game.</div>}
           {data.bonuses.map((b, i) => (
             <div key={i} className={`${card} border-blue-500/30`}>
               <div className="flex items-center gap-3 mb-3">
