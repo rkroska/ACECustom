@@ -14,7 +14,7 @@ using log4net;
 namespace ACE.Server.Command.Handlers
 {
     /// <summary>
-    /// /killrate (owner 2026-11-26, admins only): T11+ kills per character per clock hour, from this server run's counters
+    /// /killrate (owner 2026-11-26, admins only): T10+ kills per character per clock hour, from this server run's counters
     /// and the hours earlier runs saved to kill_rate_hour (KillRateTracker.Report). Read-only. It reads the database, so it
     /// runs on a pool thread, never the game thread that took the command. Times are UTC. The portal's Kill Rates page shows
     /// the same numbers as a table.
@@ -39,8 +39,8 @@ namespace ACE.Server.Command.Handlers
         /// <param name="session">The admin's session, or null at the server console.</param>
         /// <param name="parameters">The command's words.</param>
         [CommandHandler("killrate", AccessLevel.Admin, CommandHandlerFlag.None,
-            "T11+ kills per hour per character, including hours saved before a restart (read-only, times UTC).",
-            "/killrate [hours] - everyone with T11+ kills in the last hours (default 6)\n" +
+            "T10+ kills per hour per character, including hours saved before a restart (read-only, times UTC).",
+            "/killrate [hours] - everyone with T10+ kills in the last hours (default 6)\n" +
             "/killrate <character name> [hours] - that character hour by hour (default 12)\n" +
             "/killrate tier <N> [hours] - everyone whose own tier is N (default 6)")]
         public static void HandleKillRate(Session session, params string[] parameters)
@@ -147,7 +147,7 @@ namespace ACE.Server.Command.Handlers
             if (historyUnavailable)
                 msg(HistoryUnavailableNote);
 
-            var scope = tier.HasValue ? $"own tier T{tier}" : "T11+";
+            var scope = tier.HasValue ? $"own tier T{tier}" : "T10+";
             if (rows.Count == 0)
             {
                 msg($"No {scope} kills in the last {hours} hour{(hours == 1 ? "" : "s")}.");
@@ -180,7 +180,7 @@ namespace ACE.Server.Command.Handlers
             {
                 msg(ambiguous.Count > 1
                     ? $"\"{name}\" matches {ambiguous.Count} characters: {string.Join(", ", ambiguous.Take(8).Select(r => r.Name))}. Type more of the name."
-                    : $"No T11+ kills by \"{name}\" in the last {hours} hours. (Usage: /killrate <character name> [hours])");
+                    : $"No T10+ kills by \"{name}\" in the last {hours} hours. (Usage: /killrate <character name> [hours])");
                 return;
             }
 

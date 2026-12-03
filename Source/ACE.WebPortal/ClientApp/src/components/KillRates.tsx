@@ -77,10 +77,10 @@ function parseHours(raw: string | null): HourOption {
   return (HOUR_OPTIONS as readonly string[]).includes(raw ?? '') ? (raw as HourOption) : DEFAULT_HOURS
 }
 
-/** The own-tier filter from the URL (?tier=11-25); null = all tiers. */
+/** The own-tier filter from the URL (?tier=10-25; T10 = Thaelaryn Island); null = all tiers. */
 function parseTier(raw: string | null): number | null {
   const n = Number(raw)
-  return Number.isInteger(n) && n >= 11 && n <= 25 ? n : null
+  return Number.isInteger(n) && n >= 10 && n <= 25 ? n : null
 }
 
 /** A sortable column: a summary column, or one clock hour ("h" + its unix start, sorted by that hour's own-tier kills). */
@@ -240,7 +240,7 @@ const CHIP = 'inline-flex items-center gap-1.5 rounded-md border border-neutral-
 const BTN = 'inline-flex items-center gap-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 px-2.5 py-1 text-xs font-semibold text-neutral-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500'
 
 /**
- * Kill Rates: T11+ kills per character per clock hour (the same numbers as the in-game /killrate), across server restarts.
+ * Kill Rates: T10+ kills per character per clock hour (the same numbers as the in-game /killrate), across server restarts.
  * One row per character: a pinned name and average, the rest of the summary, then one column per hour, newest first.
  * URL state: ?hours=&tier=&style=&q=&now=&sort=&dir=&page=&size=. Clicks (window, filters, sort, page) add a browser
  * history entry, so Back undoes them one at a time; typing in the search box replaces the current entry.
@@ -596,8 +596,10 @@ export default function KillRates() {
               className="absolute right-0 top-full mt-2 z-40 w-[min(34rem,90vw)] rounded-xl border border-neutral-700 bg-neutral-900 p-3 shadow-2xl text-xs leading-relaxed text-neutral-300"
             >
               <p>
-                Kills of T11-T25 Zone Control monsters that pay kill XP or luminance, credited to the top damager (a pet&apos;s
-                kill to its owner). Fellowship and Zone Share members are not counted, and neither are mules. Each hour cell is
+                Kills of T11-T25 Zone Control monsters and of T10 (Thaelaryn Island) monsters that pay kill XP or luminance,
+                credited to the top damager (a pet&apos;s kill to its owner). Fellowship and Zone Share members are not counted,
+                and neither are mules. A character with no T11+ own tier has own tier T10; a T11+ character&apos;s T10 kills
+                are off-tier kills, like any other tier&apos;s. Each hour cell is
                 that hour&apos;s kills <b>at the character&apos;s own tier</b>; <i>188 (389)</i> means 188 own-tier kills of 389 in
                 all. The average uses only clean hours: full hours (first kill in the first {data?.partHourSlackMinutes ?? 5}{' '}
                 minutes, last in the last {data?.partHourSlackMinutes ?? 5}) with at least{' '}
@@ -747,9 +749,9 @@ export default function KillRates() {
             <div className="flex-1 flex flex-col items-center justify-center gap-3 p-10 text-sm text-neutral-400">
               {all.length === 0 ? (
                 hours.endsWith('d') ? (
-                  <>No T11+ kills in the last {parseInt(hours, 10)} days of saved history.</>
+                  <>No T10+ kills in the last {parseInt(hours, 10)} days of saved history.</>
                 ) : (
-                  <>No T11+ kills in the last {hours} hours.</>
+                  <>No T10+ kills in the last {hours} hours.</>
                 )
               ) : (
                 <>
@@ -801,10 +803,10 @@ export default function KillRates() {
                       {sortHead('hrs', 'Clean hrs', 'Clean hours in the average')}
                     </th>
                     <th className={`${TH} ${WIDE_ONLY} text-right`} aria-sort={ariaSort('share')}>
-                      {sortHead('share', 'On-tier %', 'Own-tier kills as a share of all T11+ kills in the window')}
+                      {sortHead('share', 'On-tier %', 'Own-tier kills as a share of all T10+ kills in the window')}
                     </th>
                     <th className={`${TH} ${WIDE_ONLY} text-right`} aria-sort={ariaSort('kills')}>
-                      {sortHead('kills', 'All kills', 'All T11+ kills in the window, any tier')}
+                      {sortHead('kills', 'All kills', 'All T10+ kills in the window, any tier')}
                     </th>
                     {hourRows.map((start, i) => {
                       const key: SortKey = `h${start}`

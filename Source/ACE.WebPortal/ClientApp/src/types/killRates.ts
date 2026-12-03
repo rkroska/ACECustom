@@ -10,7 +10,7 @@ export interface KillRateHour {
   ownTier: number
   /** Own-tier kills that hour. */
   own: number
-  /** All T11+ kills that hour. */
+  /** All T10+ kills that hour. */
   total: number
   /** Kills per tier ("15": 730), only tiers with kills. */
   byTier: Record<string, number>

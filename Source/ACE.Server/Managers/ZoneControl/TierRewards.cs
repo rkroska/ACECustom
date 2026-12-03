@@ -39,6 +39,8 @@ namespace ACE.Server.Managers.ZoneControl
         /// Called once per creature death (Creature.OnDeath), on the victim's thread. For a T11+ zone kill that pays kill XP or
         /// luminance it resolves the online top damager, counts the kill for staff kill rates (KillRateTracker - before, and
         /// independent of, the coin checks), then hands the Prestige Coin credit to the player's thread when the zone pays coins.
+        /// A T10 kill (Thaelaryn Island) that pays kill XP or luminance is counted for staff kill rates the same way, and earns
+        /// nothing.
         /// </summary>
         public static void OnCreatureKilled(Creature victim)
         {
@@ -48,7 +50,11 @@ namespace ACE.Server.Managers.ZoneControl
                     return;
 
                 var killTier = TierRewardScale.KillTier(victim);
-                if (killTier == 0)
+
+                // staff kill rates also count T10 (Thaelaryn Island) kills, which pay no coins; the region test is a landblock
+                // lookup, and only for kills outside the T11+ zones
+                var rateTier = KillRateStore.TrackedTier(killTier, killTier == 0 ? ZoneControlManager.RegionAt(victim) : null);
+                if (rateTier == 0)
                     return;
 
                 // only kills that pay kill XP or luminance (the bounty rule): a summoned add or a no-XP spawn is no coin farm
@@ -66,7 +72,11 @@ namespace ACE.Server.Managers.ZoneControl
                 // staff kill rates (2026-11-26): every coin kill is counted, whether or not this zone pays coins or the falloff cuts them.
                 // The style is two plain field reads on the killer (stance, last cast school): no inventory, no thread hop.
                 var style = KillRateTracker.StyleOf(top.PetOwner != null, player.CombatMode, player.LastSuccessCast_School);
-                KillRateTracker.Record(player, killTier, style);
+                KillRateTracker.Record(player, rateTier, style);
+
+                // a T10 kill is counted only: no Prestige Coins below T11
+                if (killTier == 0)
+                    return;
 
                 // read once here so a value changed mid-kill cannot disagree with itself; the dip is applied on the player's thread
                 var zoneValue = TierRewardScale.ZoneValue(killTier);

@@ -177,7 +177,7 @@ namespace ACE.Server.Managers.ZoneControl
             return JsonConvert.SerializeObject(map);
         }
 
-        /// <summary>The stored JSON back to kills per tier (index tier - MinTier); tiers outside T11-T25 and bad values are ignored.</summary>
+        /// <summary>The stored JSON back to kills per tier (index tier - MinTier); tiers outside T10-T25 and bad values are ignored.</summary>
         internal static int[] ParseTiers(string json)
         {
             var kills = new int[KillRateStore.TierCount];
@@ -265,7 +265,7 @@ CREATE TABLE IF NOT EXISTS `kill_rate_hour` (
   `partial` TINYINT(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`character_id`, `hour_utc`, `run_id`),
   KEY `ix_kill_rate_hour_hour` (`hour_utc`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Staff kill rates: T11+ kills per character per UTC hour, one row per server run (KillRateHistory)';";
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Staff kill rates: T10+ kills per character per UTC hour, one row per server run (KillRateHistory)';";
 
         /// <summary>A stored UTC DATETIME (read back without a kind) as unix seconds.</summary>
         private static long Unix(DateTime utc) => new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc)).ToUnixTimeSeconds();

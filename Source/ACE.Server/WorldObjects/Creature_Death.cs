@@ -113,6 +113,7 @@ namespace ACE.Server.WorldObjects
             ItemBounties.OnCreatureKilled(this);
 
             // Tier rewards (owner 2026-10-24): Prestige Coins for the top damager of a T11+ Zone Control kill. Bounties pay none.
+            // It also counts T10 and T11+ kills for staff kill rates (KillRateTracker); T10 kills earn no coins.
             ACE.Server.Managers.ZoneControl.TierRewards.OnCreatureKilled(this);
 
             // Triune earning (owner 2026-11-01): Triune Weave per own-tier T15+ kill, weekly floor / ceiling bands per tier.
