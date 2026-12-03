@@ -128,7 +128,8 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>
         /// Every saved row from <paramref name="fromHour"/> to <paramref name="toHour"/> (UTC hour numbers, both included), all
-        /// server runs. Throws when the database can't be read: the portal turns that into an error, never an empty report.
+        /// server runs. Throws when the database can't be read: a daily report (7d / 30d) then fails with an error, never an
+        /// empty report; an hourly one (KillRateTracker.Report) shows this run's hours from memory and flags HistoryUnavailable.
         /// </summary>
         public static List<KillRateStore.HourRecord> Load(long fromHour, long toHour)
         {
@@ -278,7 +279,8 @@ CREATE TABLE IF NOT EXISTS `kill_rate_hour` (
             return con;
         }
 
-        /// <summary>A command on <paramref name="con"/> with a short timeout: this runs on a timer, never worth a long wait.</summary>
+        /// <summary>A command on <paramref name="con"/> with a short timeout: the timer's writes and the staff reports (portal,
+        /// /killrate) are never worth a long wait.</summary>
         private static DbCommand NewCommand(DbConnection con)
         {
             var cmd = con.CreateCommand();
