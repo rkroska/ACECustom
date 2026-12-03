@@ -89,6 +89,16 @@ namespace ACE.Server.Managers.CommunityGoals
 
         /// <summary>The value the goal set, invariant culture. At the end the original comes back only if the setting still holds this.</summary>
         public string Applied { get; set; }
+
+        /// <summary>
+        /// True once the database is confirmed to hold <see cref="Applied"/> (the activation write landed). After a restart, a
+        /// setting holding <see cref="Original"/> again was then put back by hand and is left alone; while false it is a lost
+        /// write and the bonus value is put back.
+        /// </summary>
+        public bool Written { get; set; }
+
+        /// <summary>The goal this record belongs to (set on records in <see cref="CommunityGoalStore.Restoring"/>).</summary>
+        public string GoalId { get; set; }
     }
 
     /// <summary>One account's part in the current round.</summary>
@@ -203,14 +213,77 @@ namespace ACE.Server.Managers.CommunityGoals
         public int Version { get; set; } = 1;
         public List<CommunityGoal> Goals { get; set; } = new();
         public List<PendingReward> Pending { get; set; } = new();
+
+        /// <summary>
+        /// Settings put back at a bonus end whose database write is not confirmed yet. Kept (and retried) until it is, so a crash
+        /// in between can never leave the bonus value stored with no record of what to put back.
+        /// </summary>
+        public List<AppliedSetting> Restoring { get; set; } = new();
     }
 
     /// <summary>
     /// The pure rules: how much of a hand-in or a completion counts, and when a round's timers have run out. No database,
     /// no world - unit tested (CommunityGoalTests).
     /// </summary>
+    /// <summary>What startup recovery does with one setting of a bonus that was on when the server stopped.</summary>
+    public enum ActiveRecovery { Nothing, PutBonusBack, LeftReverted }
+
+    /// <summary>What startup recovery does with a setting whose put-back at a bonus end was not confirmed written.</summary>
+    public enum RestoreRecovery { Drop, PutOriginalBack, Confirm }
+
     public static class CommunityGoalRules
     {
+        /// <summary>
+        /// A bonus on at the restart: the setting reads <paramref name="current"/>. Holding the old value again means either
+        /// the activation write was lost (put the bonus back) or, once the write was confirmed, an admin put it back by hand
+        /// (leave it).
+        /// </summary>
+        public static ActiveRecovery RecoverActive(string current, AppliedSetting a)
+        {
+            if (a == null || current == null || current != a.Original || current == a.Applied)
+                return ActiveRecovery.Nothing;
+            return a.Written ? ActiveRecovery.LeftReverted : ActiveRecovery.PutBonusBack;
+        }
+
+        /// <summary>
+        /// A bonus end whose put-back was not confirmed written. Another active goal that holds the setting owns it now (drop);
+        /// still the bonus value: put the old value back; the old value: confirm it is written; anything else was set by hand
+        /// (drop).
+        /// </summary>
+        public static RestoreRecovery RecoverRestoring(string current, AppliedSetting r, bool heldByActiveGoal)
+        {
+            if (r == null || current == null || heldByActiveGoal)
+                return RestoreRecovery.Drop;
+            if (current == r.Original)
+                return RestoreRecovery.Confirm;
+            if (current == r.Applied)
+                return RestoreRecovery.PutOriginalBack;
+            return RestoreRecovery.Drop;
+        }
+
+        /// <summary>
+        /// All or nothing: the settings a goal switches on, each with its current value as the one to put back. Null (and the
+        /// first bad "key=value" in <paramref name="bad"/>) when any of them is not a valid server setting any more, so a bonus
+        /// never starts with only some of its settings. <paramref name="typeOf"/> gives a setting's type (null = no such
+        /// setting), <paramref name="currentOf"/> its value now.
+        /// </summary>
+        public static List<AppliedSetting> PlanSettings(IEnumerable<GoalSetting> settings, Func<string, string> typeOf, Func<string, string, string> currentOf, out string bad)
+        {
+            bad = null;
+            var plan = new List<AppliedSetting>();
+            foreach (var s in settings ?? Array.Empty<GoalSetting>())
+            {
+                var type = s == null ? null : typeOf(s.Key);
+                if (type == null || !TryParse(type, s.Value, out var value))
+                {
+                    bad = s == null ? "(empty)" : $"{s.Key}={s.Value}";
+                    return null;
+                }
+                plan.Add(new AppliedSetting { Key = s.Key, Type = type, Original = currentOf(s.Key, type), Applied = Format(value) });
+            }
+            return plan;
+        }
+
         /// <summary>
         /// How many of <paramref name="offered"/> items or completions count: never past the target, and never past the
         /// account's limit for the round (<paramref name="maxPerAccount"/> 0 = no limit). 0 when nothing more counts.

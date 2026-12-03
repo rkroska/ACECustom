@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Threading.Tasks;
 
 using log4net;
 using Newtonsoft.Json;
@@ -80,21 +81,48 @@ namespace ACE.Server.Managers.CommunityGoals
                 if (_loadFailed)
                     return;
 
-                // A bonus that was on when the server stopped: the database may hold the old value (the config write
-                // drains every 5 minutes, a crash can lose it). Put the bonus value back where the setting still holds the
-                // old one; an expired bonus is ended by the first tick.
+                // A bonus that was on when the server stopped: the database may hold the old value (the setting write runs
+                // after the store save, a crash can lose it). Put the bonus value back where that write was never confirmed;
+                // once it was, the old value means an admin put it back by hand, and it stays. An expired bonus is ended by
+                // the first tick. The tick confirms the writes (ConfirmPending).
                 foreach (var goal in _store.Goals.Where(g => g.State == GoalState.Active))
                 {
                     foreach (var a in goal.Applied)
                     {
                         var now = CurrentValue(a.Key, a.Type);
-                        if (now != null && now == a.Original && now != a.Applied && CommunityGoalRules.TryParse(a.Type, a.Applied, out var v))
+                        switch (CommunityGoalRules.RecoverActive(now, a))
                         {
-                            Set(a.Key, a.Type, v);
-                            log.Info($"[CommunityGoal] {goal.Id}: put the bonus value of {a.Key} back ({a.Applied}) after the restart");
+                            case ActiveRecovery.PutBonusBack when CommunityGoalRules.TryParse(a.Type, a.Applied, out var v) && Set(a.Key, a.Type, v):
+                                log.Info($"[CommunityGoal] {goal.Id}: put the bonus value of {a.Key} back ({a.Applied}) after the restart");
+                                break;
+                            case ActiveRecovery.LeftReverted:
+                                log.Warn($"[CommunityGoal] {goal.Id}: {a.Key} is {now}, its old value - put back by hand during the bonus, so it is left as it is");
+                                break;
                         }
                     }
                 }
+
+                // Bonus ends whose put-back was not confirmed written before the stop: finish them.
+                foreach (var r in _store.Restoring.ToList())
+                {
+                    var now = CurrentValue(r.Key, r.Type);
+                    var held = _store.Goals.Any(g => g.State == GoalState.Active && g.Applied.Any(a => SameSetting(a.Key, r.Key)));
+                    switch (CommunityGoalRules.RecoverRestoring(now, r, held))
+                    {
+                        case RestoreRecovery.PutOriginalBack when CommunityGoalRules.TryParse(r.Type, r.Original, out var o) && Set(r.Key, r.Type, o):
+                            log.Info($"[CommunityGoal] {r.GoalId}: put {r.Key} back to {r.Original} after the restart (the bonus had ended)");
+                            break;
+                        case RestoreRecovery.Confirm:
+                            break;
+                        default:
+                            log.Info($"[CommunityGoal] {r.GoalId}: {r.Key} is {now}; nothing to put back");
+                            _store.Restoring.Remove(r);
+                            _dirty = true;
+                            break;
+                    }
+                }
+                if (_dirty)
+                    Save();
             }
         }
 
@@ -125,6 +153,7 @@ namespace ACE.Server.Managers.CommunityGoals
             s ??= new CommunityGoalStore();
             s.Goals ??= new();
             s.Pending ??= new();
+            s.Restoring ??= new();
             foreach (var g in s.Goals)
             {
                 g.Wcids ??= new();
@@ -308,6 +337,8 @@ namespace ACE.Server.Managers.CommunityGoals
 
                 if (_dirty)
                     Save();
+
+                ConfirmPending();
             }
 
             foreach (var m in messages)
@@ -530,25 +561,27 @@ namespace ACE.Server.Managers.CommunityGoals
             }
 
             var wasWaiting = goal.State == GoalState.Waiting;
+            var hasBonusTime = goal.DurationHours > 0;
 
-            goal.Applied = new List<AppliedSetting>();
-            foreach (var s in goal.Settings)
+            // all or nothing: a setting that no longer exists (a deploy removed or renamed it) holds the whole bonus back
+            string bad = null;
+            var plan = hasBonusTime
+                ? CommunityGoalRules.PlanSettings(goal.Settings, SettingType, CurrentValue, out bad)
+                : new List<AppliedSetting>();
+            if (plan == null)
             {
-                var type = SettingType(s.Key);
-                if (type == null || !CommunityGoalRules.TryParse(type, s.Value, out var value))
+                if (_warnedInvalid.Add(goal.Id))
+                    log.Error($"[CommunityGoal] {goal.Id}: setting {bad} is not a valid server setting any more; the bonus waits (no setting changed) until the goal is fixed");
+                if (goal.State != GoalState.Waiting)
                 {
-                    log.Error($"[CommunityGoal] {goal.Id}: setting {s.Key}={s.Value} is not a valid server setting any more; skipped");
-                    continue;
+                    goal.State = GoalState.Waiting;
+                    _dirty = true;
+                    messages.Add($"[Community Goal] {goal.Name} is reached! Its bonus is on hold for now.");
+                    PayContributors(goal, now);
                 }
-                var original = CurrentValue(s.Key, type);
-                if (!Set(s.Key, type, value))
-                {
-                    log.Error($"[CommunityGoal] {goal.Id}: could not set {s.Key}={s.Value}; skipped");
-                    continue;
-                }
-                goal.Applied.Add(new AppliedSetting { Key = s.Key, Type = type, Original = original, Applied = CommunityGoalRules.Format(value) });
-                log.Info($"[CommunityGoal] {goal.Id}: {s.Key} {original} -> {CommunityGoalRules.Format(value)}");
+                return;
             }
+            _warnedInvalid.Remove(goal.Id);
 
             goal.Completions++;
             _dirty = true;
@@ -558,8 +591,9 @@ namespace ACE.Server.Managers.CommunityGoals
             if (!wasWaiting)
                 PayContributors(goal, now);
 
-            if (goal.DurationHours > 0 && (goal.Applied.Count > 0 || goal.Bonuses.Count > 0))
+            if (hasBonusTime && (plan.Count > 0 || goal.Bonuses.Count > 0))
             {
+                goal.Applied = plan;
                 goal.State = GoalState.Active;
                 goal.ActiveSinceUtc = now;
                 goal.ActiveUntilUtc = now.AddHours(goal.DurationHours);
@@ -567,21 +601,43 @@ namespace ACE.Server.Managers.CommunityGoals
                 messages.Add(wasWaiting
                     ? $"[Community Goal] The {goal.Name} bonus is now on for {CommunityGoalRules.Span(TimeSpan.FromHours(goal.DurationHours))}!{what}"
                     : $"[Community Goal] {goal.Name} is reached! {goal.Progress:N0} / {goal.Target:N0}. The bonus is on for {CommunityGoalRules.Span(TimeSpan.FromHours(goal.DurationHours))}!{what}");
+
+                // the record of what to put back is stored BEFORE any setting changes: a crash after this finds the goal
+                // active and puts the bonus on (startup recovery), never a boosted setting with no record
+                Save();
+
+                foreach (var a in goal.Applied.ToList())
+                {
+                    if (CommunityGoalRules.TryParse(a.Type, a.Applied, out var value) && Set(a.Key, a.Type, value))
+                    {
+                        log.Info($"[CommunityGoal] {goal.Id}: {a.Key} {a.Original} -> {a.Applied}");
+                        Confirm(a.Key);
+                    }
+                    else
+                    {
+                        // validated above, so this means the setting vanished in between; nothing of it was changed
+                        log.Error($"[CommunityGoal] {goal.Id}: could not set {a.Key}={a.Applied}; skipped");
+                        goal.Applied.Remove(a);
+                        _dirty = true;
+                    }
+                }
             }
             else
             {
                 // no bonus time (a reward-only goal): straight to the cooldown
+                goal.Applied = new List<AppliedSetting>();
                 messages.Add($"[Community Goal] {goal.Name} is reached! {goal.Progress:N0} / {goal.Target:N0}.");
                 EndBonus(goal, now, messages, null);
             }
 
-            // settings were just switched: the record of what to put back must be stored now, not at the next batched save
-            Save();
+            if (_dirty)
+                Save();
         }
 
         /// <summary>Puts the settings back, then the cooldown (or a new round at once). Under _lock.</summary>
         private static void EndBonus(CommunityGoal goal, DateTime now, List<string> messages, string endedText)
         {
+            var restored = new List<string>();
             foreach (var a in goal.Applied)
             {
                 var current = CurrentValue(a.Key, a.Type);
@@ -591,7 +647,14 @@ namespace ACE.Server.Managers.CommunityGoals
                     continue;
                 }
                 if (CommunityGoalRules.TryParse(a.Type, a.Original, out var original) && Set(a.Key, a.Type, original))
+                {
+                    // kept in Restoring until the database is confirmed to hold the old value, so a crash before the write
+                    // still knows to put it back
+                    _store.Restoring.RemoveAll(r => SameSetting(r.Key, a.Key));
+                    _store.Restoring.Add(new AppliedSetting { Key = a.Key, Type = a.Type, Original = a.Original, Applied = a.Applied, GoalId = goal.Id });
+                    restored.Add(a.Key);
                     log.Info($"[CommunityGoal] {goal.Id}: {a.Key} back to {a.Original}");
+                }
                 else
                     log.Error($"[CommunityGoal] {goal.Id}: could not put {a.Key} back to {a.Original}");
             }
@@ -615,6 +678,8 @@ namespace ACE.Server.Managers.CommunityGoals
             }
 
             Save();
+            foreach (var key in restored)
+                Confirm(key);
         }
 
         /// <summary>A fresh round: progress 0, no contributors. Under _lock.</summary>
@@ -746,22 +811,88 @@ namespace ACE.Server.Managers.CommunityGoals
         };
 
         /// <summary>
-        /// Sets a server setting and writes it to the database at once (ServerConfig.SaveNow), not at the 5-minute drain:
-        /// in game 2026-11-29 a bonus that had ended still read 2.0 in the database for minutes, so a restart or a tree switch
-        /// in that window would have started the server with the bonus value and no goal left to end it.
+        /// Sets a server setting in memory only. The database write runs off the world thread (<see cref="Confirm"/>): a
+        /// config save can wait up to 2 s for the settings lock, too long for a tick or a hand-in.
         /// </summary>
-        private static bool Set(string key, string type, object value)
+        private static bool Set(string key, string type, object value) => type switch
         {
-            var ok = type switch
+            "double" => ServerConfig.SetValue(key, (double)value),
+            "long" => ServerConfig.SetValue(key, (long)value),
+            "bool" => ServerConfig.SetValue(key, (bool)value),
+            _ => false,
+        };
+
+        /// <summary>Settings whose database write is running now (canonical keys). Under _lock.</summary>
+        private static readonly HashSet<string> _confirming = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Goals whose invalid setting was logged already (so a waiting goal does not log every tick). Under _lock.</summary>
+        private static readonly HashSet<string> _warnedInvalid = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Under _lock: writes a setting to the database on a worker thread (ServerConfig.SaveNow), not at the 5-minute drain:
+        /// in game 2026-11-29 a bonus that had ended still read 2.0 in the database for minutes. When the write lands, the
+        /// goal's record says so (<see cref="AppliedSetting.Written"/>, or the Restoring entry goes); a busy settings lock is
+        /// retried by the next tick.
+        /// </summary>
+        private static void Confirm(string key)
+        {
+            var canonical = ServerConfig.CanonicalKey(key);
+            if (!_confirming.Add(canonical))
+                return;
+            Task.Run(() =>
             {
-                "double" => ServerConfig.SetValue(key, (double)value),
-                "long" => ServerConfig.SetValue(key, (long)value),
-                "bool" => ServerConfig.SetValue(key, (bool)value),
-                _ => false,
-            };
-            if (ok && !ServerConfig.SaveNow(key))
-                log.Warn($"[CommunityGoal] {key} is set but not yet written to the database (another settings save was running); the 5-minute drain writes it");
-            return ok;
+                var ok = false;
+                try
+                {
+                    ok = ServerConfig.SaveNow(key);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[CommunityGoal] writing {key} to the database failed: {ex.Message}");
+                }
+                lock (_lock)
+                {
+                    _confirming.Remove(canonical);
+                    if (ok)
+                        Confirmed(key);
+                }
+            });
+        }
+
+        /// <summary>Under _lock: the database now holds the setting's current value.</summary>
+        private static void Confirmed(string key)
+        {
+            // set again while the write ran (a bonus ended or started on the same setting): that value is not written yet
+            if (ServerConfig.IsPendingSave(key))
+            {
+                Confirm(key);
+                return;
+            }
+            var changed = false;
+            foreach (var goal in _store.Goals.Where(g => g.State == GoalState.Active))
+                foreach (var a in goal.Applied.Where(a => !a.Written && SameSetting(a.Key, key)))
+                    if (CurrentValue(a.Key, a.Type) == a.Applied)
+                    {
+                        a.Written = true;
+                        changed = true;
+                    }
+            if (_store.Restoring.RemoveAll(r => SameSetting(r.Key, key)) > 0)
+                changed = true;
+            if (changed)
+            {
+                _dirty = true;
+                Save();
+            }
+        }
+
+        /// <summary>Under _lock: retries the writes not confirmed yet (from the tick).</summary>
+        private static void ConfirmPending()
+        {
+            foreach (var goal in _store.Goals.Where(g => g.State == GoalState.Active))
+                foreach (var a in goal.Applied.Where(a => !a.Written))
+                    Confirm(a.Key);
+            foreach (var r in _store.Restoring)
+                Confirm(r.Key);
         }
 
         // ================================================================== admin edits (CommunityGoalCommands)

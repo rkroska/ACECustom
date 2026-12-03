@@ -167,5 +167,90 @@ namespace ACE.Server.Tests
             Assert.AreEqual(50, back.Goals[0].Target);
             Assert.AreEqual(1, back.Goals[0].Contributors[42].Count);
         }
+
+        // ------------------------------------------------------------ settings goals: activation plan and restart recovery
+
+        private static AppliedSetting Rec(bool written = false) => new() { Key = "k", Type = "double", Original = "1", Applied = "2", Written = written };
+
+        [TestMethod]
+        public void RecoverActive_LostWrite_PutsTheBonusBack()
+        {
+            Assert.AreEqual(ActiveRecovery.PutBonusBack, CommunityGoalRules.RecoverActive("1", Rec(written: false)));
+        }
+
+        [TestMethod]
+        public void RecoverActive_AdminRevertAfterTheWrite_IsLeftAlone()
+        {
+            Assert.AreEqual(ActiveRecovery.LeftReverted, CommunityGoalRules.RecoverActive("1", Rec(written: true)));
+        }
+
+        [TestMethod]
+        public void RecoverActive_BonusValueOrOtherValue_DoesNothing()
+        {
+            Assert.AreEqual(ActiveRecovery.Nothing, CommunityGoalRules.RecoverActive("2", Rec()));
+            Assert.AreEqual(ActiveRecovery.Nothing, CommunityGoalRules.RecoverActive("3", Rec()));
+            Assert.AreEqual(ActiveRecovery.Nothing, CommunityGoalRules.RecoverActive(null, Rec()));
+        }
+
+        [TestMethod]
+        public void RecoverRestoring_CoversEachCase()
+        {
+            Assert.AreEqual(RestoreRecovery.PutOriginalBack, CommunityGoalRules.RecoverRestoring("2", Rec(), heldByActiveGoal: false));
+            Assert.AreEqual(RestoreRecovery.Confirm, CommunityGoalRules.RecoverRestoring("1", Rec(), false));
+            Assert.AreEqual(RestoreRecovery.Drop, CommunityGoalRules.RecoverRestoring("3", Rec(), false));
+            Assert.AreEqual(RestoreRecovery.Drop, CommunityGoalRules.RecoverRestoring("2", Rec(), heldByActiveGoal: true));
+            Assert.AreEqual(RestoreRecovery.Drop, CommunityGoalRules.RecoverRestoring(null, Rec(), false));
+        }
+
+        [TestMethod]
+        public void PlanSettings_AllValid_RecordsOldValues()
+        {
+            var plan = CommunityGoalRules.PlanSettings(
+                new[] { new GoalSetting { Key = "a", Value = "2" }, new GoalSetting { Key = "b", Value = "true" } },
+                k => k == "a" ? "double" : "bool",
+                (k, t) => k == "a" ? "1" : "false",
+                out var bad);
+            Assert.IsNull(bad);
+            Assert.AreEqual(2, plan.Count);
+            Assert.AreEqual("1", plan[0].Original);
+            Assert.AreEqual("2", plan[0].Applied);
+            Assert.AreEqual("false", plan[1].Original);
+            Assert.AreEqual("true", plan[1].Applied);
+            Assert.IsFalse(plan[0].Written);
+        }
+
+        [TestMethod]
+        public void PlanSettings_OneMissingSetting_PlansNothing()
+        {
+            var plan = CommunityGoalRules.PlanSettings(
+                new[] { new GoalSetting { Key = "a", Value = "2" }, new GoalSetting { Key = "gone", Value = "3" } },
+                k => k == "a" ? "double" : null,
+                (k, t) => "1",
+                out var bad);
+            Assert.IsNull(plan);
+            Assert.AreEqual("gone=3", bad);
+        }
+
+        [TestMethod]
+        public void PlanSettings_BadValue_PlansNothing()
+        {
+            var plan = CommunityGoalRules.PlanSettings(new[] { new GoalSetting { Key = "a", Value = "abc" } }, k => "double", (k, t) => "1", out var bad);
+            Assert.IsNull(plan);
+            Assert.AreEqual("a=abc", bad);
+        }
+
+        [TestMethod]
+        public void Store_RestoringAndWritten_RoundTrip()
+        {
+            var settings = new JsonSerializerSettings { ContractResolver = new DefaultContractResolver(), ObjectCreationHandling = ObjectCreationHandling.Replace };
+            var store = new CommunityGoalStore();
+            store.Restoring.Add(new AppliedSetting { Key = "k", Type = "double", Original = "1", Applied = "2", GoalId = "g1" });
+            var back = JsonConvert.DeserializeObject<CommunityGoalStore>(JsonConvert.SerializeObject(store, settings), settings);
+            Assert.AreEqual(1, back.Restoring.Count);
+            Assert.AreEqual("g1", back.Restoring[0].GoalId);
+
+            var old = JsonConvert.DeserializeObject<AppliedSetting>("{\"Key\":\"k\",\"Original\":\"1\",\"Applied\":\"2\"}", settings);
+            Assert.IsFalse(old.Written, "records stored before this change read as not confirmed, so a restart still puts the bonus back");
+        }
     }
 }
