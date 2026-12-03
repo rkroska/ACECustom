@@ -44,6 +44,7 @@ import AuditLog from './components/AuditLog'
 import PyrealLedger from './components/PyrealLedger'
 import Economy from './components/Economy'
 import KillRates from './components/KillRates'
+import DiscordRoles from './components/DiscordRoles'
 import CorpseFinder from './components/CorpseFinder'
 import PetNameApprovals from './components/admin/PetNameApprovals'
 
@@ -438,6 +439,12 @@ function App() {
 
           </ProtectedRoute>
 
+        } />
+
+        <Route path="/discord-roles" element={
+          <ProtectedRoute pageKey="discord-roles">
+            <DiscordRoles />
+          </ProtectedRoute>
         } />
 
 

@@ -247,6 +247,22 @@ namespace ACE.Server.Managers
             finally { System.Threading.Monitor.Exit(FlushLock); }
         }
 
+        /// <summary>
+        /// SaveNow for several keys at once: true only when every one of them has really been written, checked inside the save
+        /// lock (no other pass can be half way through one of them). False when the lock wasn't free within 2 s: not confirmed.
+        /// </summary>
+        public static bool SaveAllNow(params string[] keys)
+        {
+            if (!System.Threading.Monitor.TryEnter(FlushLock, TimeSpan.FromSeconds(2)))
+                return false;
+            try
+            {
+                WriteUpdatesToDbLocked();
+                return keys.All(key => !IsPendingSave(key));
+            }
+            finally { System.Threading.Monitor.Exit(FlushLock); }
+        }
+
         /// <summary>The property worker's pass (and the shutdown flush): write, then reload, under the save lock - so no save
         /// can complete between the reload reading a row and checking whether that key is still queued, and put the old row
         /// back over a value that was just saved.</summary>
@@ -1317,6 +1333,13 @@ namespace ACE.Server.Managers
         public static ConfigProperty<long> discord_performance_level { get; private set; } = new(1, "Controls Performance Alerts. 0=None, 1=Info (Overload/Queue), 2=Verbose (ActionLag/SlowSave).");
         public static ConfigProperty<long> discord_server_status_channel { get; private set; } = new(0, "Discord channel id for server status posts: online, restart scheduled/cancelled, offline (planned or stopped on purpose), and back online after a crash. 0 = off. Use /modifylong discord_server_status_channel <channel id>.");
         public static ConfigProperty<long> discord_ops_alert_channel { get; private set; } = new(0, "Discord channel id for staff alerts about server problems, e.g. an area where players keep getting stuck loading (stuck_area_*). 0 = off; the alert is still logged as [STUCK AREA]. Use /modifylong discord_ops_alert_channel <channel id>.");
+
+        // Discord Roles (owner 2026-12-02): the web portal's Discord Roles page sets these; /modify* works too
+        public static ConfigProperty<long> discord_event_role_id { get; private set; } = new(0, "Discord role id players give themselves with /event join (and drop with /event leave) or the Join/Leave Event buttons. 0 = off: the /event command is removed. Set it on the portal's Discord Roles page; a /modifylong change reaches /event within a minute.");
+        public static ConfigProperty<long> discord_retired_dev_role_id { get; private set; } = new(0, "Discord role id for retired devs. Retiring someone on the portal's Discord Roles page gives this role and takes away every discord_active_dev_role_ids role. 0 = not set.");
+        public static ConfigProperty<string> discord_active_dev_role_ids { get; private set; } = new("", "Comma-separated Discord role ids that mark an active dev (the first is the one 'make active' gives by default). Retiring someone takes all of them away. Empty = not set.");
+        public static ConfigProperty<long> discord_role_log_channel { get; private set; } = new(0, "Discord channel id for the record of changes made on the portal's Discord Roles page. 0 = the admin audit channel (Config.js Chat.AdminAuditId).");
+        public static ConfigProperty<string> discord_roles_admin_characters { get; private set; } = new("+Bananator,+Genji Glove,+Get Off My Lawn,+Faultless", "Characters whose accounts may use the portal's Discord Roles page (owner 2026-12-02); the account must also be an Admin account. Comma-separated, a leading + is optional. * = every Admin account; empty = nobody (the page is closed). Change: /modifystring discord_roles_admin_characters \"+Name One,+Name Two\"");
 
         // Stuck area alert: many different players unable to finish loading the same landblock (2026-11-20 Qalaba'r)
         public static ConfigProperty<long> stuck_area_min_players { get; private set; } = new(5, "Stuck area alert: this many DIFFERENT players stuck loading (forced out of portal space) in the same landblock within stuck_area_window_minutes raises a [STUCK AREA] alert. 0 = off. On 2026-11-20 the busiest normal landblock reached 3 in 30 min; Qalaba'r reached 6. Use /modifylong stuck_area_min_players <n>.");

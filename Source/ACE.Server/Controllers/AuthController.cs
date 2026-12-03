@@ -83,7 +83,7 @@ namespace ACE.Server.Web.Controllers
                     username = account.AccountName,
                     accessLevel,
                     lastLogin = account.LastLoginTime,
-                    pageAccess = PortalAccessManager.GetAccessMap(accessLevel),
+                    pageAccess = PortalAccessManager.GetAccessMap(accessLevel, account.AccountId),
                 });
             }
             catch (Exception ex)
@@ -138,7 +138,7 @@ namespace ACE.Server.Web.Controllers
                 username,
                 accessLevel,
                 accountId = uint.Parse(accountIdStr ?? "0"),
-                pageAccess = PortalAccessManager.GetAccessMap(accessLevel),
+                pageAccess = PortalAccessManager.GetAccessMap(accessLevel, uint.TryParse(accountIdStr, out var meAccountId) ? meAccountId : null),
             });
         }
 
