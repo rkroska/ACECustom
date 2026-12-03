@@ -83,6 +83,27 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void RegisterPage_FitsTheSectionToAHeadingTheMenuLayoutAccepts()
+        {
+            ModWeb.RegisterPage("testmod", "long", "Long", section: " Line" + (char)10 + "one " + new string('x', 60));
+            ModWeb.RegisterPage("testmod", "blank", "Blank", section: " " + (char)9 + " ");
+
+            var pages = ModWeb.PagesFor(AccessLevel.Admin).Where(p => p.Mod == "testmod").ToDictionary(p => p.Key);
+
+            Assert.AreEqual("Line one " + new string('x', 31), pages["long"].Section);
+            Assert.IsNull(pages["blank"].Section);
+
+            var change = new ModMenuLayoutChange
+            {
+                Pages = new System.Collections.Generic.Dictionary<string, ModMenuPlacement>
+                {
+                    ["testmod/long"] = new ModMenuPlacement { Heading = pages["long"].Section },
+                },
+            };
+            Assert.IsNotNull(new ModMenuLayout().With(change, out var error), error);
+        }
+
+        [TestMethod]
         public void Unregister_RemovesOnlyThatMod()
         {
             ModWeb.RegisterFiles("testmod", root);

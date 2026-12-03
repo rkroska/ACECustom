@@ -95,7 +95,7 @@ namespace ACE.Server.Web
                 Key = key,
                 Title = title.Trim(),
                 Url = $"/mods/{mod}/{path}",
-                Section = string.IsNullOrWhiteSpace(section) ? null : section.Trim(),
+                Section = ModMenuLayout.FitHeading(section),
                 Icon = icon,
                 MinAccess = minAccess,
                 Order = order,

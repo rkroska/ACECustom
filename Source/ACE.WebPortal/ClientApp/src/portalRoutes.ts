@@ -26,8 +26,10 @@ import {
   Landmark,
   SlidersHorizontal,
   Gauge,
+  LayoutList,
   MessageCircle,
 } from 'lucide-react'
+import { headingKey } from './modPages'
 
 export interface PortalRouteDefinition {
   key: string
@@ -67,6 +69,18 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'events', path: '/events', label: 'Server Events', section: 'Server Management', icon: Calendar },
   { key: 'portal-security', path: '/portal-security', label: 'Portal Security', section: 'Server Management', icon: Shield },
   { key: 'patch-notes-admin', path: '/patch-notes/manage', label: 'Manage Patch Notes', section: 'Server Management', icon: FileText },
+  { key: 'menu-layout', path: '/menu-layout', label: 'Menu Layout', section: 'Server Management', icon: LayoutList },
   { key: 'discord-roles', path: '/discord-roles', label: 'Discord Roles', section: 'Server Management', icon: MessageCircle },
 ]
+
+/** Entries the menu lists at the top, outside Admin Tools. */
+export const TOP_LEVEL_ROUTE_KEYS = ['characters', 'leaderboards', 'pet-guide', 'dressing-room']
+
+/** The portal's own Admin Tools headings, in menu order. Mod pages can be placed under them. */
+export const ADMIN_HEADINGS = Array.from(
+  new Set(PORTAL_ROUTES.filter(r => !TOP_LEVEL_ROUTE_KEYS.includes(r.key)).map(r => r.section ?? 'Other')),
+)
+
+export const builtInAdminHeading = (name: string) =>
+  ADMIN_HEADINGS.find(h => headingKey(h) === headingKey(name.trim()))
 
