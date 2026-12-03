@@ -241,7 +241,7 @@ namespace ACE.Server.Managers.ZoneControl
             None = 0,   // retired / specials - never drawn as a line
             Trash,      // 32 Spell Duration, 25 Armor Level
             Mid,        // 28 Damage Rating, 29 Crit Damage Rating, 19 Max Health, 31 Healing Boost, 49 Reinforced
-            Chase,      // 33 Crit Chance, 43 All Attributes, 47 Pct Max Health, 48 Life on Hit
+            Chase,      // 33 Crit Chance, 47 Max Health Pct, 48 Life on Hit, 54 Cast on Strike - the key lines: no common Salvage Bag adds or removes one (GearEssences.IsChase)
             Always,     // 50 Damage Resist, 51 Crit Damage Resist, 52 Crit Resist, 53 Nether Resist - own chance, outside the modifier min / cap
         }
 
@@ -649,6 +649,9 @@ namespace ACE.Server.Managers.ZoneControl
         {
             if (wo == null || def == null)
                 return 0;
+            // a stamp never goes past the band's max: only a Bag of Madness regrade may (ZoneStatResolver's OVER-MAX notes), and
+            // the record (AddLine) clamps here too, so the props and the record always agree
+            grade = Math.Clamp(grade, 0, ZoneStatResolver.GradeMax);
             if (def.SetsProtection)
             {
                 var rank = ZoneStatResolver.ValueFor(band.Min, band.Max, grade);

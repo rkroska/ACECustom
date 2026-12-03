@@ -201,9 +201,6 @@ namespace ACE.Server.WorldObjects
 
             ZoneLockMaxHealthTick();
 
-            // reward tier (2026-11-17): the highest tier gem in the pack, read here on the player's own thread
-            RefreshOwnedGemTier();
-
             // T11+ gear lines on the character panel: catches what no equip event marks - the zone lock flipping at a
             // border, a gear-lock spot, a zone with another line cap, a ladder re-resolve. Sends nothing when nothing changed.
             SyncZcGearDisplay();
@@ -227,6 +224,9 @@ namespace ACE.Server.WorldObjects
             PK_DeathTick();
 
             GagsTick();
+
+            // quest-gated objects (Player_QuestVisibility.cs): hide the ones whose quest timer ran out
+            QuestGatedObjectsTick();
 
             PhysicsObj.ObjMaint.DestroyObjects();
 

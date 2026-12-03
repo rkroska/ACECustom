@@ -82,14 +82,22 @@ namespace ACE.Server.Managers.WeaponScaling
         /// exclude BOTH launchers and casters, because those two lanes scale through a MOD
         /// instead.</summary>
         private static bool TryResolve(WorldObject weapon, out double k, out WeaponScalingTier tierRow)
+            => TryResolve(weapon, WeaponScalingManager.Current, out k, out tierRow);
+
+        /// <summary>TryResolve against an explicit config (the live one above; tests pass their own).</summary>
+        /// <param name="weapon">The weapon.</param>
+        /// <param name="cfg">The weapon-scaling config.</param>
+        /// <param name="k">The resolved family k at the weapon's quality.</param>
+        /// <param name="tierRow">The weapon's tier row.</param>
+        /// <returns>True when the weapon is stamped and its family and tier resolve.</returns>
+        private static bool TryResolve(WorldObject weapon, WeaponScalingConfig cfg, out double k, out WeaponScalingTier tierRow)
         {
             k = 0;
             tierRow = null;
 
-            if (weapon == null)
+            if (weapon == null || cfg == null)
                 return false;
 
-            var cfg = WeaponScalingManager.Current;
             if (!cfg.Enabled)
                 return false;
 
@@ -220,6 +228,22 @@ namespace ACE.Server.Managers.WeaponScaling
                 return 1f;
             return (float)WeaponScalingManager.EvNormalization(vEff);
         }
+
+        /// <summary>True when this launcher's damage modifier comes from weapon scaling (the system is on and the launcher is
+        /// stamped with a family, tier and quality), i.e. <see cref="TryGetLauncherDamageMod"/> would succeed. Cheap: no
+        /// holder, no tier steps. Used to keep the crossbow attribute factor (SkillFormula.BowAttributeFactor) to the
+        /// weapon-scaled launchers it was measured on.</summary>
+        /// <param name="weapon">The launcher.</param>
+        /// <returns>True for a weapon-scaled launcher.</returns>
+        public static bool IsScaledLauncher(WorldObject weapon)
+            => IsScaledLauncher(weapon, WeaponScalingManager.Current);
+
+        /// <summary><see cref="IsScaledLauncher(WorldObject)"/> against an explicit config (tests: no store needed).</summary>
+        /// <param name="weapon">The launcher.</param>
+        /// <param name="cfg">The weapon-scaling config to resolve against.</param>
+        /// <returns>True for a weapon-scaled launcher under <paramref name="cfg"/>.</returns>
+        internal static bool IsScaledLauncher(WorldObject weapon, WeaponScalingConfig cfg)
+            => weapon is MissileLauncher && TryResolve(weapon, cfg, out _, out _);
 
         /// <summary>Launcher grading (owner 2026-08-01): bows have ALWAYS scaled through their
         /// damage modifier — the multiplier applies to (ammo + Blood Drinker + elemental), and BD
@@ -429,8 +453,9 @@ namespace ACE.Server.Managers.WeaponScaling
 
         /// <summary>The crit-damage term: kc(quality) x melee_missile_aug_crit_modifier x
         /// min(matching combat augs, tier cap) — the aug-pegged crit floor. Composed via
-        /// Math.Max against the CriticalMultiplier/Crippling Blow path, so zone crit cards
-        /// stay the jackpot above it. 0 under the same gates as the flat term.</summary>
+        /// Math.Max against the CriticalMultiplier/Crippling Blow path. Since 2026-11-26 a Zone Control
+        /// Crushing Blow card is no longer in that max on the endgame path - it multiplies the final crit
+        /// instead (CrushCritBonus). 0 under the same gates as the flat term.</summary>
         public static float GetCritDamageBonus(WorldObject weapon, Creature wielder)
         {
             if (!(wielder is Player player) || weapon == null)
@@ -447,7 +472,8 @@ namespace ACE.Server.Managers.WeaponScaling
         /// <summary>The same aug-pegged crit floor for a Zone Control HAND-CAST war / void / life spell (owner 2026-10-04, "spell crits
         /// same as melee"): kc(wand quality) x melee_missile_aug_crit_modifier x min(the spell school's augs, tier cap). The
         /// caller (SpellProjectile / Player_Magic rings, gated by Creature.ZcSpellCritMirrorsMelee) composes it with Math.Max
-        /// against the wand's Crushing exactly as GetWeaponCritDamageMod does for melee. Without it a claw's crit mod read
+        /// against the wand's crit multiplier exactly as GetWeaponCritDamageMod does for melee (the wand's Crushing Blow card is
+        /// out of that max on this path since 2026-11-26 - a bonus on the final crit, CrushCritBonus). Without it a claw's crit mod read
         /// 3.1 (T11) .. 13.9 (T25) while the wand stayed on Crushing 2.9 .. 5.6, so spell crits landed at 2.8x .. 2.1x.</summary>
         public static float GetSpellCritDamageBonus(WorldObject caster, Creature wielder, long schoolAugs)
         {

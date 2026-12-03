@@ -1377,6 +1377,12 @@ namespace ACE.Server.Managers.ZoneControl
             return GoverningZoneRef(wo);
         }
 
+        /// <summary>True when this object stands in an enabled Zone Control zone at an endgame layer (v11+, <see cref="EndgameZoneRef"/>),
+        /// with Zone Control on - the same test Zone Share and the zone-wide bounty use. Lock-free snapshot read.</summary>
+        /// <param name="wo">The object (usually a player).</param>
+        /// <returns>True inside a v11+ Zone Control zone.</returns>
+        public static bool InEndgameZone(WorldObject wo) => EndgameZoneRef(wo) != null;
+
         /// <summary>
         /// Zone Share (owner 2026-09-23): the name of the Zone Share zone this player stands in, or null. The zone that
         /// governs the spot decides - most-specific wins, as everywhere else - so a small zone inside a bigger one shares only

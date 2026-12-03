@@ -36,6 +36,13 @@ namespace ACE.Server.Entity
         public bool ShareXP;   // determined by the leader's 'ShareFellowshipExpAndLuminance' client option when fellowship is created
         public bool ShareLoot; // determined by the leader's 'ShareFellowshipLoot' client option when fellowship is created
 
+        /// <summary>
+        /// May the other fellows loot this killer's kills? A normal fellowship: ShareLoot (the leader's option when it was made, retail).
+        /// An Auto Fellow area fellowship has no leader choice (ShareLoot stays false): each killer's own Share loot option decides,
+        /// read at the moment the corpse is opened, so ticking or unticking it applies at once (owner 2026-11-24).
+        /// </summary>
+        public bool SharesLootOf(Player killer) => ZoneKey != null ? killer.GetCharacterOption(CharacterOption.ShareFellowshipLoot) : ShareLoot;
+
         public bool Open;      // indicates if non-leaders can invite new fellowship members
         public bool IsLocked;  // only set through emotes. if a fellowship is locked, new fellowship members cannot be added
 
@@ -623,7 +630,17 @@ namespace ACE.Server.Entity
                 var killMember = member;
                 // tier dip (off unless zc_tier_dip_xp_enabled): each member's own credit, read on the member's own thread
                 var dipTier = xpType == XpType.Kill ? killTier : 0;
-                GrantOnMemberThread(member, () => killMember.GrantXP(ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(killShare, killMember, dipTier), fellowXpType, shareType));
+                // weapon traits (2026-11-28): a fellow's share of a KILL takes that fellow's own Scholar / Impoverished here (it
+                // arrives as XpType.Fellowship, which GrantXP does not scale); the earner's own share is still kill XP and is
+                // scaled inside GrantXP - never both
+                var traitShare = xpType == XpType.Kill && fellowXpType != XpType.Kill;
+                GrantOnMemberThread(member, () =>
+                {
+                    var share = ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(killShare, killMember, dipTier);
+                    if (traitShare)
+                        share = WeaponTraits.ScaleKillXp(share, killMember);
+                    killMember.GrantXP(share, fellowXpType, shareType);
+                });
             }
         }
 

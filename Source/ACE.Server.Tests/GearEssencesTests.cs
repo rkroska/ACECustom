@@ -14,29 +14,118 @@ namespace ACE.Server.Tests
     public class GearEssencesTests
     {
         [TestMethod]
-        public void WcidRange_IsExactlyTheTwelveEssences()
+        public void WcidRange_IsExactlyTheSeventeenEssences()
         {
             Assert.IsFalse(GearEssences.IsGearEssence(78780309));
             Assert.IsTrue(GearEssences.IsGearEssence(GearEssences.LossWcid));
             Assert.IsTrue(GearEssences.IsGearEssence(GearEssences.TransmutationWcid));
             Assert.IsTrue(GearEssences.IsGearEssence(GearEssences.TradeWcid));
-            foreach (var free in new uint[] { 78780320, 78780321, 78780322, 78780325 })   // retired single-type essences
+            // the crafting-step bags (2026-11-26) took the retired single-type ids 320-322 and 325
+            foreach (var bag in new uint[] { 78780320, 78780321, 78780322, 78780325 })
+                Assert.IsTrue(GearEssences.IsGearEssence(bag));
+            Assert.IsTrue(GearEssences.IsGearEssence(GearEssences.SunderingWcid));   // 326, the Bag of Sundering (2026-11-28)
+            foreach (var free in new uint[] { 78780327, 78780328, 78780329 })
                 Assert.IsFalse(GearEssences.IsGearEssence(free));
             var count = 0;
             for (var wcid = 78780300u; wcid < 78780340u; wcid++)
                 if (GearEssences.IsGearEssence(wcid)) count++;
-            Assert.AreEqual(12, count);
+            Assert.AreEqual(17, count);
         }
 
         [TestMethod]
         public void KindOf_MapsEveryEssenceAndRejectsOthers()
         {
             var kinds = new HashSet<GearEssences.EssenceKind>();
-            for (var wcid = GearEssences.LossWcid; wcid <= GearEssences.TradeWcid; wcid++)
+            for (var wcid = GearEssences.LossWcid; wcid <= GearEssences.SunderingWcid; wcid++)
                 if (GearEssences.IsGearEssence(wcid))
                     kinds.Add(GearEssences.KindOf(wcid));
-            Assert.AreEqual(12, kinds.Count);   // one kind per essence
-            Assert.ThrowsExactly<System.ArgumentOutOfRangeException>(() => GearEssences.KindOf(78780320));
+            Assert.AreEqual(17, kinds.Count);   // one kind per essence
+            Assert.AreEqual(GearEssences.EssenceKind.Sundering, GearEssences.KindOf(GearEssences.SunderingWcid));
+            Assert.AreEqual(GearEssences.EssenceKind.Genesis, GearEssences.KindOf(GearEssences.GenesisWcid));
+            Assert.AreEqual(GearEssences.EssenceKind.Augmentation, GearEssences.KindOf(GearEssences.AugmentationWcid));
+            Assert.AreEqual(GearEssences.EssenceKind.Alteration, GearEssences.KindOf(GearEssences.AlterationWcid));
+            Assert.AreEqual(GearEssences.EssenceKind.Reforging, GearEssences.KindOf(GearEssences.ReforgingWcid));
+            Assert.ThrowsExactly<System.ArgumentOutOfRangeException>(() => GearEssences.KindOf(78780327));
+        }
+
+        [TestMethod]
+        public void CountRefusal_GenesisNeedsAnEmptyItem()
+        {
+            Assert.IsNull(GearEssences.CountRefusal(GearEssences.EssenceKind.Genesis, 0, "Ring"));
+            // "N of them", never "N properties": the appraisal's "Properties: N" is a different count
+            StringAssert.EndsWith(GearEssences.CountRefusal(GearEssences.EssenceKind.Genesis, 1, "Ring"), "Your Ring has 1 of them.");
+            StringAssert.EndsWith(GearEssences.CountRefusal(GearEssences.EssenceKind.Genesis, 3, "Ring"), "Your Ring has 3 of them.");
+            StringAssert.EndsWith(GearEssences.CountRefusal(GearEssences.EssenceKind.Augmentation, 0, "Ring"), "Your Ring has none.");
+        }
+
+        [TestMethod]
+        public void CountRefusal_AugmentationNeedsExactlyOne()
+        {
+            Assert.IsNotNull(GearEssences.CountRefusal(GearEssences.EssenceKind.Augmentation, 0, "Ring"));
+            Assert.IsNull(GearEssences.CountRefusal(GearEssences.EssenceKind.Augmentation, 1, "Ring"));
+            Assert.IsNotNull(GearEssences.CountRefusal(GearEssences.EssenceKind.Augmentation, 2, "Ring"));
+        }
+
+        [TestMethod]
+        public void CountRefusal_AlterationNeedsOneOrTwo()
+        {
+            Assert.IsNotNull(GearEssences.CountRefusal(GearEssences.EssenceKind.Alteration, 0, "Ring"));
+            Assert.IsNull(GearEssences.CountRefusal(GearEssences.EssenceKind.Alteration, 1, "Ring"));
+            Assert.IsNull(GearEssences.CountRefusal(GearEssences.EssenceKind.Alteration, 2, "Ring"));
+            Assert.IsNotNull(GearEssences.CountRefusal(GearEssences.EssenceKind.Alteration, 3, "Ring"));
+        }
+
+        [TestMethod]
+        public void CountRefusal_OtherBagsHaveNoCountRule()
+        {
+            foreach (var kind in new[] { GearEssences.EssenceKind.Reforging, GearEssences.EssenceKind.Gain, GearEssences.EssenceKind.Trade, GearEssences.EssenceKind.Emptiness })
+                for (var count = 0; count <= 6; count++)
+                    Assert.IsNull(GearEssences.CountRefusal(kind, count, "Ring"), $"{kind} at {count}");
+        }
+
+        [TestMethod]
+        public void ReplacementCount_AlterationLeavesOneReforgingKeepsTheCount()
+        {
+            const int noCap = int.MaxValue;
+            Assert.AreEqual(1, GearEssences.ReplacementCount(GearEssences.EssenceKind.Alteration, 1, 0, 4));
+            Assert.AreEqual(1, GearEssences.ReplacementCount(GearEssences.EssenceKind.Alteration, 2, 0, 4));   // the second is forfeit
+            Assert.AreEqual(1, GearEssences.ReplacementCount(GearEssences.EssenceKind.Alteration, 1, 1, 4));   // Reinforced + 1 stays at 2
+            for (var removed = 1; removed <= 6; removed++)
+                Assert.AreEqual(removed, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, removed, 0, noCap));
+        }
+
+        [TestMethod]
+        public void ReplacementCount_NeverPastTheCap()
+        {
+            // a legacy necklace at 5 of 4: Reforging brings it down to the cap
+            Assert.AreEqual(4, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, 5, 0, 4));
+            // a locked line and Reinforced stay (kept 2) on a 4-cap piece with 3 changeable: room for 2
+            Assert.AreEqual(2, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, 3, 2, 4));
+            // nothing fits when what stays already fills the cap
+            Assert.AreEqual(0, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, 1, 4, 4));
+            Assert.AreEqual(4, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, 4, 0, 4));   // at the cap: unchanged
+        }
+
+        [TestMethod]
+        public void ReplacementCount_NeverMoreThanABagCanAdd()
+        {
+            // 2026-11-28: decided from the item alone, so every planned add finds a property
+            Assert.AreEqual(3, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, 5, 1, 10, 3));
+            Assert.AreEqual(5, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, 5, 1, 10, 9));
+            Assert.AreEqual(2, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, 5, 6, 8, 9));    // the cap still wins
+            Assert.AreEqual(0, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, 5, 1, 10, 0));
+            Assert.AreEqual(1, GearEssences.ReplacementCount(GearEssences.EssenceKind.Alteration, 2, 0, 10, 1));
+            Assert.AreEqual(0, GearEssences.ReplacementCount(GearEssences.EssenceKind.Alteration, 2, 0, 10, 0));
+            Assert.AreEqual(0, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, 3, 0, 10, -2));  // a negative count is none
+            // the four-argument form (no pool limit) is unchanged
+            Assert.AreEqual(4, GearEssences.ReplacementCount(GearEssences.EssenceKind.Reforging, 4, 0, int.MaxValue));
+        }
+
+        [TestMethod]
+        public void IsReplaceKind_OnlyAlterationAndReforging()
+        {
+            foreach (GearEssences.EssenceKind kind in System.Enum.GetValues(typeof(GearEssences.EssenceKind)))
+                Assert.AreEqual(kind == GearEssences.EssenceKind.Alteration || kind == GearEssences.EssenceKind.Reforging, GearEssences.IsReplaceKind(kind), kind.ToString());
         }
 
         [TestMethod]
@@ -122,20 +211,32 @@ namespace ACE.Server.Tests
             Assert.IsFalse(sword.Contains(DamageType.Slash) || sword.Contains(DamageType.Pierce));
         }
 
+        /// <summary>The weighted pick at chosen rolls: each weight owns its slice of [0, 1), a zero weight owns none (at the start,
+        /// at a slice edge, and in the floating-point tail just under 1), a roll outside [0, 1) is held inside it, and all
+        /// zero weights give -1.</summary>
         [TestMethod]
         public void WeightedIndex_NeverPicksAZeroWeight()
         {
-            var weights = new List<double> { 0, 0, 1, 0 };
-            for (var i = 0; i < 500; i++)
-                Assert.AreEqual(2, GearEssences.WeightedIndex(weights));
+            var single = new List<double> { 0, 0, 1, 0 };
+            Assert.AreEqual(2, GearEssences.WeightedIndex(single, 0.0));
+            Assert.AreEqual(2, GearEssences.WeightedIndex(single, System.Math.BitDecrement(1.0)));
 
-            var mixed = new List<double> { 1, 0, 3, 0 };
-            var picks = Enumerable.Range(0, 2000).Select(_ => GearEssences.WeightedIndex(mixed)).ToList();
-            Assert.IsFalse(picks.Contains(1));
-            Assert.IsFalse(picks.Contains(3));
-            Assert.IsTrue(picks.Count(p => p == 2) > picks.Count(p => p == 0));   // 3:1 weights
+            var mixed = new List<double> { 1, 0, 3, 0 };   // slices: [0, 0.25) index 0, [0.25, 1) index 2
+            Assert.AreEqual(0, GearEssences.WeightedIndex(mixed, 0.0));
+            Assert.AreEqual(0, GearEssences.WeightedIndex(mixed, 0.2499));
+            Assert.AreEqual(2, GearEssences.WeightedIndex(mixed, 0.25));   // the edge goes past the zero weight at index 1
+            Assert.AreEqual(2, GearEssences.WeightedIndex(mixed, System.Math.BitDecrement(1.0)));
 
-            Assert.AreEqual(-1, GearEssences.WeightedIndex(new List<double> { 0, 0 }));   // callers check the total first
+            // a roll outside [0, 1) is the caller's slip, never a zero-weight pick
+            Assert.AreEqual(1, GearEssences.WeightedIndex(new List<double> { 0, 1 }, -0.01));
+            Assert.AreEqual(1, GearEssences.WeightedIndex(new List<double> { 0, 1 }, double.NaN));
+            Assert.AreEqual(0, GearEssences.WeightedIndex(new List<double> { 1, 0 }, 1.5));
+
+            // the production overload draws its own roll and keeps the same rule
+            Assert.AreEqual(2, GearEssences.WeightedIndex(single));
+
+            Assert.AreEqual(-1, GearEssences.WeightedIndex(new List<double> { 0, 0 }, 0.5));   // callers check the total first
+            Assert.AreEqual(-1, GearEssences.WeightedIndex(new List<double> { 0, 0 }));
         }
     }
 }

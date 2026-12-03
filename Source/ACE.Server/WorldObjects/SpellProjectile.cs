@@ -42,10 +42,6 @@ namespace ACE.Server.WorldObjects
         /// </summary>
         public bool FromProc { get; set; }
 
-        /// <summary>The hit-gate school worked out at LAUNCH (CreateSpellProjectiles): a proc streak asks the school of the attack
-        /// that fired it, even when its caster changed combat mode or took the jewel off before it landed.</summary>
-        public ACE.Server.Managers.ZoneControl.TierHitGate.AttackSchool? GateSchool { get; set; }
-
         public int DebugVelocity;
 
         /// <summary>True for Fork-spawned secondary projectiles — prevents recursive forking.</summary>
@@ -487,20 +483,7 @@ namespace ACE.Server.WorldObjects
                     if (threadSafe)
                     {
                         // This can result in spell projectiles being added to either sourceCreature or creatureTargets landblock.
-                        // a jewel that procs off this bolt asks the bolt's school (Player.ProcTriggerSchool)
-                        var triggerPlayer = sourceCreature as Player;
-                        var prevTriggerSchool = triggerPlayer?.ProcTriggerSchool;
-                        if (triggerPlayer != null)
-                            triggerPlayer.ProcTriggerSchool = ACE.Server.Managers.ZoneControl.TierHitGate.SchoolOf(Spell, null);
-                        try
-                        {
-                            sourceCreature.TryProcEquippedItems(sourceCreature, creatureTarget, false, ProjectileLauncher);
-                        }
-                        finally
-                        {
-                            if (triggerPlayer != null)
-                                triggerPlayer.ProcTriggerSchool = prevTriggerSchool;
-                        }
+                        sourceCreature.TryProcEquippedItems(sourceCreature, creatureTarget, false, ProjectileLauncher);
                     }
                     else
                     {
@@ -574,9 +557,14 @@ namespace ACE.Server.WorldObjects
         /// DamageTarget (Creature.ZcCritResistMod). 0 = not a crit / unknown.</summary>
         private float zcCritBaseMult;
 
+        /// <summary>Crushing Blow as a crit-damage bonus (owner 2026-11-26, CrushCritBonus): the last crit's multiplier on its FINAL
+        /// damage, applied in DamageTarget after crit compression. 1 = none (not a crit, no card, or off the mirror path).</summary>
+        private float zcCrushCritMult = 1f;
+
         public float? CalculateDamage(WorldObject source, Creature target, ref bool criticalHit, ref bool critDefended, ref bool overpower)
         {
             zcCritBaseMult = 0f;
+            zcCrushCritMult = 1f;
             if (source == null || target == null)
                 return null;
             var sourcePlayer = source as Player;
@@ -642,7 +630,7 @@ namespace ACE.Server.WorldObjects
                 return null;
             }
 
-            var resisted = source.TryResistSpell(target, Spell, resistSource, true, GateSchool);
+            var resisted = source.TryResistSpell(target, Spell, resistSource, true);
             if (tr != null)
             {
                 tr.Resisted = resisted;
@@ -651,8 +639,7 @@ namespace ACE.Server.WorldObjects
                 tr.MagicDefense = target.GetEffectiveMagicDefense();
             }
             // Overpower lands an ordinary resist, never a hit-gate block (the gate already told the player in TryResistSpell)
-            if (resisted && (!overpower || !ACE.Server.Managers.ZoneControl.TierHitGate.CanHit(sourceCreature, target, out _,
-                    GateSchool ?? ACE.Server.Managers.ZoneControl.TierHitGate.SchoolOf(Spell, resistSource))))
+            if (resisted && (!overpower || !ACE.Server.Managers.ZoneControl.TierHitGate.CanHit(sourceCreature, target, out _)))
             {
                 if (tr != null) { tr.Reason = "resisted"; PetTrace.CombatSpellMiss(this, target, tr); }
                 return null;
@@ -738,7 +725,10 @@ namespace ACE.Server.WorldObjects
                 // derived below, once the base is final (life aug term, zone replacement, variance).
                 if (criticalHit)
                 {
-                    weaponCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, attackSkill, target);
+                    // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on the mirror path the wand's card leaves the race
+                    // against the floor and multiplies the final crit in DamageTarget instead
+                    weaponCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, attackSkill, target, zcCritMirror);
+                    zcCrushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, zcCritMirror);
                     // Zone Control spell crits mirror melee for LIFE projectiles too (owner 2026-10-04): the crit floor and the
                     // aug crit term with the caster's LIFE augs, as war / void take theirs below
                     if (zcCritMirror)
@@ -844,7 +834,10 @@ namespace ACE.Server.WorldObjects
                     // base (max roll + aug term + skill bonus) - computed AFTER the base is built,
                     // in the unified block below, so procs / zone bases / augs all crit in full.
                     // PvP keeps the retail halved-min rule, deliberately out of scope.
-                    weaponCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, attackSkill, target);
+                    // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on the mirror path (never PvP) the wand's card leaves the
+                    // race against the floor (the unified block below) and multiplies the final crit in DamageTarget instead
+                    weaponCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, attackSkill, target, zcCritMirror);
+                    zcCrushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, zcCritMirror);
 
                     if (isPVP) // PvP: 50% of the MIN damage added to normal damage roll
                         critDamageBonus = Spell.MinDamage * 0.5f * weaponCritDamageMod;
@@ -1217,7 +1210,7 @@ namespace ACE.Server.WorldObjects
                     ProjectileLauncher, IsWeaponSpell, fromProc: true,
                     forkOrigins, forkVelocity, LifeProjectileDamage,
                     originOverride: hitTarget, directionOverride: hitTarget,
-                    isForkProjectile: true, forkDamageMult: damageMult, handCastFork: !FromProc, gateSchool: GateSchool);
+                    isForkProjectile: true, forkDamageMult: damageMult, handCastFork: !FromProc);
             }
         }
 
@@ -1450,13 +1443,27 @@ namespace ACE.Server.WorldObjects
             float preAbsorbDamage = 0f; // set inside health block for MB messaging
             // ILT: method-scoped locals for overkill tracking (avoids instance field thread-safety concern)
             uint spellPreHitHealth = 0, spellRoundedDamage = 0;
+            // Crushing Blow as a crit-damage bonus: what this hit applied, for /debugdamage (1 = none)
+            var crushCritApplied = 1f;
             if (Spell.Category == SpellCategory.StaminaLowering)
             {
+                // (CodeRabbit #632) a drain crit takes the bonus too: on the mirror path the wand's card left the crit race in
+                // CalculateDamage, so without this a stamina or mana drain crit lost the card altogether. Before the vital moves.
+                if (critical && zcCrushCritMult != 1f)
+                {
+                    damage *= zcCrushCritMult;
+                    crushCritApplied = zcCrushCritMult;
+                }
                 percent = damage / target.Stamina.MaxValue;
                 amount = (uint)-target.UpdateVitalDelta(target.Stamina, (int)-Math.Round(damage));
             }
             else if (Spell.Category == SpellCategory.ManaLowering)
             {
+                if (critical && zcCrushCritMult != 1f)   // as the stamina drain above
+                {
+                    damage *= zcCrushCritMult;
+                    crushCritApplied = zcCrushCritMult;
+                }
                 percent = damage / target.Mana.MaxValue;
                 amount = (uint)-target.UpdateVitalDelta(target.Mana, (int)-Math.Round(damage));
             }
@@ -1516,6 +1523,14 @@ namespace ACE.Server.WorldObjects
                 // Rating hit spells exactly like they hit melee. (Old WYSIWYG skip removed.)
                 damage *= damageRatingMod * damageResistRatingMod * critDamageOnTop;
 
+                // Crushing Blow as a crit-damage bonus (owner 2026-11-26): x (1 + bonus) on the final crit, after the compression
+                // folded into damageResistRatingMod above (1 unless CalculateDamage found a card on the mirror path)
+                if (critical)
+                {
+                    damage *= zcCrushCritMult;
+                    crushCritApplied = zcCrushCritMult;
+                }
+
                 // Apply enrage damage reduction for the defender
                 if (target.IsEnraged)
                 {
@@ -1539,11 +1554,27 @@ namespace ACE.Server.WorldObjects
                     }
                 }
 
+                // Salvage Bag weapon traits (owner 2026-11-28, mirrors DamageEvent): the Feeble bane lowers a harmful spell
+                // PROJECTILE from that weapon - a bolt, streak or arc cast through the wand, or a weapon's own Cast on Strike
+                // arc (ProjectileLauncher is the weapon either way). In the default ring mode a player's RING never comes
+                // here: its damage is made in Player.ApplyRingSpellAreaDamage, which has the same two hooks (a Classic-mode
+                // ring's projectiles do come here, and take these). Before the pct-HP amount below, which it never scales.
+                // Health damage only, like the hooks around it.
+                // Whether the spell landed is read BEFORE the trait (mirrors DamageEvent): Feeble at 100% takes the damage
+                // to 0, and key 44, Life on Hit and the damage-taken multiplier below must not be switched off by a bane.
+                var landedBeforeFeeble = damage > 0;
+                if (damage > 0 && Spell.IsHarmful && sourcePlayer != null)
+                {
+                    var feebleMod = ACE.Server.Entity.WeaponTraits.DamageDealtMod(ProjectileLauncher, sourcePlayer);
+                    if (feebleMod != 1.0f)
+                        damage *= feebleMod;
+                }
+
                 // Zone Control pct-HP damage special (key 44): flat pct of the mob's max HP, added AFTER
                 // every rating/mitigation step so nothing scales it (mirrors DamageEvent.cs). Player
                 // caster vs a zone-profiled monster only; NO-KILL + cooldown inside.
                 var pctHpAdd = 0f;
-                if (damage > 0 && sourcePlayer != null && targetPlayer == null)
+                if (landedBeforeFeeble && sourcePlayer != null && targetPlayer == null)
                 {
                     pctHpAdd = sourcePlayer.ZcTryPctHpDamage(target);
                     sourcePlayer.ZcTryLifeOnHit(target);             // key 48 Life on Hit (heals the caster; cooldown inside)
@@ -1551,7 +1582,7 @@ namespace ACE.Server.WorldObjects
 
                 // DAMAGE TAKEN multiplier (owner 2026-10-05, mirrors DamageEvent): a harmful spell on a Zone Control monster. Key 44
                 // only ever scaled DOWN by it (its NO-KILL amount must never become a killing blow).
-                var spellTakenMult = damage > 0 && Spell.IsHarmful && targetPlayer == null
+                var spellTakenMult = landedBeforeFeeble && Spell.IsHarmful && targetPlayer == null
                     ? ACE.Server.Managers.ZoneControl.ZoneControlManager.MonsterDamageTakenMultFor(target,
                         // per attack type (owner 2026-10-12): the spell's school, a proc as the weapon that fired it
                         ACE.Server.Managers.ZoneControl.ZoneControlManager.AttackKindOfSpell(sourceCreature, ProjectileLauncher, Spell, FromProc)) : 1f;
@@ -1574,6 +1605,18 @@ namespace ACE.Server.WorldObjects
                     {
                         damage *= spellDamageMult;
                         spellTrueDamage *= spellDamageMult;
+                    }
+                }
+
+                // Salvage Bag weapon traits (owner 2026-11-28, mirrors DamageEvent): the Vulnerable bane on a weapon the
+                // target wields raises the whole harmful hit, normal part and True Damage.
+                if (Spell.IsHarmful && targetPlayer != null && damage + spellTrueDamage > 0)
+                {
+                    var vulnerableMod = ACE.Server.Entity.WeaponTraits.DamageTakenMod(targetPlayer);
+                    if (vulnerableMod != 1.0f)
+                    {
+                        damage *= vulnerableMod;
+                        spellTrueDamage *= vulnerableMod;
                     }
                 }
 
@@ -1676,11 +1719,11 @@ namespace ACE.Server.WorldObjects
             // show debug info
             if (sourceCreature != null && sourceCreature.DebugDamage.HasFlag(Creature.DebugDamageType.Attacker))
             {
-                ShowInfo(sourceCreature, heritageMod, sneakAttackMod, damageRatingMod, damageResistRatingMod, critDamageRatingMod, critDamageResistRatingMod, pkDamageRatingMod, pkDamageResistRatingMod, damage);
+                ShowInfo(sourceCreature, heritageMod, sneakAttackMod, damageRatingMod, damageResistRatingMod, critDamageRatingMod, critDamageResistRatingMod, pkDamageRatingMod, pkDamageResistRatingMod, damage, crushCritApplied);
             }
             if (target.DebugDamage.HasFlag(Creature.DebugDamageType.Defender))
             {
-                ShowInfo(target, heritageMod, sneakAttackMod, damageRatingMod, damageResistRatingMod, critDamageRatingMod, critDamageResistRatingMod, pkDamageRatingMod, pkDamageResistRatingMod, damage);
+                ShowInfo(target, heritageMod, sneakAttackMod, damageRatingMod, damageResistRatingMod, critDamageRatingMod, critDamageResistRatingMod, pkDamageRatingMod, pkDamageResistRatingMod, damage, crushCritApplied);
             }
 
             var nonHealth = Spell.Category == SpellCategory.StaminaLowering || Spell.Category == SpellCategory.ManaLowering;
@@ -1919,7 +1962,8 @@ namespace ACE.Server.WorldObjects
         }
 
         public static void ShowInfo(Creature observed, float heritageMod, float sneakAttackMod, float damageRatingMod, float damageResistRatingMod,
-            float critDamageRatingMod, float critDamageResistRatingMod, float pkDamageRatingMod, float pkDamageResistRatingMod, float damage)
+            float critDamageRatingMod, float critDamageResistRatingMod, float pkDamageRatingMod, float pkDamageResistRatingMod, float damage,
+            float crushCritBonusMod = 1.0f)
         {
             var observer = PlayerManager.GetOnlinePlayer(observed.DebugDamageTarget);
             if (observer == null)
@@ -1952,6 +1996,10 @@ namespace ACE.Server.WorldObjects
 
             if (damageResistRatingMod != 1.0f)
                 info += $"DamageResistRatingMod: {damageResistRatingMod}\n";
+
+            // (CodeRabbit #632) the same line DamageEvent.ShowInfo prints for a melee or missile crit
+            if (crushCritBonusMod != 1.0f)
+                info += $"CrushCritBonusMod: {crushCritBonusMod:F4} (Crushing Blow, on the final crit)\n";
 
             info += $"Final damage: {damage}";
 

@@ -47,20 +47,13 @@ namespace ACE.Server.Managers.WeaponScaling
         public int FoldedTriune { get; set; }
 
         /// <summary>
-        /// The ATTACK SCHOOL augmentation count the hit gate asks at T11-T25 (owner 2026-11-22): Melee for a swing, Missile for
-        /// a shot, War / Void for a spell - 2,000 at T11, +500/tier to 4,000 at T15, then 4,500 at T16 ... 9,000 at T25. 0 at
-        /// T11+ = unset (Normalize re-seeds it; the command refuses 0) - SchoolCheckOff is how a tier stops asking it. Until
-        /// 2026-11-22 this column held the retired school CHARM count (500 at T16); the fold adds the 4,000 base once.
+        /// The attack skills' (War / Void / Melee / Missile) aug count at the start of this tier - 2,000 at T11, +500/tier to
+        /// 4,000 at T15, then 4,500 at T16 ... 9,000 at T25: the ladder the school gems and the test presets follow. The hit gate
+        /// and the player's tier never ask it (owner 2026-11-29: Creature / Item / Life only). 0 at T11+ = unset (Normalize
+        /// re-seeds it; the command refuses 0). Until 2026-11-22 this column held the retired school CHARM count (500 at T16);
+        /// the fold adds the 4,000 base once.
         /// </summary>
         public int MinWieldSkillCharm { get; set; }
-
-        /// <summary>
-        /// The per-tier school check switch (owner 2026-11-22): true = this tier does NOT ask the attack school (MinWieldSkillCharm)
-        /// - neither to land a hit (TierHitGate.CanHit) nor to count the player as this tier (MeetsTier: own tier, reward tier).
-        /// Creature, Item and Life are still asked. False (the default, and every store saved before it) = asked.
-        /// /weaponscale tier &lt;t&gt; schoolcheck on|off. Only read at T11+.
-        /// </summary>
-        public bool SchoolCheckOff { get; set; }
     }
 
     /// <summary>Per-loot-script k roll range. A weapon's stored QUALITY (0-1000) lerps between
@@ -430,7 +423,7 @@ namespace ACE.Server.Managers.WeaponScaling
                 return;
             }
 
-            var cfg = JsonConvert.DeserializeObject<WeaponScalingConfig>(json);
+            var cfg = StoreJson.Deserialize<WeaponScalingConfig>(json);
             _current = cfg != null ? Normalize(cfg) : BuildDefaults();
         }
 
@@ -450,13 +443,13 @@ namespace ACE.Server.Managers.WeaponScaling
         }
 
         /// <summary>The live config as JSON, exactly what Save writes (settings transfer, /settings export).</summary>
-        public static string ExportJson() => JsonConvert.SerializeObject(Current);
+        public static string ExportJson() => StoreJson.Serialize(Current);
 
         /// <summary>Replaces the config with a settings-transfer one (/settings import ... apply): read, normalized, saved
         /// and published at once, as Mutate does. Throws (nothing written) when it does not read as a config.</summary>
         public static void ImportJson(string json)
         {
-            var cfg = JsonConvert.DeserializeObject<WeaponScalingConfig>(json ?? "")
+            var cfg = StoreJson.Deserialize<WeaponScalingConfig>(json ?? "")
                       ?? throw new FormatException("the weapon scaling part does not read as a config.");
             Initialize();
             lock (_lock)
@@ -480,7 +473,7 @@ namespace ACE.Server.Managers.WeaponScaling
 
         private static WeaponScalingConfig Clone(WeaponScalingConfig cfg)
         {
-            return JsonConvert.DeserializeObject<WeaponScalingConfig>(JsonConvert.SerializeObject(cfg));
+            return StoreJson.Deserialize<WeaponScalingConfig>(StoreJson.Serialize(cfg));
         }
 
         /// <summary>The live EV-normalization multiplier for an effective variance. THE one
@@ -628,8 +621,6 @@ namespace ACE.Server.Managers.WeaponScaling
                 t.MinWieldLife = Math.Max(0, t.MinWieldLife);
                 t.MinWieldTriune = Math.Max(0, t.MinWieldTriune);
                 t.MinWieldSkillCharm = Math.Max(0, t.MinWieldSkillCharm);
-                if (t.Tier < 11)
-                    t.SchoolCheckOff = false;   // no hit gate below T11: nothing to switch
 
                 // Migration for stores saved before the charm gates existed (owner 2026-08-15), kept for the fold: an UNFOLDED T16+
                 // row with BOTH of those columns 0 predates them - seed the +500/tier Triune and charm ladders and pull the item
@@ -701,9 +692,17 @@ namespace ACE.Server.Managers.WeaponScaling
                     // in a way nobody authored.
                     if (s.Grades != null)
                     {
+                        // Exact key first, then case-insensitively: a store written with a
+                        // camelCase resolver holds "s"/"a+" and a deserialized dictionary is
+                        // case-sensitive, so an exact lookup alone would drop the whole ladder.
+                        var stored = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var gk in s.Grades)
+                            if (!string.IsNullOrWhiteSpace(gk.Key))
+                                stored.TryAdd(gk.Key.Trim(), gk.Value);
+
                         var ladder = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
                         foreach (var g in SubGradeBands)
-                            if (s.Grades.TryGetValue(g.Grade, out var k))
+                            if (s.Grades.TryGetValue(g.Grade, out var k) || stored.TryGetValue(g.Grade, out k))
                                 ladder[g.Grade] = Math.Max(0, k);
 
                         if (ladder.Count > 0)
@@ -728,7 +727,7 @@ namespace ACE.Server.Managers.WeaponScaling
             if (cfg.GradeWeights != null)
                 foreach (var kv in cfg.GradeWeights)
                     if (!string.IsNullOrWhiteSpace(kv.Key))
-                        gradeWeights[kv.Key.Trim()] = Math.Max(0, kv.Value);
+                        gradeWeights[kv.Key.Trim().ToUpperInvariant()] = Math.Max(0, kv.Value); // grade letters; a camelCase save left "s","a"
             cfg.GradeWeights = gradeWeights;
 
             // 2026-08-01 semantics migration: launcher rows became the EFFECTIVE DAMAGE MODIFIER
@@ -756,7 +755,7 @@ namespace ACE.Server.Managers.WeaponScaling
 
         private static void Save(WeaponScalingConfig cfg)
         {
-            var jsonOut = JsonConvert.SerializeObject(cfg);
+            var jsonOut = StoreJson.Serialize(cfg);
             if (DatabaseManager.ShardConfig.StringExists(StoreKey))
                 DatabaseManager.ShardConfig.SaveString(new ConfigPropertiesString { Key = StoreKey, Value = jsonOut, Description = "Weapon aug-scaling config (JSON)" });
             else

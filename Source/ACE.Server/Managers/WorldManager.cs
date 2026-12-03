@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -307,13 +308,34 @@ namespace ACE.Server.Managers
             var success = LandblockManager.AddObject(session.Player, true);
             if (!success)
             {
-                // send to lifestone, or fallback location
-                var fixLoc = session.Player.Sanctuary ?? new Position(0xA9B40019, 84, 7.1f, 94, 0, 0, -0.0784591f, 0.996917f);
+                // send to lifestone, then the starter town, then the fallback location - the FIRST one the world takes
+                // (2026-11-28: a death point at a spot a player cannot be placed at, the same spot the login just failed
+                // at, left the player in no landblock at all - every login, for hours). Each try is checked.
+                var failedSpots = new List<Position> { new Position(session.Player.Location) };
+                var ultimateFallback = new Position(0xA9B40019, 84, 7.1f, 94, 0, 0, -0.0784591f, 0.996917f);
+                Position fixLoc = null;
 
-                log.Error($"WorldManager.DoPlayerEnterWorld: failed to spawn {session.Player.Name}, relocating to {fixLoc}");
+                foreach (var candidate in new[] { session.Player.Sanctuary, session.Player.Instantiation, ultimateFallback })
+                {
+                    if (candidate == null || failedSpots.Any(f => SameSpot(f, candidate)))
+                        continue;
 
-                session.Player.Location = new Position(fixLoc);
-                LandblockManager.AddObject(session.Player, true);
+                    log.Error($"WorldManager.DoPlayerEnterWorld: failed to spawn {session.Player.Name} at {failedSpots[^1]}, relocating to {candidate}");
+
+                    session.Player.Location = new Position(candidate);
+                    if (LandblockManager.AddObject(session.Player, true))
+                    {
+                        fixLoc = candidate;
+                        break;
+                    }
+                    failedSpots.Add(new Position(candidate));
+                }
+
+                if (fixLoc == null)
+                {
+                    log.Error($"WorldManager.DoPlayerEnterWorld: {session.Player.Name} could not be placed at the lifestone, the starter town or the fallback location");
+                    fixLoc = ultimateFallback;
+                }
 
                 var actionChain = new ActionChain();
                 actionChain.AddDelaySeconds(5.0f);
@@ -363,6 +385,12 @@ namespace ACE.Server.Managers
             else if (playerLoggedInOnNoLogLandblock) // see http://acpedia.org/wiki/Mount_Elyrii_Hive
                 session.Network.EnqueueSend(new GameMessageSystemChat("The currents of portal space cannot return you from whence you came. Your previous location forbids login.", ChatMessageType.Broadcast));            
         }
+
+        /// <summary>Same cell, layer and point (to a centimetre): trying that spot again would fail the same way.</summary>
+        private static bool SameSpot(Position a, Position b)
+            => a.Cell == b.Cell
+               && VariationManager.NormalizeBase(a.Variation) == VariationManager.NormalizeBase(b.Variation)
+               && System.Numerics.Vector3.DistanceSquared(a.Pos, b.Pos) < 0.0001f;
 
         private static string AppendLines(params string[] lines)
         {
