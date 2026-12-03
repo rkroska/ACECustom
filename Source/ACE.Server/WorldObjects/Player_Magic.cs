@@ -2619,7 +2619,7 @@ namespace ACE.Server.WorldObjects
                         var sneakAttackMod = GetSneakAttackMod(creature);
                         var damageRatingMod = Creature.AdditiveCombine(baseDamageRatingMod, heritageMod, sneakAttackMod);
 
-                        var damageResistRatingMod = creature.GetDamageResistRatingMod(CombatType.Magic);
+                        var damageResistRatingMod = creature.GetDamageResistRatingMod(CombatType.Magic, true, spell.DamageType);   // + proof set vs this element
 
                         var critDamageOnTop = 1.0f;
                         if (criticalHit)

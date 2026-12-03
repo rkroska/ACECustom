@@ -1969,7 +1969,7 @@ namespace ACE.Server.WorldObjects.Managers
                 // with the halvening, this actually seems like the fairest balance currently..
                 var useNetherDotDamageRating = targetPlayer != null;
 
-                var damageResistRatingMod = creature.GetDamageResistRatingMod(CombatType.Magic, useNetherDotDamageRating);   // df?
+                var damageResistRatingMod = creature.GetDamageResistRatingMod(CombatType.Magic, useNetherDotDamageRating, damageType);   // df? + proof set vs this element
 
                 if (sourcePlayer != null && targetPlayer != null)
                 {

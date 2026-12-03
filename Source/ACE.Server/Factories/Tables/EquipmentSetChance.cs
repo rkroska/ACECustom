@@ -58,7 +58,8 @@ namespace ACE.Server.Factories.Tables
                 return null;
 
             // each armor set has an even chance of being selected
-            var sets = profile.Tier >= LootGenerationFactory.ZoneLootSetMinTier ? armorSetsT11 : armorSets;
+            var sets = profile.Tier >= LootGenerationFactory.ZoneLootSetMinTier && ACE.Server.Managers.ServerConfig.zc_set_ratings_enabled.Value
+                ? armorSetsT11 : armorSets;   // only while the set bonuses are on
             var rng = ThreadSafeRandom.Next(0, sets.Count - 1);
 
             return sets[rng];

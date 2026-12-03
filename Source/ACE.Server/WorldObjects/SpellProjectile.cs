@@ -2001,7 +2001,7 @@ namespace ACE.Server.WorldObjects
 
             // (CodeRabbit #632) the same line DamageEvent.ShowInfo prints for a melee or missile crit
             if (crushCritBonusMod != 1.0f)
-                info += $"CrushCritBonusMod: {crushCritBonusMod:F4} (Crushing Blow, on the final crit)\n";
+                info += $"CrushCritBonusMod: {crushCritBonusMod:F4} (Crushing Blow x Dexterous set, on the final crit)\n";
 
             info += $"Final damage: {damage}";
 
