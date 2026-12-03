@@ -64,16 +64,15 @@ namespace ACE.Server.Managers.ZoneControl
         public static double CreditFor(Player player, int killTier) => Credit(OwnTier(player), killTier);
 
         /// <summary>
-        /// Kill XP / luminance through the tier dip - the per-recipient multiplier slot (owner 2026-10-24: built, OFF by default).
-        /// Unchanged unless zc_tier_dip_xp_enabled is on and <paramref name="killTier"/> is a T11+ tier; call it on
-        /// <paramref name="player"/>'s own thread (it reads their augmentation counters).
+        /// Kill XP / luminance through the tier dip - the per-recipient multiplier slot. A T11+ <paramref name="killTier"/> is
+        /// cut by the zone tier dip when zc_tier_dip_xp_enabled is on (owner 2026-10-24: built, OFF by default). A
+        /// <paramref name="killTier"/> of <see cref="BelowZoneTier"/> is a kill in a T10 landblock (<see cref="XpKillTier"/>) and
+        /// goes through the T10 dip instead when zc_t10_dip_enabled is on (owner 2026-12-03). Any other kill is unchanged.
+        /// <paramref name="killerOwnTier"/> is the killer's own tier when <paramref name="player"/> receives a fellowship / Zone
+        /// Share share of someone else's kill (read on the killer's thread with <see cref="KillerTierForShares"/>),
+        /// <see cref="NoKiller"/> for their own kill. Call it on <paramref name="player"/>'s own thread (it reads their
+        /// augmentation counters).
         /// </summary>
-        /// <para>
-        /// A <paramref name="killTier"/> of <see cref="BelowZoneTier"/> is a kill that is not a T11+ zone kill (T10 and lower
-        /// content) and goes through the T10 dip instead (zc_t10_dip_enabled, owner 2026-12-03). <paramref name="killerOwnTier"/>
-        /// is the killer's own tier when <paramref name="player"/> is receiving a fellowship / Zone Share share of someone else's
-        /// kill (read on the killer's thread with <see cref="KillerTierForShares"/>), <see cref="NoKiller"/> for their own kill.
-        /// </para>
         public static long ScaleXp(long amount, Player player, int killTier, int killerOwnTier = NoKiller)
         {
             if (amount <= 0 || player == null)
@@ -132,7 +131,8 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>
         /// The kill tier for the XP / luminance grant of a creature's death: its T11+ zone tier (<see cref="KillTier"/>), else
-        /// <see cref="BelowZoneTier"/> for any other monster. 0 for a player victim - PK kills are never cut.
+        /// <see cref="BelowZoneTier"/> for a T10 kill (<see cref="IsT10Landblock"/>, owner 2026-12-03: "cut t10 only"), else 0 -
+        /// rifts, world bosses, events, retail content and PK kills are never touched by the T10 dip.
         /// </summary>
         public static int XpKillTier(Creature creature)
         {
@@ -140,7 +140,55 @@ namespace ACE.Server.Managers.ZoneControl
                 return 0;
 
             var tier = KillTier(creature);
-            return tier > 0 ? tier : BelowZoneTier;
+            if (tier > 0)
+                return tier;
+
+            return IsT10Location(creature.Location) ? BelowZoneTier : 0;
+        }
+
+        /// <summary>A position in T10 content: a T10 landblock (<see cref="IsT10Landblock"/>) on the base world or a variation
+        /// below T11 - never a rift (negative variation) or a T11+ zone variation.</summary>
+        public static bool IsT10Location(ACE.Entity.Position location)
+        {
+            if (location == null || location.Variation is < 0 or >= MinTier)
+                return false;
+
+            return IsT10Landblock((ushort)location.Landblock, ServerConfig.zc_t10_dip_extra_landblocks.Value);
+        }
+
+        /// <summary>
+        /// Is this landblock T10 content: Thaelaryn Island (LandblockCollections.ThaelarynIslandLandblocks - the same list the
+        /// fellowship share range and the "t10" bounty region use) or one of <paramref name="extraLandblocks"/> (the
+        /// zc_t10_dip_extra_landblocks setting: hex landblock ids, comma or space separated, for T10 dungeons off the island).
+        /// </summary>
+        public static bool IsT10Landblock(ushort landblock, string extraLandblocks)
+        {
+            if (ACE.Server.Entity.LandblockCollections.ThaelarynIslandLandblocks.Contains(landblock))
+                return true;
+
+            return ParseLandblocks(extraLandblocks).Contains(landblock);
+        }
+
+        // the last parsed list, swapped as one object so a reader never pairs one text with another text's set
+        private static Tuple<string, HashSet<ushort>> _extraCache = Tuple.Create("", new HashSet<ushort>());
+
+        /// <summary>Hex landblock ids ("01C9, EAE5", "0x01C9") to a set; bad entries are skipped. Cached by the text.</summary>
+        internal static HashSet<ushort> ParseLandblocks(string text)
+        {
+            text ??= "";
+            var cache = _extraCache;
+            if (cache.Item1 == text)
+                return cache.Item2;
+
+            var set = new HashSet<ushort>();
+            foreach (var raw in text.Split(new[] { ',', ' ', ';', '	' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var s = raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? raw.Substring(2) : raw;
+                if (ushort.TryParse(s, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var lb))
+                    set.Add(lb);
+            }
+            _extraCache = Tuple.Create(text, set);
+            return set;
         }
 
         /// <summary>

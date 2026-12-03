@@ -336,6 +336,30 @@ namespace ACE.Server.Tests
             Assert.AreEqual(0, TierRewardScale.XpKillTier(null));
         }
 
+        [TestMethod]
+        public void IsT10Landblock_IslandAndExtraListOnly()
+        {
+            Assert.IsTrue(TierRewardScale.IsT10Landblock(0xF76C, ""), "Thaelaryn Island counts");
+            Assert.IsFalse(TierRewardScale.IsT10Landblock(0x01C9, ""), "a dungeon off the island does not, unless listed");
+            Assert.IsTrue(TierRewardScale.IsT10Landblock(0x01C9, "01C9, 0xEAE5"));
+            Assert.IsTrue(TierRewardScale.IsT10Landblock(0xEAE5, "01C9, 0xEAE5"));
+            Assert.IsFalse(TierRewardScale.IsT10Landblock(0xA9B4, "01C9 junk ;EAE5"), "bad entries are skipped");
+            Assert.IsTrue(TierRewardScale.IsT10Landblock(0xEAE5, "01C9 junk ;EAE5"));
+            Assert.IsFalse(TierRewardScale.IsT10Landblock(0x01C9, null));
+        }
+
+        [TestMethod]
+        public void IsT10Location_BaseAndLowVariationsOnly()
+        {
+            var island = 0xF76C0001u;
+            Assert.IsTrue(TierRewardScale.IsT10Location(new ACE.Entity.Position(island, 0, 0, 0, 0, 0, 0, 1, false, null)));
+            Assert.IsTrue(TierRewardScale.IsT10Location(new ACE.Entity.Position(island, 0, 0, 0, 0, 0, 0, 1, false, 3)));
+            Assert.IsFalse(TierRewardScale.IsT10Location(new ACE.Entity.Position(island, 0, 0, 0, 0, 0, 0, 1, false, 11)), "a T11+ zone variation");
+            Assert.IsFalse(TierRewardScale.IsT10Location(new ACE.Entity.Position(island, 0, 0, 0, 0, 0, 0, 1, false, -1000)), "a rift");
+            Assert.IsFalse(TierRewardScale.IsT10Location(new ACE.Entity.Position(0xA9B40001u, 0, 0, 0, 0, 0, 0, 1, false, null)), "retail content");
+            Assert.IsFalse(TierRewardScale.IsT10Location(null));
+        }
+
         private static (int, double) Round((int Count, double Fraction) r) => (r.Count, System.Math.Round(r.Fraction, 6));
     }
 }
