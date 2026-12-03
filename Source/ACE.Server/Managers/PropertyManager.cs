@@ -292,6 +292,18 @@ namespace ACE.Server.Managers
             return false;
         }
 
+        /// <summary>
+        /// True when the database holds this key's latest value: not queued, and no save pass is running (a running pass has
+        /// already taken its row off the queue but may not have written it yet). False = not sure yet; never blocks.
+        /// </summary>
+        public static bool IsSavedNow(string key)
+        {
+            if (!System.Threading.Monitor.TryEnter(FlushLock))
+                return false;
+            try { return !IsPendingSave(key); }
+            finally { System.Threading.Monitor.Exit(FlushLock); }
+        }
+
         /// <summary>True while a change to this config key is queued and not yet in the database.</summary>
         public static bool IsPendingSave(string key)
         {

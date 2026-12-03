@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 
 namespace ACE.Server.Managers.CommunityGoals
 {
@@ -316,6 +317,21 @@ namespace ACE.Server.Managers.CommunityGoals
         public static bool IsDue(DateTime? atUtc, DateTime nowUtc) => atUtc.HasValue && nowUtc >= atUtc.Value;
 
         /// <summary>A goal id: 1-32 characters of a-z, 0-9, '-' and '_'.</summary>
+        /// <summary>True when an edited goal still counts everything the old one did: same kind, same quest flag, and every old
+        /// item wcid still listed (new ones may be added).</summary>
+        public static bool CountsStillCover(CommunityGoal old, CommunityGoal edited)
+        {
+            if (old.Kind != edited.Kind)
+                return false;
+            if (old.Kind == GoalKind.Quest)
+                return string.Equals(old.Quest ?? "", edited.Quest ?? "", StringComparison.OrdinalIgnoreCase);
+            var now = new HashSet<uint>(edited.Wcids ?? new List<uint>());
+            return (old.Wcids ?? new List<uint>()).All(now.Contains);
+        }
+
+        /// <summary>Whether <paramref name="add"/> can go onto <paramref name="balance"/> without passing long.MaxValue.</summary>
+        public static bool Fits(long balance, long add) => add <= 0 || balance <= long.MaxValue - add;
+
         public static bool IsValidId(string id)
         {
             if (string.IsNullOrEmpty(id) || id.Length > 32)

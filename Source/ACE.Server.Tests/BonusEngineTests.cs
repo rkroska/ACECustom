@@ -230,6 +230,69 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void PickWeek_ForcedDisabledWeek_IsNotPicked()
+        {
+            var weeks = BonusRules.DefaultWeeks();
+            var w = BonusRules.PickWeek(weeks, null, false, "clap", 0.1);
+            Assert.IsNotNull(w);
+            Assert.AreNotEqual("clap", w.Id, "a disabled week never runs, even when forced");
+            Assert.IsTrue(w.Enabled);
+        }
+
+        [TestMethod]
+        public void Describe_LuckAtX1_ReadsOff()
+        {
+            Assert.AreEqual("Loot luck (T11+, one extra roll) (off)", BonusRules.Describe(new[] { new BonusRule { Reward = BonusReward.Luck, Mult = 1 } }));
+            Assert.AreEqual("Loot luck (T11+, one extra roll)", BonusRules.Describe(new[] { new BonusRule { Reward = BonusReward.Luck, Mult = 2 } }));
+        }
+
+        [TestMethod]
+        public void Engine_ApplyFractional_ChargesExactExtraAgainstCap()
+        {
+            var caps = new long[BonusRewards.Count];
+            caps[(int)BonusReward.PCoins] = 1;
+            Publish(true, 3, caps, Src("ev", BonusReward.PCoins, 2));
+            BonusEngine.Roll = () => 0.99;   // the old random rounding counted 0 for every 0.25 here
+            for (var i = 0; i < 4; i++)
+                Assert.AreEqual(0.5, BonusEngine.ApplyFractional(BonusReward.PCoins, 12, 0.25, 7), 1e-9, $"grant {i + 1}");
+            Assert.AreEqual(0.25, BonusEngine.ApplyFractional(BonusReward.PCoins, 12, 0.25, 7), 1e-9, "the cap of 1 is used up");
+            var row = BonusEngine.TakeDirtyPaid().Single();
+            Assert.AreEqual(1, row.extra);
+        }
+
+        [TestMethod]
+        public void Engine_ApplyFractional_StoredCounterRoundsUp()
+        {
+            Publish(true, 3, Src("ev", BonusReward.PCoins, 2));
+            BonusEngine.ApplyFractional(BonusReward.PCoins, 12, 0.25, 7);
+            Assert.AreEqual(1, BonusEngine.TakeDirtyPaid().Single().extra, "0.25 extra is stored as 1: a restart can only be stricter");
+            BonusEngine.ApplyFractional(BonusReward.PCoins, 12, 0.25, 7);
+            Assert.IsNull(BonusEngine.TakeDirtyPaid(), "0.5 still rounds up to 1: nothing new to write");
+        }
+
+        [TestMethod]
+        public void Engine_CappedRewardsStayX1UntilCountersLoad()
+        {
+            var caps = new long[BonusRewards.Count];
+            caps[(int)BonusReward.Clap] = 150;
+            Publish(true, 3, caps, Src("ev", BonusReward.Clap, 2), Src("ev2", BonusReward.KillLum, 2));
+            BonusEngine.PaidSeeded = false;
+            BonusEngine.Roll = () => 0.5;
+            Assert.AreEqual(100, BonusEngine.Apply(BonusReward.Clap, 99, 100, 1), "capped: x1 until bonus_paid is read");
+            Assert.AreEqual(200, BonusEngine.Apply(BonusReward.KillLum, 12, 100, 1), "uncapped rewards are not held back");
+            BonusEngine.SeedPaid(new[] { (new BonusEngine.PaidKey("ev", 1, BonusReward.Clap), 150L) });
+            BonusEngine.PaidSeeded = true;
+            Assert.AreEqual(100, BonusEngine.Apply(BonusReward.Clap, 99, 100, 1), "the stored counter already used the cap");
+        }
+
+        [TestMethod]
+        public void StoreBytes_CountsUtf8()
+        {
+            Assert.AreEqual(3, BonusManager.StoreBytes("abc"));
+            Assert.AreEqual(4, BonusManager.StoreBytes("éé"), "two non-ASCII letters are 4 bytes, not 2 chars");
+        }
+
+        [TestMethod]
         public void PickWeek_NoRepeat_AndWeights()
         {
             var weeks = BonusRules.DefaultWeeks();

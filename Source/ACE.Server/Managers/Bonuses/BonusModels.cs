@@ -290,8 +290,9 @@ namespace ACE.Server.Managers.Bonuses
                 return null;
             if (!string.IsNullOrEmpty(forcedId))
             {
+                // a forced pick still has to be a week staff left on (a disabled week, like Clap, never runs)
                 var forced = weeks.FirstOrDefault(w => w.Id == forcedId);
-                if (forced != null)
+                if (forced != null && forced.Enabled && forced.Rules.Count > 0)
                     return forced;
             }
             var pool = weeks.Where(w => w.Enabled && w.Weight > 0 && w.Rules.Count > 0).ToList();
@@ -339,10 +340,10 @@ namespace ACE.Server.Managers.Bonuses
             return null;
         }
 
-        /// <summary>Plain ASCII "Kill luminance (T11+) x2, Shiny spawn chance x3".</summary>
+        /// <summary>Plain ASCII "Kill luminance (T11+) x2, Shiny spawn chance x3". A flag at x1 does nothing and reads "(off)".</summary>
         public static string Describe(IEnumerable<BonusRule> rules) =>
             string.Join(", ", (rules ?? Enumerable.Empty<BonusRule>()).Select(r => BonusRewards.IsFlag(r.Reward)
-                ? BonusRewards.Label(r.Reward)
+                ? (r.Mult > 1.0 ? BonusRewards.Label(r.Reward) : $"{BonusRewards.Label(r.Reward)} (off)")
                 : $"{BonusRewards.Label(r.Reward)} x{r.Mult:0.##}"));
 
         /// <summary>Only the 7-bit printable ASCII the client can draw (CLAUDE.md hard rule).</summary>

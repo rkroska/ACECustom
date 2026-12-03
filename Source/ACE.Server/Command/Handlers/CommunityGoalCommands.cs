@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 
@@ -31,19 +32,17 @@ namespace ACE.Server.Command.Handlers
             if (player == null)
                 return;
 
-            var goals = CommunityGoalManager.Snapshot().Where(g => g.State != GoalState.Off).ToList();
-            if (!ServerConfig.community_goals_enabled.Value || goals.Count == 0)
+            var lines = ServerConfig.community_goals_enabled.Value
+                ? CommunityGoalManager.StatusLines(player.Character?.AccountId ?? 0)
+                : new List<string>();
+            if (lines.Count == 0)
             {
                 CommandHandlerHelper.WriteOutputInfo(session, "There are no community goals running right now.");
                 return;
             }
 
-            var accountId = player.Character?.AccountId ?? 0;
-            foreach (var g in goals)
-            {
-                var mine = g.Contributors.TryGetValue(accountId, out var c) ? c.Count : 0;
-                CommandHandlerHelper.WriteOutputInfo(session, CommunityGoalManager.StatusLine(g, mine));
-            }
+            foreach (var line in lines)
+                CommandHandlerHelper.WriteOutputInfo(session, ACE.Server.Managers.Bonuses.BonusRules.Ascii(line, 1000));
         }
 
         [CommandHandler("goal", AccessLevel.Admin, CommandHandlerFlag.None, 1,
@@ -268,8 +267,10 @@ namespace ACE.Server.Command.Handlers
                 msg($"{pending} contributor rewards wait for their characters to log in.");
         }
 
-        private static void Show(string id, Action<string> msg)
+        private static void Show(string id, Action<string> rawMsg)
         {
+            // stored text (names, quest flags) can come from a hand-edited store: client output is ASCII only
+            void msg(string line) => rawMsg(ACE.Server.Managers.Bonuses.BonusRules.Ascii(line, 1000));
             var g = CommunityGoalManager.Snapshot().FirstOrDefault(x => x.Id == id);
             if (g == null)
             {

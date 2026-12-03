@@ -54,7 +54,16 @@ const left = (s: string, now: number) => {
   const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000)
   return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h` : `${h}h ${m}m`
 }
-const parseIds = (s: string) => s.split(/[\s,]+/).map(x => parseInt(x, 10)).filter(x => Number.isFinite(x) && x > 0)
+const idTokens = (s: string) => s.split(/[\s,]+/).filter(t => t.length > 0)
+const parseIds = (s: string) => idTokens(s).map(x => Number(x)).filter(x => Number.isSafeInteger(x) && x > 0)
+/** The first token in these lists that is not a whole positive number ("123oops"), as an error line; null when all are fine. */
+const badIds = (...lists: string[]) => {
+  for (const l of lists) {
+    const t = idTokens(l).find(x => !/^\d+$/.test(x) || !(Number(x) > 0) || !Number.isSafeInteger(Number(x)))
+    if (t !== undefined) return `"${t}" is not a valid number. Use whole numbers separated by commas or spaces.`
+  }
+  return null
+}
 
 function RuleEditor({ rules, onChange, rewards, disabled, cap }: { rules: Rule[]; onChange: (r: Rule[]) => void; rewards: RewardMeta[]; disabled: boolean; cap: number }) {
   const unused = rewards.filter(r => !rules.some(x => x.reward === r.key))
@@ -64,12 +73,16 @@ function RuleEditor({ rules, onChange, rewards, disabled, cap }: { rules: Rule[]
         const meta = rewards.find(x => x.key === r.reward)
         return (
           <div key={i} className="flex items-center gap-2">
-            <select className={`${input} flex-1`} value={r.reward} disabled={disabled}
-              onChange={e => onChange(rules.map((x, j) => (j === i ? { ...x, reward: e.target.value } : x)))}>
+            <select className={`${input} flex-1`} value={r.reward} disabled={disabled} aria-label={`Reward ${i + 1}`}
+              onChange={e => {
+                const next = rewards.find(x => x.key === e.target.value)
+                // a flag (Luck) at x1 does nothing: switching to one turns it on
+                onChange(rules.map((x, j) => (j === i ? { ...x, reward: e.target.value, mult: next?.isFlag && x.mult <= 1 ? Math.min(2, Math.max(cap, 1)) : x.mult } : x)))
+              }}>
               {rewards.filter(x => x.key === r.reward || !rules.some(y => y.reward === x.key)).map(x => <option key={x.key} value={x.key}>{x.label}</option>)}
             </select>
-            {meta?.isFlag ? <span className="text-xs text-neutral-500 w-24">on (extra roll)</span> : (
-              <input type="number" step="0.05" min={1} max={cap} className={`${input} w-24`} value={r.mult} disabled={disabled}
+            {meta?.isFlag ? <span className="text-xs text-neutral-500 w-24">{r.mult > 1 ? 'on (extra roll)' : 'off (x1)'}</span> : (
+              <input type="number" step="0.05" min={1} max={cap} className={`${input} w-24`} value={r.mult} disabled={disabled} aria-label={`Multiplier for ${meta?.label ?? r.reward}`}
                 onChange={e => onChange(rules.map((x, j) => (j === i ? { ...x, mult: parseFloat(e.target.value) || 1 } : x)))} />
             )}
             <button className={btnGray} disabled={disabled} onClick={() => onChange(rules.filter((_, j) => j !== i))} title="Remove"><Trash2 className="w-3 h-3" /></button>
@@ -128,7 +141,9 @@ export default function Bonuses() {
     return (
       <div className="flex flex-col h-full bg-neutral-950 p-8">
         <PageHeader title="Bonuses" icon={Sparkles} />
-        {error ? <div className="text-red-400 text-sm">{error}</div> : <div className="text-neutral-500 text-sm">Loading...</div>}
+        {error
+          ? <div className="flex items-center gap-3"><span className="text-red-400 text-sm">{error}</span><button className={btnGray} onClick={() => load()}><RefreshCw className="w-3 h-3" /> Retry</button></div>
+          : <div className="text-neutral-500 text-sm">Loading...</div>}
       </div>
     )
   }
@@ -407,6 +422,7 @@ function GoalEditor({ goal, isNew, data, ro, onCancel, onSave }: { goal: Goal; i
   const [g, setG] = useState<Goal>(goal)
   const [wcids, setWcids] = useState(goal.wcids.join(', '))
   const [npcs, setNpcs] = useState(goal.npcWcids.join(', '))
+  const [idError, setIdError] = useState<string | null>(null)
   const set = (p: Partial<Goal>) => setG({ ...g, ...p })
   const num = (k: keyof Goal) => (e: React.ChangeEvent<HTMLInputElement>) => set({ [k]: parseFloat(e.target.value) || 0 } as Partial<Goal>)
 
@@ -454,8 +470,13 @@ function GoalEditor({ goal, isNew, data, ro, onCancel, onSave }: { goal: Goal; i
         </div>
       </div>
       <div className="flex gap-2 mt-4">
-        <button className={btnBlue} disabled={ro} onClick={() => onSave({ ...g, id: g.id.trim().toLowerCase(), wcids: parseIds(wcids), npcWcids: parseIds(npcs) })}><Save className="w-3 h-3" /> Save goal</button>
+        <button className={btnBlue} disabled={ro} onClick={() => {
+          const bad = badIds(wcids, npcs)
+          setIdError(bad)
+          if (!bad) onSave({ ...g, id: g.id.trim().toLowerCase(), wcids: parseIds(wcids), npcWcids: parseIds(npcs) })
+        }}><Save className="w-3 h-3" /> Save goal</button>
         <button className={btnGray} onClick={onCancel}>Cancel</button>
+        {idError && <span className="text-xs text-red-400 self-center">{idError}</span>}
       </div>
     </div>
   )
@@ -471,6 +492,7 @@ function SettingsTab({ data, ro, send }: TabProps) {
   const [inGame, setInGame] = useState(s.announce.inGame)
   const [channel, setChannel] = useState(data.discordChannelText && data.discordChannelText !== '0' ? data.discordChannelText : '')
   const [pct, setPct] = useState(s.announce.goalPercents.join(', '))
+  const [idError, setIdError] = useState<string | null>(null)
   const [test, setTest] = useState('Bonus announcements are wired up.')
   const [add, setAdd] = useState(s.exclusions.addNpcs.join(', '))
   const [allow, setAllow] = useState(s.exclusions.allowNpcs.join(', '))
@@ -508,7 +530,8 @@ function SettingsTab({ data, ro, send }: TabProps) {
           <label className="flex items-center gap-2"><input type="checkbox" checked={inGame} disabled={ro} onChange={e => setInGame(e.target.checked)} /> In game</label>
           <span>Discord channel id <input className={`${input} w-56`} value={channel} disabled={ro} onChange={e => setChannel(e.target.value)} placeholder="empty = no Discord" /></span>
           <span>Goal milestones (%) <input className={`${input} w-32`} value={pct} disabled={ro} onChange={e => setPct(e.target.value)} /></span>
-          <button className={btnBlue} disabled={ro} onClick={() => send('/api/bonuses/announce', { inGame, discordChannelId: channel, goalPercents: parseIds(pct) })}><Save className="w-3 h-3" /> Save</button>
+          <button className={btnBlue} disabled={ro} onClick={() => { const bad = badIds(pct); setIdError(bad); if (!bad) send('/api/bonuses/announce', { inGame, discordChannelId: channel, goalPercents: parseIds(pct) }) }}><Save className="w-3 h-3" /> Save</button>
+          {idError && <span className="text-xs text-red-400">{idError}</span>}
         </div>
         <div className="flex items-center gap-2 mt-3">
           <input className={`${input} flex-1`} value={test} disabled={ro} onChange={e => setTest(e.target.value)} />
@@ -527,7 +550,8 @@ function SettingsTab({ data, ro, send }: TabProps) {
           <span>Bounty token wcids (Bounty Reward bonus)<textarea className={`${input} w-full h-20`} value={tokens} disabled={ro} onChange={e => setTokens(e.target.value)} /></span>
         </div>
         <div className="flex flex-wrap gap-2 mt-3">
-          <button className={btnBlue} disabled={ro} onClick={() => send('/api/bonuses/exclusions', { addNpcs: parseIds(add), allowNpcs: parseIds(allow), bountyTokenWcids: parseIds(tokens) })}><Save className="w-3 h-3" /> Save exclusions</button>
+          <button className={btnBlue} disabled={ro} onClick={() => { const bad = badIds(add, allow, tokens); setIdError(bad); if (!bad) send('/api/bonuses/exclusions', { addNpcs: parseIds(add), allowNpcs: parseIds(allow), bountyTokenWcids: parseIds(tokens) }) }}><Save className="w-3 h-3" /> Save exclusions</button>
+          {idError && <span className="text-xs text-red-400 self-center">{idError}</span>}
           <button className={btnGray} disabled={ro} onClick={() => send('/api/bonuses/recompute', {}, 'Converter check re-run.')}><RefreshCw className="w-3 h-3" /> Re-check NPCs</button>
           <span className="flex items-center gap-1 ml-auto">
             <input className={`${input} w-32`} value={why} placeholder="NPC wcid" onChange={e => setWhy(e.target.value)} />

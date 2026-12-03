@@ -482,6 +482,10 @@ namespace ACE.Server.Web.Controllers
                 }
                 if (g.State == GoalState.Active && JsonConvert.SerializeObject(g.Settings) != JsonConvert.SerializeObject(candidate.Settings))
                     return "End the goal's active bonus before changing its settings.";
+                // what a round counts can only grow mid-round: dropping an item or switching the kind / quest flag would let the
+                // new thing finish progress (and pay contributors) earned with the old one
+                if (g.State == GoalState.Collecting && g.Progress > 0 && !CommunityGoalRules.CountsStillCover(g, candidate))
+                    return "This round already has progress: stop the goal (or let the round end) before removing items or changing the kind or quest flag. Adding items is fine.";
                 // definition only; the round (state, progress, contributors, timers) is kept
                 g.Name = candidate.Name; g.Kind = candidate.Kind; g.Wcids = candidate.Wcids; g.Quest = candidate.Quest;
                 g.Target = candidate.Target; g.MaxPerAccount = candidate.MaxPerAccount; g.DurationHours = candidate.DurationHours;

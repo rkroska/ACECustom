@@ -75,17 +75,30 @@ namespace ACE.Server.Managers.Bonuses
                 return amount;
             var extra = amount * (mult - 1.0);
             var cap = s.AccountCaps[(int)reward];
+            if (cap > 0 && !PaidSeeded)
+                return amount;
             var pk = new PaidKey(EventKey(s, reward, now), accountId, reward);
             lock (_paidLock)
             {
-                _paid.TryGetValue(pk, out var already);
+                // the exact fraction paid is kept in memory, so the cap is charged with what the player really got; the stored
+                // whole counter is rounded up, so after a restart the cap can only be stricter, never looser
+                if (!_exact.TryGetValue(pk, out var already))
+                {
+                    _paid.TryGetValue(pk, out var whole);
+                    already = whole;
+                }
                 if (cap > 0)
                     extra = Math.Max(0, Math.Min(extra, cap - already));
-                var counted = BonusRules.RandomRound(extra, Roll());
-                if (counted > 0)
+                if (extra > 0)
                 {
-                    _paid[pk] = already + counted;
-                    _dirtyPaid.Add(pk);
+                    var total = already + extra;
+                    _exact[pk] = total;
+                    var stored = (long)Math.Ceiling(total - 1e-9);
+                    if (!_paid.TryGetValue(pk, out var cur) || cur != stored)
+                    {
+                        _paid[pk] = stored;
+                        _dirtyPaid.Add(pk);
+                    }
                 }
             }
             return amount + extra;
@@ -105,6 +118,8 @@ namespace ACE.Server.Managers.Bonuses
 
             var key = EventKey(s, reward, now);
             var cap = s.AccountCaps[(int)reward];
+            if (cap > 0 && !PaidSeeded)
+                return amount;   // the stored counters are not read yet: a capped reward pays x1 until they are
             var pk = new PaidKey(key, accountId, reward);
             long result;
             lock (_paidLock)
@@ -137,6 +152,11 @@ namespace ACE.Server.Managers.Bonuses
         private static readonly object _paidLock = new();
         private static readonly Dictionary<PaidKey, long> _paid = new();
         private static readonly HashSet<PaidKey> _dirtyPaid = new();
+        /// <summary>Fractional rewards (Prestige Coins): the exact extra paid this run, per key.</summary>
+        private static readonly Dictionary<PaidKey, double> _exact = new();
+
+        /// <summary>False from startup until bonus_paid is read: capped rewards pay x1 meanwhile (BonusManager retries the read).</summary>
+        public static volatile bool PaidSeeded = true;
 
         /// <summary>Rows changed since the last flush (the tick writes them to bonus_paid).</summary>
         internal static List<(PaidKey key, long extra)> TakeDirtyPaid()
@@ -167,7 +187,10 @@ namespace ACE.Server.Managers.Bonuses
             lock (_paidLock)
                 foreach (var (k, v) in rows)
                     if (!_paid.TryGetValue(k, out var cur) || cur < v)
+                    {
                         _paid[k] = v;
+                        _exact.Remove(k);   // the stored (rounded up) total is higher than this run's exact one
+                    }
         }
 
         /// <summary>Extra paid per event per reward: (total, accounts, top account, top amount).</summary>
@@ -202,7 +225,10 @@ namespace ACE.Server.Managers.Bonuses
             lock (_paidLock)
             {
                 foreach (var k in _paid.Keys.Where(k => !keep(k.EventKey) && !_dirtyPaid.Contains(k)).ToList())
+                {
                     _paid.Remove(k);
+                    _exact.Remove(k);
+                }
             }
         }
 
@@ -213,7 +239,9 @@ namespace ACE.Server.Managers.Bonuses
             {
                 _paid.Clear();
                 _dirtyPaid.Clear();
+                _exact.Clear();
             }
+            PaidSeeded = true;
             _snap = new Snapshot();
             Clock = () => DateTime.UtcNow;
             Roll = () => ThreadSafeRandom.Next(0.0f, 1.0f);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 
 using log4net;
@@ -41,6 +42,10 @@ namespace ACE.Server.Managers.Bonuses
         private static bool _dirty;
         private static DateTime _lastTick = DateTime.MinValue;
         private static volatile BonusSourceEntry[] _goalSources = Array.Empty<BonusSourceEntry>();
+        /// <summary>Goal bonus key -> last time it was live (under _lock): finished goal counters leave memory after KeepEndedEvents.</summary>
+        private static readonly Dictionary<string, DateTime> _goalSeen = new(StringComparer.Ordinal);
+        private static DateTime _lastForget = DateTime.MinValue;
+        private static int _seeding;
 
         // Explicit settings: a mod (CustomClothingBase) changes Newtonsoft's GLOBAL defaults to camelCase, so the store never
         // relies on them. Rewards are stored by name.
@@ -67,18 +72,38 @@ namespace ACE.Server.Managers.Bonuses
                 Load();
                 if (_loadFailed)
                     return;
-                try
-                {
-                    var keys = _store.Events.Select(e => e.Id).Concat(_goalSources.Select(g => g.Key)).ToList();
-                    BonusEngine.SeedPaid(BonusDb.LoadPaid(keys));
-                }
-                catch (Exception ex)
-                {
-                    log.Error($"[Bonus] could not read bonus_paid (per-account caps start from 0 this run): {ex.GetBaseException().Message}");
-                }
+                // capped rewards stay x1 until the stored counters are in memory (the tick retries a failed read)
+                BonusEngine.PaidSeeded = false;
             }
+            SeedPaid();
             BonusQuestRules.RecomputeAsync();
         }
+
+        /// <summary>Reads the stored per-account counters of the live events and goals. Until it works, capped rewards pay x1.</summary>
+        private static void SeedPaid()
+        {
+            if (System.Threading.Interlocked.Exchange(ref _seeding, 1) == 1)
+                return;
+            try
+            {
+                List<string> keys;
+                lock (_lock)
+                    keys = _store.Events.Select(e => e.Id).Concat(_goalSources.Select(g => g.Key)).ToList();
+                BonusEngine.SeedPaid(BonusDb.LoadPaid(keys));
+                BonusEngine.PaidSeeded = true;
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[Bonus] could not read bonus_paid (capped rewards stay x1 until it works; retrying): {ex.GetBaseException().Message}");
+            }
+            finally
+            {
+                System.Threading.Interlocked.Exchange(ref _seeding, 0);
+            }
+        }
+
+        /// <summary>The store's size as the database stores it (UTF-8 bytes), not its UTF-16 length.</summary>
+        internal static int StoreBytes(string json) => Encoding.UTF8.GetByteCount(json ?? "");
 
         private static void Load()
         {
@@ -154,9 +179,10 @@ namespace ACE.Server.Managers.Bonuses
             if (_loadFailed)
                 return false;
             var json = Serialize(_store);
-            if (json.Length > MaxStoreBytes)
+            var bytes = StoreBytes(json);
+            if (bytes > MaxStoreBytes)
             {
-                log.Error($"[Bonus] NOT SAVED: the bonus store is {json.Length:N0} bytes, over the {MaxStoreBytes:N0} limit. Remove old events or weeks.");
+                log.Error($"[Bonus] NOT SAVED: the bonus store is {bytes:N0} bytes, over the {MaxStoreBytes:N0} limit. Remove old events or weeks.");
                 return false;
             }
             try
@@ -188,7 +214,12 @@ namespace ACE.Server.Managers.Bonuses
         {
             _goalSources = (sources ?? Enumerable.Empty<BonusSourceEntry>()).ToArray();
             lock (_lock)
+            {
+                var now = DateTime.UtcNow;
+                foreach (var g in _goalSources)
+                    _goalSeen[g.Key] = now;
                 PublishLocked();
+            }
         }
 
         private static void PublishLocked()
@@ -227,6 +258,9 @@ namespace ACE.Server.Managers.Bonuses
                 return;
             _lastTick = now;
 
+            if (!BonusEngine.PaidSeeded)
+                Task.Run(SeedPaid);
+
             var messages = new List<string>();
             lock (_lock)
             {
@@ -236,8 +270,12 @@ namespace ACE.Server.Managers.Bonuses
 
                 RotationStep(now, messages);
 
+                // (event, start flag before, end flag before): a marker that fails to save is put back and its message held,
+                // so a restart before the retry never announces the same start or end twice
+                var marked = new List<(BonusEvent e, bool start, bool end)>();
                 foreach (var e in _store.Events)
                 {
+                    var before = (e, e.StartAnnounced, e.EndAnnounced);
                     if (!e.StartAnnounced && e.StartUtc <= now)
                     {
                         e.StartAnnounced = true;
@@ -254,6 +292,8 @@ namespace ACE.Server.Managers.Bonuses
                         messages.Add($"[Bonus] {e.Name} has ended.");
                         log.Info($"[Bonus] event {e.Id} ({e.Name}) ended");
                     }
+                    if (e.StartAnnounced != before.Item2 || e.EndAnnounced != before.Item3)
+                        marked.Add(before);
                 }
 
                 // ended events leave the store after a while (the change log keeps them)
@@ -263,15 +303,23 @@ namespace ACE.Server.Managers.Bonuses
                     foreach (var e in old)
                         _store.Events.Remove(e);
                     _dirty = true;
-                    var keep = new HashSet<string>(_store.Events.Select(e => e.Id).Concat(_goalSources.Select(g => g.Key)));
-                    BonusEngine.ForgetEvents(k => keep.Contains(k));
+                    ForgetOldCounters(now);
                     var json = JsonConvert.SerializeObject(old, JsonSettings);
                     Task.Run(() => BonusDb.LogChange("server", "prune-events", $"{old.Count} ended event(s) removed from the store", json, null));
                     PublishLocked();
                 }
+                else if (now - _lastForget > TimeSpan.FromHours(1))
+                    ForgetOldCounters(now);   // goal rounds end without any event being pruned
 
-                if (_dirty)
-                    Save();
+                if (_dirty && !Save() && marked.Count > 0)
+                {
+                    foreach (var (e, start, end) in marked)
+                    {
+                        e.StartAnnounced = start;
+                        e.EndAnnounced = end;
+                    }
+                    messages.Clear();
+                }
             }
 
             FlushPaid();
@@ -280,6 +328,16 @@ namespace ACE.Server.Managers.Bonuses
             if (BonusEngine.Current.Enabled)
                 foreach (var m in messages)
                     Announce(m);
+        }
+
+        /// <summary>Under _lock: drops in-memory counters of events no longer stored and goal rounds over for KeepEndedEvents.</summary>
+        private static void ForgetOldCounters(DateTime now)
+        {
+            _lastForget = now;
+            foreach (var k in _goalSeen.Where(kv => now - kv.Value > KeepEndedEvents).Select(kv => kv.Key).ToList())
+                _goalSeen.Remove(k);
+            var keep = new HashSet<string>(_store.Events.Select(e => e.Id).Concat(_goalSources.Select(g => g.Key)).Concat(_goalSeen.Keys), StringComparer.Ordinal);
+            BonusEngine.ForgetEvents(k => keep.Contains(k));
         }
 
         /// <summary>One rotation pick per boundary; after downtime only the current week is picked. Under _lock.</summary>
@@ -293,6 +351,7 @@ namespace ACE.Server.Managers.Bonuses
                 return;
 
             var end = boundary.AddHours(Math.Min(r.DurationHours, BonusRules.MaxHours));
+            var (oldBoundary, oldLast, oldNext) = (r.LastBoundaryUtc, r.LastWeekId, r.NextPickId);
             r.LastBoundaryUtc = boundary;
             _dirty = true;
             if (end <= now)
@@ -321,11 +380,20 @@ namespace ACE.Server.Managers.Bonuses
                 EndUtc = end,
                 StartedBy = "rotation",
             };
+            var replaced = _store.Events.Where(e => e.Id == ev.Id).ToList();
             _store.Events.RemoveAll(e => e.Id == ev.Id);
             _store.Events.Add(ev);
+            // persisted before anyone hears about it, so a crash never picks a second week for the same boundary; a failed
+            // save undoes the pick (nothing published) and the next tick tries again
+            if (!Save())
+            {
+                _store.Events.Remove(ev);
+                _store.Events.AddRange(replaced);
+                (r.LastBoundaryUtc, r.LastWeekId, r.NextPickId) = (oldBoundary, oldLast, oldNext);
+                log.Error($"[Bonus] rotation pick {week.Id} for {boundary:u} not saved - not started, retrying next tick");
+                return;
+            }
             log.Info($"[Bonus] rotation picked {week.Id} for {boundary:u} - {end:u}");
-            // persisted before anyone hears about it, so a crash never picks a second week for the same boundary
-            Save();
             PublishLocked();
             var json = JsonConvert.SerializeObject(ev, JsonSettings);
             Task.Run(() => BonusDb.LogChange("rotation", "rotation-pick", $"{week.Name} ({week.Id})", null, json));
@@ -424,8 +492,8 @@ namespace ACE.Server.Managers.Bonuses
                 newJson = Serialize(copy);
                 if (newJson == oldJson)
                     return null;
-                if (newJson.Length > MaxStoreBytes)
-                    return $"Too big to save ({newJson.Length:N0} bytes, limit {MaxStoreBytes:N0}). Remove old events or weeks.";
+                if (StoreBytes(newJson) > MaxStoreBytes)
+                    return $"Too big to save ({StoreBytes(newJson):N0} bytes, limit {MaxStoreBytes:N0}). Remove old events or weeks.";
                 var previous = _store;
                 _store = copy;
                 if (!Save())

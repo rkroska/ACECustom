@@ -70,6 +70,27 @@ namespace ACE.Server.Managers.CommunityGoals
             ObjectCreationHandling = ObjectCreationHandling.Replace,   // never append stored list items to model defaults
         };
 
+        /// <summary>The public goal copy: the same JSON, minus the contributor rosters (the public view never shows them).</summary>
+        private static readonly JsonSerializerSettings PublicJsonSettings = new()
+        {
+            ContractResolver = new NoContributorsResolver(),
+            Formatting = Formatting.None,
+            DateTimeZoneHandling = DateTimeZoneHandling.Utc,
+            NullValueHandling = NullValueHandling.Include,
+            ObjectCreationHandling = ObjectCreationHandling.Replace,
+        };
+
+        private sealed class NoContributorsResolver : DefaultContractResolver
+        {
+            protected override JsonProperty CreateProperty(System.Reflection.MemberInfo member, MemberSerialization memberSerialization)
+            {
+                var prop = base.CreateProperty(member, memberSerialization);
+                if (prop.DeclaringType == typeof(CommunityGoal) && prop.PropertyName == nameof(CommunityGoal.Contributors))
+                    prop.ShouldSerialize = _ => false;
+                return prop;
+            }
+        }
+
         // ================================================================== load / save
 
         /// <summary>Loads the store and puts back any bonus a crash left in the wrong state. Called once at startup.</summary>
@@ -220,8 +241,7 @@ namespace ACE.Server.Managers.CommunityGoals
             _npcIndex = npcs;
 
             _publicGoals = _store.Goals.Where(g => g.State != GoalState.Off)
-                .Select(g => JsonConvert.DeserializeObject<CommunityGoal>(JsonConvert.SerializeObject(g, JsonSettings), JsonSettings))
-                .Select(g => { g.Contributors = new Dictionary<uint, GoalContributor>(); return g; })
+                .Select(g => JsonConvert.DeserializeObject<CommunityGoal>(JsonConvert.SerializeObject(g, PublicJsonSettings), PublicJsonSettings))
                 .ToList();
 
             var sources = new List<ACE.Server.Managers.Bonuses.BonusSourceEntry>();
@@ -233,7 +253,8 @@ namespace ACE.Server.Managers.CommunityGoals
                         rules.Add(new ACE.Server.Managers.Bonuses.BonusRule { Reward = r, Mult = b.Mult });
                 sources.Add(new ACE.Server.Managers.Bonuses.BonusSourceEntry
                 {
-                    Key = $"goal-{g.Id}-{g.Completions}",
+                    // the activation time makes a re-created goal with the same id and round count a new key (its old paid rows never apply)
+                    Key = $"goal-{g.Id}-{g.Completions}-{g.ActiveSinceUtc ?? DateTime.UnixEpoch:yyMMddHHmmss}",
                     Name = g.Name,
                     Kind = ACE.Server.Managers.Bonuses.BonusSource.Goal,
                     StartUtc = g.ActiveSinceUtc ?? DateTime.UtcNow.AddMinutes(-1),
@@ -397,7 +418,7 @@ namespace ACE.Server.Managers.CommunityGoals
                 return;
 
             var messages = new List<string>();
-            var counted = new List<(CommunityGoal Goal, long Took)>();
+            var counted = new List<(CommunityGoal Goal, long Progress, long Target)>();
 
             lock (_lock)
             {
@@ -409,15 +430,19 @@ namespace ACE.Server.Managers.CommunityGoals
                     var goal = Find(id);
                     if (goal == null || goal.State != GoalState.Collecting)
                         continue;
+                    // the index was read outside the lock: an edit in between may have moved this goal to another flag or kind
+                    if (goal.Kind != GoalKind.Quest || string.IsNullOrEmpty(goal.Quest)
+                        || !string.Equals(ACE.Server.Managers.QuestManager.GetQuestName(goal.Quest), name, StringComparison.OrdinalIgnoreCase))
+                        continue;
                     ExpireIfDue(goal, now, messages);
-                    var took = Record(goal, player, added, now, messages);
+                    var took = Record(goal, player, added, now, messages, out var progress, out var target);
                     if (took > 0)
-                        counted.Add((goal, took));
+                        counted.Add((goal, progress, target));
                 }
             }
 
-            foreach (var (goal, _) in counted)
-                player.SendMessage($"[Community Goal] Your completion counts toward {goal.Name}: {goal.Progress:N0} / {goal.Target:N0}.", ChatMessageType.Broadcast);
+            foreach (var (goal, progress, target) in counted)
+                player.SendMessage(Ascii($"[Community Goal] Your completion counts toward {goal.Name}: {progress:N0} / {target:N0}."), ChatMessageType.Broadcast);
             foreach (var m in messages)
                 Broadcast(m);
         }
@@ -465,8 +490,8 @@ namespace ACE.Server.Managers.CommunityGoals
                         }
                         else
                         {
-                            took = Record(goal, player, accept, DateTime.UtcNow, messages);
-                            reply = $"Thank you for the {accept:N0} {itemName}. {goal.Name}: {goal.Progress:N0} / {goal.Target:N0}.";
+                            took = Record(goal, player, accept, DateTime.UtcNow, messages, out var progress, out var target);
+                            reply = $"Thank you for the {accept:N0} {itemName}. {goal.Name}: {progress:N0} / {target:N0}.";
                             if (accept < offered)
                                 reply += $" I could only take {accept:N0}; the rest is still yours.";
                         }
@@ -504,15 +529,20 @@ namespace ACE.Server.Managers.CommunityGoals
         }
 
         /// <summary>Counts what fits for this player's account; activates the goal when its target is reached. Under _lock.</summary>
-        private static long Record(CommunityGoal goal, Player player, long offered, DateTime now, List<string> messages)
+        /// <remarks><paramref name="progressAfter"/> / <paramref name="target"/>: the credited round's count, read before a reached
+        /// target can start the next round (the receipt shows 10 / 10, not the new round's 0 / 10).</remarks>
+        private static long Record(CommunityGoal goal, Player player, long offered, DateTime now, List<string> messages, out long progressAfter, out long target)
         {
             var accountId = player.Character?.AccountId ?? 0;
             var accountCount = AccountCount(goal, player);
+            progressAfter = goal.Progress;
+            target = goal.Target;
             var took = CommunityGoalRules.AcceptCount(goal.Progress, goal.Target, accountCount, goal.MaxPerAccount, offered);
             if (took <= 0)
                 return 0;
 
             goal.Progress += took;
+            progressAfter = goal.Progress;
             if (!goal.Contributors.TryGetValue(accountId, out var c))
                 goal.Contributors[accountId] = c = new GoalContributor { AccountId = accountId };
             c.Count += took;
@@ -660,7 +690,8 @@ namespace ACE.Server.Managers.CommunityGoals
         }
 
         /// <summary>Puts the settings back, then the cooldown (or a new round at once). Under _lock.</summary>
-        private static void EndBonus(CommunityGoal goal, DateTime now, List<string> messages, string endedText)
+        /// <param name="reopen">False when staff stop the goal: settings go back, but no next round or cooldown starts.</param>
+        private static void EndBonus(CommunityGoal goal, DateTime now, List<string> messages, string endedText, bool reopen = true)
         {
             var restored = new List<string>();
             foreach (var a in goal.Applied)
@@ -692,7 +723,12 @@ namespace ACE.Server.Managers.CommunityGoals
             if (endedText != null)
                 messages.Add($"[Community Goal] The {goal.Name} bonus {endedText}.");
 
-            if (goal.CooldownHours > 0)
+            if (!reopen)
+            {
+                goal.State = GoalState.Off;
+                goal.CooldownUntilUtc = null;
+            }
+            else if (goal.CooldownHours > 0)
             {
                 goal.State = GoalState.Cooldown;
                 goal.CooldownUntilUtc = now.AddHours(goal.CooldownHours);
@@ -750,6 +786,17 @@ namespace ACE.Server.Managers.CommunityGoals
             _lastTick = DateTime.MinValue;
         }
 
+        /// <summary>The bank balance a reward currency goes into (0 for an unknown one).</summary>
+        private static long BankBalance(Player player, string currency) => currency switch
+        {
+            GoalCurrency.PrestigeCoins => player.BankedPrestigeCoins ?? 0,
+            GoalCurrency.EnlightenedCoins => player.BankedEnlightenedCoins ?? 0,
+            GoalCurrency.WeaklyEnlightenedCoins => player.BankedWeaklyEnlightenedCoins ?? 0,
+            GoalCurrency.Luminance => player.BankedLuminance ?? 0,
+            GoalCurrency.EnlightenmentTokens => player.BankedEnlightenmentTokens ?? 0,
+            _ => 0,
+        };
+
         /// <summary>Banks one reward on the character's own thread; a locked bank puts it back in the queue.</summary>
         private static void PayOnline(PendingReward p)
         {
@@ -776,6 +823,14 @@ namespace ACE.Server.Managers.CommunityGoals
                         return;
                     }
 
+                    // a bank balance that the reward would push past long.MaxValue: kept in the queue (never wrapped or lost)
+                    if (!CommunityGoalRules.Fits(BankBalance(player, p.Currency), p.Amount))
+                    {
+                        log.Error($"[CommunityGoal] {p.GoalId}: {p.Amount} {p.Currency} does not fit in {player.Name}'s bank; kept for later");
+                        Requeue(p);
+                        return;
+                    }
+
                     using (PyrealLedger.Begin(LedgerSource, p.GoalId, p.GoalName, player))
                     {
                         switch (p.Currency)
@@ -791,7 +846,7 @@ namespace ACE.Server.Managers.CommunityGoals
                         }
                     }
                     player.SaveBiotaToDatabase();
-                    player.SendMessage($"[Community Goal] You helped reach {p.GoalName}: {p.Amount:N0} {GoalCurrency.Display(p.Currency)} {(p.Amount == 1 ? "has" : "have")} been added to your bank.", ChatMessageType.Broadcast);
+                    player.SendMessage(Ascii($"[Community Goal] You helped reach {p.GoalName}: {p.Amount:N0} {GoalCurrency.Display(p.Currency)} {(p.Amount == 1 ? "has" : "have")} been added to your bank."), ChatMessageType.Broadcast);
                     log.Info($"[CommunityGoal] {p.GoalId}: paid {p.Amount} {p.Currency} to {player.Name}");
                 }
                 catch (Exception ex)
@@ -888,8 +943,9 @@ namespace ACE.Server.Managers.CommunityGoals
         /// <summary>Under _lock: the database now holds the setting's current value.</summary>
         private static void Confirmed(string key)
         {
-            // set again while the write ran (a bonus ended or started on the same setting): that value is not written yet
-            if (ServerConfig.IsPendingSave(key))
+            // set again while the write ran (a bonus ended or started on the same setting), or another save pass is writing it
+            // right now (its row is off the queue but not in the database yet): not confirmed, so try again
+            if (!ServerConfig.IsSavedNow(key))
             {
                 Confirm(key);
                 return;
@@ -981,7 +1037,7 @@ namespace ACE.Server.Managers.CommunityGoals
                 var g = s.Goals.FirstOrDefault(x => x.Id == id);
                 if (g == null) return $"No goal {id}.";
                 if (g.State == GoalState.Active)
-                    EndBonus(g, DateTime.UtcNow, messages, "was ended by an admin");
+                    EndBonus(g, DateTime.UtcNow, messages, "was ended by an admin", reopen: false);
                 g.State = GoalState.Off;
                 g.CooldownUntilUtc = null;
                 return null;
@@ -1059,6 +1115,7 @@ namespace ACE.Server.Managers.CommunityGoals
             if (g.Target <= 0) return $"{g.Id}: set a target above 0.";
             if (g.Kind == GoalKind.Item && g.Wcids.Count == 0) return $"{g.Id}: an item goal needs at least one wcid.";
             if (g.Kind == GoalKind.Quest && string.IsNullOrWhiteSpace(g.Quest)) return $"{g.Id}: a quest goal needs a quest flag.";
+            if (g.Kind == GoalKind.Quest && g.Quest.Any(c => c < 32 || c > 126)) return $"{g.Id}: the quest flag must be plain ASCII.";
             for (var i = 0; i < g.Settings.Count; i++)
             {
                 var s = g.Settings[i];
@@ -1084,6 +1141,21 @@ namespace ACE.Server.Managers.CommunityGoals
         // ================================================================== reading
 
         /// <summary>A copy of every goal, for display (no lock held by the caller afterwards).</summary>
+        /// <summary>/goals: each running goal's status line with this account's part, read under the lock without copying any
+        /// contributor roster. Empty when the store could not be read.</summary>
+        public static List<string> StatusLines(uint accountId)
+        {
+            lock (_lock)
+            {
+                EnsureLoaded();
+                if (_loadFailed)
+                    return new List<string>();
+                return _store.Goals.Where(g => g.State != GoalState.Off)
+                    .Select(g => StatusLine(g, g.Contributors.TryGetValue(accountId, out var c) ? c.Count : 0))
+                    .ToList();
+            }
+        }
+
         public static List<CommunityGoal> Snapshot()
         {
             lock (_lock)
@@ -1168,14 +1240,18 @@ namespace ACE.Server.Managers.CommunityGoals
         private static void Tell(Player player, WorldObject npc, string text)
         {
             if (!string.IsNullOrEmpty(text))
-                player.Session?.Network.EnqueueSend(new GameEventTell(npc, text, player, ChatMessageType.Tell));
+                player.Session?.Network.EnqueueSend(new GameEventTell(npc, Ascii(text), player, ChatMessageType.Tell));
         }
+
+        /// <summary>Client text is 7-bit ASCII only (CLAUDE.md): a hand-edited goal name loaded by @goal reload is never checked.</summary>
+        private static string Ascii(string text) => ACE.Server.Managers.Bonuses.BonusRules.Ascii(text, 1000);
 
         private static void Broadcast(string message)
         {
             log.Info(message);
+            var text = Ascii(message);
             foreach (var p in PlayerManager.GetAllOnline())
-                p.Session?.Network.EnqueueSend(new GameMessageSystemChat(message, ChatMessageType.Broadcast));
+                p.Session?.Network.EnqueueSend(new GameMessageSystemChat(text, ChatMessageType.Broadcast));
             // the same text on Discord, when the Bonuses page has a channel set (0 = none)
             ACE.Server.Managers.Bonuses.BonusManager.AnnounceDiscordOnly(message);
         }

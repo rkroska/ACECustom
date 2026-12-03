@@ -144,7 +144,10 @@ namespace ACE.Server.Managers.Bonuses
                                 WHERE e.category IN (1, 6) AND e.weenie_Class_Id IS NOT NULL", r =>
                         rows.Add(new EmoteRow { Npc = U(r, 0), SetItem = U(r, 1) }));
 
-                    Read(con, @"SELECT e.object_Id, a.type, a.stat, COALESCE(a.amount_64, a.amount, 1), COALESCE(a.weenie_Class_Id, 0)
+                    // AwardLuminance (113) pays amount_64, else hero_X_P_64 (EmoteManager); every other action amount_64, else amount, else 1
+                    Read(con, @"SELECT e.object_Id, a.type, a.stat,
+                                CASE WHEN a.type = 113 THEN COALESCE(a.amount_64, a.hero_X_P_64, 0) ELSE COALESCE(a.amount_64, a.amount, 1) END,
+                                COALESCE(a.weenie_Class_Id, 0)
                                 FROM weenie_properties_emote e
                                 JOIN weenie w ON w.class_Id = e.object_Id AND w.type IN (10, 12)
                                 JOIN weenie_properties_emote_action a ON a.emote_Id = e.id
@@ -175,6 +178,9 @@ namespace ACE.Server.Managers.Bonuses
             catch (Exception ex)
             {
                 LastError = ex.GetBaseException().Message;
+                // a failed re-check must not leave the previous map in force: every automatic verdict is x1 until a scan works
+                // (the hand-made AddNpcs / AllowNpcs lists still apply)
+                _ready = false;
                 log.Error($"[Bonus] quest converter check failed; quest bonuses stay x1 until it works: {LastError}");
                 return LastError;
             }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Sparkles, Target } from 'lucide-react'
 import PageHeader from './common/PageHeader'
 
@@ -6,8 +6,8 @@ interface PublicBonus { name: string; kind: string; endUtc: string; rewards: { l
 interface PublicGoal { name: string; description?: string | null; howTo?: string | null; state: string; progress: number; target: number; activeUntilUtc?: string | null; reward?: string | null }
 interface PublicData { bonuses: PublicBonus[]; goals: PublicGoal[] }
 
-const left = (s: string) => {
-  const ms = new Date(s).getTime() - Date.now()
+const left = (s: string, now: number) => {
+  const ms = new Date(s).getTime() - now
   if (ms <= 0) return 'ending now'
   const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000)
   return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h left` : `${h}h ${m}m left`
@@ -17,16 +17,26 @@ const left = (s: string) => {
 export default function BonusesPublic() {
   const [data, setData] = useState<PublicData | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [now, setNow] = useState(Date.now())
+  const seq = useRef(0)
 
   useEffect(() => {
-    const load = () => fetch('/api/bonuses/public')
-      .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-      .then(d => { setData(d); setError(null) })
-      .catch(e => setError(e instanceof Error ? e.message : 'Failed to load.'))
+    // only the newest request may update the page: a slow older poll that finishes later is ignored
+    const load = () => {
+      const mine = ++seq.current
+      fetch('/api/bonuses/public')
+        .then(r => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then(d => { if (mine === seq.current) { setData(d); setError(null) } })
+        .catch(e => { if (mine === seq.current) setError(e instanceof Error ? e.message : 'Failed to load.') })
+    }
     load()
     const t = setInterval(load, 60000)
-    return () => clearInterval(t)
+    const c = setInterval(() => setNow(Date.now()), 10000)
+    return () => { clearInterval(t); clearInterval(c) }
   }, [])
+
+  // a bonus that ended since the last poll leaves the list at once
+  const bonuses = data ? data.bonuses.filter(b => new Date(b.endUtc).getTime() > now) : []
 
   const card = 'bg-neutral-900/40 border border-neutral-800/60 rounded-2xl p-5'
   return (
@@ -36,12 +46,12 @@ export default function BonusesPublic() {
       {!data && !error && <div className="text-neutral-500 text-sm">Loading...</div>}
       {data && (
         <div className="flex flex-col gap-4 max-w-4xl">
-          {data.bonuses.length === 0 && <div className={`${card} text-neutral-400 text-sm`}>No bonuses are running right now. Bonus weeks start without warning - check back, or type /bonuses in game.</div>}
-          {data.bonuses.map((b, i) => (
+          {bonuses.length === 0 && <div className={`${card} text-neutral-400 text-sm`}>No bonuses are running right now. Bonus weeks start without warning - check back, or type /bonuses in game.</div>}
+          {bonuses.map((b, i) => (
             <div key={i} className={`${card} border-blue-500/30`}>
               <div className="flex items-center gap-3 mb-3">
                 <span className="text-lg font-bold text-white">{b.name}</span>
-                <span className="text-xs text-blue-300 ml-auto">{left(b.endUtc)}</span>
+                <span className="text-xs text-blue-300 ml-auto">{left(b.endUtc, now)}</span>
               </div>
               <ul className="text-sm text-neutral-300 flex flex-col gap-1">
                 {b.rewards.map((r, j) => (
@@ -57,7 +67,7 @@ export default function BonusesPublic() {
                 <Target className="w-4 h-4 text-amber-300" />
                 <span className="font-bold text-white">{g.name}</span>
                 <span className="text-xs text-neutral-400 ml-auto">
-                  {g.state === 'active' && g.activeUntilUtc ? `Reached! Bonus ${left(g.activeUntilUtc)}` : g.state === 'waiting' ? 'Reached! Bonus starting soon' : `${g.progress.toLocaleString()} / ${g.target.toLocaleString()}`}
+                  {g.state === 'active' && g.activeUntilUtc ? `Reached! Bonus ${left(g.activeUntilUtc, now)}` : g.state === 'waiting' ? 'Reached! Bonus starting soon' : `${g.progress.toLocaleString()} / ${g.target.toLocaleString()}`}
                 </span>
               </div>
               {g.description && <div className="text-sm text-neutral-300 mt-2">{g.description}</div>}

@@ -12,6 +12,27 @@ namespace ACE.Server.Tests
     public class CommunityGoalTests
     {
         [TestMethod]
+        public void CountsStillCover_OnlyAdditionsMidRound()
+        {
+            var old = new CommunityGoal { Kind = GoalKind.Item, Wcids = new() { 1, 2 } };
+            Assert.IsTrue(CommunityGoalRules.CountsStillCover(old, new CommunityGoal { Kind = GoalKind.Item, Wcids = new() { 2, 1, 3 } }), "adding an item is fine");
+            Assert.IsFalse(CommunityGoalRules.CountsStillCover(old, new CommunityGoal { Kind = GoalKind.Item, Wcids = new() { 1 } }), "dropping one is not");
+            Assert.IsFalse(CommunityGoalRules.CountsStillCover(old, new CommunityGoal { Kind = GoalKind.Quest, Quest = "x" }), "switching kind is not");
+            var q = new CommunityGoal { Kind = GoalKind.Quest, Quest = "AlphaDone" };
+            Assert.IsTrue(CommunityGoalRules.CountsStillCover(q, new CommunityGoal { Kind = GoalKind.Quest, Quest = "alphadone" }));
+            Assert.IsFalse(CommunityGoalRules.CountsStillCover(q, new CommunityGoal { Kind = GoalKind.Quest, Quest = "BetaDone" }));
+        }
+
+        [TestMethod]
+        public void Fits_GuardsTheBankBalance()
+        {
+            Assert.IsTrue(CommunityGoalRules.Fits(0, long.MaxValue));
+            Assert.IsFalse(CommunityGoalRules.Fits(1, long.MaxValue));
+            Assert.IsTrue(CommunityGoalRules.Fits(long.MaxValue - 5, 5));
+            Assert.IsFalse(CommunityGoalRules.Fits(long.MaxValue - 5, 6));
+        }
+
+        [TestMethod]
         public void AcceptCount_TakesAllThatFits()
         {
             Assert.AreEqual(10, CommunityGoalRules.AcceptCount(progress: 0, target: 100, accountCount: 0, maxPerAccount: 0, offered: 10));
