@@ -38,6 +38,7 @@ import DressingRoomGuide from './components/dressing-room/DressingRoomGuide'
 import QuestBuilder from './components/quest-builder/QuestBuilder'
 
 import PortalSecurity from './components/PortalSecurity'
+import MenuLayout from './components/MenuLayout'
 
 import AuditLog from './components/AuditLog'
 import PyrealLedger from './components/PyrealLedger'
@@ -49,6 +50,8 @@ import PetNameApprovals from './components/admin/PetNameApprovals'
 import MainLayout from './layouts/MainLayout'
 
 import ProtectedRoute from './components/common/ProtectedRoute'
+
+import ModPageFrame from './components/common/ModPageFrame'
 
 import PatchNotesPublicShell from './components/patch-notes/PatchNotesPublicShell'
 
@@ -130,7 +133,10 @@ function App() {
 
   const isPetGuidePath = normalizedPath === '/pets' || normalizedPath.startsWith('/pets/');
 
-  if (!isAuthenticated && (normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || isPetGuidePath)) {
+  // Pages from server mods: guests see the public ones (the server only lists what this login may see).
+  const isModPagePath = normalizedPath.startsWith('/mod/');
+
+  if (!isAuthenticated && (isModPagePath || normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || isPetGuidePath)) {
     return (
       <MainLayout>
         <Routes>
@@ -140,6 +146,7 @@ function App() {
           <Route path="/pet-breeding" element={<PetBreedingCalculator />} />
           <Route path="/pets/:section?" element={<PetGuide />} />
           <Route path="/dressing-room" element={<DressingRoomGuide />} />
+          <Route path="/mod/:mod/:key" element={<ModPageFrame />} />
           <Route path="*" element={<Navigate to="/map" replace />} />
         </Routes>
       </MainLayout>
@@ -159,6 +166,7 @@ function App() {
       <Routes>
 
         <Route path="/" element={<Navigate to="/characters" replace />} />
+        <Route path="/mod/:mod/:key" element={<ModPageFrame />} />
 
 
 
@@ -433,6 +441,12 @@ function App() {
         } />
 
 
+
+        <Route path="/menu-layout" element={
+          <ProtectedRoute pageKey="menu-layout">
+            <MenuLayout />
+          </ProtectedRoute>
+        } />
 
         <Route path="/weenie" element={
 

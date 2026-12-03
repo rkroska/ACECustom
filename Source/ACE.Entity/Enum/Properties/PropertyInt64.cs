@@ -35,10 +35,17 @@ namespace ACE.Entity.Enum.Properties
         [SendOnLogin]
         BankedLuminance       = 9005,
         QuestCount            = 9006,
+        // the seven augs the hunting rewards grow go to the owner's client (owner 2026-11-25: the Augmentations card); changes
+        // are sent by AugPool.SendCount / SyncCounts
+        [SendOnLogin]
         LumAugCreatureCount   = 9007,
+        [SendOnLogin]
         LumAugItemCount       = 9008,
+        [SendOnLogin]
         LumAugLifeCount       = 9009,
+        [SendOnLogin]
         LumAugVoidCount       = 9010,
+        [SendOnLogin]
         LumAugWarCount        = 9011,
 
         AllegianceLumCached   = 9012,
@@ -53,7 +60,9 @@ namespace ACE.Entity.Enum.Properties
         BankedEnlightenedCoins = 9020,
         [SendOnLogin]
         BankedMythicalKeys     = 9021,
+        [SendOnLogin]
         LumAugMeleeCount       = 9022,
+        [SendOnLogin]
         LumAugMissileCount     = 9023,
         LumAugMeleeDefenseCount = 9024,
         LumAugMissileDefenseCount = 9025,
@@ -156,6 +165,52 @@ namespace ACE.Entity.Enum.Properties
         /// <summary>Rolls each school has this tier (500 at the defaults). 0 = no rewards here right now.</summary>
         [SendOnLogin]
         AugHuntRollsPerSchool  = 50677,
+        // T11-T14 aug pool (owner 2026-11-25): own-tier kills fill one value pool that grows all seven augs together, priced like
+        // the luminance NPC (attack schools at half). T15+ keeps the random Creature / Item / Life rolls; the attack schools gain
+        // +1 straight onto the aug at the gem pace. PropertyInt64 50678-50691, all a copy for the client (written + sent with the
+        // hunting numbers above), so a plugin can draw the augmentation card live.
+        /// <summary>How this tier earns: 0 = nothing here, 1 = the T11-T14 pool, 2 = T15+ rolls + school gains, 3 = the kill roll.</summary>
+        [SendOnLogin]
+        AugPoolMode            = 50678,
+        /// <summary>Where Creature stops this tier (the next tier's Creature gate).</summary>
+        [SendOnLogin]
+        AugPoolTargetCreature  = 50679,
+        /// <summary>Where Item and Life stop this tier.</summary>
+        [SendOnLogin]
+        AugPoolTargetItem      = 50680,
+        /// <summary>Where each attack school stops this tier (T11-T14 = the Item / Life target; T15+ = the gem ceiling).</summary>
+        [SendOnLogin]
+        AugPoolTargetSchool    = 50681,
+        /// <summary>T15+: the count an attack school needs before it gains here (4,000). 0 = no floor (the pool tiers).</summary>
+        [SendOnLogin]
+        AugPoolSchoolFloor     = 50682,
+        /// <summary>Pool tiers: the luminance value still needed to fill all seven to this tier's targets (schools at half).</summary>
+        [SendOnLogin]
+        AugPoolNeed            = 50683,
+        /// <summary>Pool tiers: luminance value one kill adds in the first weekly band (0 = none).</summary>
+        [SendOnLogin]
+        AugPoolValuePerKill1   = 50684,
+        /// <summary>Pool tiers: luminance value one kill adds in the second weekly band (0 = none).</summary>
+        [SendOnLogin]
+        AugPoolValuePerKill2   = 50685,
+        /// <summary>T15+: kills per +1 on one attack school in the first band, rounded (0 = none).</summary>
+        [SendOnLogin]
+        AugHuntKillsPerSchool1 = 50686,
+        /// <summary>T15+: kills per +1 on one attack school in the second band, rounded (0 = none).</summary>
+        [SendOnLogin]
+        AugHuntKillsPerSchool2 = 50687,
+        /// <summary>Where Creature started this tier (this tier's Creature gate) - the card's bar runs from here to the target.</summary>
+        [SendOnLogin]
+        AugPoolEntryCreature   = 50688,
+        /// <summary>Where Item, Life and (pool tiers) the attack schools started this tier.</summary>
+        [SendOnLogin]
+        AugPoolEntryItem       = 50689,
+        /// <summary>Pool tiers: the luminance value of the whole tier, entry to target (schools at half); 0 elsewhere.</summary>
+        [SendOnLogin]
+        AugPoolTierValue       = 50690,
+        /// <summary>The kill roll (mode 3): the share of hits that go to the attack skills, per mille (800 = 80%, 'rollattack'); 0 elsewhere.</summary>
+        [SendOnLogin]
+        AugRollAttackPermille  = 50691,
         // Levelled charm coin ledger (owner 2026-10-24): the PLAYER keeps the Prestige Coins put into each levelled charm
         // with Charm Infusion Gems; the level (1-100) is worked out from them by the charm's live price curve, so a retune
         // re-levels everyone without touching what they spent. The charm item only shows the level (PropertyInt.CharmLevel

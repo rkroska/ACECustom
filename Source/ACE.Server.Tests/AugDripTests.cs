@@ -50,7 +50,8 @@ namespace ACE.Server.Tests
         public void Default_Drip_Weeks_Match_The_Plan()
         {
             var cfg = TriuneEarning.Defaults();
-            var expected = new[] { (11, 3.63, 2.42), (12, 5.30, 3.53), (13, 11.41, 7.61), (14, 16.83, 11.22) };
+            // the aug pool pace (owner 2026-11-24, 1.5T of value a day)
+            var expected = new[] { (11, 5.85, 3.90), (12, 9.03, 6.03), (13, 19.70, 13.14), (14, 28.98, 19.32) };
             foreach (var (tier, slow, fast) in expected)
             {
                 var r = cfg.Tiers.Single(t => t.Tier == tier);
@@ -68,9 +69,9 @@ namespace ACE.Server.Tests
         public void Kills_Per_Point_Match_The_Plan()
         {
             var cfg = TriuneEarning.Defaults();
-            // plan section 9: band 1 = 1 point per 244 / 356 / 767 / 1,131 kills; band 2 = twice that
-            // (the plan's weeks are rounded to 2 decimals, so allow 1%)
-            var expected = new[] { (11, 244.0, 488.0), (12, 356.0, 712.0), (13, 767.0, 1534.0), (14, 1131.0, 2262.0) };
+            // the aug pool pace: band 1 = 1 point (of 500) per 393 / 607 / 1,324 / 1,948 kills; band 2 = twice that
+            // (the weeks are rounded to 2 decimals, so allow 1%)
+            var expected = new[] { (11, 393.0, 786.0), (12, 607.0, 1214.0), (13, 1324.0, 2648.0), (14, 1948.0, 3896.0) };
             foreach (var (tier, b1, b2) in expected)
             {
                 var r = cfg.Tiers.Single(t => t.Tier == tier);
@@ -207,27 +208,6 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void Price_Floor_Is_Max_Of_Used_And_Entry()
-        {
-            // owner's example: 2,000 used Life at T11 (entry 2,000) -> priced from 2,000, the drip never moves it
-            Assert.AreEqual(2000, TriuneEarning.PriceFloor(2000, 2000));
-            // a T13 player with 2,200 used Life pays from the T13 entry (3,000)
-            Assert.AreEqual(3000, TriuneEarning.PriceFloor(2200, 3000));
-            // used past the entry: priced from what was used
-            Assert.AreEqual(3200, TriuneEarning.PriceFloor(3200, 3000));
-        }
-
-        [TestMethod]
-        public void Gem_Price_Rules()
-        {
-            // rule 1 only (2026-11-22, one stat): max(count, own-tier entry) - a reward never makes the next buy cheaper or dearer
-            Assert.AreEqual(2000, TriuneEarning.GemPriceFrom(2000, 2000), "owner's example: 2000 Life at T11 buys from 2000");
-            Assert.AreEqual(3000, TriuneEarning.GemPriceFrom(2200, 3000), "T13 player behind: from the entry");
-            Assert.AreEqual(3200, TriuneEarning.GemPriceFrom(3200, 3000), "past the entry: from the count");
-            Assert.AreEqual(0, TriuneEarning.GemPriceFrom(0, 0), "no entry (an untouched attack school): from 0");
-        }
-
-        [TestMethod]
         public void A_Stored_T15_Only_Config_Gains_Default_Drip_Rows()
         {
             // what live / TEST store today: T15-T25 rows only, an edited T15 row
@@ -238,7 +218,7 @@ namespace ACE.Server.Tests
             Assert.IsFalse(cfg.DripEnabled, "the drip stays OFF until switched on");
             Assert.AreEqual(400, cfg.Tiers.Single(t => t.Tier == 15).Points, "the T15 edit is kept");
             Assert.AreEqual(5, cfg.Tiers.Single(t => t.Tier == 15).SlowWeeks);
-            Assert.AreEqual(3.63, cfg.Tiers.Single(t => t.Tier == 11).SlowWeeks, 1e-9);
+            Assert.AreEqual(5.85, cfg.Tiers.Single(t => t.Tier == 11).SlowWeeks, 1e-9);
             Assert.AreEqual(4000, cfg.DripBaseCreature);
             Assert.AreEqual(2000, cfg.DripBaseItem);
         }

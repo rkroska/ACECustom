@@ -128,10 +128,7 @@ namespace ACE.Server.WorldObjects
         /// If this spell has a chance to be resisted, rolls for a chance
         /// Returns TRUE if spell is resistable and was resisted for this attempt
         /// </summary>
-        /// <param name="gateSchool">the attack school the T11+ hit gate asks; null = from the spell and <paramref name="itemCaster"/>
-        /// (TierHitGate.SchoolOf). A caller whose resist item is not the item that fired the spell (a ring proc) passes it.</param>
-        public bool TryResistSpell(WorldObject target, Spell spell, WorldObject itemCaster = null, bool projectileHit = false,
-            ACE.Server.Managers.ZoneControl.TierHitGate.AttackSchool? gateSchool = null)
+        public bool TryResistSpell(WorldObject target, Spell spell, WorldObject itemCaster = null, bool projectileHit = false)
         {
             // fix hermetic void?
             if (!spell.IsResistable && spell.Category != SpellCategory.ManaConversionModLowering || spell.IsSelfTargeted)
@@ -196,7 +193,7 @@ namespace ACE.Server.WorldObjects
             // outright by a tier-11+ monster, whatever the skill check said. Same all-or-nothing
             // rule as melee/missile in DamageEvent.
             if (!resisted && this is Creature gateCaster
-                && !ACE.Server.Managers.ZoneControl.TierHitGate.CanHitOrTell(gateCaster, targetCreature, gateSchool ?? ACE.Server.Managers.ZoneControl.TierHitGate.SchoolOf(spell, itemCaster)))
+                && !ACE.Server.Managers.ZoneControl.TierHitGate.CanHitOrTell(gateCaster, targetCreature))
                 resisted = true;
 
             var player = this as Player;
@@ -442,7 +439,10 @@ namespace ACE.Server.WorldObjects
         /// <param name="zcHandCast">True only from the paths that know this is the player's own hand cast (not a proc, not a
         /// weapon's or item's built-in spell): the Pandemic charm marks only those (review 2026-10-20 round 2 - an
         /// Enchantment-type proc such as a Destructive Curse gem proc never passed fromProc here and was marked).</param>
-        public void CreateEnchantment(WorldObject target, WorldObject caster, WorldObject weapon, Spell spell, bool equip = false, bool fromProc = false, bool zcHandCast = false)
+        /// <param name="zcRealProc">True when the caller knows the spell came from a proc although its fromProc / zcHandCast
+        /// say otherwise (a retail proc RING: fromProc there is true only for a Zone Control proc). Read only for the
+        /// Crushing Blow bonus of a void DoT (EnchantmentManager.ZcDotFromProc); the Pandemic mark keeps its own rule.</param>
+        public void CreateEnchantment(WorldObject target, WorldObject caster, WorldObject weapon, Spell spell, bool equip = false, bool fromProc = false, bool zcHandCast = false, bool zcRealProc = false)
         {
             // weird itemCaster -> caster collapsing going on here -- fixme
 
@@ -475,7 +475,19 @@ namespace ACE.Server.WorldObjects
             }
 
             // create enchantment
-            var addResult = target.EnchantmentManager.Add(spell, caster, weapon, equip);
+            // Crushing Blow bonus: a void DoT's snapshot is made inside Add and computes its crit mirror as a hand cast, so
+            // the real status goes with the cast - anything but the player's own hand cast keeps the wand's card as its
+            // crit multiplier and gets no bonus (Creature.ZcStoreDotSnapshot). Set and cleared around the one call.
+            ACE.Server.WorldObjects.Managers.EnchantmentManager.ZcDotFromProc = !zcHandCast || fromProc || aetheriaProc || cloakProc || zcRealProc;
+            AddEnchantmentResult addResult;
+            try
+            {
+                addResult = target.EnchantmentManager.Add(spell, caster, weapon, equip);
+            }
+            finally
+            {
+                ACE.Server.WorldObjects.Managers.EnchantmentManager.ZcDotFromProc = false;
+            }
 
             // PANDEMIC charm (owner 2026-10-13): a player's HAND-CAST void DoT is marked to spread while the charm is active
             // (never a proc's - the tick itself cannot tell them apart, so it is decided here, at the cast). Called for every
@@ -2452,7 +2464,7 @@ namespace ACE.Server.WorldObjects
             return dir * speed;
         }
 
-        public List<SpellProjectile> LaunchSpellProjectiles(Spell spell, WorldObject target, ProjectileSpellType spellType, WorldObject weapon, bool isWeaponSpell, bool fromProc, List<Vector3> origins, Vector3 velocity, uint lifeProjectileDamage = 0, WorldObject originOverride = null, WorldObject directionOverride = null, bool isForkProjectile = false, float forkDamageMult = 1.0f, bool handCastFork = false, SpellChain chain = null, bool splitCastExtra = false, ACE.Server.Managers.ZoneControl.TierHitGate.AttackSchool? gateSchool = null)
+        public List<SpellProjectile> LaunchSpellProjectiles(Spell spell, WorldObject target, ProjectileSpellType spellType, WorldObject weapon, bool isWeaponSpell, bool fromProc, List<Vector3> origins, Vector3 velocity, uint lifeProjectileDamage = 0, WorldObject originOverride = null, WorldObject directionOverride = null, bool isForkProjectile = false, float forkDamageMult = 1.0f, bool handCastFork = false, SpellChain chain = null, bool splitCastExtra = false)
         {
             var useGravity = spellType == ProjectileSpellType.Arc;
 
@@ -2536,10 +2548,6 @@ namespace ACE.Server.WorldObjects
 
                 sp.ProjectileLauncher = weapon;
                 sp.IsWeaponSpell = isWeaponSpell;
-                // the hit gate's school, NOW (impact reads it): the same rule TryResistSpell applies to its resist item. A fork or
-                // a chain jump passes its parent's school, so it is gated like the bolt that made it (not on the state at launch)
-                sp.GateSchool = gateSchool ?? ACE.Server.Managers.ZoneControl.TierHitGate.SchoolOf(spell, isWeaponSpell ? weapon : this);
-
                 sp.SetProjectilePhysicsState(sp.ProjectileTarget, useGravity);
                 sp.SpawnPos = new Position(sp.Location);
 

@@ -29,6 +29,8 @@ public partial class AuthDbContext : DbContext
 
     public virtual DbSet<PatchNote> PatchNotes { get; set; }
 
+    public virtual DbSet<PortalModMenuLayout> PortalModMenuLayout { get; set; }
+
     private static ServerVersion _cachedServerVersion;
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
@@ -186,6 +188,19 @@ public partial class AuthDbContext : DbContext
             entity.Property(e => e.UpdatedAt)
                 .HasColumnType("datetime")
                 .HasColumnName("updated_at");
+        });
+
+        modelBuilder.Entity<PortalModMenuLayout>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PRIMARY");
+
+            entity.ToTable("portal_mod_menu_layout");
+
+            entity.Property(e => e.Id).HasColumnName("id").ValueGeneratedNever();
+            entity.Property(e => e.Revision).HasColumnName("revision");
+            entity.Property(e => e.LayoutJson).HasColumnName("layout_json").HasColumnType("mediumtext").IsRequired();
+            entity.Property(e => e.UpdatedBy).HasColumnName("updated_by").HasMaxLength(64);
+            entity.Property(e => e.UpdatedAt).HasColumnName("updated_at").HasColumnType("datetime");
         });
 
         modelBuilder.Entity<PatchNote>(entity =>

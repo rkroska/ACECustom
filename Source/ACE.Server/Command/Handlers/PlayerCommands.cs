@@ -1381,6 +1381,10 @@ namespace ACE.Server.Command.Handlers
             session.Network.EnqueueSend(new GameMessageSystemChat($"[BONUS] Your XP multiplier from Equipment is: x{player.GetXPAndLuminanceModifier(XpType.Kill):N2}", ChatMessageType.System));
             session.Network.EnqueueSend(new GameMessageSystemChat($"[BONUS] Your XP multiplier from Enlightenment is: x{player.GetEnglightenmentXPBonus():N2}", ChatMessageType.System));
             session.Network.EnqueueSend(new GameMessageSystemChat($"[BONUS] Your Total XP multiplier is: x{player.GetTotalXPBonusMultiplier():N2}", ChatMessageType.System));
+            // Salvage Bag weapon traits (2026-11-28): Scholar / Impoverished on a wielded weapon scale KILL XP only, on top of the total
+            var traitXp = ACE.Server.Entity.WeaponTraits.KillXpMultiplier(player);
+            if (traitXp != 1.0)
+                session.Network.EnqueueSend(new GameMessageSystemChat($"[BONUS] Your kill XP multiplier from weapon traits is: x{traitXp:N2} (on top of the total, kill XP only)", ChatMessageType.System));
         }
 
         [CommandHandler("xp", AccessLevel.Player, CommandHandlerFlag.RequiresWorld, 0, "Handles Experience Checks", "Leave blank for level, pass first 3 letters of attribute for specific attribute cost")]
@@ -1666,6 +1670,7 @@ namespace ACE.Server.Command.Handlers
             ["litters"] = "Top 25 Accounts by Litters Bred:",
             ["enlcoins"] = "Top 25 Players by Banked Enlightened Coins:",
             ["wenlcoins"] = "Top 25 Players by Banked Weakly Enlightened Coins:",
+            ["pcoins"] = "Top 25 Players by Banked Prestige Coins:",
             ["mkeys"] = "Top 25 Players by Banked Mythic Keys:",
             ["lkeys"] = "Top 25 Players by Banked Legendary Keys:",
             ["jails"] = "Top 25 Characters by Times Jailed:",
@@ -1686,7 +1691,7 @@ namespace ACE.Server.Command.Handlers
             return minutes > 0 ? $"{minutes}m {secs}s" : $"{secs}s";
         }
 
-        [CommandHandler("top", AccessLevel.Player, CommandHandlerFlag.None, "Show current leaderboards", "top qb|level|enl|title|augs|deaths|bank|lum|attr|bond(s)|sumbond(s)|enlcoins|wenlcoins|mkeys|lkeys|jails|notguilty|pets|shinies|potency|mutations|summutations|litters|jailbreak")]
+        [CommandHandler("top", AccessLevel.Player, CommandHandlerFlag.None, "Show current leaderboards", "top qb|level|enl|title|augs|deaths|bank|lum|attr|bond(s)|sumbond(s)|enlcoins|wenlcoins|pcoins|mkeys|lkeys|jails|notguilty|pets|shinies|potency|mutations|summutations|litters|jailbreak")]
         public static async void DisplayTop(Session session, params string[] parameters)
         {
             try
@@ -1701,6 +1706,7 @@ namespace ACE.Server.Command.Handlers
                 if (key == "bonds") key = "bond";
                 else if (key == "sumbonds") key = "sumbond";
                 else if (key == "toppotency") key = "potency";
+                else if (key == "prestige" || key == "prestigecoins") key = "pcoins";
 
                 // in-game boards follow the leaderboard_active_days setting (the web page lets the viewer choose)
                 var activeDays = ActiveWindow.LeaderboardDefault;
@@ -1737,7 +1743,7 @@ namespace ACE.Server.Command.Handlers
 
                 if (!TopBoardHeadings.TryGetValue(key, out var heading))
                 {
-                    session.Network.EnqueueSend(new GameMessageSystemChat("[TOP] Unknown leaderboard. Use: qb, level, enl, title, augs, deaths, bank, lum, attr, bond(s), sumbond(s), pets, shinies, potency, mutations, summutations, litters, jailbreak", ChatMessageType.Broadcast));
+                    session.Network.EnqueueSend(new GameMessageSystemChat("[TOP] Unknown leaderboard. Use: qb, level, enl, title, augs, deaths, bank, lum, attr, enlcoins, wenlcoins, pcoins, mkeys, lkeys, jails, notguilty, bond(s), sumbond(s), pets, shinies, potency, mutations, summutations, litters, jailbreak", ChatMessageType.Broadcast));
                     return;
                 }
 
