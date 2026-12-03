@@ -27,6 +27,7 @@ import {
   SlidersHorizontal,
   Gauge,
   LayoutList,
+  Wifi,
   MessageCircle,
 } from 'lucide-react'
 import { headingKey } from './modPages'
@@ -44,6 +45,7 @@ export interface PortalRouteDefinition {
 export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'characters', path: '/characters', label: 'Characters', icon: User },
   { key: 'leaderboards', path: '/leaderboards', label: 'Leaderboards', section: 'Player', icon: Trophy },
+  { key: 'connection-history', path: '/connection-history', label: 'Connection History', section: 'Player', icon: Wifi },
   { key: 'pet-guide', path: '/pets', label: 'Pet Guide', section: 'Player', icon: PawPrint },
   { key: 'dressing-room', path: '/dressing-room', label: 'Dressing Room', section: 'Player', icon: Shirt },
   { key: 'patch-notes', path: '/patch-notes', label: 'Patch Notes', section: 'Player', icon: FileText },

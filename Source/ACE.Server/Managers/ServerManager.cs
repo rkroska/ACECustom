@@ -227,6 +227,9 @@ namespace ACE.Server.Managers
             PyrealLedger.Shutdown();
             EconomyLedger.Shutdown();
 
+            // write the queued "Server shutting down" session ends before the process exits
+            ConnectionHistory.Shutdown();
+
             // everything is saved: tell Discord this was planned before the process goes away
             ServerStatusAnnouncer.AnnounceOfflinePlanned();
 

@@ -25,6 +25,7 @@ import CharacterList from './components/CharacterList'
 import CharacterDetail from './components/CharacterDetail'
 
 import Leaderboards from './components/Leaderboards'
+import ConnectionHistory from './components/ConnectionHistory'
 
 import { useAuthStore } from './store/useAuthStore'
 
@@ -216,6 +217,12 @@ function App() {
         } />
 
 
+
+        <Route path="/connection-history" element={
+          <ProtectedRoute pageKey="connection-history">
+            <ConnectionHistory />
+          </ProtectedRoute>
+        } />
 
         <Route path="/players" element={
 
