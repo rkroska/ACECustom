@@ -339,6 +339,13 @@ namespace ACE.Server.Managers.TieredDungeons
             var percent = TieredDungeonRegistry.PayPercent(percents, tier, playerTier, topTier);
             var coins = TieredDungeonRegistry.ScaleCoins(fullCoins, percent);
 
+            // a locked bank refuses the write (/banklock), so keep the credits and the pay timer for a later claim
+            if (coins > 0 && player.IsBankLocked)
+            {
+                Tell(npc, player, "Your bank is locked, so I cannot pay you. Unlock it and ask me again; your rooms are kept.");
+                return;
+            }
+
             // the run is settled either way
             quests.Erase(TieredDungeonRegistry.RoomCreditQuest);
             quests.Erase(TieredDungeonRegistry.TopTierQuest);

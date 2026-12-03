@@ -374,7 +374,9 @@ namespace ACE.Server.Managers.TieredDungeons
 
         /// <summary>Tags a quest / event name with the current scope's tier. Unchanged outside a scope.</summary>
         public static string ApplyScope(string name)
-            => scopeTier >= MinTier ? Tag(name, scopeTier, scopeDungeon) : name;
+            // EventIsPKWorld is a server-wide switch EventManager matches by name, so it is never tagged
+            => scopeTier >= MinTier && !string.Equals(name, "EventIsPKWorld", StringComparison.OrdinalIgnoreCase)
+                ? Tag(name, scopeTier, scopeDungeon) : name;
 
         // ------------------------------------------------------------------ tier copy rows
 
@@ -442,24 +444,9 @@ namespace ACE.Server.Managers.TieredDungeons
 
         // ------------------------------------------------------------------ player tier + pay
 
-        /// <summary>The highest tier whose T11+ hit gate this player passes (TierHitGate reads the same three counts), 10 below T11.</summary>
+        /// <summary>The highest tier whose T11+ hit gate this player passes (TierHitGate.PlayerTier: Creature, Item and Life), 10 below T11.</summary>
         public static int PlayerTier(Player player)
-        {
-            if (player == null)
-                return MinTier - 1;
-            var creature = player.EffectiveCreatureAugCount;
-            var item = player.EffectiveItemAugCount;
-            var triune = player.GetProperty(PropertyInt64.TriuneWeaveCount) ?? 0;
-            var tier = MinTier - 1;
-            for (var t = MinTier; t <= MaxTier; t++)
-            {
-                var row = WeaponScalingManager.GetTier(t);
-                if (row == null || creature < row.MinWieldCreature || item < row.MinWieldAugs || triune < row.MinWieldTriune)
-                    break;
-                tier = t;
-            }
-            return tier;
-        }
+            => player == null ? MinTier - 1 : Math.Clamp(ZoneControl.TierHitGate.PlayerTier(player), MinTier - 1, MaxTier);
 
         /// <summary>The room a coordinator stands in, from its Y (rooms are RoomSpacingY apart), or 0 when out of range.</summary>
         public static int RoomAt(TieredDungeon dungeon, float y)

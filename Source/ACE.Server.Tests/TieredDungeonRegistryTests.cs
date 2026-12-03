@@ -210,6 +210,13 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Scope_NeverTagsTheServerWidePkWorldEvent()
+        {
+            using (TieredDungeonRegistry.EnterScopeForTest(11))
+                Assert.AreEqual("EventIsPKWorld", TieredDungeonRegistry.ApplyScope("EventIsPKWorld"));
+        }
+
+        [TestMethod]
         public void Scope_Nested_RestoresOuterTier()
         {
             using (TieredDungeonRegistry.EnterScopeForTest(11))

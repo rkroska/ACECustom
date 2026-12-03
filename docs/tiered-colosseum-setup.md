@@ -282,8 +282,11 @@ beat any tier setting added later:
 ## Step 8 - Rares
 
 Nothing to do. The server skips the retail rare roll for every kill inside a tier copy of the Colosseum
-(`Creature_Death.cs`, the `TierAt(Location) == 0` check before `corpse.TryGenerateRare`). The tier copy pays
-Prestige Coins only. Retail kills are unchanged.
+(`Creature_Death.cs`, the `TierAt(Location) == 0` check before `corpse.TryGenerateRare`). Retail kills are unchanged.
+
+The T11+ zone-kill extras still apply in a tier copy (variation 11 and up): `zc_kill_extra_mundane_chance`,
+`zc_kill_extra_essence_chance` and `zc_kill_extra_aetheria_enabled`, so a kill can drop mundane items,
+summoning essences or aetheria on top of Prestige Coins. Those three settings are server-wide.
 
 ## Step 9 - Enable the zone
 
