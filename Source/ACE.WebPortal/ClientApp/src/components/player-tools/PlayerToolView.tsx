@@ -1,7 +1,7 @@
 import { Link, Navigate, useParams } from 'react-router-dom'
 import { Activity, ArrowLeft, ExternalLink, Puzzle } from 'lucide-react'
 import { useAuthStore } from '../../store/useAuthStore'
-import { SANDBOX, openTarget, safeHref, toolIcon, usePlayerTools } from './playerToolsApi'
+import { SANDBOX, openTarget, safeHref, toolIcon, toolRoute, usePlayerTools } from './playerToolsApi'
 
 /**
  * One tool from the Player Tools page shown inside the portal (#/tools/<id>): a page the server keeps, a mod's file, or
@@ -46,9 +46,8 @@ export default function PlayerToolView() {
 
   const Icon = toolIcon(tool.icon)
   const target = openTarget(tool)
-  const framed = 'route' in target && target.route.startsWith('/tools/')
-  // A link to another portal page, reached by its own address: go there.
-  if ('route' in target && !framed) return <Navigate to={target.route} replace />
+  // A link to another portal page, reached by its own address: go there (unless it links to itself).
+  if ('route' in target && target.route !== toolRoute(tool.id)) return <Navigate to={target.route} replace />
 
   return (
     <div className="flex-1 flex flex-col min-h-0">
@@ -69,27 +68,31 @@ export default function PlayerToolView() {
           Open on its own <ExternalLink className="w-3.5 h-3.5" />
         </a>
       </div>
-      {framed ? (
+      {'frame' in target ? (
         <iframe
-          key={tool.url}
-          src={safeHref(tool.url)}
+          key={target.frame}
+          src={target.frame}
           title={tool.title}
           className="flex-1 w-full border-0 bg-neutral-900"
           // The portal is dark: framed pages that follow prefers-color-scheme render dark too.
           style={{ colorScheme: 'dark' }}
           sandbox={tool.sandboxed ? SANDBOX : undefined}
         />
-      ) : (
+      ) : 'tab' in target ? (
         // A tool that opens in a new tab (another website), reached by its own address.
         <div className="flex-1 flex items-center justify-center p-8 text-center">
           <a
-            href={'tab' in target ? target.tab : safeHref(tool.url)}
+            href={target.tab}
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-bold"
           >
             Open {tool.title} <ExternalLink className="w-4 h-4" />
           </a>
+        </div>
+      ) : (
+        <div className="flex-1 flex items-center justify-center p-8 text-center text-sm text-neutral-500">
+          This tool links to its own page, so there is nothing to show. Its link can be changed on Manage Player Tools.
         </div>
       )}
     </div>

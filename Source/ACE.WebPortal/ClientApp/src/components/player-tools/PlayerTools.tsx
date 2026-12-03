@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Activity, AlertTriangle, ExternalLink, Lock, Puzzle, Search, Settings2, Star, Wrench } from 'lucide-react'
 import { cn } from '../../utils/cn'
-import { PlayerTool, audience, openTarget, toolIcon, usePlayerTools } from './playerToolsApi'
+import { PlayerTool, audience, openTarget, toolIcon, toolRoute, usePlayerTools } from './playerToolsApi'
 
 /**
  * The public Player Tools page (#/tools): calculators, planners and guides. Some ship with the server, admins add more
@@ -29,7 +29,8 @@ export default function PlayerTools() {
 
   const open = (tool: PlayerTool) => {
     const target = openTarget(tool)
-    if ('route' in target) navigate(target.route)
+    if ('frame' in target) navigate(toolRoute(tool.id))
+    else if ('route' in target) navigate(target.route)
     else window.open(target.tab, '_blank', 'noopener,noreferrer')
   }
 

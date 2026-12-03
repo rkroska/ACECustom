@@ -275,7 +275,8 @@ ModWeb.RegisterTool("mymod", "loot", "Loot Calculator",
 ```
 
 - The card opens `/mods/<mod>/<path>` inside the portal at `#/tools/<mod>.<key>`, so register the folder with
-  `RegisterFiles` too. Like a mod page, the file runs as part of the portal (the same security rules apply).
+  `RegisterFiles` too. `path` is a file name (its parts are URL-encoded in the link). Like a mod page, the file runs
+  as part of the portal (the same security rules apply).
 - `description` is the line under the title (at most 400 characters). `category` is the heading players can filter
   by (`null` = `General`, at most 40 characters). Lower `order` comes first; the built-in tools start at 10.
 - `icon` is a mod page icon name (above) or one of `wrench`, `calculator`, `sparkles`, `book`, `flask`, `paw`,

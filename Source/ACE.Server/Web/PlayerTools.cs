@@ -61,9 +61,11 @@ namespace ACE.Server.Web
         public bool Hidden { get; set; }
         /// <summary>Shown first, in the page's featured row.</summary>
         public bool Featured { get; set; }
-        /// <summary>An admin added it or changed it (a saved row exists).</summary>
+        /// <summary>An admin added it or changed it (a saved row holds changes).</summary>
         public bool Customized { get; set; }
         public DateTime? UpdatedAt { get; set; }
+        /// <summary>The revision of the saved row it was built from; 0 = none. A page is served only for this revision.</summary>
+        public int Revision { get; set; }
     }
 
     /// <summary>
@@ -246,8 +248,23 @@ namespace ACE.Server.Web
                 normalized = uri.AbsoluteUri;
             else
                 error = "Use a web address (https://...), a portal page (#/pets) or a mod's file (/mods/<mod>/...).";
+
+            // The stored form can be longer than what was typed (non-ASCII letters are percent-encoded).
+            if (normalized != null && normalized.Length > MaxUrlLength)
+            {
+                normalized = null;
+                error = $"The link is longer than {MaxUrlLength} characters once encoded.";
+            }
             return normalized != null;
         }
+
+        /// <summary>
+        /// Whether a saved row holds anything: a whole added tool, or at least one change to a built-in or mod tool. A row
+        /// without changes is what is left after a reset or a delete; it keeps the tool's revision going up.
+        /// </summary>
+        public static bool HasChanges(PlayerToolSettings s) =>
+            s != null && (s.Added || s.Title != null || s.Description != null || s.Category != null || s.Icon != null
+                || s.MinAccess != null || s.Order != null || s.Hidden != null || s.Featured != null || s.NewTab != null);
 
         /// <summary>
         /// Every tool, hidden ones included, with the admin's settings applied, in page order (lower order first, then
@@ -326,6 +343,7 @@ namespace ACE.Server.Web
                     Featured = s.Featured == true,
                     Customized = true,
                     UpdatedAt = row.UpdatedAt,
+                    Revision = row.Revision,
                 });
             }
 
@@ -346,8 +364,9 @@ namespace ACE.Server.Web
         /// </summary>
         private static PlayerTool ApplyChanges(PlayerTool tool, PlayerToolRecord row)
         {
+            tool.Revision = row?.Revision ?? 0;
             var s = row?.Settings;
-            if (s == null || s.Added)
+            if (s == null || s.Added || !HasChanges(s))
                 return tool;
             if (!string.IsNullOrWhiteSpace(s.Title))
                 tool.Title = s.Title;

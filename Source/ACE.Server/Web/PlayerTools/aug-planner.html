@@ -51,6 +51,9 @@
   .toolbar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; margin: 0 -4px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
   .toolbar .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 2px; }
   .toolbar .status { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+  svg[tabindex]:focus-visible { outline: 2px solid var(--accent, #3b82f6); outline-offset: 2px; border-radius: 4px; }
+  .sharebox { display: flex; gap: 8px; align-items: center; margin: -8px 0 16px; font-size: 13px; color: var(--muted); }
+  .sharebox input { flex: 1; min-width: 0; }
   @media (max-width: 700px) { .toolbar { position: static; } .toolbar .sep { display: none; } }
   .toolbar .status.dirty { color: var(--warn); }
   button, .btn { font: inherit; font-size: 13px; padding: 6px 11px; border-radius: 7px; border: 1px solid var(--line); background: var(--soft); color: var(--text); cursor: pointer; white-space: nowrap; }
@@ -185,6 +188,12 @@
           <input type="number" min="0" step="1" data-play="odds2">
         </label>
         <label class="check" style="align-self:end"><input type="checkbox" data-play="skillsPast"> Schools keep rolling past the bands</label>
+        <label class="field">Kills this week so far
+          <input type="number" min="0" step="100" data-play="weekKills">
+        </label>
+        <label class="field">Days until the week resets
+          <input type="number" min="0" max="7" step="0.1" data-play="weekLeft">
+        </label>
       </div>
       <p class="note" id="rateNote" style="margin-top:10px"></p>
     </section>
@@ -414,7 +423,28 @@ function hitRates(st) {
   };
 }
 
-// the expected path: each hit adds its share to every open aug, until Creature, Item and Life reach the tier's end
+// what a kill counts for at this point of the week (T15+ weekly bands, in kill order): band 1 at the first odds, band 2
+// at the second, then past the bands either the schools only at the second odds or nothing until the week resets
+function bandPhase(p, wk) {
+  var b1 = Math.max(0, p.band1), b2 = Math.max(0, p.band2), second = p.odds2 >= 1;
+  if (wk < b1) return { odds: p.odds, normal: true, end: b1 };
+  if (second && wk < b1 + b2) return { odds: p.odds2, normal: true, end: b1 + b2 };
+  if (second && p.skillsPast) return { odds: p.odds2, normal: false, end: Infinity };
+  return null;
+}
+
+// where this week stands now: the kills already counted, and the days until it resets (a fresh week if /aug gave none)
+function weekStart(p) {
+  return { wk: Math.max(0, Number(p.weekKills) || 0), end: p.weekLeft > 0 ? Math.min(7, p.weekLeft) : 7 };
+}
+
+function anySchoolOpen(c, ends, school) {
+  for (var i = 0; i < 8; i++) if (school[i] && c[i] < ends[i] - 1e-9) return true;
+  return false;
+}
+
+// the expected path: each hit adds its share to every open aug, until Creature, Item and Life reach the tier's end.
+// Every-kill rolls come at an even pace; the T15+ weekly bands come in kill order, week by week.
 function projectFluid(st, opts) {
   opts = opts || {};
   var rules = st.rules, ends = endsFor(st), rates = hitRates(st), perDay = rates.normal + rates.skills;
@@ -425,14 +455,14 @@ function projectFluid(st, opts) {
   function cilDone() { return c[0] >= ends[0] - 1e-9 && c[1] >= ends[1] - 1e-9 && c[2] >= ends[2] - 1e-9; }
   if (cilDone()) { res.done = true; res.already = true; res.final = c.slice(); res.series = [{ d: 0, c: c.slice() }]; return res; }
   if (!(perDay > 0)) { res.stuck = 'no-hits'; res.final = c.slice(); return res; }
-  var pN = rates.normal / perDay;
-  if (!(pN > 0)) { res.stuck = 'no-cil'; res.final = c.slice(); return res; }
-  var maxHits = opts.maxHits || 300000, keep = opts.series !== false, pts = keep ? [{ h: 0, c: c.slice() }] : null;
+  if (!(rates.normal > 0)) { res.stuck = 'no-cil'; res.final = c.slice(); return res; }
+  var maxHits = opts.maxHits || 300000, keep = opts.series !== false, pts = keep ? [{ d: 0, c: c.slice() }] : null;
   var R = AUGS.map(function (a) { return rules.augs[a]; }), cheap = rules.cheapest, dear = rules.dearest;
   var op = [false, false, false, false, false, false, false, false], pr = [0, 0, 0, 0, 0, 0, 0, 0], w = [0, 0, 0, 0, 0, 0, 0, 0];
-  var hits = 0, i, add, moved, lo, hi, total, openCount;
-  while (hits < maxHits) {
-    lo = Infinity; hi = -Infinity; total = 0; openCount = 0;
+  // one expected hit (part of one at the end of a stretch): its share to each open aug; Creature, Item and Life get
+  // theirs times cil (1 for a normal hit, 0 for a hit past the bands)
+  function hit(part, cil) {
+    var i, lo = Infinity, hi = -Infinity, total = 0, openCount = 0, add, moved = false;
     for (i = 0; i < 8; i++) {
       op[i] = c[i] < ends[i] - 1e-9;
       if (op[i]) { openCount++; pr[i] = price(R[i], c[i]); if (pr[i] < lo) lo = pr[i]; if (pr[i] > hi) hi = pr[i]; }
@@ -442,24 +472,54 @@ function projectFluid(st, opts) {
       if (!(w[i] > 0) || !isFinite(w[i])) w[i] = 0;
       total += w[i];
     }
-    moved = false;
     for (i = 0; i < 8; i++) {
       if (!op[i]) continue;
-      add = (total > 0 ? w[i] / total : 1 / openCount) * (school[i] ? 1 : pN);
+      add = (total > 0 ? w[i] / total : 1 / openCount) * part * (school[i] ? 1 : cil);
       if (add > 0) { c[i] = Math.min(ends[i], c[i] + add); moved = true; }
     }
-    hits++;
-    if (keep && hits % 3 === 0) pts.push({ h: hits, c: c.slice() });
-    if (cilDone()) break;
-    if (!moved) { res.stuck = 'no-progress'; break; }
+    return moved;
   }
-  if (hits >= maxHits) res.stuck = 'too-long';
-  res.hits = hits; res.days = hits / perDay; res.done = cilDone(); res.final = c.slice();
+  var hits = 0, t = 0;
+  if (rates.mode !== 'bands') {
+    var pN = rates.normal / perDay;
+    while (hits < maxHits) {
+      var moved = hit(1, pN);
+      hits++; t = hits / perDay;
+      if (keep && hits % 3 === 0) pts.push({ d: t, c: c.slice() });
+      if (cilDone()) break;
+      if (!moved) { res.stuck = 'no-progress'; break; }
+    }
+  } else {
+    var p = st.play, K = rates.killsPerDay, ws = weekStart(p), wk = ws.wk, weekEnd = ws.end, weeks = 0;
+    run: while (hits < maxHits) {
+      if (t >= weekEnd - 1e-9) { wk = 0; weekEnd += 7; if (++weeks > 1000) break; continue; }
+      var ph = bandPhase(p, wk);
+      // nothing more this week (or only schools, and they are full): wait for the reset
+      if (!ph || (!ph.normal && !anySchoolOpen(c, ends, school))) { t = weekEnd; continue; }
+      var seg = Math.min(ph.end - wk, (weekEnd - t) * K);
+      if (!(seg > 1e-9)) { t = weekEnd; continue; }
+      var segHits = seg / ph.odds, h = 0, cil = ph.normal ? 1 : 0;
+      while (h + 1 <= segHits + 1e-9) {
+        var mv = hit(1, cil);
+        h++; hits++;
+        var at = t + h * ph.odds / K;
+        if (keep && hits % 3 === 0) pts.push({ d: at, c: c.slice() });
+        if (cilDone()) { t = at; break run; }
+        if (ph.normal && !mv) { t = at; res.stuck = 'no-progress'; break run; }
+        if (hits >= maxHits) { t = at; break run; }
+      }
+      if (segHits - h > 1e-9) hit(segHits - h, cil);
+      t += seg / K; wk += seg;
+      if (cilDone()) break;
+    }
+  }
+  if (!cilDone() && !res.stuck) res.stuck = 'too-long';
+  res.hits = hits; res.days = t; res.done = cilDone(); res.final = c.slice();
   if (keep) {
-    if (pts[pts.length - 1].h !== hits) pts.push({ h: hits, c: c.slice() });
-    var stride = Math.max(1, Math.ceil(pts.length / 360)), out = [];
-    for (i = 0; i < pts.length; i += stride) out.push({ d: pts[i].h / perDay, c: pts[i].c });
-    if (out[out.length - 1].d !== hits / perDay) out.push({ d: hits / perDay, c: c.slice() });
+    if (pts[pts.length - 1].d !== t) pts.push({ d: t, c: c.slice() });
+    var stride = Math.max(1, Math.ceil(pts.length / 360)), out = [], i;
+    for (i = 0; i < pts.length; i += stride) out.push(pts[i]);
+    if (out[out.length - 1].d !== t) out.push({ d: t, c: c.slice() });
     res.series = out;
   }
   return res;
@@ -474,46 +534,92 @@ function mulberry32(a) {
   };
 }
 
-// real rolls: each hit picks one open aug by weight (a skills-only hit that lands on Creature, Item or Life is lost)
-function simulate(st, runs, seed) {
+// real rolls: each hit picks one open aug by weight (a hit past the bands that lands on Creature, Item or Life is lost).
+// makeSim does one run per step, so the page can do a few at a time and stay responsive.
+function makeSim(st, runs, seed) {
   var rules = st.rules, ends = endsFor(st), rates = hitRates(st), perDay = rates.normal + rates.skills;
   if (!(perDay > 0) || !(rates.normal > 0)) return null;
-  var pN = rates.normal / perDay, rng = mulberry32(seed >>> 0);
+  var p = st.play, bands = rates.mode === 'bands', K = rates.killsPerDay, pN = rates.normal / perDay, rng = mulberry32(seed >>> 0);
   var R = AUGS.map(function (a) { return rules.augs[a]; }), school = R.map(function (r) { return !!r.school; });
-  var start = countsOf(st).map(Math.floor), days = [], finals = [0, 0, 0, 0, 0, 0, 0, 0];
+  var start = countsOf(st).map(Math.floor), days = [], finals = [0, 0, 0, 0, 0, 0, 0, 0], capped = 0, stopAt = Infinity, done = 0;
+  var MAX_HITS = 300000, MAX_DAYS = 7000;
   var op = [], pr = [], w = [];
-  for (var run = 0; run < runs; run++) {
-    var c = start.slice(), hits = 0;
-    while (!(c[0] >= ends[0] && c[1] >= ends[1] && c[2] >= ends[2]) && hits < 300000) {
-      hits++;
-      var lo = Infinity, hi = -Infinity, i, total = 0, openCount = 0;
-      for (i = 0; i < 8; i++) {
-        op[i] = c[i] < ends[i];
-        if (op[i]) { openCount++; pr[i] = price(R[i], c[i]); if (pr[i] < lo) lo = pr[i]; if (pr[i] > hi) hi = pr[i]; }
-      }
-      for (i = 0; i < 8; i++) {
-        w[i] = !op[i] ? 0 : hi > lo ? rules.cheapest - (rules.cheapest - rules.dearest) * (pr[i] - lo) / (hi - lo) : rules.dearest;
-        if (!(w[i] > 0)) w[i] = 0;
-        total += w[i];
-      }
-      var pick = -1;
-      if (total > 0) {
-        var x = rng() * total;
-        for (i = 0; i < 8; i++) { if (!(w[i] > 0)) continue; pick = i; x -= w[i]; if (x < 0) break; }
-      } else if (openCount) {
-        var k = Math.min(openCount - 1, Math.floor(rng() * openCount));
-        for (i = 0; i < 8; i++) { if (!op[i]) continue; if (k === 0) { pick = i; break; } k--; }
-      }
-      if (pick < 0) break;
-      if (!school[pick] && rng() >= pN) continue;
-      c[pick]++;
+  function pick(c) {
+    var lo = Infinity, hi = -Infinity, i, total = 0, openCount = 0;
+    for (i = 0; i < 8; i++) {
+      op[i] = c[i] < ends[i];
+      if (op[i]) { openCount++; pr[i] = price(R[i], c[i]); if (pr[i] < lo) lo = pr[i]; if (pr[i] > hi) hi = pr[i]; }
     }
-    days.push(hits / perDay);
-    for (var j = 0; j < 8; j++) finals[j] += c[j];
+    for (i = 0; i < 8; i++) {
+      w[i] = !op[i] ? 0 : hi > lo ? rules.cheapest - (rules.cheapest - rules.dearest) * (pr[i] - lo) / (hi - lo) : rules.dearest;
+      if (!(w[i] > 0)) w[i] = 0;
+      total += w[i];
+    }
+    if (total > 0) {
+      var x = rng() * total, last = -1;
+      for (i = 0; i < 8; i++) { if (!(w[i] > 0)) continue; last = i; x -= w[i]; if (x < 0) return i; }
+      return last;
+    }
+    if (!openCount) return -1;
+    var k = Math.min(openCount - 1, Math.floor(rng() * openCount));
+    for (i = 0; i < 8; i++) { if (!op[i]) continue; if (k === 0) return i; k--; }
+    return -1;
   }
-  days.sort(function (a, b) { return a - b; });
-  function q(p) { var x = p * (days.length - 1), lo2 = Math.floor(x), hi2 = Math.ceil(x); return days[lo2] + (days[hi2] - days[lo2]) * (x - lo2); }
-  return { runs: runs, p10: q(0.1), p50: q(0.5), p90: q(0.9), mean: days.reduce(function (s, d) { return s + d; }, 0) / days.length, finals: finals.map(function (v) { return v / runs; }) };
+  function one() {
+    var c = start.slice(), hits = 0, t = 0, j;
+    function cil() { return c[0] >= ends[0] && c[1] >= ends[1] && c[2] >= ends[2]; }
+    if (!bands) {
+      while (!cil() && hits < MAX_HITS) {
+        hits++;
+        j = pick(c); if (j < 0) break;
+        if (!school[j] && rng() >= pN) continue;
+        c[j]++;
+      }
+      t = hits / perDay;
+    } else {
+      var ws = weekStart(p), wk = ws.wk, weekEnd = ws.end;
+      while (!cil() && hits < MAX_HITS && t < MAX_DAYS) {
+        if (t >= weekEnd - 1e-9) { wk = 0; weekEnd += 7; continue; }
+        var ph = bandPhase(p, wk);
+        if (!ph || (!ph.normal && !anySchoolOpen(c, ends, school))) { t = weekEnd; continue; }
+        var room = Math.min(ph.end - wk, (weekEnd - t) * K);
+        // kills to the next hit of a 1 in odds roll on every kill (memoryless, so it starts over at each band's edge)
+        var gap = -Math.log(1 - rng()) * ph.odds;
+        if (gap >= room) { t += room / K; wk += room; continue; }
+        t += gap / K; wk += gap; hits++;
+        j = pick(c); if (j < 0) break;
+        if (!ph.normal && !school[j]) continue;
+        c[j]++;
+      }
+    }
+    // a run that stops at the limit has not finished: it counts as "longer than the limit"
+    if (cil()) days.push(t);
+    else { capped++; stopAt = Math.min(stopAt, t); days.push(Infinity); }
+    for (var k = 0; k < 8; k++) finals[k] += c[k];
+    done++;
+  }
+  return {
+    count: function () { return done; },
+    finished: function () { return done >= runs; },
+    step: function () { if (done < runs) one(); },
+    result: function () {
+      var d = days.slice().sort(function (a, b) { return a - b; });
+      function q(pp) { var x = pp * (d.length - 1), lo2 = Math.floor(x), hi2 = Math.ceil(x); if (!isFinite(d[hi2])) return Infinity; return d[lo2] + (d[hi2] - d[lo2]) * (x - lo2); }
+      return {
+        runs: done, capped: capped, limitDays: isFinite(stopAt) ? stopAt : bands ? MAX_DAYS : MAX_HITS / perDay,
+        p10: q(0.1), p50: q(0.5), p90: q(0.9),
+        mean: capped ? Infinity : d.reduce(function (sum, v) { return sum + v; }, 0) / d.length,
+        finals: finals.map(function (v) { return v / done; })
+      };
+    }
+  };
+}
+
+function simulate(st, runs, seed) {
+  var sim = makeSim(st, runs, seed);
+  if (!sim) return null;
+  while (!sim.finished()) sim.step();
+  return sim.result();
 }
 
 // a luminance plan: 'finish' buys, step by step, whatever cuts the most expected days per lum; 'cheapest' buys the
@@ -562,7 +668,7 @@ function num(s) { var d = String(s).replace(/[^\d]/g, ''); return d ? Number(d) 
 
 // reads /aug as the game prints it (chat or chat log; timestamps and prefixes are fine)
 function parseAug(text) {
-  var out = { counts: {}, ends: {}, full: [], odds: null, odds2: null, band1: null, band2: null, mode: null, rewards: false };
+  var out = { counts: {}, ends: {}, full: [], odds: null, odds2: null, band1: null, band2: null, skillsPast: null, weekKills: null, weekLeft: null, mode: null, rewards: false };
   var t = String(text || '').replace(/\r/g, '');
   AUGS.forEach(function (a) {
     var m = t.match(new RegExp('\\b' + a + ':\\s*([0-9][0-9,.\\s]*)', 'i'));
@@ -583,8 +689,24 @@ function parseAug(text) {
   if (m) { out.band1 = num(m[1]); out.odds = num(m[2]); out.mode = 'bands'; }
   m = t.match(/After ([0-9][0-9,]*) kills:\s*a 1 in ([0-9][0-9,]*) chance/i);
   if (m) out.odds2 = num(m[2]);
-  m = t.match(/Beyond ([0-9][0-9,]*) kills/i);
-  if (m && out.band1 != null) out.band2 = Math.max(0, num(m[1]) - out.band1);
+  m = t.match(/Beyond ([0-9][0-9,]*) kills:?([^\n]*)/i);
+  if (m && out.band1 != null) {
+    out.band2 = Math.max(0, num(m[1]) - out.band1);
+    // what happens past the bands: the schools go on at the second odds, or nothing until the reset
+    if (/attack skills and Summon only/i.test(m[2])) out.skillsPast = true;
+    else if (/nothing until the week resets/i.test(m[2])) out.skillsPast = false;
+  }
+  // a weekly schedule with no "After" line has no second band
+  if (out.mode === 'bands' && out.odds2 == null) out.odds2 = 0;
+  // how far into the week: "Kills this week: 12,400" and "Week resets Friday 12:00 Eastern (in 2 days 4 hours)."
+  m = t.match(/Kills this week:\s*([0-9][0-9,]*)/i);
+  if (m) out.weekKills = num(m[1]);
+  m = t.match(/Week resets[^\n(]*\(in ([^)]*)\)/i);
+  if (m) {
+    var left = 0, part, re = /([0-9]+)\s*(day|hour|minute)/gi;
+    while ((part = re.exec(m[1]))) left += Number(part[1]) / ({ day: 1, hour: 24, minute: 1440 })[part[2].toLowerCase()];
+    if (left > 0) out.weekLeft = Math.min(7, left);
+  }
   if (/Each reward adds 1 to Creature, Item or Life/i.test(t)) out.rewards = true;
   return out;
 }
@@ -600,7 +722,7 @@ function defaultState() {
     v: 1, name: 'Example player at T14', tier: 14,
     counts: { Creature: 5738, Item: 3786, Life: 3693, War: 3532, Void: 172, Melee: 3001, Missile: 2251, Summon: 1000 },
     endsMode: 'ladder', ends: null,
-    play: { mode: 'auto', kph: 595, hours: 24, odds: 342, odds2: 0, band1: 33600, band2: 33600, skillsPast: true },
+    play: { mode: 'auto', kph: 595, hours: 24, odds: 342, odds2: 0, band1: 33600, band2: 33600, skillsPast: true, weekKills: 0, weekLeft: 7 },
     plan: { budget: '', goal: 'finish' },
     spent: 0, baseline: null,
     rules: clone(DEFAULT_RULES),
@@ -638,13 +760,15 @@ function sanitizeState(o) {
   }
   var p = o.play || {};
   st.play.mode = ['auto', 'every', 'bands'].indexOf(p.mode) >= 0 ? p.mode : 'auto';
-  st.play.kph = clampNum(p.kph, 0, 100000, d.play.kph);
+  st.play.kph = clampNum(p.kph, 0, 1e7, d.play.kph); // the same limit as the editor
   st.play.hours = clampNum(p.hours, 0, 24, d.play.hours);
   st.play.odds = Math.round(clampNum(p.odds, 1, 1e7, d.play.odds));
   st.play.odds2 = Math.round(clampNum(p.odds2, 0, 1e7, 0));
   st.play.band1 = Math.round(clampNum(p.band1, 0, 1e7, d.play.band1));
   st.play.band2 = Math.round(clampNum(p.band2, 0, 1e7, d.play.band2));
   st.play.skillsPast = p.skillsPast !== false;
+  st.play.weekKills = Math.round(clampNum(p.weekKills, 0, 1e9, 0));
+  st.play.weekLeft = clampNum(p.weekLeft, 0, 7, 7);
   var pl = o.plan || {};
   st.plan.budget = typeof pl.budget === 'string' ? pl.budget.slice(0, 30) : '';
   st.plan.goal = pl.goal === 'cheapest' ? 'cheapest' : 'finish';
@@ -713,14 +837,34 @@ function sv(tag, attrs) { var e = document.createElementNS(SVGNS, tag); for (var
 
 var LS_KEY = 'iltAugPlanner.v1';
 var storageOk = (function () { try { var k = LS_KEY + '.test'; localStorage.setItem(k, '1'); localStorage.removeItem(k); return true; } catch (e) { return false; } })();
+// saved plans are keyed by name in an object with no prototype, so a plan can be called "constructor" or "__proto__"
 function readStore() {
-  var s = { profiles: {}, draft: null, theme: 'auto' };
+  var s = { profiles: Object.create(null), draft: null, theme: 'auto' };
   if (!storageOk) return s;
-  try { var raw = localStorage.getItem(LS_KEY); if (raw) { var o = JSON.parse(raw); if (o && typeof o === 'object') { s.profiles = o.profiles && typeof o.profiles === 'object' ? o.profiles : {}; s.draft = o.draft || null; s.theme = o.theme || 'auto'; } } } catch (e) { /* unreadable: start fresh */ }
+  try {
+    var raw = localStorage.getItem(LS_KEY);
+    if (raw) {
+      var o = JSON.parse(raw);
+      if (o && typeof o === 'object') {
+        if (o.profiles && typeof o.profiles === 'object') Object.keys(o.profiles).forEach(function (k) { s.profiles[k] = o.profiles[k]; });
+        s.draft = o.draft || null; s.theme = o.theme || 'auto';
+      }
+    }
+  } catch (e) { /* unreadable: start fresh */ }
   return s;
 }
 var store = readStore();
-function writeStore() { if (!storageOk) return false; try { localStorage.setItem(LS_KEY, JSON.stringify(store)); return true; } catch (e) { return false; } }
+// Every write starts from the saved plans as stored now, so a second tab never drops a plan saved in the first. The
+// list in memory changes only once the browser has kept the write.
+function writeStore(changePlans) {
+  if (!storageOk) return false;
+  var plans = readStore().profiles;
+  if (changePlans) changePlans(plans);
+  try { localStorage.setItem(LS_KEY, JSON.stringify({ profiles: plans, draft: store.draft, theme: store.theme })); }
+  catch (e) { return false; }
+  store.profiles = plans;
+  return true;
+}
 
 var state = defaultState();
 var undoStack = [], redoStack = [];
@@ -730,7 +874,9 @@ function core(st) { var c = clone(st); delete c.log; return c; }
 function snap() { return JSON.stringify(core(state)); }
 function addLog(text) { state.log.push({ t: new Date().toISOString(), text: text }); if (state.log.length > 2000) state.log.splice(0, state.log.length - 2000); }
 
+var simToken = 0, simRunning = false;
 function changed() {
+  simToken++; simRunning = false;
   simResult = null; planResult = null;
   store.draft = state; writeStore();
   render();
@@ -747,14 +893,15 @@ function commit(desc, mutate) {
   changed();
 }
 
-function restore(json) { var log = state.log; state = JSON.parse(json); state.log = log; }
+// an entry that switched plans (open, import) keeps the log of the plan it left, so undo brings that log back too
+function restore(json, log) { var keep = state.log; state = JSON.parse(json); state.log = log || keep; }
 function undo() {
   var u = undoStack.pop(); if (!u) return;
-  redoStack.push({ s: snap(), desc: u.desc }); restore(u.s); addLog('Undo: ' + u.desc); changed();
+  redoStack.push({ s: snap(), desc: u.desc, log: u.log ? state.log : null }); restore(u.s, u.log); addLog('Undo: ' + u.desc); changed();
 }
 function redo() {
   var r = redoStack.pop(); if (!r) return;
-  undoStack.push({ s: snap(), desc: r.desc }); restore(r.s); addLog('Redo: ' + r.desc); changed();
+  undoStack.push({ s: snap(), desc: r.desc, log: r.log ? state.log : null }); restore(r.s, r.log); addLog('Redo: ' + r.desc); changed();
 }
 
 // ---------- rendering ----------
@@ -770,7 +917,9 @@ function renderToolbar() {
   sel.value = store.profiles[state.name] ? state.name : '';
   $('btnUndo').disabled = !undoStack.length; $('btnUndo').title = undoStack.length ? 'Undo: ' + undoStack[undoStack.length - 1].desc + ' (Ctrl+Z)' : 'Nothing to undo';
   $('btnRedo').disabled = !redoStack.length; $('btnRedo').title = redoStack.length ? 'Redo: ' + redoStack[redoStack.length - 1].desc + ' (Ctrl+Y)' : 'Nothing to redo';
-  $('btnDelete').disabled = !store.profiles[state.name];
+  var del = $('btnDelete');
+  del.disabled = !store.profiles[state.name];
+  if (del.dataset.armed && del.dataset.armed !== state.name) { delete del.dataset.armed; del.textContent = 'Delete'; }
   var saved = store.profiles[state.name], status = $('status');
   if (!storageOk) { status.textContent = 'This browser blocks saving here: use Export'; status.className = 'status dirty'; }
   else if (saved && JSON.stringify(core(sanitizeState(saved))) === JSON.stringify(core(state))) { status.textContent = 'Saved'; status.className = 'status'; }
@@ -819,7 +968,7 @@ function setVal(sel, v) { var e = document.querySelector(sel); if (!e || documen
 
 function renderPlay() {
   var p = state.play;
-  ['kph', 'hours', 'odds', 'mode', 'band1', 'band2', 'odds2'].forEach(function (k) { setVal('[data-play="' + k + '"]', p[k]); });
+  ['kph', 'hours', 'odds', 'mode', 'band1', 'band2', 'odds2', 'weekKills', 'weekLeft'].forEach(function (k) { setVal('[data-play="' + k + '"]', p[k]); });
   setVal('[data-play="skillsPast"]', p.skillsPast);
   var bands = modeFor(state) === 'bands';
   $('bandFields').classList.toggle('hidden', !bands);
@@ -876,14 +1025,23 @@ function renderPredict() {
   $('btnUnpin').classList.toggle('hidden', !bl);
   $('btnPin').disabled = !!(pr.stuck || pr.already);
   var simOut = $('simOut');
-  simOut.textContent = simResult ? 'In ' + simResult.runs + ' runs, 8 in 10 finished between ' + fmtDays(simResult.p10) + ' and ' + fmtDays(simResult.p90) + ' (middle: ' + fmtDays(simResult.p50) + ').' : '';
-  $('btnSim').disabled = !!(pr.already || pr.stuck);
+  simOut.textContent = simResult ? simText(simResult) : '';
+  if (!simRunning) $('btnSim').textContent = 'Run 300 simulations';
+  $('btnSim').disabled = simRunning || !!(pr.already || pr.stuck);
   drawCharts(pr);
   var tb = $('predictTable'); tb.replaceChildren();
   AUGS.forEach(function (a, i) {
     var fin = pr.final ? pr.final[i] : pr.start[i];
     tb.append(el('tr', null, el('td', { class: 'l', text: a }), el('td', { text: fmtInt(pr.start[i]) }), el('td', { text: fmtInt(fin) }), el('td', { text: '+' + fmtInt(fin - pr.start[i]) }), el('td', { text: fmtInt(ends[i]) })));
   });
+}
+
+// a simulation's summary; runs that hit the limit are "longer than" it, never a finish time
+function simDays(r, d) { return isFinite(d) ? fmtDays(d) : 'over ' + fmtDays(r.limitDays); }
+function simText(r) {
+  var text = 'In ' + r.runs + ' runs, 8 in 10 finished between ' + simDays(r, r.p10) + ' and ' + simDays(r, r.p90) + ' (middle: ' + simDays(r, r.p50) + ').';
+  if (r.capped) text += ' ' + r.capped + ' of them had not finished after ' + fmtDays(r.limitDays) + ', where the simulation stops.';
+  return text;
 }
 
 function niceStep(span, ticks) {
@@ -926,7 +1084,7 @@ function drawLines(box, o) {
   var x1 = series[series.length - 1].d, xs = niceStep(x1, W < 460 ? 3 : 5), xMax = Math.max(xs, Math.ceil(x1 / xs - 1e-9) * xs);
   var ys = niceStep(o.yMax, 4), yMax = Math.max(ys, Math.ceil(o.yMax / ys - 1e-9) * ys);
   var X = function (d) { return m.l + (W - m.l - m.r) * d / xMax; }, Y = function (v) { return m.t + (H - m.t - m.b) * (1 - Math.max(0, Math.min(1, v / yMax))); };
-  var svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H, role: 'img', 'aria-label': o.aria });
+  var svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + H, width: W, height: H, role: 'img', tabindex: 0, 'aria-label': o.aria + '. Use the left and right arrow keys to read the counts day by day.' });
   var t;
   for (var v = 0; v <= yMax + 1e-9; v += ys) {
     svg.append(sv('line', { x1: m.l, x2: W - m.r, y1: Y(v), y2: Y(v), class: 'gridline' }));
@@ -953,11 +1111,11 @@ function drawLines(box, o) {
   var cross = sv('line', { y1: m.t, y2: H - m.b, class: 'cross', visibility: 'hidden' }); svg.append(cross);
   var hit = sv('rect', { x: m.l, y: m.t, width: W - m.l - m.r, height: H - m.t - m.b, fill: 'transparent' }); svg.append(hit);
   box.append(svg);
-  var tip = el('div', { class: 'tip', hidden: true }); box.append(tip);
-  function show(ev) {
-    var rect = svg.getBoundingClientRect(), sx = (ev.clientX - rect.left) * (W / rect.width), day = (sx - m.l) / (W - m.l - m.r) * xMax;
-    var best = series[0];
-    for (var k = 1; k < series.length; k++) if (Math.abs(series[k].d - day) < Math.abs(best.d - day)) best = series[k];
+  var tip = el('div', { class: 'tip', hidden: true, 'aria-live': 'polite' }); box.append(tip);
+  // one sample's counts in the tooltip, from the pointer or from the arrow keys (the chart can take the focus)
+  var cur = 0;
+  function showAt(k, at) {
+    var best = series[k]; cur = k;
     cross.setAttribute('x1', X(best.d)); cross.setAttribute('x2', X(best.d)); cross.setAttribute('visibility', 'visible');
     tip.replaceChildren(el('div', { class: 't', text: 'Day ' + best.d.toFixed(best.d < 10 ? 1 : 0) + (best.d > 0 ? ' (' + fmtDate(best.d) + ')' : ' (now)') }));
     var tbl = el('table');
@@ -965,13 +1123,32 @@ function drawLines(box, o) {
       tbl.append(el('tr', null, el('td', { class: 'l' }, el('span', { class: 'dot', style: 'background:' + color(i) }), ' ' + AUGS[i]), el('td', { text: o.tipText(o.value(best, i), i) })));
     });
     tip.append(tbl); tip.hidden = false;
-    var bx = box.getBoundingClientRect(), left = ev.clientX - bx.left + 14;
-    if (left + tip.offsetWidth > box.clientWidth) left = ev.clientX - bx.left - tip.offsetWidth - 14;
-    tip.style.left = Math.max(0, left) + 'px'; tip.style.top = Math.max(0, ev.clientY - bx.top - 30) + 'px';
+    var bx = box.getBoundingClientRect(), rect = svg.getBoundingClientRect();
+    var px = at ? at.x : rect.left + X(best.d) * rect.width / W, py = at ? at.y : rect.top + (m.t + 40) * rect.height / H;
+    var left = px - bx.left + 14;
+    if (left + tip.offsetWidth > box.clientWidth) left = px - bx.left - tip.offsetWidth - 14;
+    tip.style.left = Math.max(0, left) + 'px'; tip.style.top = Math.max(0, py - bx.top - 30) + 'px';
+  }
+  function hide() { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); }
+  function show(ev) {
+    var rect = svg.getBoundingClientRect(), sx = (ev.clientX - rect.left) * (W / rect.width), day = (sx - m.l) / (W - m.l - m.r) * xMax, best = 0;
+    for (var k = 1; k < series.length; k++) if (Math.abs(series[k].d - day) < Math.abs(series[best].d - day)) best = k;
+    showAt(best, { x: ev.clientX, y: ev.clientY });
   }
   hit.addEventListener('pointermove', show);
   hit.addEventListener('pointerdown', show);
-  hit.addEventListener('pointerleave', function () { tip.hidden = true; cross.setAttribute('visibility', 'hidden'); });
+  hit.addEventListener('pointerleave', function () { if (document.activeElement !== svg) hide(); });
+  svg.addEventListener('focus', function () { showAt(cur); });
+  svg.addEventListener('blur', hide);
+  svg.addEventListener('keydown', function (ev) {
+    var last = series.length - 1, step = { ArrowRight: 1, ArrowLeft: -1, PageDown: 10, PageUp: -10 }[ev.key], k;
+    if (ev.key === 'Home') k = 0;
+    else if (ev.key === 'End') k = last;
+    else if (step) k = Math.max(0, Math.min(last, cur + step));
+    else if (ev.key === 'Escape') { hide(); return; }
+    else return;
+    ev.preventDefault(); showAt(k);
+  });
 }
 
 function renderPlan() {
@@ -1043,7 +1220,7 @@ function renderRules() {
 }
 
 // ---------- editing ----------
-var PLAY_LABEL = { kph: 'Kills an hour', hours: 'Hours a day', odds: 'Odds 1 in', odds2: 'Odds after band 1, 1 in', band1: 'Band 1 kills', band2: 'Band 2 kills', mode: 'Roll type', skillsPast: 'Schools past the bands' };
+var PLAY_LABEL = { kph: 'Kills an hour', hours: 'Hours a day', odds: 'Odds 1 in', odds2: 'Odds after band 1, 1 in', band1: 'Band 1 kills', band2: 'Band 2 kills', mode: 'Roll type', skillsPast: 'Schools past the bands', weekKills: 'Kills this week', weekLeft: 'Days until the reset' };
 
 document.addEventListener('change', function (ev) {
   var t = ev.target, v, a;
@@ -1056,8 +1233,8 @@ document.addEventListener('change', function (ev) {
     commit(a + ' tier end ' + fmtInt(state.ends[a]) + ' -> ' + fmtInt(v), function (st) { st.ends[a] = v; });
   } else if (t.dataset.play) {
     var k = t.dataset.play, old = state.play[k];
-    v = k === 'mode' ? t.value : k === 'skillsPast' ? t.checked : clampNum(t.value, k === 'odds' ? 1 : 0, k === 'hours' ? 24 : 1e7, old);
-    if (k === 'odds' || k === 'odds2' || k === 'band1' || k === 'band2') v = Math.round(v);
+    v = k === 'mode' ? t.value : k === 'skillsPast' ? t.checked : clampNum(t.value, k === 'odds' ? 1 : 0, k === 'hours' ? 24 : k === 'weekLeft' ? 7 : 1e7, old);
+    if (k === 'odds' || k === 'odds2' || k === 'band1' || k === 'band2' || k === 'weekKills') v = Math.round(v);
     commit(PLAY_LABEL[k] + ' ' + old + ' -> ' + v, function (st) { st.play[k] = v; });
   } else if (t.dataset.rule) {
     var rk = t.dataset.rule, rold = state.rules[rk]; v = clampNum(t.value, 0, rk === 'hourCap' ? 1000000 : 1000, rold);
@@ -1094,7 +1271,7 @@ document.addEventListener('change', function (ev) {
     var name = t.value; if (!name || !store.profiles[name]) return;
     try {
       var loaded = sanitizeState(store.profiles[name]);
-      var before = snap(); undoStack.push({ s: before, desc: 'Opened "' + name + '"' }); redoStack.length = 0;
+      var before = snap(); undoStack.push({ s: before, desc: 'Opened "' + name + '"', log: state.log }); redoStack.length = 0;
       state = loaded; addLog('Opened "' + name + '"'); changed();
     } catch (e) { flash('pasteMsg', e.message, true); }
   } else if (t.id === 'importFile') {
@@ -1103,11 +1280,12 @@ document.addEventListener('change', function (ev) {
     fr.onload = function () {
       try {
         var o = sanitizeState(JSON.parse(String(fr.result)));
-        var before = snap(); undoStack.push({ s: before, desc: 'Imported "' + o.name + '"' }); redoStack.length = 0;
+        var before = snap(); undoStack.push({ s: before, desc: 'Imported "' + o.name + '"', log: state.log }); redoStack.length = 0;
         state = o; addLog('Imported "' + o.name + '" from ' + file.name); changed();
       } catch (e) { alertMsg('Could not import that file: ' + e.message); }
       t.value = '';
     };
+    fr.onerror = function () { alertMsg('Could not read that file. Choose it again.'); t.value = ''; };
     fr.readAsText(file);
   }
 });
@@ -1122,6 +1300,10 @@ document.addEventListener('click', function (ev) {
     var n = Math.min(k, Math.max(0, ends[i] - c)); if (n <= 0) return;
     var cost = lumBetween(state.rules.augs[a], c, c + n);
     commit('Bought +' + n + ' ' + a + ' for ' + fmtLum(cost) + ' lum (' + fmtInt(c) + ' -> ' + fmtInt(c + n) + ')', function (st) { st.counts[a] = c + n; st.spent += cost; });
+    // the table was drawn again: put the focus back on the same button, or on the count once the aug is full
+    var again = document.querySelector('button[data-buy="' + a + '"][data-k="' + k + '"]');
+    if (again && !again.disabled) again.focus();
+    else { var countBox = document.querySelector('input[data-count="' + a + '"]'); if (countBox) countBox.focus(); }
     return;
   }
   switch (t.id) {
@@ -1180,18 +1362,21 @@ function readPaste() {
   commit('Read /aug: ' + parts.join(', ') + (r.odds ? '; 1 in ' + fmtInt(r.odds) : '') + (tier ? '; T' + tier : ''), function (st) {
     names.forEach(function (a) { st.counts[a] = Math.round(clampNum(r.counts[a], 0, 100000, st.counts[a])); });
     if (tier) st.tier = tier;
-    var endKeys = Object.keys(r.ends);
-    if (endKeys.length) {
-      var lad = endsFor({ endsMode: 'ladder', rules: st.rules, tier: st.tier });
-      var matches = endKeys.every(function (a) { return r.ends[a] === lad[AUGS.indexOf(a)]; });
-      if (matches) { st.endsMode = 'ladder'; st.ends = null; }
-      else { st.endsMode = 'custom'; st.ends = {}; AUGS.forEach(function (a, i) { st.ends[a] = r.ends[a] || (r.full.indexOf(a) >= 0 ? st.counts[a] : lad[i]); }); }
+    // the ends /aug gives: "X of N", or "(full)" (closed at its count, or at the ladder's end if the count is past it)
+    var lad = endsFor({ endsMode: 'ladder', rules: st.rules, tier: st.tier });
+    var want = AUGS.map(function (a, i) { return r.ends[a] ? r.ends[a] : r.full.indexOf(a) >= 0 ? Math.min(st.counts[a], lad[i]) : null; });
+    if (want.some(function (v) { return v != null; })) {
+      if (want.every(function (v, i) { return v == null || v === lad[i]; })) { st.endsMode = 'ladder'; st.ends = null; }
+      else { st.endsMode = 'custom'; st.ends = {}; AUGS.forEach(function (a, i) { st.ends[a] = want[i] != null ? want[i] : lad[i]; }); }
     }
     if (r.odds) st.play.odds = r.odds;
     if (r.mode) st.play.mode = r.mode === 'bands' ? 'bands' : 'every';
     if (r.odds2 != null) st.play.odds2 = r.odds2;
     if (r.band1 != null) st.play.band1 = r.band1;
     if (r.band2 != null) st.play.band2 = r.band2;
+    if (r.skillsPast != null) st.play.skillsPast = r.skillsPast;
+    if (r.weekKills != null) st.play.weekKills = r.weekKills;
+    if (r.weekLeft != null) st.play.weekLeft = Math.round(r.weekLeft * 100) / 100;
   });
   var msg = 'Read ' + names.length + ' aug count' + (names.length === 1 ? '' : 's') + (r.odds ? ', odds 1 in ' + fmtInt(r.odds) : '') + (tier ? ' and your tier (T' + tier + ')' : '') + '.';
   if (r.rewards) msg += ' Your tier uses weekly rewards, not the kill roll, so the predictions here may not fit it.';
@@ -1203,8 +1388,13 @@ function saveProfile() {
   if (!storageOk) { alertMsg('This browser blocks saving here: use Export'); return; }
   var name = state.name.trim() || 'Untitled plan';
   addLog('Saved "' + name + '"');
-  store.profiles[name] = clone(state); store.draft = state;
-  if (!writeStore()) { alertMsg('Could not save (storage full?)'); return; }
+  var copy = clone(state);
+  store.draft = state;
+  if (!writeStore(function (plans) { plans[name] = copy; })) {
+    state.log.pop();
+    alertMsg('Could not save (storage full?). Use Export to keep this plan.');
+    return;
+  }
   render();
 }
 
@@ -1216,11 +1406,17 @@ function newPlan() {
   var log = state.log; state = fresh; state.log = log; addLog('Started a new plan'); changed();
 }
 
+// the second click must be for the plan the button named: switching plans in between asks again
 function deleteProfile(btn) {
   var name = state.name; if (!store.profiles[name]) return;
-  if (!btn.dataset.armed) { btn.dataset.armed = '1'; btn.textContent = 'Delete "' + name.slice(0, 18) + '"?'; setTimeout(function () { delete btn.dataset.armed; btn.textContent = 'Delete'; }, 3000); return; }
+  if (btn.dataset.armed !== name) {
+    btn.dataset.armed = name; btn.textContent = 'Delete "' + name.slice(0, 18) + '"?';
+    setTimeout(function () { if (btn.dataset.armed === name) { delete btn.dataset.armed; btn.textContent = 'Delete'; } }, 3000);
+    return;
+  }
   delete btn.dataset.armed; btn.textContent = 'Delete';
-  delete store.profiles[name]; addLog('Deleted the saved plan "' + name + '"'); writeStore(); changedQuiet();
+  if (!writeStore(function (plans) { delete plans[name]; })) { alertMsg('Could not delete the saved plan. Try again.'); return; }
+  addLog('Deleted the saved plan "' + name + '"'); changedQuiet();
 }
 
 function download(name, text, type) {
@@ -1235,10 +1431,18 @@ function b64decode(s) { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.le
 
 function shareLink() {
   var data = core(state), url = location.href.split('#')[0] + '#plan=' + b64encode(JSON.stringify(data));
-  function done(ok) { alertMsg(ok ? 'Link copied. It opens this plan (without the log).' : 'Copy this link from the address bar.'); }
-  if (location.protocol === 'file:') alertMsg('Share links work once this page is on a website. Use Export to send the plan as a file.');
-  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(function () { if (location.protocol !== 'file:') done(true); }, function () { history.replaceState(null, '', url); done(false); });
-  else { history.replaceState(null, '', url); done(false); }
+  if (location.protocol === 'file:') { alertMsg('Share links work once this page is on a website. Use Export to send the plan as a file.'); return; }
+  function shown() { showShareUrl(url); alertMsg('Copy the link below. It opens this plan (without the log).'); }
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(function () { alertMsg('Link copied. It opens this plan (without the log).'); }, shown);
+  else shown();
+}
+function showShareUrl(url) {
+  var box = $('shareBox');
+  if (!box) {
+    box = el('div', { id: 'shareBox', class: 'sharebox' }, el('label', { for: 'shareUrl', text: 'Link to this plan' }), el('input', { id: 'shareUrl', readonly: true }));
+    document.querySelector('.toolbar').after(box);
+  }
+  var field = $('shareUrl'); field.value = url; field.focus(); field.select();
 }
 
 function cycleTheme() {
@@ -1247,19 +1451,27 @@ function cycleTheme() {
 }
 function applyTheme() { if (store.theme === 'light' || store.theme === 'dark') document.documentElement.dataset.theme = store.theme; else delete document.documentElement.dataset.theme; }
 
+// a few runs at a time (about 30 ms each turn), so the page and the portal around it keep answering; a change to the
+// plan stops the runs, so an old result never shows for a new plan
 function runSim() {
-  var btn = $('btnSim'); btn.disabled = true; btn.textContent = 'Simulating...';
-  setTimeout(function () {
-    simResult = simulate(state, 300, (Date.now() & 0x7fffffff));
-    btn.textContent = 'Run 300 simulations';
-    if (simResult) addLog('Ran 300 simulations: 8 in 10 between ' + fmtDays(simResult.p10) + ' and ' + fmtDays(simResult.p90));
+  var sim = makeSim(state, 300, (Date.now() & 0x7fffffff)); if (!sim) return;
+  var token = ++simToken, btn = $('btnSim');
+  simRunning = true; btn.disabled = true;
+  (function slice() {
+    if (token !== simToken) return;
+    var until = Date.now() + 30;
+    while (!sim.finished() && Date.now() < until) sim.step();
+    if (!sim.finished()) { btn.textContent = 'Simulating... ' + sim.count() + ' of 300'; setTimeout(slice, 0); return; }
+    simRunning = false;
+    simResult = sim.result();
+    addLog('Ran 300 simulations: 8 in 10 between ' + simDays(simResult, simResult.p10) + ' and ' + simDays(simResult, simResult.p90) + (simResult.capped ? ' (' + simResult.capped + ' past the limit)' : ''));
     renderPredict(); renderLog();
-  }, 20);
+  })();
 }
 
 function makePlan() {
   var budget = parseLum($('budget').value);
-  if (!(budget > 0)) { planResult = { error: 'Enter an amount like 25T, 750B or 1,500,000,000.' }; renderPlan(); return; }
+  if (!(budget > 0) || !isFinite(budget) || budget > 1e21) { planResult = { error: 'Enter an amount like 25T, 750B or 1,500,000,000.' }; renderPlan(); return; }
   if (state.plan.budget !== $('budget').value.trim()) state.plan.budget = $('budget').value.trim();
   var r = planLum(state, budget, state.plan.goal);
   planResult = r;
@@ -1290,6 +1502,8 @@ function start() {
   }
   store.draft = state; writeStore();
   render();
+  // plans saved or deleted in another tab show up here
+  window.addEventListener('storage', function (e) { if (e.key === LS_KEY) { store.profiles = readStore().profiles; renderToolbar(); } });
   var resizeTimer = null;
   window.addEventListener('resize', function () { clearTimeout(resizeTimer); resizeTimer = setTimeout(function () { drawCharts(lastProj || projectFluid(state)); }, 120); });
 }

@@ -48,31 +48,40 @@ namespace ACE.Server.Tests
             public List<PlayerToolRecord> ReadAll() =>
                 FailReads ? throw new InvalidOperationException("down") : Rows.Values.Select(Copy).ToList();
 
-            public string ReadHtml(string id)
+            public (int Revision, string Html) ReadHtml(string id)
             {
                 PageReads++;
-                return FailReads ? throw new InvalidOperationException("down") : (Pages.TryGetValue(id, out var html) ? html : null);
+                if (FailReads)
+                    throw new InvalidOperationException("down");
+                return (Rows.TryGetValue(id, out var row) ? row.Revision : 0, Pages.TryGetValue(id, out var html) ? html : null);
             }
 
-            public void Write(PlayerToolRecord record, string html, bool clearHtml)
+            public void Write(PlayerToolRecord record, string html)
             {
                 if (FailWrites)
                     throw new InvalidOperationException("down");
-                Rows[record.Id] = Copy(record);
-                if (html != null)
-                    Pages[record.Id] = html;
-                else if (clearHtml)
-                    Pages.Remove(record.Id);
+                Apply(record, html);
                 if (LoseWriteReplies)
                     throw new InvalidOperationException("connection lost");
             }
 
-            public void Delete(string id)
+            public void WriteAll(IReadOnlyList<PlayerToolRecord> records)
             {
                 if (FailWrites)
-                    throw new InvalidOperationException("down");
-                Rows.Remove(id);
-                Pages.Remove(id);
+                    throw new InvalidOperationException("down"); // one transaction: nothing was kept
+                foreach (var record in records)
+                    Apply(record, null);
+                if (LoseWriteReplies)
+                    throw new InvalidOperationException("connection lost");
+            }
+
+            private void Apply(PlayerToolRecord record, string html)
+            {
+                Rows[record.Id] = Copy(record);
+                if (html != null)
+                    Pages[record.Id] = html;
+                else if (record.HtmlSize <= 0)
+                    Pages.Remove(record.Id);
             }
 
             private static PlayerToolRecord Copy(PlayerToolRecord r) => new PlayerToolRecord
@@ -95,6 +104,10 @@ namespace ACE.Server.Tests
 
         private static PlayerToolChange NewLink(string id, string url, string title = "Link") =>
             new PlayerToolChange { Id = id, Title = title, Kind = PlayerToolKind.Link, Url = url };
+
+        /// <summary>The revision the manage page shows for each tool, as it sends with an order.</summary>
+        private static Dictionary<string, int> Revisions(PlayerToolStore store) =>
+            store.Tools().Tools.ToDictionary(t => t.Id, t => t.Revision, StringComparer.OrdinalIgnoreCase);
 
         private static PlayerToolsController Controller(string role = null)
         {
@@ -142,6 +155,8 @@ namespace ACE.Server.Tests
                 "//evil.example/x", "/api/player-tools", "mods/x", "/mods/../api/auth", "ftp://example.com/", "https://",
                 "https://exa mple.com/", "#/x\ny", "/mods/x\\..\\y", "vbscript:x", new string('a', 10) + "#/x",
                 "https://example.com/" + new string('a', PlayerTools.MaxUrlLength),
+                // Short as typed, but too long once its letters are percent-encoded for storage.
+                "https://example.com/" + new string('\u00e9', 100),
             };
             foreach (var url in bad)
             {
@@ -299,7 +314,7 @@ namespace ACE.Server.Tests
             var change = NewPage("Loot-Tracker", "<p>loot</p>", "  Loot Tracker  ");
             change.Category = "Crafting";
             change.Icon = "Hammer";
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, change, true, "admin", out var error), error);
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, change, true, "admin", true, out var error), error);
 
             var again = new PlayerToolStore(storage);
             var (tools, available) = again.Tools();
@@ -312,7 +327,8 @@ namespace ACE.Server.Tests
             Assert.IsTrue(tool.Sandboxed);
             Assert.IsNull(tool.MinAccess);
             Assert.AreEqual(PlayerTools.DefaultAddedOrder, tool.Order);
-            Assert.AreEqual("<p>loot</p>", again.Html("loot-tracker"));
+            Assert.AreEqual("<p>loot</p>", again.Html("loot-tracker", 1));
+            Assert.AreEqual(1, tool.Revision);
 
             var row = again.Current().Records.Single();
             Assert.AreEqual(1, row.Revision);
@@ -356,10 +372,10 @@ namespace ACE.Server.Tests
             };
             foreach (var change in bad)
             {
-                Assert.AreEqual(PlayerToolSaveResult.Invalid, store.Save(null, change, true, "admin", out var error), JsonSerializer.Serialize(change));
+                Assert.AreEqual(PlayerToolSaveResult.Invalid, store.Save(null, change, true, "admin", true, out var error), JsonSerializer.Serialize(change));
                 Assert.IsFalse(string.IsNullOrEmpty(error), JsonSerializer.Serialize(change));
             }
-            Assert.AreEqual(PlayerToolSaveResult.Invalid, store.Save(null, null, true, "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Invalid, store.Save(null, null, true, "admin", true, out _));
 
             Assert.AreEqual(0, store.Current().Records.Count);
         }
@@ -368,21 +384,21 @@ namespace ACE.Server.Tests
         public void Store_RefusesASecondToolWithTheSameId()
         {
             var store = new PlayerToolStore(new MemoryStorage());
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("t1"), true, "one", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("t1"), true, "one", true, out _));
 
-            Assert.AreEqual(PlayerToolSaveResult.Invalid, store.Save(null, NewLink("T1", "#/pets"), true, "two", out var error));
+            Assert.AreEqual(PlayerToolSaveResult.Invalid, store.Save(null, NewLink("T1", "#/pets"), true, "two", true, out var error));
 
             StringAssert.Contains(error, "already exists");
             Assert.AreEqual(PlayerToolKind.Page, store.Tools().Tools.Single(t => t.Id == "t1").Kind);
         }
 
         [TestMethod]
-        public void Store_ChangesToABuiltIn_KeepOnlyWhatDiffers_AndGoingBackRemovesTheRow()
+        public void Store_ChangesToABuiltIn_KeepOnlyWhatDiffers_AndGoingBackLeavesNoChange()
         {
             var store = new PlayerToolStore(new MemoryStorage());
 
             var change = new PlayerToolChange { Title = "Aug Planner", Category = "Planning", Featured = true, Hidden = false, MinAccess = -1 };
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("aug-planner", change, false, "admin", out var error), error);
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("aug-planner", change, false, "admin", true, out var error), error);
 
             var row = store.Current().Records.Single();
             Assert.IsNull(row.Settings.Title, "the title it comes with is not stored");
@@ -395,11 +411,20 @@ namespace ACE.Server.Tests
             Assert.IsTrue(tool.Featured);
             Assert.IsTrue(tool.Customized);
 
-            // Back to how it comes: nothing is left to store.
+            // Back to how it comes: no change is left, and the row keeps counting revisions.
             var back = new PlayerToolChange { Revision = 1, Title = "Aug Planner", Category = "augmentations", Featured = false };
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("aug-planner", back, false, "admin", out error), error);
-            Assert.AreEqual(0, store.Current().Records.Count);
-            Assert.IsFalse(store.Tools().Tools.Single(t => t.Id == "aug-planner").Customized);
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("aug-planner", back, false, "admin", true, out error), error);
+            row = store.Current().Records.Single();
+            Assert.IsFalse(PlayerTools.HasChanges(row.Settings));
+            Assert.AreEqual(2, row.Revision);
+            tool = store.Tools().Tools.Single(t => t.Id == "aug-planner");
+            Assert.IsFalse(tool.Customized);
+            Assert.AreEqual("Augmentations", tool.Category);
+
+            // Nothing saved and nothing to save: no write at all.
+            var fresh = new PlayerToolStore(new MemoryStorage());
+            Assert.AreEqual(PlayerToolSaveResult.Saved, fresh.Save("aug-planner", new PlayerToolChange { Title = "Aug Planner" }, false, "admin", true, out _));
+            Assert.AreEqual(0, fresh.Current().Records.Count);
         }
 
         [TestMethod]
@@ -414,8 +439,8 @@ namespace ACE.Server.Tests
                 new PlayerToolChange { Title = "X", Trusted = false },
             };
             foreach (var change in attempts)
-                Assert.AreEqual(PlayerToolSaveResult.Invalid, store.Save("aug-planner", change, false, "admin", out _), JsonSerializer.Serialize(change));
-            Assert.AreEqual(PlayerToolSaveResult.NotFound, store.Save("no-such-tool", new PlayerToolChange { Title = "X" }, false, "admin", out _));
+                Assert.AreEqual(PlayerToolSaveResult.Invalid, store.Save("aug-planner", change, false, "admin", true, out _), JsonSerializer.Serialize(change));
+            Assert.AreEqual(PlayerToolSaveResult.NotFound, store.Save("no-such-tool", new PlayerToolChange { Title = "X" }, false, "admin", true, out _));
             Assert.AreEqual(0, store.Current().Records.Count);
         }
 
@@ -432,7 +457,7 @@ namespace ACE.Server.Tests
             Assert.AreEqual("Aug Planner", planner.Title);
             Assert.AreEqual(PlayerToolSource.BuiltIn, planner.Source);
 
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("aug-planner", new PlayerToolChange { Revision = 1, Category = "Planning" }, false, "admin", out var error), error);
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("aug-planner", new PlayerToolChange { Revision = 1, Category = "Planning" }, false, "admin", true, out var error), error);
 
             var row = storage.Rows["aug-planner"];
             Assert.IsFalse(row.Settings.Added);
@@ -445,9 +470,9 @@ namespace ACE.Server.Tests
         public void Store_RefusesASaveBasedOnAnOlderRevision()
         {
             var store = new PlayerToolStore(new MemoryStorage());
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("aug-planner", new PlayerToolChange { Category = "First" }, false, "one", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("aug-planner", new PlayerToolChange { Category = "First" }, false, "one", true, out _));
 
-            var result = store.Save("aug-planner", new PlayerToolChange { Revision = 0, Category = "Second" }, false, "two", out var error);
+            var result = store.Save("aug-planner", new PlayerToolChange { Revision = 0, Category = "Second" }, false, "two", true, out var error);
 
             Assert.AreEqual(PlayerToolSaveResult.Stale, result);
             StringAssert.Contains(error, "Reload");
@@ -459,24 +484,32 @@ namespace ACE.Server.Tests
         {
             var storage = new MemoryStorage();
             var store = new PlayerToolStore(storage);
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("t1", "<p>one</p>"), true, "admin", out _));
-            Assert.AreEqual("<p>one</p>", store.Html("t1"));
-            Assert.AreEqual("<p>one</p>", store.Html("t1"));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("t1", "<p>one</p>"), true, "admin", true, out _));
+            Assert.AreEqual("<p>one</p>", store.Html("t1", 1));
+            Assert.AreEqual("<p>one</p>", store.Html("t1", 1));
             Assert.AreEqual(1, storage.PageReads, "a page is read once, then kept");
 
             var rename = new PlayerToolChange { Revision = 1, Title = "Renamed", Kind = PlayerToolKind.Page };
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("t1", rename, false, "admin", out var error), error);
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("t1", rename, false, "admin", true, out var error), error);
             Assert.AreEqual("Renamed", store.Tools().Tools.Single(t => t.Id == "t1").Title);
-            Assert.AreEqual("<p>one</p>", store.Html("t1"));
+            Assert.IsNull(store.Html("t1", 1), "a page is only given for the revision whose access was checked");
+            Assert.AreEqual("<p>one</p>", store.Html("t1", 2));
             Assert.AreEqual("t1.html", store.Current().Records.Single().FileName);
 
             var upload = NewPage("t1", "<p>two</p>", "Renamed");
             upload.Id = null;
             upload.Revision = 2;
             upload.FileName = "two.html";
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("t1", upload, false, "admin", out error), error);
-            Assert.AreEqual("<p>two</p>", store.Html("t1"));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("t1", upload, false, "admin", true, out error), error);
+            Assert.AreEqual("<p>two</p>", store.Html("t1", 3));
             Assert.AreEqual("two.html", store.Current().Records.Single().FileName);
+
+            // A save between the access check and the read: the stored row is newer than the one checked.
+            var other = new PlayerToolStore(storage);
+            Assert.AreEqual(3, other.Current().Records.Single().Revision);
+            storage.Rows["t1"].Revision = 4;
+            storage.Pages["t1"] = "<p>secret</p>";
+            Assert.IsNull(other.Html("t1", 3));
         }
 
         [TestMethod]
@@ -484,13 +517,13 @@ namespace ACE.Server.Tests
         {
             var storage = new MemoryStorage();
             var store = new PlayerToolStore(storage);
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("t1"), true, "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("t1"), true, "admin", true, out _));
 
             var link = new PlayerToolChange { Revision = 1, Title = "Now a link", Kind = PlayerToolKind.Link, Url = "https://example.com/" };
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("t1", link, false, "admin", out var error), error);
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("t1", link, false, "admin", true, out var error), error);
 
             Assert.IsFalse(storage.Pages.ContainsKey("t1"));
-            Assert.IsNull(store.Html("t1"));
+            Assert.IsNull(store.Html("t1", 2));
             var tool = store.Tools().Tools.Single(t => t.Id == "t1");
             Assert.AreEqual(PlayerToolKind.Link, tool.Kind);
             Assert.IsTrue(tool.NewTab);
@@ -504,8 +537,8 @@ namespace ACE.Server.Tests
         {
             var storage = new MemoryStorage();
             var store = new PlayerToolStore(storage);
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("t1"), true, "admin", out _));
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("aug-planner", new PlayerToolChange { Title = "Planner" }, false, "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("t1"), true, "admin", true, out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("aug-planner", new PlayerToolChange { Title = "Planner" }, false, "admin", true, out _));
 
             Assert.AreEqual(PlayerToolSaveResult.Stale, store.Delete("t1", 0, "admin", out _));
             Assert.AreEqual(PlayerToolSaveResult.NotFound, store.Delete("never-saved", 0, "admin", out _));
@@ -513,12 +546,72 @@ namespace ACE.Server.Tests
             Assert.AreEqual(PlayerToolSaveResult.Saved, store.Delete("T1", 1, "admin", out var error), error);
             Assert.AreEqual(PlayerToolSaveResult.Saved, store.Delete("aug-planner", 1, "admin", out error), error);
 
-            Assert.AreEqual(0, storage.Rows.Count);
+            // The rows stay, with no changes and no page, so the next save of either id gets a new revision.
+            Assert.AreEqual(2, storage.Rows.Count);
+            Assert.IsTrue(storage.Rows.Values.All(r => !PlayerTools.HasChanges(r.Settings) && r.Revision == 2 && r.HtmlSize == 0));
             Assert.AreEqual(0, storage.Pages.Count);
-            Assert.IsNull(store.Html("t1"));
+            Assert.IsNull(store.Html("t1", 1));
+            Assert.IsNull(store.Html("t1", 2));
             var tools = store.Tools().Tools;
             Assert.IsFalse(tools.Any(t => t.Id == "t1"));
             Assert.AreEqual("Aug Planner", tools.Single(t => t.Id == "aug-planner").Title);
+
+            // Nothing is left to delete or reset.
+            Assert.AreEqual(PlayerToolSaveResult.NotFound, store.Delete("t1", 2, "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.NotFound, store.Delete("aug-planner", 2, "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.NotFound, store.Save("t1", new PlayerToolChange { Revision = 2, Title = "Back", Kind = PlayerToolKind.Page }, false, "admin", true, out _));
+        }
+
+        [TestMethod]
+        public void Store_ADeletedOrResetToolNeverGetsAnOldRevisionBack()
+        {
+            var storage = new MemoryStorage();
+            var store = new PlayerToolStore(storage);
+
+            // Another manager opened the tool at revision 1; meanwhile it is deleted and added again.
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("t1", "<p>one</p>"), true, "a", true, out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Delete("t1", 1, "b", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("t1", "<p>two</p>"), true, "b", true, out var error), error);
+            Assert.AreEqual(3, storage.Rows["t1"].Revision);
+            Assert.AreEqual(PlayerToolSaveResult.Stale, store.Save("t1", new PlayerToolChange { Revision = 1, Title = "Old", Kind = PlayerToolKind.Page }, false, "a", true, out _));
+            Assert.AreEqual(PlayerToolSaveResult.Stale, store.Delete("t1", 1, "a", out _));
+            Assert.AreEqual("<p>two</p>", store.Html("t1", 3));
+            Assert.AreEqual(PlayerTools.DefaultAddedOrder, store.Tools().Tools.Single(t => t.Id == "t1").Order, "nothing of the deleted tool carries over");
+
+            // The same for a built-in tool that is reset and changed again.
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("aug-planner", new PlayerToolChange { Category = "A" }, false, "a", true, out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Delete("aug-planner", 1, "b", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("aug-planner", new PlayerToolChange { Revision = 2, Category = "B" }, false, "b", true, out error), error);
+            Assert.AreEqual(PlayerToolSaveResult.Stale, store.Save("aug-planner", new PlayerToolChange { Revision = 1, Category = "Old" }, false, "a", true, out _));
+            Assert.AreEqual("B", store.Tools().Tools.Single(t => t.Id == "aug-planner").Category);
+        }
+
+        [TestMethod]
+        public void Store_OnlyAnAdminTrustsAPage_ButAnyManagerCanKeepOrRemoveTrust()
+        {
+            var store = new PlayerToolStore(new MemoryStorage());
+            var trusted = NewPage("calc", "<p>calc</p>");
+            trusted.Trusted = true;
+
+            Assert.AreEqual(PlayerToolSaveResult.Forbidden, store.Save(null, trusted, true, "dev", false, out var error));
+            StringAssert.Contains(error, "Admin");
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, trusted, true, "admin", true, out error), error);
+
+            // Renaming keeps the trust an Admin gave...
+            var rename = new PlayerToolChange { Revision = 1, Title = "Calc 2", Kind = PlayerToolKind.Page, Trusted = true };
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("calc", rename, false, "dev", false, out error), error);
+            // ...but a new page is not trusted without an Admin...
+            var upload = new PlayerToolChange { Revision = 2, Title = "Calc 2", Kind = PlayerToolKind.Page, Trusted = true, Html = "<p>new</p>" };
+            Assert.AreEqual(PlayerToolSaveResult.Forbidden, store.Save("calc", upload, false, "dev", false, out _));
+            // ...and trust taken away stays away until an Admin gives it back.
+            upload.Trusted = false;
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("calc", upload, false, "dev", false, out error), error);
+            var again = new PlayerToolChange { Revision = 3, Title = "Calc 2", Kind = PlayerToolKind.Page, Trusted = true };
+            Assert.AreEqual(PlayerToolSaveResult.Forbidden, store.Save("calc", again, false, "dev", false, out _));
+
+            var tool = store.Tools().Tools.Single(t => t.Id == "calc");
+            Assert.IsTrue(tool.Sandboxed);
+            Assert.AreEqual("<p>new</p>", store.Html("calc", 3));
         }
 
         [TestMethod]
@@ -526,24 +619,61 @@ namespace ACE.Server.Tests
         {
             var storage = new MemoryStorage();
             var store = new PlayerToolStore(storage);
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("b-tool", title: "B"), true, "admin", out _));
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("a-tool", title: "A"), true, "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("b-tool", title: "B"), true, "admin", true, out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("a-tool", title: "A"), true, "admin", true, out _));
             CollectionAssert.AreEqual(new[] { "aug-planner", "a-tool", "b-tool" }, store.Tools().Tools.Select(t => t.Id).ToArray());
 
             Assert.AreEqual(PlayerToolSaveResult.Saved,
-                store.Reorder(new[] { "b-tool", "unknown", "AUG-PLANNER", "b-tool", "a-tool" }, "admin", out var error), error);
+                store.Reorder(new[] { "b-tool", "unknown", "AUG-PLANNER", "b-tool", "a-tool" }, Revisions(store), "admin", out var error), error);
 
             CollectionAssert.AreEqual(new[] { "b-tool", "aug-planner", "a-tool" }, store.Tools().Tools.Select(t => t.Id).ToArray());
             Assert.AreEqual((int?)20, storage.Rows["aug-planner"].Settings.Order);
 
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Reorder(new[] { "aug-planner", "b-tool", "a-tool" }, "admin", out error), error);
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Reorder(new[] { "aug-planner", "b-tool", "a-tool" }, Revisions(store), "admin", out error), error);
 
             CollectionAssert.AreEqual(new[] { "aug-planner", "b-tool", "a-tool" }, store.Tools().Tools.Select(t => t.Id).ToArray());
-            Assert.IsFalse(storage.Rows.ContainsKey("aug-planner"), "at its own order the planner has no change left");
+            Assert.IsFalse(PlayerTools.HasChanges(storage.Rows["aug-planner"].Settings), "at its own order the planner has no change left");
+            Assert.IsFalse(store.Tools().Tools.Single(t => t.Id == "aug-planner").Customized);
             Assert.AreEqual(2, storage.Rows["a-tool"].Revision, "a tool that did not move is not saved again");
 
-            Assert.AreEqual(PlayerToolSaveResult.Invalid, store.Reorder(new string[0], "admin", out _));
-            Assert.AreEqual(PlayerToolSaveResult.Invalid, store.Reorder(null, "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Invalid, store.Reorder(new string[0], Revisions(store), "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Invalid, store.Reorder(null, Revisions(store), "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Invalid, store.Reorder(new[] { "a-tool" }, null, "admin", out _));
+        }
+
+        [TestMethod]
+        public void Store_RefusesAnOrderMadeFromAnOldList()
+        {
+            var storage = new MemoryStorage();
+            var store = new PlayerToolStore(storage);
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("b-tool", title: "B"), true, "admin", true, out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("a-tool", title: "A"), true, "admin", true, out _));
+            var seen = Revisions(store);
+
+            // Another manager puts them in order first.
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Reorder(new[] { "b-tool", "a-tool" }, Revisions(store), "one", out _));
+
+            Assert.AreEqual(PlayerToolSaveResult.Stale, store.Reorder(new[] { "aug-planner", "a-tool", "b-tool" }, seen, "two", out var error));
+            StringAssert.Contains(error, "Reload");
+            CollectionAssert.AreEqual(new[] { "aug-planner", "b-tool", "a-tool" }, store.Tools().Tools.Select(t => t.Id).ToArray());
+        }
+
+        [TestMethod]
+        public void Store_AnOrderIsSavedWholeOrNotAtAll()
+        {
+            var storage = new MemoryStorage();
+            var store = new PlayerToolStore(storage);
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("b-tool", title: "B"), true, "admin", true, out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("a-tool", title: "A"), true, "admin", true, out _));
+
+            storage.FailWrites = true;
+            Assert.AreEqual(PlayerToolSaveResult.Unavailable, store.Reorder(new[] { "b-tool", "a-tool", "aug-planner" }, Revisions(store), "admin", out _));
+            storage.FailWrites = false;
+
+            Assert.AreEqual(1, storage.Rows["a-tool"].Revision);
+            Assert.AreEqual(1, storage.Rows["b-tool"].Revision);
+            Assert.IsFalse(storage.Rows.ContainsKey("aug-planner"));
+            CollectionAssert.AreEqual(new[] { "aug-planner", "a-tool", "b-tool" }, store.Tools().Tools.Select(t => t.Id).ToArray());
         }
 
         [TestMethod]
@@ -556,7 +686,7 @@ namespace ACE.Server.Tests
             var (tools, available) = store.Tools();
             Assert.IsFalse(available);
             Assert.IsTrue(tools.Any(t => t.Id == "aug-planner"));
-            Assert.AreEqual(PlayerToolSaveResult.Unavailable, store.Save("aug-planner", new PlayerToolChange { Title = "X" }, false, "admin", out var error));
+            Assert.AreEqual(PlayerToolSaveResult.Unavailable, store.Save("aug-planner", new PlayerToolChange { Title = "X" }, false, "admin", true, out var error));
             StringAssert.Contains(error, "cannot be read");
             Assert.AreEqual(0, storage.Rows.Count);
 
@@ -572,12 +702,12 @@ namespace ACE.Server.Tests
             var storage = new MemoryStorage { LoseWriteReplies = true };
             var store = new PlayerToolStore(storage);
 
-            Assert.AreEqual(PlayerToolSaveResult.Unavailable, store.Save("aug-planner", new PlayerToolChange { Category = "Planning" }, false, "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Unavailable, store.Save("aug-planner", new PlayerToolChange { Category = "Planning" }, false, "admin", true, out _));
             Assert.AreEqual(1, store.Current().Records.Single().Revision);
 
             // A change made on the page as it was loaded before must not overwrite what was kept.
             storage.LoseWriteReplies = false;
-            Assert.AreEqual(PlayerToolSaveResult.Stale, store.Save("aug-planner", new PlayerToolChange { Category = "Other" }, false, "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Stale, store.Save("aug-planner", new PlayerToolChange { Category = "Other" }, false, "admin", true, out _));
             Assert.AreEqual("Planning", store.Tools().Tools.Single(t => t.Id == "aug-planner").Category);
         }
 
@@ -597,7 +727,7 @@ namespace ACE.Server.Tests
             Assert.AreEqual(PlayerToolKind.ModPage, tool.Kind);
             Assert.AreEqual(5, tool.Order);
 
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("toolmod.board", new PlayerToolChange { Title = "Bounties", MinAccess = -1 }, false, "admin", out var error), error);
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("toolmod.board", new PlayerToolChange { Title = "Bounties", MinAccess = -1 }, false, "admin", true, out var error), error);
             tool = store.Tools().Tools.Single(t => t.Id == "toolmod.board");
             Assert.AreEqual("Bounties", tool.Title);
             Assert.IsNull(tool.MinAccess, "an admin can open a mod's tool to everyone");
@@ -612,7 +742,20 @@ namespace ACE.Server.Tests
 
             ModWeb.Unregister("toolmod");
             Assert.AreEqual(PlayerToolSaveResult.Saved, store.Delete("toolmod.board", 1, "admin", out error), error);
-            Assert.AreEqual(0, store.Current().Records.Count);
+            Assert.IsFalse(store.Current().Records.Any(r => PlayerTools.HasChanges(r.Settings)));
+        }
+
+        [TestMethod]
+        public void RegisterTool_EncodesTheFileNamesInItsLink()
+        {
+            ModWeb.RegisterTool("toolmod", "notes", "Notes", path: "guide#notes.html");
+            ModWeb.RegisterTool("toolmod", "spaced", "Spaced", path: "sub dir/a b.html");
+            ModWeb.RegisterTool("toolmod", "plain", "Plain", path: "guides/index.html");
+
+            var urls = ModWeb.AllTools().Where(t => t.Mod == "toolmod").ToDictionary(t => t.Key, t => t.Url);
+            Assert.AreEqual("/mods/toolmod/guide%23notes.html", urls["notes"]);
+            Assert.AreEqual("/mods/toolmod/sub%20dir/a%20b.html", urls["spaced"]);
+            Assert.AreEqual("/mods/toolmod/guides/index.html", urls["plain"]);
         }
 
         [TestMethod]
@@ -647,10 +790,10 @@ namespace ACE.Server.Tests
             PlayerToolStore.Instance = store;
             var members = NewLink("members", "#/pets");
             members.MinAccess = 0;
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, members, true, "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, members, true, "admin", true, out _));
             var gone = NewLink("gone", "#/pets");
             gone.Hidden = true;
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, gone, true, "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, gone, true, "admin", true, out _));
 
             var guest = Body(Controller().List());
             CollectionAssert.AreEqual(new[] { "aug-planner" }, Ids(guest));
@@ -673,10 +816,10 @@ namespace ACE.Server.Tests
         {
             var store = new PlayerToolStore(new MemoryStorage());
             PlayerToolStore.Instance = store;
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("upload", "<p>up</p>"), true, "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("upload", "<p>up</p>"), true, "admin", true, out _));
             var trusted = NewPage("trusted", "<p>ok</p>");
             trusted.Trusted = true;
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, trusted, true, "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, trusted, true, "admin", true, out _));
 
             var guest = Controller();
             var result = guest.Page("upload");
@@ -700,16 +843,40 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Page_AnUploadWaitsWhileItsSavedAccessIsUncertain()
+        {
+            var storage = new MemoryStorage();
+            var store = new PlayerToolStore(storage);
+            PlayerToolStore.Instance = store;
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("upload", "<p>up</p>"), true, "admin", true, out _));
+
+            // Hiding it reaches the database, the reply is lost, and the rows cannot be read back.
+            storage.LoseWriteReplies = true;
+            storage.FailReads = true;
+            var hide = new PlayerToolChange { Revision = 1, Title = "Tool", Kind = PlayerToolKind.Page, Hidden = true };
+            Assert.AreEqual(PlayerToolSaveResult.Unavailable, store.Save("upload", hide, false, "admin", true, out _));
+
+            var result = Controller().Page("upload");
+            Assert.IsInstanceOfType<ContentResult>(result);
+            Assert.AreEqual((int?)500, ((ContentResult)result).StatusCode);
+            Assert.IsNull(store.Html("upload", 1));
+
+            var planner = Controller().Page("aug-planner");
+            Assert.IsInstanceOfType<ContentResult>(planner, "built-in pages ship with the server");
+            Assert.IsNull(((ContentResult)planner).StatusCode);
+        }
+
+        [TestMethod]
         public void Page_KeepsToolsFromLoginsThatCannotSeeThem()
         {
             var store = new PlayerToolStore(new MemoryStorage());
             PlayerToolStore.Instance = store;
             var staff = NewPage("staff");
             staff.MinAccess = (int)AccessLevel.Sentinel;
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, staff, true, "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, staff, true, "admin", true, out _));
             var hidden = NewPage("hidden");
             hidden.Hidden = true;
-            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, hidden, true, "admin", out _));
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, hidden, true, "admin", true, out _));
 
             Assert.IsInstanceOfType<UnauthorizedResult>(Controller().Page("staff"));
             Assert.IsInstanceOfType<ForbidResult>(Controller("Player").Page("staff"));
@@ -763,8 +930,17 @@ namespace ACE.Server.Tests
             Assert.IsInstanceOfType<NotFoundObjectResult>(admin.Update("no-such-tool", new PlayerToolChange { Title = "X" }));
             Assert.IsInstanceOfType<BadRequestObjectResult>(admin.Add(null));
 
-            var order = Body(admin.Reorder(new PlayerToolOrder { Ids = { "calc", "aug-planner" } }));
+            var order = Body(admin.Reorder(new PlayerToolOrder
+            {
+                Ids = { "calc", "aug-planner" },
+                Revisions = new Dictionary<string, int> { ["calc"] = 1, ["aug-planner"] = 0 },
+            }));
             CollectionAssert.AreEqual(new[] { "calc", "aug-planner" }, Ids(order));
+            Assert.IsInstanceOfType<ConflictObjectResult>(admin.Reorder(new PlayerToolOrder
+            {
+                Ids = { "aug-planner", "calc" },
+                Revisions = new Dictionary<string, int> { ["calc"] = 1, ["aug-planner"] = 0 },
+            }));
 
             var deleted = Body(admin.Delete("calc", 2));
             CollectionAssert.AreEqual(new[] { "aug-planner" }, Ids(deleted));

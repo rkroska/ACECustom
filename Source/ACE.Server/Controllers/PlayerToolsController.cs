@@ -14,6 +14,8 @@ namespace ACE.Server.Web.Controllers
     public sealed class PlayerToolOrder
     {
         public List<string> Ids { get; set; } = new List<string>();
+        /// <summary>The revision the page showed for each tool, so an order made from an old list is refused.</summary>
+        public Dictionary<string, int> Revisions { get; set; }
     }
 
     /// <summary>
@@ -49,14 +51,19 @@ namespace ACE.Server.Web.Controllers
         {
             var caller = Caller();
             var manager = CanManage();
-            var (tools, _) = PlayerToolStore.Instance.Tools();
+            var (tools, available) = PlayerToolStore.Instance.Tools();
             var tool = tools.FirstOrDefault(t => t.Kind == PlayerToolKind.Page && string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
+            // An uploaded page's access (who, hidden, trusted) is saved with it: while the saved rows are not known to be
+            // the stored ones, it could be out of date, so the page waits. Built-in pages ship with the server.
+            if (tool != null && tool.Source != PlayerToolSource.BuiltIn && !available)
+                return new ContentResult { StatusCode = 500, ContentType = "text/plain; charset=utf-8", Content = "This tool cannot be shown right now. Try again in a minute." };
             // A hidden tool is gone for players; the people who manage tools can still open it to check it.
             if (tool == null || (tool.Hidden && !manager))
                 return NotFound();
             if (!ModWeb.Allowed(tool.MinAccess, caller) && !manager)
                 return caller.HasValue ? Forbid() : Unauthorized();
-            var html = tool.Source == PlayerToolSource.BuiltIn ? PlayerTools.BuiltInHtml(tool.Id) : PlayerToolStore.Instance.Html(tool.Id);
+            // The page of exactly the version whose access was just checked: a save in between gives none.
+            var html = tool.Source == PlayerToolSource.BuiltIn ? PlayerTools.BuiltInHtml(tool.Id) : PlayerToolStore.Instance.Html(tool.Id, tool.Revision);
             if (html == null)
                 return NotFound();
 
@@ -91,9 +98,7 @@ namespace ACE.Server.Web.Controllers
                 return Forbid();
             if (change == null)
                 return BadRequest(new { message = "No tool given." });
-            if (change.Trusted == true && CurrentAccessLevel != AccessLevel.Admin)
-                return TrustRefused();
-            return Answer(PlayerToolStore.Instance.Save(null, change, true, Who(), out var error), error);
+            return Answer(PlayerToolStore.Instance.Save(null, change, true, Who(), MayTrust(), out var error), error);
         }
 
         /// <summary>Saves a change to a tool: the whole setup of an added tool, or changes to a built-in or mod tool.</summary>
@@ -105,15 +110,9 @@ namespace ACE.Server.Web.Controllers
                 return Forbid();
             if (change == null)
                 return BadRequest(new { message = "No change given." });
-            if (change.Trusted == true && CurrentAccessLevel != AccessLevel.Admin)
-            {
-                // Someone else may keep an Admin's trusted page as it is; only an Admin trusts new or changed HTML.
-                var (saved, _) = PlayerToolStore.Instance.Current();
-                var current = saved.FirstOrDefault(r => string.Equals(r.Id, id, StringComparison.OrdinalIgnoreCase));
-                if (current?.Settings?.Trusted != true || change.Html != null)
-                    return TrustRefused();
-            }
-            return Answer(PlayerToolStore.Instance.Save(id, change, false, Who(), out var error), error);
+            // Someone else may keep an Admin's trusted page as it is; only an Admin trusts new or changed HTML. The store
+            // decides that against the record it replaces.
+            return Answer(PlayerToolStore.Instance.Save(id, change, false, Who(), MayTrust(), out var error), error);
         }
 
         /// <summary>Deletes a tool an admin added, or resets a built-in or mod tool to how it comes.</summary>
@@ -131,7 +130,7 @@ namespace ACE.Server.Web.Controllers
         {
             if (!CanManage())
                 return Forbid();
-            return Answer(PlayerToolStore.Instance.Reorder(order?.Ids, Who(), out var error), error);
+            return Answer(PlayerToolStore.Instance.Reorder(order?.Ids, order?.Revisions, Who(), out var error), error);
         }
 
         // ------------------------------------------------------------------
@@ -146,6 +145,8 @@ namespace ACE.Server.Web.Controllers
                     return Conflict(new { message = error });
                 case PlayerToolSaveResult.NotFound:
                     return NotFound(new { message = error });
+                case PlayerToolSaveResult.Forbidden:
+                    return StatusCode(403, new { message = error });
                 case PlayerToolSaveResult.Unavailable:
                     return StatusCode(500, new { message = error }); // not 503: the portal reads that as "portal off"
             }
@@ -153,8 +154,8 @@ namespace ACE.Server.Web.Controllers
             return Ok(AdminView(saved));
         }
 
-        private IActionResult TrustRefused() =>
-            StatusCode(403, new { message = "Only an Admin account can let a page use the portal login. Leave 'Trusted' off, or ask an Admin." });
+        /// <summary>Only an Admin account can let an uploaded page run with the portal login.</summary>
+        private bool MayTrust() => Caller() == AccessLevel.Admin;
 
         /// <summary>The caller's access level, or null when not signed in.</summary>
         private AccessLevel? Caller() => User?.Identity?.IsAuthenticated == true ? CurrentAccessLevel : null;
@@ -228,7 +229,7 @@ namespace ACE.Server.Web.Controllers
                     };
                 }).ToList(),
                 // Changes kept for mod tools whose mod is not running: they apply again when it is back.
-                notLoaded = saved.Where(r => r.Settings?.Added != true && !listed.Contains(r.Id))
+                notLoaded = saved.Where(r => r.Settings?.Added != true && PlayerTools.HasChanges(r.Settings) && !listed.Contains(r.Id))
                     .Select(r => new { id = r.Id, revision = r.Revision, updatedAt = r.UpdatedAt, updatedBy = r.UpdatedBy }).ToList(),
                 categories = PlayerTools.Categories(tools),
                 maxHtmlBytes = PlayerTools.MaxHtmlBytes,

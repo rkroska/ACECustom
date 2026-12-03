@@ -108,6 +108,7 @@ namespace ACE.Server.Web
         /// <summary>
         /// Adds a tool to the portal's Player Tools page (#/tools). It opens <c>/mods/&lt;mod&gt;/&lt;path&gt;</c> inside
         /// the portal at <c>#/tools/&lt;mod&gt;.&lt;key&gt;</c>, so register the folder with <see cref="RegisterFiles"/> too.
+        /// <paramref name="path"/> is a file inside the folder (its names are URL-encoded for the link).
         /// <paramref name="description"/> is the line under the title (at most 400 characters); <paramref name="category"/>
         /// the heading it is listed under (null = "General"); <paramref name="icon"/> a name from the portal's icon set.
         /// <paramref name="minAccess"/> null = anyone, including guests; it only decides who sees the entry, like a page's:
@@ -131,7 +132,8 @@ namespace ACE.Server.Web
                 Key = key,
                 Title = PlayerTools.FitLine(title, PlayerTools.MaxTitleLength),
                 Description = PlayerTools.FitLine(description, PlayerTools.MaxDescriptionLength),
-                Url = $"/mods/{mod}/{path}",
+                // Each name is encoded, so a file called "notes#1.html" is asked for as a file, not a fragment.
+                Url = $"/mods/{mod}/" + string.Join("/", path.Split('/').Select(part => Uri.EscapeDataString(part))),
                 Category = PlayerTools.FitCategory(category),
                 Icon = PlayerTools.FitIcon(icon),
                 MinAccess = minAccess,

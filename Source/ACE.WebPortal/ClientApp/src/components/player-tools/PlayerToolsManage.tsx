@@ -40,6 +40,8 @@ interface Draft {
   /** A page picked in this editor, not saved yet, and its size. */
   html: string | null
   fileBytes: number
+  /** A picked file is still being read. */
+  fileReading: boolean
   fileError: string | null
   own: ManagedTool['own']
   /** Where a built-in or mod tool opens (not editable). */
@@ -78,6 +80,7 @@ const draftFor = (tool: ManagedTool): Draft => ({
   fileName: null,
   html: null,
   fileBytes: 0,
+  fileReading: false,
   fileError: null,
   own: tool.own ?? null,
   opens: tool.url,
@@ -105,6 +108,7 @@ const newDraft = (kind: AddedKind): Draft => ({
   fileName: null,
   html: null,
   fileBytes: 0,
+  fileReading: false,
   fileError: null,
   own: null,
   opens: '',
@@ -144,6 +148,7 @@ function problem(d: Draft, takenIds: Set<string>, canTrust: boolean): string | n
     if (RESERVED_IDS.includes(d.id)) return `"${d.id}" is a word the portal uses. Pick another id.`
     if (takenIds.has(d.id)) return 'A tool with that id already exists.'
   }
+  if (d.fileReading) return 'Wait for the file to finish loading.'
   if (d.fileError) return d.fileError
   if (d.source === 'admin' && d.kind === 'link' && !d.url.trim()) return 'Give the link the tool opens.'
   if (d.source === 'admin' && d.kind === 'page' && d.html === null && !d.savedFile) return 'Choose the HTML page to upload.'
@@ -174,15 +179,21 @@ export default function PlayerToolsManage() {
   const [removeOpen, setRemoveOpen] = useState(false)
   const editorRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  /** Each load or change gets a number; an answer is shown only if nothing newer started after it. */
+  const latest = useRef(0)
+  /** Goes up when the editor opens on a tool, and with every file picked, so a slow read lands only where it began. */
+  const editorToken = useRef(0)
+  const fileToken = useRef(0)
 
   const load = useCallback(async () => {
+    const mine = ++latest.current
     setIsLoading(true)
     setError(null)
     try {
       const result = await api.get<ManageResponse>(MANAGE_ENDPOINT)
-      if (result) setData(result)
+      if (result && mine === latest.current) setData(result)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'The tools could not be loaded.')
+      if (mine === latest.current) setError(err instanceof Error ? err.message : 'The tools could not be loaded.')
     } finally {
       setIsLoading(false)
     }
@@ -195,6 +206,7 @@ export default function PlayerToolsManage() {
   }, [opened])
 
   const openEditor = (d: Draft) => {
+    editorToken.current++
     setError(null)
     setFormError(null)
     setNotice(null)
@@ -215,13 +227,14 @@ export default function PlayerToolsManage() {
 
   /** Runs a call that answers with the new list, and shows how it went (in the editor when it saves the editor's tool). */
   const run = async (call: () => Promise<ManageResponse | null>, done: string, after?: () => void, inEditor = false) => {
+    const mine = ++latest.current
     setBusy(true)
     setError(null)
     setFormError(null)
     setNotice(null)
     try {
       const result = await call()
-      if (result) setData(result)
+      if (result && mine === latest.current) setData(result)
       after?.()
       reloadPlayerTools()
       setNotice(done)
@@ -282,16 +295,24 @@ export default function PlayerToolsManage() {
 
   const readFile = (file: File | undefined) => {
     if (!file || !data) return
+    // Only the newest file picked in this same editor may land in it.
+    const token = ++fileToken.current
+    const editor = editorToken.current
+    const current = () => token === fileToken.current && editor === editorToken.current
     if (file.size > data.maxHtmlBytes) {
-      edit(d => ({ ...d, html: null, fileName: null, fileError: `That file is ${fileSize(file.size)}; a page can be at most ${fileSize(data.maxHtmlBytes)}.` }))
+      edit(d => ({ ...d, html: null, fileName: null, fileReading: false, fileError: `That file is ${fileSize(file.size)}; a page can be at most ${fileSize(data.maxHtmlBytes)}.` }))
       return
     }
+    edit(d => ({ ...d, html: null, fileName: file.name, fileReading: true, fileError: null }))
     const reader = new FileReader()
     reader.onload = () => {
+      if (!current()) return
       const text = String(reader.result ?? '')
-      edit(d => ({ ...d, html: text, fileName: file.name, fileBytes: file.size, fileError: text.trim() ? null : 'That file is empty.' }))
+      edit(d => ({ ...d, html: text, fileName: file.name, fileBytes: file.size, fileReading: false, fileError: text.trim() ? null : 'That file is empty.' }))
     }
-    reader.onerror = () => edit(d => ({ ...d, html: null, fileName: null, fileError: 'The file could not be read.' }))
+    reader.onerror = () => {
+      if (current()) edit(d => ({ ...d, html: null, fileName: null, fileReading: false, fileError: 'The file could not be read. Choose it again.' }))
+    }
     reader.readAsText(file)
   }
 
@@ -491,7 +512,9 @@ export default function PlayerToolsManage() {
                       onChange={e => { readFile(e.target.files?.[0]); e.target.value = '' }}
                     />
                     <span className="text-sm text-neutral-400">
-                      {draft.html !== null && draft.fileName
+                      {draft.fileReading
+                        ? `Reading ${draft.fileName ?? 'the file'}...`
+                        : draft.html !== null && draft.fileName
                         ? `${draft.fileName} (${fileSize(draft.fileBytes)}, not saved yet)`
                         : draft.savedFile
                           ? `${draft.savedFile} (${fileSize(draft.savedFileSize)})`
@@ -566,7 +589,7 @@ export default function PlayerToolsManage() {
               </div>
               <div className="flex gap-2">
                 <button type="button" className={buttonClass} onClick={() => { setDraft(null); setFormError(null) }} disabled={busy}>Cancel</button>
-                <button type="button" className={primaryClass} onClick={save} disabled={busy}>
+                <button type="button" className={primaryClass} onClick={save} disabled={busy || draft.fileReading}>
                   <Save className="w-3.5 h-3.5" /> {draft.isNew ? 'Add the tool' : 'Save'}
                 </button>
               </div>
@@ -584,7 +607,15 @@ export default function PlayerToolsManage() {
                   <button
                     type="button"
                     className={primaryClass}
-                    onClick={() => run(() => api.put<ManageResponse>(`${MANAGE_ENDPOINT}/order`, { ids: order }), 'Order saved.', () => setOrder(null))}
+                    onClick={() => run(
+                      () => api.put<ManageResponse>(`${MANAGE_ENDPOINT}/order`, {
+                        // What is on screen, tools added since included, and the revision of each as this page saw it.
+                        ids: ordered.map(t => t.id),
+                        revisions: Object.fromEntries(ordered.map(t => [t.id, t.revision])),
+                      }),
+                      'Order saved.',
+                      () => setOrder(null),
+                    )}
                     disabled={busy}
                   >
                     <Save className="w-3.5 h-3.5" /> Save order

@@ -34,8 +34,8 @@ page). It is open to Admin accounts by default; **Portal Security** can open it 
 - **Order**: move tools up and down, then **Save order**.
 - **Reset** (built-in and mod tools) goes back to how the tool comes. **Delete** (added tools) removes the tool and its
   page.
-- Two admins cannot overwrite each other: a save made from an older copy of the page is refused with "Reload the
-  page".
+- Two admins cannot overwrite each other: a save, delete or new order made from an older copy of the page is refused
+  with "Reload the page".
 
 ## Trusted and sandboxed pages
 
@@ -83,9 +83,11 @@ Built-in pages are trusted and served at `/player-tools/<id>`.
 ## Storage
 
 Saved tools and changes are rows of `ace_auth.portal_player_tool`, one per tool (an uploaded page in its `html`
-column). The server creates the table the first time it needs it; running
+column). Deleting or resetting a tool leaves its row with no changes and no page, so the tool's revision never goes
+back to an old number. The server creates the table the first time it needs it; running
 `Database/Updates/Authentication/2026-12-03-00-Portal-Player-Tools.sql` first is optional. If the rows cannot be read,
-the page lists the built-in and mod tools as they come, and saving is refused until they can be read again.
+the page lists the built-in and mod tools as they come, uploaded pages answer "try again in a minute", and saving is
+refused until the rows can be read again. One server process owns the rows (like the Menu Layout page's).
 
 ## Behind a reverse proxy
 
@@ -103,7 +105,7 @@ up to 8 MB). nginx refuses bodies over 1 MB unless told otherwise, so allow more
 | `POST /api/player-tools/admin` | Add a tool. |
 | `PUT /api/player-tools/admin/<id>` | Change a tool (send the `revision` you loaded). |
 | `DELETE /api/player-tools/admin/<id>?revision=<n>` | Delete an added tool, or reset a built-in or mod tool. |
-| `PUT /api/player-tools/admin/order` | Put the tools in order: `{ "ids": [...] }`, first = top of the page. |
+| `PUT /api/player-tools/admin/order` | Put the tools in order: `{ "ids": [...], "revisions": { "<id>": <n> } }`, first = top of the page. All rows are saved in one transaction. |
 
 ## How to test
 
