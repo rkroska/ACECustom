@@ -141,7 +141,12 @@ namespace ACE.Server.Entity
                     value = basis * p / (1.0 - p);
                     break;
                 default:
-                    value = basis * pct / 100.0;
+                    // Creature.GetPositiveRatingMod: (100 + R) / 100 for R >= 0, 100 / (100 - R) below 0. Invert the target mod
+                    // so a negative Damage Rating (debuffs) still gets the full percent on top.
+                    double cur = baseRating >= 0 ? (100.0 + baseRating) / 100.0 : 100.0 / (100.0 - baseRating);
+                    double target = cur * (1.0 + pct / 100.0);
+                    double newRating = target >= 1.0 ? 100.0 * (target - 1.0) : 100.0 - 100.0 / target;
+                    value = newRating - baseRating;
                     break;
             }
             return (int)Math.Round(value, MidpointRounding.AwayFromZero);

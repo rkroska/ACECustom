@@ -148,5 +148,28 @@ namespace ACE.Server.Tests
             Assert.AreEqual("20% less lightning damage taken", SetRatings.Describe(EquipmentSet.Lightningproof, 20));
             Assert.AreEqual("+2.5% damage with melee attacks", SetRatings.Describe(EquipmentSet.Soldiers, 2.5));
         }
+
+        // Creature.GetPositiveRatingMod including its negative branch
+        private static double PosFull(int r) => r >= 0 ? (100 + r) / 100.0 : 100.0 / (100 - r);
+
+        [TestMethod]
+        public void DamageSet_GivesTheFullPercent_EvenOnANegativeDamageRating()
+        {
+            // CodeRabbit PR 648: a debuffed (negative) Damage Rating used to get less than the stated percent
+            foreach (var r in new[] { -40, -20, -5, 0, 30, 200 })
+            {
+                var extra = SetRatings.ToRating(SetLine.DamageMelee, 10, r);
+                Assert.AreEqual(1.10, PosFull(r + extra) / PosFull(r), 0.01, $"base rating {r}");
+            }
+        }
+
+        [TestMethod]
+        public void FullSetPct_UsesTheLastCountFactor()
+        {
+            // CodeRabbit PR 648: the appraisal "Full set" line must match what a full set gives when the factors are tuned
+            var s = SetRatings.Settings.Parse("0.25,0.5,0.75,0.9", "");
+            var max = SetRatings.MaxCountedPieces(s.CountFactors);
+            Assert.AreEqual(9.0, SetRatings.Pct(EquipmentSet.Soldiers, max, s), 1e-9);
+        }
     }
 }

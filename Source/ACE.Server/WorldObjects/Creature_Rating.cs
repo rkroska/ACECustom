@@ -512,8 +512,7 @@ namespace ACE.Server.WorldObjects
             // equipment ratings
             var equipment = GetEquippedItemsRatingSumCapped(PropertyInt.GearNetherResist, ACE.Server.Managers.ZoneScaling.ZoneStat.GearCapCdr, 1500);
 
-            var total = netherResistRating + equipment + enchantments;
-            return total + GetSetRating(SetLine.NetherResist, total);   // + Interlocking set
+            return netherResistRating + equipment + enchantments;   // Interlocking is added after the scalar (GetNetherResistRatingMod)
         }
 
         public float GetNetherResistRatingMod()
@@ -521,6 +520,8 @@ namespace ACE.Server.WorldObjects
             var netherResistRating = GetNetherResistRating();
             var scalar = ServerConfig.nether_resist_rating_scalar.Value;
             var scaledRating = (int)(netherResistRating * scalar);
+            // + Interlocking set, on the SCALED rating so the full percent lands (nether_resist_rating_scalar would shrink it)
+            scaledRating += GetSetRating(SetLine.NetherResist, scaledRating);
             var allowBug = ServerConfig.allow_negative_rating_curve.Value;
             return GetNegativeRatingMod(scaledRating, allowBug);
         }

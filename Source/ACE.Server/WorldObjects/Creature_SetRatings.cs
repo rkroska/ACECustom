@@ -151,7 +151,7 @@ namespace ACE.Server.WorldObjects
             var maxPieces = SetRatings.MaxCountedPieces(settings.CountFactors);
             if (maxPieces < 2)
                 return null;
-            var full = SetRatings.FullPct(set, settings);
+            var full = SetRatings.Pct(set, maxPieces, settings);   // the last count factor applies, as worn
             if (full <= 0)
                 return null;
 
