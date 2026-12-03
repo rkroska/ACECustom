@@ -47,7 +47,16 @@ namespace ACE.Server.Command.Handlers
             var inZone = here >= TierRewardScale.MinTier && here <= ZoneRare.MaxTier && ZoneControlManager.ResolveZoneDefaultForPlayer(player) != null;
             if (!inZone)
             {
-                Msg("You are not in a T11+ zone: kills here give their normal rewards.");
+                var t10 = ServerConfig.zc_t10_dip_enabled.Value
+                    ? TierRewardScale.BelowZoneCredit(ownTier, ServerConfig.zc_t10_dip_step.Value, ServerConfig.zc_t10_dip_max_tier.Value)
+                    : 1.0;
+                if (t10 >= 1.0)
+                    Msg("You are not in a T11+ zone: kills here give their normal rewards.");
+                else
+                {
+                    var keep = (t10 * 100).ToString("0.#", CultureInfo.InvariantCulture);
+                    Msg($"You are not in a T11+ zone: as a {TierText(ownTier)} player you keep {keep} pct of the XP and luminance from kills here, fellowship shares included.");
+                }
                 return;
             }
 

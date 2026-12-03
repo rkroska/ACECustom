@@ -279,6 +279,63 @@ namespace ACE.Server.Tests
             Assert.AreEqual(1234L, TierRewardScale.ScaleXp(1234L, null, 0));
         }
 
+        // -- T10 dip (owner 2026-12-03, option A) --
+
+        [TestMethod]
+        public void Defaults_T10DipShipsOffAtTenPctCappedAtT15()
+        {
+            Assert.IsFalse(ServerConfig.zc_t10_dip_enabled.Default, "the T10 dip ships OFF");
+            Assert.AreEqual(0.10, ServerConfig.zc_t10_dip_step.Default, 1e-9);
+            Assert.AreEqual(15L, ServerConfig.zc_t10_dip_max_tier.Default);
+        }
+
+        [TestMethod]
+        public void BelowZoneCredit_TenPctPerTierAboveT10_CappedAtMaxTier()
+        {
+            Assert.AreEqual(1.0, TierRewardScale.BelowZoneCredit(0, 0.10, 15), 1e-9, "not yet T11: no cut");
+            Assert.AreEqual(0.9, TierRewardScale.BelowZoneCredit(11, 0.10, 15), 1e-9);
+            Assert.AreEqual(0.8, TierRewardScale.BelowZoneCredit(12, 0.10, 15), 1e-9);
+            Assert.AreEqual(0.7, TierRewardScale.BelowZoneCredit(13, 0.10, 15), 1e-9);
+            Assert.AreEqual(0.6, TierRewardScale.BelowZoneCredit(14, 0.10, 15), 1e-9);
+            Assert.AreEqual(0.5, TierRewardScale.BelowZoneCredit(15, 0.10, 15), 1e-9);
+            Assert.AreEqual(0.5, TierRewardScale.BelowZoneCredit(25, 0.10, 15), 1e-9, "T16+ (T25 by aug reqs) is cut as T15");
+            Assert.AreEqual(0.0, TierRewardScale.BelowZoneCredit(25, 0.10, 25), 1e-9, "uncapped, T25 would lose everything");
+        }
+
+        [TestMethod]
+        public void BelowZoneCredit_OffValuesNeverCut()
+        {
+            Assert.AreEqual(1.0, TierRewardScale.BelowZoneCredit(15, 0, 15), 1e-9);
+            Assert.AreEqual(1.0, TierRewardScale.BelowZoneCredit(15, -0.1, 15), 1e-9);
+            Assert.AreEqual(1.0, TierRewardScale.BelowZoneCredit(15, double.NaN, 15), 1e-9);
+            Assert.AreEqual(1.0, TierRewardScale.BelowZoneCredit(15, 0.10, 10), 1e-9, "max tier below 11 = off");
+            Assert.AreEqual(0.0, TierRewardScale.BelowZoneCredit(15, 0.5, 15), 1e-9, "never below 0");
+        }
+
+        [TestMethod]
+        public void BelowZoneShareCredit_ReceiverOwnTierElseKillersCutForSubT11()
+        {
+            const int own = TierRewardScale.NoKiller;
+            // own kill: own tier
+            Assert.AreEqual(0.9, TierRewardScale.BelowZoneShareCredit(11, own, 0.10, 15), 1e-9);
+            Assert.AreEqual(1.0, TierRewardScale.BelowZoneShareCredit(0, own, 0.10, 15), 1e-9, "a sub-T11 player's own kill is never cut");
+            // a T11+ receiver keeps their own cut whoever killed
+            Assert.AreEqual(0.9, TierRewardScale.BelowZoneShareCredit(11, 25, 0.10, 15), 1e-9);
+            Assert.AreEqual(0.5, TierRewardScale.BelowZoneShareCredit(15, 11, 0.10, 15), 1e-9);
+            // a sub-T11 receiver (mule) takes the killer's cut
+            Assert.AreEqual(0.5, TierRewardScale.BelowZoneShareCredit(0, 25, 0.10, 15), 1e-9);
+            Assert.AreEqual(0.7, TierRewardScale.BelowZoneShareCredit(0, 13, 0.10, 15), 1e-9);
+            Assert.AreEqual(1.0, TierRewardScale.BelowZoneShareCredit(0, 0, 0.10, 15), 1e-9, "sub-T11 killer: nothing to pass on");
+        }
+
+        [TestMethod]
+        public void ScaleXp_BelowZoneKillWithNoPlayerLeftAlone()
+        {
+            Assert.AreEqual(1234L, TierRewardScale.ScaleXp(1234L, null, TierRewardScale.BelowZoneTier));
+            Assert.AreEqual(10, TierRewardScale.BelowZoneTier);
+            Assert.AreEqual(0, TierRewardScale.XpKillTier(null));
+        }
+
         private static (int, double) Round((int Count, double Fraction) r) => (r.Count, System.Math.Round(r.Fraction, 6));
     }
 }

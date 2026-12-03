@@ -68,12 +68,91 @@ namespace ACE.Server.Managers.ZoneControl
         /// Unchanged unless zc_tier_dip_xp_enabled is on and <paramref name="killTier"/> is a T11+ tier; call it on
         /// <paramref name="player"/>'s own thread (it reads their augmentation counters).
         /// </summary>
-        public static long ScaleXp(long amount, Player player, int killTier)
+        /// <para>
+        /// A <paramref name="killTier"/> of <see cref="BelowZoneTier"/> is a kill that is not a T11+ zone kill (T10 and lower
+        /// content) and goes through the T10 dip instead (zc_t10_dip_enabled, owner 2026-12-03). <paramref name="killerOwnTier"/>
+        /// is the killer's own tier when <paramref name="player"/> is receiving a fellowship / Zone Share share of someone else's
+        /// kill (read on the killer's thread with <see cref="KillerTierForShares"/>), <see cref="NoKiller"/> for their own kill.
+        /// </para>
+        public static long ScaleXp(long amount, Player player, int killTier, int killerOwnTier = NoKiller)
         {
-            if (!ServerConfig.zc_tier_dip_xp_enabled.Value || amount <= 0 || player == null || killTier < MinTier || killTier > ZoneRare.MaxTier)
+            if (amount <= 0 || player == null)
+                return amount;
+
+            if (killTier == BelowZoneTier)
+            {
+                if (!ServerConfig.zc_t10_dip_enabled.Value)
+                    return amount;
+
+                var credit = BelowZoneShareCredit(OwnTier(player), killerOwnTier, ServerConfig.zc_t10_dip_step.Value, ServerConfig.zc_t10_dip_max_tier.Value);
+                return credit >= 1.0 ? amount : (long)Math.Round(amount * credit);
+            }
+
+            if (!ServerConfig.zc_tier_dip_xp_enabled.Value || killTier < MinTier || killTier > ZoneRare.MaxTier)
                 return amount;
 
             return (long)Math.Round(amount * CreditFor(player, killTier));
+        }
+
+        // ---- T10 dip (owner 2026-12-03, "option A") ----------------------------------------------------------------------
+
+        /// <summary>The kill tier passed down the XP / luminance grant for a kill that is not a T11+ zone kill.</summary>
+        public const int BelowZoneTier = MinTier - 1;
+
+        /// <summary>"No killer tier": the recipient is the killer (or the grant is not a share).</summary>
+        public const int NoKiller = -1;
+
+        /// <summary>
+        /// Share of a below-T11 kill's XP / luminance a player of <paramref name="ownTier"/> keeps: 1 - step x (tier - 10), the
+        /// tier counted no higher than <paramref name="maxTier"/>. 1.0 for a player below T11, for a step of 0 or less (or NaN) and
+        /// for a max tier below 11. Never below 0.
+        /// </summary>
+        public static double BelowZoneCredit(int ownTier, double step, long maxTier)
+        {
+            if (ownTier < MinTier || maxTier < MinTier || double.IsNaN(step) || step <= 0)
+                return 1.0;
+
+            var counted = Math.Min(ownTier, (int)Math.Min(maxTier, int.MaxValue));
+            return Math.Clamp(1.0 - step * (counted - BelowZoneTier), 0.0, 1.0);
+        }
+
+        /// <summary>
+        /// The T10 dip for one recipient: a T11+ recipient is cut by their own tier (on their own kill and on shares alike); a
+        /// recipient below T11 receiving a share of someone else's kill takes the killer's cut, so a sub-T11 mule in the
+        /// fellowship collects no more than the killer's tier allows. <paramref name="killerOwnTier"/> = <see cref="NoKiller"/>
+        /// for the recipient's own kill.
+        /// </summary>
+        public static double BelowZoneShareCredit(int receiverOwnTier, int killerOwnTier, double step, long maxTier)
+        {
+            if (receiverOwnTier < MinTier && killerOwnTier != NoKiller)
+                return BelowZoneCredit(killerOwnTier, step, maxTier);
+
+            return BelowZoneCredit(receiverOwnTier, step, maxTier);
+        }
+
+        /// <summary>
+        /// The kill tier for the XP / luminance grant of a creature's death: its T11+ zone tier (<see cref="KillTier"/>), else
+        /// <see cref="BelowZoneTier"/> for any other monster. 0 for a player victim - PK kills are never cut.
+        /// </summary>
+        public static int XpKillTier(Creature creature)
+        {
+            if (creature == null || creature is Player)
+                return 0;
+
+            var tier = KillTier(creature);
+            return tier > 0 ? tier : BelowZoneTier;
+        }
+
+        /// <summary>
+        /// The killer's own tier for the T10 dip on the shares their kill hands out, or <see cref="NoKiller"/> when the dip does
+        /// not apply (off, or not a below-T11 kill). Call it on the killer's thread, before the shares are queued to each member.
+        /// </summary>
+        public static int KillerTierForShares(Player killer, int killTier)
+        {
+            if (killer == null || killTier != BelowZoneTier || !ServerConfig.zc_t10_dip_enabled.Value)
+                return NoKiller;
+
+            return OwnTier(killer);
         }
 
         /// <summary>

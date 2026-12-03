@@ -1258,6 +1258,14 @@ namespace ACE.Server.Managers
         // the stock kill-task code. Taggers get a full kill, non-damaging fellowship / Zone Share sharers the fellowship share, everyone x their
         // own tier-dip credit; progress is decimal and saved on the character (PropertyString.KillTaskFractions). See TierRewards.
         public static ConfigProperty<bool> zc_tier_dip_xp_enabled { get; private set; } = new(false, "TIER DIP for kill XP and luminance: when TRUE each player's share of a T11+ Zone Control kill's XP and luminance (killer, fellows and Zone Share members alike) is also multiplied by their tier-dip credit. FALSE (default) = XP and luminance are never cut. Coins and kill tasks follow zc_tier_dip_enabled alone.");
+        // T10 DIP (owner 2026-12-03, "option A"): a T11+ player's kill XP and luminance from any kill that is NOT a T11+ Zone
+        // Control kill (T10 and lower content) shrink by step x (own tier - 10), counting the own tier no higher than max_tier
+        // (T11 keeps 90 pct, T15 and up 50 pct at the defaults). Each fellow / Zone Share member is cut by their OWN tier on the
+        // share they receive; a member below T11 takes the KILLER's cut instead, so a sub-T11 mule cannot collect uncut shares.
+        // Read live. See TierRewardScale.BelowZoneCredit.
+        public static ConfigProperty<bool> zc_t10_dip_enabled { get; private set; } = new(false, "T10 DIP: when TRUE a T11+ player's kill XP and luminance from kills that are not T11+ Zone Control kills (T10 and lower) are cut by zc_t10_dip_step for each tier their own tier is above T10 (counted up to zc_t10_dip_max_tier). Fellowship and Zone Share shares are cut by the receiver's own tier; a receiver below T11 takes the killer's cut. FALSE (default) = no cut. See /tierdip.");
+        public static ConfigProperty<double> zc_t10_dip_step { get; private set; } = new(0.10, "T10 DIP: share of kill XP / luminance lost per tier a player's own tier is above T10 (0.10 = T11 keeps 90 pct, T12 80, T13 70, T14 60, T15 50). 0 = no cut.");
+        public static ConfigProperty<long> zc_t10_dip_max_tier { get; private set; } = new(15, "T10 DIP: the highest own tier the cut counts - players above it are cut as if they were this tier (15 = never more than 5 steps, 50 pct at a 0.10 step). Below 11 = no cut.");
         public static ConfigProperty<bool> zc_kt_decimal_credit_enabled { get; private set; } = new(true, "T11+ KILL TASKS: when TRUE a kill of a T11+ Zone Control monster gives decimal kill-task credit - full for anyone who damaged it (pets count for the owner), the fellowship share for fellows / Zone Share members who did not, everyone x their tier-dip credit; capped at the task target, shown with decimals. FALSE = the stock kill-task rules for every kill. Other kills always use the stock rules.");
 
         // ITEM BOUNTIES (owner 2026-11-10, ItemBounties.cs; Bounty Ledger rework 2026-11-12): a bounty ITEM used on the player's
