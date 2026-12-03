@@ -344,7 +344,7 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void Store_RoundTrip_PascalCaseEnumsAsStrings()
         {
-            var s = BonusManager.Normalize(new BonusStore());
+            var s = BonusManager.Normalize(new BonusStore { Weeks = null });
             s.Events.Add(new BonusEvent { Id = "x", Name = "X", Source = BonusSource.Manual, Rules = new() { new BonusRule { Reward = BonusReward.Shiny, Mult = 3 } } });
             var json = BonusManager.Serialize(s);
             StringAssert.Contains(json, "\"Shiny\"", "enums are stored as names");
@@ -372,6 +372,16 @@ namespace ACE.Server.Tests
             var dup = new BonusStore();
             dup.Announce.GoalPercents = new List<int> { 10, 50, 90, 10, 50, 90 };
             CollectionAssert.AreEqual(new List<int> { 10, 50, 90 }, BonusManager.Normalize(dup).Announce.GoalPercents);
+        }
+
+        [TestMethod]
+        public void Store_EmptiedWeekList_StaysEmpty()
+        {
+            // review 2026-12-02: Normalize re-seeded the presets whenever the list was empty, so an admin could not clear it
+            var s = BonusManager.Normalize(new BonusStore { Weeks = new List<RotationWeek>() });
+            s = BonusManager.Normalize(Newtonsoft.Json.JsonConvert.DeserializeObject<BonusStore>(BonusManager.Serialize(s), BonusManager.JsonSettings));
+            Assert.AreEqual(0, s.Weeks.Count);
+            Assert.AreEqual(12, BonusManager.Normalize(new BonusStore { Weeks = null }).Weeks.Count, "a store with no list gets the presets");
         }
 
         [TestMethod]

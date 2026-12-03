@@ -154,6 +154,9 @@ namespace ACE.Server.Managers.CommunityGoals
         /// <summary>NPC wcid -> goal id, for goals that are running (not off); rebuilt on every save / load.</summary>
         private static volatile Dictionary<uint, string> _npcIndex = new();
 
+        /// <summary>NPC wcid -> the item wcids its goal collects (same goals as _npcIndex).</summary>
+        private static volatile Dictionary<uint, HashSet<uint>> _npcItems = new();
+
         /// <summary>Public view of the running goals (no lock needed to read; the Events page and /bonus use it).</summary>
         private static volatile List<CommunityGoal> _publicGoals = new();
 
@@ -163,9 +166,12 @@ namespace ACE.Server.Managers.CommunityGoals
         private static void Publish()
         {
             var npcs = new Dictionary<uint, string>();
+            var items = new Dictionary<uint, HashSet<uint>>();
             foreach (var g in _store.Goals.Where(g => g.State != GoalState.Off))
                 foreach (var w in g.NpcWcids)
-                    npcs.TryAdd(w, g.Id);
+                    if (npcs.TryAdd(w, g.Id))
+                        items[w] = new HashSet<uint>(g.Wcids ?? new List<uint>());
+            _npcItems = items;
             _npcIndex = npcs;
 
             _publicGoals = _store.Goals.Where(g => g.State != GoalState.Off)
@@ -202,6 +208,20 @@ namespace ACE.Server.Managers.CommunityGoals
             if (!string.IsNullOrEmpty(id))
                 return id;
             return _npcIndex.TryGetValue(npc.WeenieClassId, out var g) ? g : null;
+        }
+
+        /// <summary>
+        /// Whether a give to this NPC goes to its community goal. A goal NPC (CommunityGoalId set) takes every give. An existing
+        /// NPC attached by wcid on the Bonuses page only takes the goal's own items; everything else falls through to its normal
+        /// Give / Refuse emotes, so its quests keep working while the goal runs.
+        /// </summary>
+        public static bool TakesGive(WorldObject npc, WorldObject item)
+        {
+            if (npc == null || item == null)
+                return false;
+            if (!string.IsNullOrEmpty(npc.GetProperty(PropertyString.CommunityGoalId)))
+                return true;
+            return _npcItems.TryGetValue(npc.WeenieClassId, out var wcids) && wcids.Contains(item.WeenieClassId);
         }
 
         private static void RebuildIndex()
@@ -264,7 +284,11 @@ namespace ACE.Server.Managers.CommunityGoals
                             break;
 
                         case GoalState.Collecting:
-                            ExpireIfDue(goal, now, messages);
+                            // the target may have been lowered to (or below) the progress by an edit: that round is reached
+                            if (CommunityGoalRules.IsReached(goal.Progress, goal.Target))
+                                TryActivate(goal, now, messages);
+                            else
+                                ExpireIfDue(goal, now, messages);
                             break;
                     }
                 }

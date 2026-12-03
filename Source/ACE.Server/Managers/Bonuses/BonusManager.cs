@@ -91,7 +91,7 @@ namespace ACE.Server.Managers.Bonuses
                     json = DatabaseManager.ShardConfig.GetString(StoreKey)?.Value;
                 if (string.IsNullOrWhiteSpace(json))
                 {
-                    _store = Normalize(new BonusStore());
+                    _store = Normalize(new BonusStore { Weeks = null });   // first start: seed the preset weeks
                     _dirty = true;
                 }
                 else
@@ -123,9 +123,8 @@ namespace ACE.Server.Managers.Bonuses
             s ??= new BonusStore();
             s.AccountCaps = new Dictionary<string, long>(s.AccountCaps ?? new(), StringComparer.OrdinalIgnoreCase);
             s.Rotation ??= new RotationSchedule();
-            s.Weeks ??= new List<RotationWeek>();
-            if (s.Weeks.Count == 0)
-                s.Weeks = BonusRules.DefaultWeeks();
+            // only a store with no week list at all gets the presets; an admin who emptied the list keeps it empty
+            s.Weeks ??= BonusRules.DefaultWeeks();
             foreach (var w in s.Weeks)
                 w.Rules ??= new List<BonusRule>();
             s.Events ??= new List<BonusEvent>();
@@ -277,8 +276,10 @@ namespace ACE.Server.Managers.Bonuses
 
             FlushPaid();
 
-            foreach (var m in messages)
-                Announce(m);
+            // master switch off = every multiplier x1: don't tell players a bonus started or ended
+            if (BonusEngine.Current.Enabled)
+                foreach (var m in messages)
+                    Announce(m);
         }
 
         /// <summary>One rotation pick per boundary; after downtime only the current week is picked. Under _lock.</summary>
@@ -295,6 +296,10 @@ namespace ACE.Server.Managers.Bonuses
             r.LastBoundaryUtc = boundary;
             _dirty = true;
             if (end <= now)
+                return;
+            // a schedule edit mid-week moves the boundary while the current week is still running: let that week finish
+            // instead of starting a second one beside it (the next pick comes at the following boundary)
+            if (_store.Events.Any(e => e.Source == BonusSource.Rotation && !e.EndedEarly && e.StartUtc <= now && e.EndUtc > now))
                 return;
 
             var week = BonusRules.PickWeek(_store.Weeks, r.LastWeekId, r.NoRepeat, r.NextPickId, BonusEngine.Roll());
