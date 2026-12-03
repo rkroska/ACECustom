@@ -24,10 +24,10 @@ namespace ACE.Server.Controllers
         private const int MaxBodyBytes = 1024 * 1024;
         private static readonly FileExtensionContentTypeProvider ContentTypes = new FileExtensionContentTypeProvider();
 
-        /// <summary>Menu entries from mods that this caller may see.</summary>
+        /// <summary>Menu entries from mods that this caller may see, listed where the menu layout puts them.</summary>
         [AllowAnonymous]
         [HttpGet("/api/mods/pages")]
-        public IActionResult Pages() => Ok(ModWeb.PagesFor(Caller()));
+        public IActionResult Pages() => Ok(ModMenuLayoutStore.Instance.Current().Layout.Apply(ModWeb.PagesFor(Caller())));
 
         /// <summary>A file from the mod's folder.</summary>
         [AllowAnonymous]
