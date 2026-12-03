@@ -473,12 +473,14 @@ namespace ACE.Server.Managers
             return result;
         }
 
-        /// <summary>The channel overwrites that allow a role a risky permission, as "#name (Manage Messages, ...)".</summary>
+        /// <summary>The channel overwrites that allow a role a risky permission, as "#name (Manage Messages, ...)", sorted so the
+        /// same overwrites always give the same list.</summary>
         public static IReadOnlyList<string> RiskyChannelAllows(IEnumerable<DiscordChannelAllow> allows) =>
             (allows ?? Enumerable.Empty<DiscordChannelAllow>())
                 .Select(a => (a.Channel, Names: RiskyPermissionNames(a.Allow)))
                 .Where(a => a.Names.Count > 0)
                 .Select(a => $"#{a.Channel} ({string.Join(", ", a.Names)})")
+                .OrderBy(text => text, StringComparer.Ordinal)
                 .ToList();
 
         /// <summary>The names of the risky permissions in a role's permission bits (empty = fine for a role anyone can take).</summary>

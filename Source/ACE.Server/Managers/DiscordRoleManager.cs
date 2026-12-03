@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -697,7 +699,7 @@ namespace ACE.Server.Managers
             {
                 Action = DiscordRolePlanner.ActionKey(plan.Action),
                 Warnings = WarningsFor(guild, plan),
-                PlanKey = DiscordRolePlanner.PlanKey(plan.Action, plan.Settings, plan.RoleId),
+                PlanKey = ConfirmKey(guild, plan),
             };
 
             var targetIds = new List<ulong>();
@@ -777,8 +779,8 @@ namespace ACE.Server.Managers
             var plan = PrepareRequest(guild, request);
             if (string.IsNullOrEmpty(request.PlanKey))
                 throw new DiscordRolesException("Preview the change first.");
-            if (request.PlanKey != DiscordRolePlanner.PlanKey(plan.Action, plan.Settings, plan.RoleId))
-                throw new DiscordRolesException("The roles this change gives or takes changed since the preview (Settings were saved). Preview it again.");
+            if (request.PlanKey != ConfirmKey(guild, plan))
+                throw new DiscordRolesException("The roles this change gives or takes, or their moderator permissions, changed since the preview. Preview it again.");
 
             var userIds = ParseIds(request.UserIds);
             if (userIds.Count == 0)
@@ -950,6 +952,35 @@ namespace ACE.Server.Managers
             }
 
             return new PreparedChange { Action = action, Settings = settings, RoleId = roleId };
+        }
+
+        /// <summary>
+        /// What the preview showed, as a key: the roles the change gives and takes (DiscordRolePlanner.PlanKey) and the moderator
+        /// permissions each given role carries, on the role or through a channel. Starting the change compares it, so a confirmed
+        /// preview never runs with other roles, or without a warning a fresh preview would show. Same permissions, same key.
+        /// </summary>
+        private static string ConfirmKey(SocketGuild guild, PreparedChange plan)
+        {
+            var key = DiscordRolePlanner.PlanKey(plan.Action, plan.Settings, plan.RoleId);
+
+            var risky = new List<string>();
+            foreach (var givenId in DiscordRolePlanner.RolesGiven(plan.Action, plan.Settings, plan.RoleId).OrderBy(id => id))
+            {
+                var role = guild.GetRole(givenId);
+                if (role == null)
+                    continue;
+
+                foreach (var name in DiscordRolePlanner.RiskyPermissionNames(role.Permissions.RawValue))
+                    risky.Add($"{givenId}:{name}");
+                foreach (var channel in DiscordRolePlanner.RiskyChannelAllows(ChannelAllows(guild, givenId)))
+                    risky.Add($"{givenId}:{channel}");
+            }
+
+            if (risky.Count == 0)
+                return key;
+
+            var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", risky))));
+            return $"{key} !{digest.Substring(0, 16)}";
         }
 
         /// <summary>What channel overwrites allow one role.</summary>

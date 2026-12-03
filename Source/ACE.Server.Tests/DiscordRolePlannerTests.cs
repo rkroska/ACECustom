@@ -286,6 +286,20 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void RiskyChannelAllows_ComeOutInTheSameOrderEveryTime()
+        {
+            const ulong manageMessages = 1UL << 13;
+            var list = DiscordRolePlanner.RiskyChannelAllows(new[]
+            {
+                new DiscordChannelAllow("rules", manageMessages),
+                new DiscordChannelAllow("announcements", manageMessages),
+                new DiscordChannelAllow("general", 1UL << 11),   // send messages: not listed
+            });
+
+            CollectionAssert.AreEqual(new[] { "#announcements (Manage Messages)", "#rules (Manage Messages)" }, list.ToArray());
+        }
+
+        [TestMethod]
         public void RiskyPermissionNames_IncludesPinMessagesAndBypassSlowmode()
         {
             CollectionAssert.AreEqual(new[] { "Pin Messages" }, DiscordRolePlanner.RiskyPermissionNames(1UL << 51).ToArray());

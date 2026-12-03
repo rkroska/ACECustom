@@ -125,7 +125,8 @@ namespace ACE.Server.Managers
         /// <summary>remove-event only: everyone who has the Event role.</summary>
         public bool AllEventMembers { get; set; }
 
-        /// <summary>Starting a change: the PlanKey of the preview that was confirmed (refused when the roles changed since).</summary>
+        /// <summary>Starting a change: the PlanKey of the preview that was confirmed (refused when the roles, or the moderator
+        /// permissions of the roles being given, changed since).</summary>
         public string PlanKey { get; set; }
     }
 
