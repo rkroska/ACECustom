@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.CompilerServices;
@@ -2211,11 +2212,7 @@ namespace ACE.Server.WorldObjects.Managers
                             log.Debug($"0x{WorldObject.Guid}:{WorldObject.Name}.EmoteManager.ExecuteEmote: Parsing quest stamps from Message: {stampList}");
 
                             // Parse and deduplicate stamps (case-insensitive)
-                            var parsedStamps = stampList.Split(',')
-                                .Select(q => q.Trim())
-                                .Where(q => !string.IsNullOrWhiteSpace(q))
-                                .Distinct(StringComparer.OrdinalIgnoreCase)
-                                .ToList();
+                            var parsedStamps = SplitQuestStamps(stampList);
 
                             // ILT: a quest marked [NoQB] earns no quest bonus, so it can never be "granted" - the player
                             // would be charged for nothing and the stamp would stay on offer. Leave it out, before payment.
@@ -2671,6 +2668,22 @@ namespace ACE.Server.WorldObjects.Managers
                     {
                         message = Replace(emote.Message, WorldObject, player, emoteSet.Quest);
                         player.Session.Network.EnqueueSend(new GameEventTell(WorldObject, message, player, ChatMessageType.Tell));
+                    }
+                    break;
+
+                case EmoteType.TellQuestStampsLeft:
+
+                    // ILT custom: adding this step is what lets players ask an NPC how many of its stamps they still lack. A
+                    // mule can't earn stamps, so it isn't told it has any left.
+                    if (player != null && !player.IsMule)
+                    {
+                        message = QuestStampsLeftText(player, emote.Message, emote.TestString);
+
+                        if (message != null)
+                        {
+                            message = Replace(message, WorldObject, player, emoteSet.Quest);
+                            player.Session.Network.EnqueueSend(new GameEventTell(WorldObject, message, player, ChatMessageType.Tell));
+                        }
                     }
                     break;
 
@@ -4589,6 +4602,92 @@ namespace ACE.Server.WorldObjects.Managers
         /// <summary>ILT: a GrantRandomQuestStamp list without the quests marked [NoQB] (they can't be granted QB).</summary>
         internal static List<string> WithoutQbExempt(IEnumerable<string> stamps, Func<string, bool> isQbExempt)
             => stamps.Where(q => !isQbExempt(q)).ToList();
+
+        /// <summary>ILT: the quest names in a GrantRandomQuestStamp list (after its prefixes), each once.</summary>
+        internal static List<string> SplitQuestStamps(string stampList)
+            => stampList.Split(',')
+                .Select(q => q.Trim())
+                .Where(q => !string.IsNullOrWhiteSpace(q))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+        /// <summary>
+        /// ILT: the quest names a GrantRandomQuestStamp message offers, without its "TAKE:...|" and "REFUND:...|" prefixes. Empty
+        /// for a message with no usable list. Only for telling the player a count: the handler checks the prefixes itself.
+        /// </summary>
+        internal static List<string> GetOfferedQuestStamps(string message)
+        {
+            var stampList = message?.TrimStart() ?? "";
+
+            foreach (var prefix in new[] { "TAKE:", "REFUND:" })
+            {
+                if (!stampList.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var parts = stampList.Split('|', 2);
+                if (parts.Length != 2)
+                    return new List<string>();
+
+                stampList = parts[1].TrimStart();
+            }
+
+            // the handler refuses a list that still begins with a prefix
+            if (stampList.StartsWith("TAKE:", StringComparison.OrdinalIgnoreCase) || stampList.StartsWith("REFUND:", StringComparison.OrdinalIgnoreCase))
+                return new List<string>();
+
+            return SplitQuestStamps(stampList);
+        }
+
+        /// <summary>
+        /// ILT: picks the object's own line (its none-left line once nothing is left, when it has one) and fills in %qsl (stamps
+        /// left) and %qsm (stamps in all). All the wording is content: each NPC speaks in its own voice.
+        /// </summary>
+        internal static string FormatQuestStampsLeft(string text, string noneLeftText, int left, int total)
+            => (left == 0 && !string.IsNullOrWhiteSpace(noneLeftText) ? noneLeftText : text)
+                .Replace("%qsl", left.ToString("N0", CultureInfo.InvariantCulture))
+                .Replace("%qsm", total.ToString("N0", CultureInfo.InvariantCulture));
+
+        /// <summary>
+        /// ILT: the TellQuestStampsLeft text for this player, counted the way GrantRandomQuestStamp picks: by account, without
+        /// [NoQB] quests. Null when this object offers no stamps or the account's stamps can't be read - say nothing over a
+        /// wrong count. Read from the account's cached quests, so clicking an NPC over and over never queries the database.
+        /// </summary>
+        private string QuestStampsLeftText(Player player, string text, string noneLeftText)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return null;
+
+            var offered = WorldObject.Biota.PropertiesEmote?
+                .SelectMany(e => e.PropertiesEmoteAction)
+                .Where(a => (EmoteType)a.Type == EmoteType.GrantRandomQuestStamp)
+                .SelectMany(a => GetOfferedQuestStamps(a.Message))
+                .Distinct(StringComparer.OrdinalIgnoreCase);
+
+            var stamps = offered == null ? null : WithoutQbExempt(offered, QuestManager.IsQbExempt);
+
+            if (stamps == null || stamps.Count == 0)
+            {
+                log.Warn($"0x{WorldObject.Guid}:{WorldObject.Name} ({WorldObject.WeenieClassId}).EmoteManager.ExecuteEmote: TellQuestStampsLeft on an object with no GrantRandomQuestStamp list.");
+                return null;
+            }
+
+            HashSet<string> owned;
+
+            try
+            {
+                owned = player.Account?.GetCompletedQuestNames();
+            }
+            catch (Exception ex)
+            {
+                log.Error($"0x{WorldObject.Guid}:{WorldObject.Name} ({WorldObject.WeenieClassId}).EmoteManager.ExecuteEmote: TellQuestStampsLeft could not read {player.Name}'s account stamps: {ex.Message}", ex);
+                return null;
+            }
+
+            if (owned == null)
+                return null;
+
+            return FormatQuestStampsLeft(text, noneLeftText, stamps.Count(q => !owned.Contains(q)), stamps.Count);
+        }
 
         /// <summary>ILT: %iqt wording, as AccountTimeText words %aqt: a held gate says so instead of a time.</summary>
         internal static string IpTimeText(AccountQuestLimits.IpStatus status) => status.Hold switch

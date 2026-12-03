@@ -36,6 +36,7 @@ namespace ACE.Server.Managers
         public const string ZoneControl = "zone-control";
         public const string KillRates = "kill-rates";
         public const string Bonuses = "bonuses";
+        public const string DiscordRoles = "discord-roles";
     }
 
     public sealed class PortalPageDefinition
@@ -73,6 +74,13 @@ namespace ACE.Server.Managers
         private static bool _initialized;
         private static bool _hasDatabaseOverrides;
         private static Dictionary<string, int> _minLevels = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Pages that never open below this level, whatever Portal Security stores (owner 2026-12-02: Discord Roles is
+        /// for admin accounts only).</summary>
+        private static readonly Dictionary<string, int> LevelFloors = new(StringComparer.OrdinalIgnoreCase)
+        {
+            [PortalPages.DiscordRoles] = (int)AccessLevel.Admin,
+        };
 
         /// <summary>
         /// Creates ace_auth.portal_page_access if missing (same SQL as Database/Updates/Authentication/2026-05-31-00-Portal-Page-Access.sql).
@@ -143,6 +151,8 @@ namespace ACE.Server.Managers
             new(PortalPages.Events, "Server Events", "/events", "Server Management", DefaultRestrictedPageMinLevel),
             new(PortalPages.PortalSecurity, "Portal Security", "/portal-security", "Server Management", DefaultRestrictedPageMinLevel),
             new(PortalPages.PatchNotesAdmin, "Patch Notes", "/patch-notes/manage", "Server Management", DefaultRestrictedPageMinLevel),
+            // owner 2026-12-02: admin accounts only by default (Portal Security can change it)
+            new(PortalPages.DiscordRoles, "Discord Roles", "/discord-roles", "Server Management", (int)AccessLevel.Admin),
             new(PortalPages.CorpseFinder, "Corpse Finder", "/corpse-finder", "Monitoring", DefaultRestrictedPageMinLevel),
             new(PortalPages.PetNaming, "Name Approvals", "/pet-names", "Monitoring", DefaultRestrictedPageMinLevel),
         };
@@ -246,11 +256,13 @@ namespace ACE.Server.Managers
         public static int GetMinLevel(string pageKey)
         {
             EnsureInitialized();
-            if (_minLevels.TryGetValue(pageKey, out var level))
-                return level;
+            if (!_minLevels.TryGetValue(pageKey, out var level))
+            {
+                var def = PageDefinitions.FirstOrDefault(p => string.Equals(p.Key, pageKey, StringComparison.OrdinalIgnoreCase));
+                level = def?.DefaultMinLevel ?? DefaultRestrictedPageMinLevel;
+            }
 
-            var def = PageDefinitions.FirstOrDefault(p => string.Equals(p.Key, pageKey, StringComparison.OrdinalIgnoreCase));
-            return def?.DefaultMinLevel ?? DefaultRestrictedPageMinLevel;
+            return LevelFloors.TryGetValue(pageKey, out var floor) ? Math.Max(level, floor) : level;
         }
 
         public static bool CanAccess(AccessLevel userLevel, string pageKey)
@@ -265,6 +277,16 @@ namespace ACE.Server.Managers
                 p => p.Key,
                 p => CanAccess(userLevel, p.Key),
                 StringComparer.OrdinalIgnoreCase);
+        }
+
+        /// <summary>The access map for one signed-in account: as above, and Discord Roles only for the admins
+        /// discord_roles_admin_characters names, so nobody else even sees it in the menu.</summary>
+        public static Dictionary<string, bool> GetAccessMap(AccessLevel userLevel, uint? accountId)
+        {
+            var map = GetAccessMap(userLevel);
+            if (map.TryGetValue(PortalPages.DiscordRoles, out var canOpen) && canOpen)
+                map[PortalPages.DiscordRoles] = DiscordRolesAccess.IsAllowed(accountId, userLevel);
+            return map;
         }
 
         public static List<PortalPageAccessDto> GetPageAccessList(AccessLevel userLevel)
@@ -305,6 +327,12 @@ namespace ACE.Server.Managers
                 if (!IsValidLevel(level))
                 {
                     error = $"Invalid access level {level} for page '{key}'. Must be 0-5.";
+                    return false;
+                }
+
+                if (LevelFloors.TryGetValue(key, out var floor) && level < floor)
+                {
+                    error = $"Page '{key}' can't be opened below access level {floor}.";
                     return false;
                 }
             }

@@ -31,6 +31,14 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void DiscordRoles_DefaultMinLevel_IsAdmin()
+        {
+            var page = PortalAccessManager.PageDefinitions.First(p => p.Key == PortalPages.DiscordRoles);
+            Assert.AreEqual((int)ACE.Entity.Enum.AccessLevel.Admin, page.DefaultMinLevel);
+            Assert.AreEqual("/discord-roles", page.Route);
+        }
+
+        [TestMethod]
         public void GetMinLevel_UnknownKey_FallsBackToRestrictedDefault()
         {
             PortalAccessManager.Initialize();
