@@ -599,7 +599,8 @@ export default function KillRates() {
                 Kills of T11-T25 Zone Control monsters and of T10 (Thaelaryn Island) monsters that pay kill XP or luminance,
                 credited to the top damager (a pet&apos;s kill to its owner). Fellowship and Zone Share members are not counted,
                 and neither are mules. A character with no T11+ own tier has own tier T10; a T11+ character&apos;s T10 kills
-                are off-tier kills, like any other tier&apos;s. Each hour cell is
+                are off-tier kills, like any other tier&apos;s. T10 kills are counted only since the server update that
+                added them: earlier hours hold T11+ kills only. Each hour cell is
                 that hour&apos;s kills <b>at the character&apos;s own tier</b>; <i>188 (389)</i> means 188 own-tier kills of 389 in
                 all. The average uses only clean hours: full hours (first kill in the first {data?.partHourSlackMinutes ?? 5}{' '}
                 minutes, last in the last {data?.partHourSlackMinutes ?? 5}) with at least{' '}
@@ -749,9 +750,9 @@ export default function KillRates() {
             <div className="flex-1 flex flex-col items-center justify-center gap-3 p-10 text-sm text-neutral-400">
               {all.length === 0 ? (
                 hours.endsWith('d') ? (
-                  <>No T10+ kills in the last {parseInt(hours, 10)} days of saved history.</>
+                  <>No T10+ kills in the last {parseInt(hours, 10)} days of saved history (T10 kills only since the update that added them).</>
                 ) : (
-                  <>No T10+ kills in the last {hours} hours.</>
+                  <>No T10+ kills in the last {hours} hours (T10 kills only since the update that added them).</>
                 )
               ) : (
                 <>

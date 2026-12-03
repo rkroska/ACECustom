@@ -39,7 +39,7 @@ namespace ACE.Server.Command.Handlers
         /// <param name="session">The admin's session, or null at the server console.</param>
         /// <param name="parameters">The command's words.</param>
         [CommandHandler("killrate", AccessLevel.Admin, CommandHandlerFlag.None,
-            "T10+ kills per hour per character, including hours saved before a restart (read-only, times UTC).",
+            "T10+ kills per hour per character, including hours saved before a restart (read-only, times UTC; T10 kills only since the update that added them).",
             "/killrate [hours] - everyone with T10+ kills in the last hours (default 6)\n" +
             "/killrate <character name> [hours] - that character hour by hour (default 12)\n" +
             "/killrate tier <N> [hours] - everyone whose own tier is N (default 6)")]
