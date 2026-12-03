@@ -50,7 +50,7 @@ namespace ACE.Server.Entity
     {
         public readonly record struct LineDef(SetLine Line, double DefaultPct, DamageType Element = DamageType.Undef);
 
-        /// <summary>Full-set percents (owner 2026-11-30). Live overrides: zc_set_pct_overrides.</summary>
+        /// <summary>Full-set percents (owner 2026-11-30). Live overrides: set_ratings_pct_overrides.</summary>
         public static readonly IReadOnlyDictionary<EquipmentSet, LineDef> Lines = new Dictionary<EquipmentSet, LineDef>
         {
             { EquipmentSet.Soldiers,       new LineDef(SetLine.DamageMelee, 10) },

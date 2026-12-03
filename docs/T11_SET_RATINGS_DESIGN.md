@@ -118,9 +118,9 @@ combined additively with damage resist in DamageEvent, and the Zone Control crit
 
 | Setting | Default | Meaning |
 |---|---|---|
-| zc_set_ratings_enabled | false | master switch |
-| zc_set_count_factors | 0.25,0.5,0.75,1.0 | share of the full set for 2, 3, 4, 5 pieces |
-| zc_set_pct_overrides | (empty) | per-set full-set percent, e.g. Hearty=8,Swift=4 |
+| set_ratings_enabled | false | master switch |
+| set_ratings_count_factors | 0.25,0.5,0.75,1.0 | share of the full set for 2, 3, 4, 5 pieces |
+| set_ratings_pct_overrides | (empty) | per-set full-set percent, e.g. Hearty=8,Swift=4 |
 
 ## What the player sees
 

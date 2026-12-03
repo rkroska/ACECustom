@@ -12,8 +12,8 @@ namespace ACE.Server.WorldObjects
     /// <summary>
     /// T9+ armour set bonuses (owner 2026-11-30, docs/T11_SET_RATINGS_DESIGN.md): the per-player cache the rating getters
     /// read. Rebuilt lazily - after an equip/unequip of a set piece (setRatingsDirty, set in the equipped-items rating
-    /// cache add/remove) or a change to any zc_set_* setting - so a hit never walks the gear.
-    /// Players only; nothing while zc_set_ratings_enabled is off. T11+ pieces stop counting while the armor zone lock
+    /// cache add/remove) or a change to any set_ratings_* setting - so a hit never walks the gear.
+    /// Players only; nothing while set_ratings_enabled is off. T11+ pieces stop counting while the armor zone lock
     /// holds the worn gear (like every other T11+ line); T9/T10 pieces are not Zone Control gear and count everywhere.
     /// </summary>
     partial class Creature
@@ -29,10 +29,10 @@ namespace ACE.Server.WorldObjects
         private static SetRatings.Settings parsedSetSettings;
         private static readonly object parsedSetSettingsLock = new();
 
-        /// <summary>The live zc_set_* settings, parsed once per change.</summary>
+        /// <summary>The live set_ratings_* settings, parsed once per change.</summary>
         private static (SettingsKey Key, SetRatings.Settings Settings) CurrentSetSettings()
         {
-            var key = new SettingsKey(ServerConfig.zc_set_count_factors.Value ?? "", ServerConfig.zc_set_pct_overrides.Value ?? "");
+            var key = new SettingsKey(ServerConfig.set_ratings_count_factors.Value ?? "", ServerConfig.set_ratings_pct_overrides.Value ?? "");
             lock (parsedSetSettingsLock)
             {
                 if (parsedSetSettings == null || parsedSetSettingsKey != key)
@@ -93,7 +93,7 @@ namespace ACE.Server.WorldObjects
         /// <summary>This creature's worn set totals: what counts right here (<paramref name="ignoreLock"/> = every piece).</summary>
         public SetRatings.Totals GetSetRatingTotals(bool ignoreLock = false)
         {
-            if (this is not Player || !ServerConfig.zc_set_ratings_enabled.Value)
+            if (this is not Player || !ServerConfig.set_ratings_enabled.Value)
                 return SetRatings.Totals.Empty;
             RefreshSetRatings();
             if (ignoreLock || setRatingsUnlocked == setRatingsAll)
@@ -141,7 +141,7 @@ namespace ACE.Server.WorldObjects
         /// </summary>
         public static string BuildSetRatingAppraisal(WorldObject item, Player examiner)
         {
-            if (item?.EquipmentSetId == null || !ServerConfig.zc_set_ratings_enabled.Value)
+            if (item?.EquipmentSetId == null || !ServerConfig.set_ratings_enabled.Value)
                 return null;
             var set = item.EquipmentSetId.Value;
             if (!SetRatings.Lines.ContainsKey(set) || GetSetPieceTier(item) < SetRatings.MinTier)
