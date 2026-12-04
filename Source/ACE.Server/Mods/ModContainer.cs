@@ -7,6 +7,8 @@ using McMaster.NETCore.Plugins;
 using System;
 using System.IO;
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Text.Json;
 
 namespace ACE.Server.Mods
@@ -181,6 +183,58 @@ namespace ACE.Server.Mods
             {
                 Disable();
                 Enable();
+            }
+        }
+
+        /// <summary>
+        /// Lets this container survive a /mod find when the DLL on disk is the build it already loaded.  Loading that build
+        /// a second time would put two assemblies with one module id in memory (Harmony mods are never fully released), and
+        /// Harmony could then run the old copy.  On true the mod is left disabled with the new metadata, ready to enable.
+        /// Static state in the mod assembly carries over, as it does with /mod restart.
+        /// </summary>
+        public bool TryKeep(ModMetadata meta)
+        {
+            lock (_lifecycle)
+            {
+                //HotReload is fixed when the loader is created
+                if (IsUnloaded || Status == ModStatus.LoadFailure || ModAssembly is null || meta is null || meta.HotReload != Meta.HotReload)
+                    return false;
+
+                if (!IsLoadedBuildOnDisk())
+                    return false;
+
+                try
+                {
+                    Disable();
+                    //Left behind when Initialize threw
+                    Instance?.Dispose();
+                    Instance = null;
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"Error disabling {FolderName}: {ex}");
+                    return false;
+                }
+
+                Meta = meta;
+                return true;
+            }
+        }
+
+        private bool IsLoadedBuildOnDisk()
+        {
+            try
+            {
+                using var stream = new FileStream(DllPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var pe = new PEReader(stream);
+                var reader = pe.GetMetadataReader();
+
+                return reader.GetGuid(reader.GetModuleDefinition().Mvid) == ModAssembly.ManifestModule.ModuleVersionId;
+            }
+            catch (Exception ex)
+            {
+                log.Warn($"Unable to read module id of {DllPath}: {ex.Message}");
+                return false;
             }
         }
 

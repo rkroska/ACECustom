@@ -75,19 +75,16 @@ namespace ACE.Server.Mods
         }
 
         /// <summary>
-        /// Drops existing mods and recreates ModContainers
+        /// Rescans the mod directory.  A mod whose DLL is unchanged keeps its container and loaded assembly;
+        /// every other existing container is dropped and a new one is created.  All mods are left disabled.
         /// </summary>
         /// <param name="directory"></param>
-        private static List<ModContainer> LoadMods(string directory, bool unpatch = true)
+        private static List<ModContainer> LoadMods(string directory)
         {
-            //Todo: decide if this should always be done?
-            if (unpatch)
-            {
-                UnloadAllMods();
-            }
-
             var entries = LoadAllMetadata(directory);
-            foreach (var entry in entries)
+            var kept = ReplaceContainers(entries);
+
+            foreach (var entry in entries.Where(x => !kept.Contains(x)))
             {
                 entry.Initialize();
             }
@@ -202,14 +199,14 @@ namespace ACE.Server.Mods
         }
 
         /// <summary>
-        /// Drops every container before new ones are created.  Disabling alone leaves the old loader watching its DLL,
-        /// and a second loaded copy of a mod can make Harmony run patch methods from the wrong copy.
+        /// Swaps kept containers into the new entries and drops the rest before any new one is created.  Disabling alone
+        /// leaves the old loader watching its DLL, and a second loaded copy of a mod can make Harmony run patch methods
+        /// from the wrong copy.
         /// </summary>
-        private static void UnloadAllMods()
+        private static HashSet<ModContainer> ReplaceContainers(List<ModContainer> entries)
         {
-            var released = DropContainers();
-            if (released.Count == 0)
-                return;
+            var kept = new HashSet<ModContainer>();
+            var released = DropContainers(entries, kept);
 
             //Unloading only completes once the GC has collected the load contexts
             for (var i = 0; i < 10 && released.Any(x => x.Assembly.IsAlive); i++)
@@ -223,16 +220,28 @@ namespace ACE.Server.Mods
                 if (assembly.IsAlive)
                     log.Warn($"Old copy of mod {name} is still in memory. Restart the server if its patches misbehave.");
             }
+
+            return kept;
         }
 
-        //Not inlined so no local keeps a dropped container alive while UnloadAllMods collects
+        //Not inlined so no local keeps a dropped container alive while ReplaceContainers collects
         [MethodImpl(MethodImplOptions.NoInlining)]
-        private static List<(string Name, WeakReference Assembly)> DropContainers()
+        private static List<(string Name, WeakReference Assembly)> DropContainers(List<ModContainer> entries, HashSet<ModContainer> kept)
         {
             var released = new List<(string, WeakReference)>();
             foreach (var container in Mods)
             {
-                var assembly = container?.Unload();
+                var index = entries.FindIndex(x => string.Equals(x.FolderPath, container.FolderPath, StringComparison.OrdinalIgnoreCase));
+
+                if (index >= 0 && container.TryKeep(entries[index].Meta))
+                {
+                    entries[index] = container;
+                    kept.Add(container);
+                    log.Info($"Keeping loaded copy of {container.FolderName}, DLL unchanged");
+                    continue;
+                }
+
+                var assembly = container.Unload();
                 if (assembly is not null)
                     released.Add((container.FolderName, assembly));
             }
