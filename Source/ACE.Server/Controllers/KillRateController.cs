@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace ACE.Server.Web.Controllers
 {
     /// <summary>
-    /// Kill Rates page (owner 2026-11-26): T11+ kills per character per clock hour (the same numbers as /killrate), or with
+    /// Kill Rates page (owner 2026-11-26): T10+ kills per character per clock hour (the same numbers as /killrate), or with
     /// ?days= per UTC day. Both read this server run's counters in memory plus the saved kill_rate_hour history
     /// (KillRateHistory), so the hours before a restart still show. Read-only: at most one SELECT per request. Gated by the
     /// "kill-rates" portal page level (admins by default).
@@ -21,7 +21,7 @@ namespace ACE.Server.Web.Controllers
         public const int MaxDays = 90;
 
         /// <summary>
-        /// Every character with T11+ kills in the window, with its rows: the last <paramref name="hours"/> clock hours (one row
+        /// Every character with T10+ kills in the window, with its rows: the last <paramref name="hours"/> clock hours (one row
         /// per hour), or with <paramref name="days"/> the last that many UTC days (one row per day), from the kill_rate_hour
         /// history plus memory.
         /// </summary>

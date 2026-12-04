@@ -31,16 +31,20 @@ namespace ACE.Server.Managers.ZoneControl
     }
 
     /// <summary>
-    /// T11+ kills per character per clock hour, for staff (/killrate and the portal's Kill Rates page). Counted in memory on
+    /// T10+ kills per character per clock hour, for staff (/killrate and the portal's Kill Rates page). Counted in memory on
     /// the kill path (TierRewards.OnCreatureKilled): no database read or write per kill. A restart clears the memory; each
     /// finished hour is written once, off the kill path, to the server log (one [KILLRATE] line per character) and to the shard
     /// table kill_rate_hour (<see cref="KillRateHistory"/>). Every report (the hourly view, /killrate, the 7d / 30d windows)
     /// reads memory and that table together, so the hours before a restart still show.
     ///
-    /// What counts is the Prestige Coin kill: a T11-T25 Zone Control creature that pays kill XP or luminance, credited to the
-    /// top damager (a pet's kill to its owner), online, not a mule or an Olthoi player. Fellowship and Zone Share sharers are
-    /// not counted - the killer only, as creature_kills and coins do. Counting does not depend on the zone paying coins or on
-    /// the coin falloff.
+    /// What counts: a T11-T25 Zone Control kill (the Prestige Coin kill) or a T10 kill (owner 2026-12-03: a creature that
+    /// dies on Thaelaryn Island below the endgame variations, the "t10" bounty region, ZoneControlManager.RegionAt; counted at
+    /// tier 10, it earns no coins; rift variations there are not counted), of a creature that pays kill XP or luminance,
+    /// credited to the top damager (a pet's kill to its owner), online, not a mule or an Olthoi player. Fellowship and Zone
+    /// Share sharers are not counted - the killer only, as creature_kills and coins do. Counting does not depend on the zone
+    /// paying coins, on the coin falloff, or on the zonecontrol_enabled switch. A character with no T11+ own tier
+    /// (TierRewardScale.OwnTier 0) has own tier T10 here (<see cref="KillRateStore.ReportOwnTier"/>). A T11+ character's T10
+    /// kills are off-tier kills, like any other tier's.
     ///
     /// Per character: the last <see cref="KillRateStore.HoursKept"/> UTC clock hours, each with kills per kill tier, the first
     /// and last kill time (to mark part hours) and the character's own tier that hour (TierRewardScale.OwnTier, read once per
@@ -211,7 +215,7 @@ namespace ACE.Server.Managers.ZoneControl
         }
 
         /// <summary>
-        /// Counts one kill at <paramref name="killTier"/> (11-25) for <paramref name="player"/>, made in <paramref name="style"/>.
+        /// Counts one kill at <paramref name="killTier"/> (10-25) for <paramref name="player"/>, made in <paramref name="style"/>.
         /// Called on the victim's thread once the killer is resolved; thread-safe and O(1) (a lock only when a character's hour opens).
         /// </summary>
         public static void Record(Player player, int killTier, KillStyle style = KillStyle.Other)
@@ -239,7 +243,7 @@ namespace ACE.Server.Managers.ZoneControl
         {
             var guid = player.Guid.Full;
             LandblockManager.RunOnThreadFor(player, ActionType.TierRewards_KillRateOwnTier,
-                () => Store.SetOwnTier(guid, opened, TierRewardScale.OwnTier(player)));
+                () => Store.SetOwnTier(guid, opened, KillRateStore.ReportOwnTier(TierRewardScale.OwnTier(player))));
         }
 
         /// <summary>How long hourly reports skip the database after a failed read, in milliseconds.</summary>
@@ -261,7 +265,7 @@ namespace ACE.Server.Managers.ZoneControl
         internal static void ResetHistorySkip() => Interlocked.Exchange(ref historySkipUntilTick, 0);
 
         /// <summary>
-        /// Every character with T11+ kills in the last <paramref name="hours"/> clock hours up to <paramref name="now"/> (unix
+        /// Every character with T10+ kills in the last <paramref name="hours"/> clock hours up to <paramref name="now"/> (unix
         /// seconds; the running hour included): this run's hours in memory plus the hours earlier server runs saved to
         /// kill_rate_hour, merged like <see cref="DayReport"/>, so a restart doesn't blank the hours before it. Reads the
         /// database: call it off the game threads (the portal does; /killrate runs it on a pool thread). Callers that also
@@ -356,8 +360,32 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>Clock hours kept per character. Older buckets are overwritten as new hours arrive.</summary>
         public const int HoursKept = 48;
 
-        public const int MinTier = TierRewardScale.MinTier;
+        /// <summary>The tier T10 kills are counted at (Thaelaryn Island), below the T11+ zone tiers.</summary>
+        public const int T10Tier = 10;
+
+        /// <summary>The lowest tier counted: <see cref="T10Tier"/>.</summary>
+        public const int MinTier = T10Tier;
         public const int MaxTier = ZoneRare.MaxTier;
+
+        /// <summary>
+        /// The tier a kill is counted at: <paramref name="killTier"/> when it is a T11+ zone kill (TierRewardScale.KillTier),
+        /// else <see cref="T10Tier"/> when it died in the "t10" bounty region (<paramref name="region"/>, from
+        /// ZoneControlManager.RegionAt), else 0 (not counted). Valley of Death and every other place: 0. Here, not on
+        /// KillRateTracker, so asking about an uncounted death never starts the tracker's flush timer.
+        /// </summary>
+        public static int TrackedTier(int killTier, string region)
+        {
+            if (killTier > 0)
+                return killTier;
+            return region == "t10" ? T10Tier : 0;
+        }
+
+        /// <summary>
+        /// The own tier the report keeps for a character: <paramref name="ownTier"/> (TierRewardScale.OwnTier) when it is a
+        /// T11+ tier, else T10. OwnTier 0 means no T11+ own tier (none reached, or none of theirs enabled), so their T10
+        /// kills are their own-tier kills.
+        /// </summary>
+        public static int ReportOwnTier(int ownTier) => ownTier > 0 ? ownTier : T10Tier;
         public const int TierCount = MaxTier - MinTier + 1;
 
         public const long HourSeconds = 3600;
@@ -394,7 +422,7 @@ namespace ACE.Server.Managers.ZoneControl
             internal Bucket(long hour) => Hour = hour;
 
             /// <summary>Counts one kill: its time, its style (an unknown style counts as Other) and its tier.</summary>
-            /// <param name="killTier">The kill tier, 11-25 (checked by the caller).</param>
+            /// <param name="killTier">The kill tier, 10-25 (checked by the caller).</param>
             /// <param name="now">Unix seconds of the kill.</param>
             /// <param name="style">How the kill was made.</param>
             internal void Add(int killTier, long now, KillStyle style)
@@ -432,10 +460,10 @@ namespace ACE.Server.Managers.ZoneControl
                 return s < 0 || s >= StyleCount ? 0 : Volatile.Read(ref styles[s]);
             }
 
-            /// <summary>Kills at <paramref name="tier"/> this hour (0 outside T11-T25).</summary>
+            /// <summary>Kills at <paramref name="tier"/> this hour (0 outside T10-T25).</summary>
             public int KillsAt(int tier) => tier < MinTier || tier > MaxTier ? 0 : Volatile.Read(ref kills[tier - MinTier]);
 
-            /// <summary>All T11-T25 kills this hour.</summary>
+            /// <summary>All T10-T25 kills this hour.</summary>
             public int Total
             {
                 get
@@ -478,7 +506,7 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>
         /// Counts one kill. Returns the bucket when this kill opened it (the character's first kill this hour), so the caller can
-        /// look up the own tier once; otherwise null. A tier outside T11-T25 is ignored. A kill stamped before the hour its ring
+        /// look up the own tier once; otherwise null. A tier outside T10-T25 is ignored. A kill stamped before the hour its ring
         /// slot already holds (a clock step backwards) is dropped rather than counted into the wrong hour.
         /// </summary>
         public Bucket Record(uint guid, string name, int killTier, long now, KillStyle style = KillStyle.Other)

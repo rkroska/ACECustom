@@ -12,7 +12,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace ACE.Server.Tests
 {
     /// <summary>
-    /// Staff kill rates (owner 2026-11-26): KillRateStore's in-memory per-character, per-clock-hour T11+ kill counts and the
+    /// Staff kill rates (owner 2026-11-26): KillRateStore's in-memory per-character, per-clock-hour T10+ kill counts and the
     /// rules that turn them into the /killrate and portal numbers - hour rollover, the 48-hour ring, per-tier counts, part
     /// hours, and the own-tier average over clean hours. No DB, no world.
     /// </summary>
@@ -38,22 +38,75 @@ namespace ACE.Server.Tests
         // ---- counting and rollover ---------------------------------------------------------------------------------
 
         [TestMethod]
-        public void Counts_Per_Tier_And_Ignores_Tiers_Outside_T11_T25()
+        public void Counts_Per_Tier_And_Ignores_Tiers_Outside_T10_T25()
         {
             var store = new KillRateStore();
             store.Record(Og, "Og", 15, At(0, 1));
             store.Record(Og, "Og", 15, At(0, 2));
             store.Record(Og, "Og", 14, At(0, 3));
-            Assert.IsNull(store.Record(Og, "Og", 10, At(0, 4)), "T10 is not counted");
-            Assert.IsNull(store.Record(Og, "Og", 26, At(0, 4)), "past T25 is not counted");
+            store.Record(Og, "Og", 10, At(0, 4));
+            Assert.IsNull(store.Record(Og, "Og", 9, At(0, 5)), "below T10 is not counted");
+            Assert.IsNull(store.Record(Og, "Og", 0, At(0, 5)), "tier 0 (not a counted kill) is not counted");
+            Assert.IsNull(store.Record(Og, "Og", 26, At(0, 5)), "past T25 is not counted");
 
             var hour = store.Report(At(0, 30), 1).Single().Hours.Single();
-            Assert.AreEqual(3, hour.Total);
-            CollectionAssert.AreEqual(new[] { 14, 15 }, hour.ByTier.Keys.ToArray());
+            Assert.AreEqual(4, hour.Total);
+            CollectionAssert.AreEqual(new[] { 10, 14, 15 }, hour.ByTier.Keys.ToArray());
             Assert.AreEqual(2, hour.ByTier[15]);
             Assert.AreEqual(1, hour.ByTier[14]);
+            Assert.AreEqual(1, hour.ByTier[10]);
             Assert.AreEqual(At(0, 1), hour.First);
-            Assert.AreEqual(At(0, 3), hour.Last);
+            Assert.AreEqual(At(0, 4), hour.Last);
+        }
+
+        [TestMethod]
+        public void Only_T11_Zone_Kills_And_Thaelaryn_Kills_Are_Tracked()
+        {
+            Assert.AreEqual(15, KillRateStore.TrackedTier(15, null), "a T11+ zone kill keeps its tier");
+            Assert.AreEqual(10, KillRateStore.TrackedTier(0, "t10"), "Thaelaryn Island counts as T10");
+            Assert.AreEqual(0, KillRateStore.TrackedTier(0, "vod"), "the Valley of Death is not counted");
+            Assert.AreEqual(0, KillRateStore.TrackedTier(0, null), "anywhere else is not counted");
+        }
+
+        [TestMethod]
+        public void Region_Rule_Holds_Below_T11_Only()
+        {
+            var thaelaryn = ACE.Server.Entity.LandblockCollections.ThaelarynIslandLandblocks.First();
+            var vod = ACE.Server.Entity.LandblockCollections.ValleyOfDeathLandblocks.First();
+            Assert.AreEqual("t10", ZoneControlManager.RegionKey(thaelaryn, 0));
+            Assert.AreEqual("t10", ZoneControlManager.RegionKey(thaelaryn, 10), "the last variation below T11");
+            Assert.IsNull(ZoneControlManager.RegionKey(thaelaryn, 11), "at T11 the landblock belongs to a tier");
+            Assert.AreEqual("vod", ZoneControlManager.RegionKey(vod, 0));
+            Assert.IsNull(ZoneControlManager.RegionKey(vod, 11));
+            Assert.IsNull(ZoneControlManager.RegionKey(0x0001, 0), "outside every region");
+
+            // what the kill path then counts: Thaelaryn below T11 as T10, the Valley of Death nothing
+            Assert.AreEqual(10, KillRateStore.TrackedTier(0, ZoneControlManager.RegionKey(thaelaryn, 0)));
+            Assert.AreEqual(0, KillRateStore.TrackedTier(0, ZoneControlManager.RegionKey(vod, 0)));
+        }
+
+        [TestMethod]
+        public void A_Character_Below_T11_Has_Own_Tier_T10_And_A_T10_Average()
+        {
+            Assert.AreEqual(15, KillRateStore.ReportOwnTier(15));
+            Assert.AreEqual(10, KillRateStore.ReportOwnTier(0), "no T11+ own tier: own tier T10");
+
+            // a T10 hunter: own tier T10, so their full T10 hours are clean and averaged
+            var store = new KillRateStore();
+            store.SetOwnTier(Nerd, store.Record(Nerd, "Nerd", 10, At(0, 0)), KillRateStore.ReportOwnTier(0));
+            FullHour(store, Nerd, "Nerd", 10, 499, 0);
+            var r = store.Report(At(1, 0), 2).Single();
+            Assert.AreEqual(10, r.OwnTier);
+            Assert.AreEqual(500, r.OwnKills);
+            Assert.AreEqual(1, r.CleanHours);
+            Assert.AreEqual(500.0, r.AvgOwnPerHour);
+
+            // a T15 character's T10 kills are off-tier: in the total, not the own-tier count
+            store.SetOwnTier(Og, store.Record(Og, "Og", 15, At(0, 0)), KillRateStore.ReportOwnTier(15));
+            FullHour(store, Og, "Og", 10, 50, 0);
+            var og = store.Report(At(1, 0), 2).Single(c => c.Name == "Og");
+            Assert.AreEqual(1, og.OwnKills);
+            Assert.AreEqual(51, og.TotalKills);
         }
 
         [TestMethod]
@@ -362,7 +415,7 @@ namespace ACE.Server.Tests
             for (var i = 0; i < 90; i++) store.Record(Og, "Og", 15, At(0, 10), KillStyle.Missile);
             for (var i = 0; i < 10; i++) store.Record(Og, "Og", 15, At(0, 20), KillStyle.War);
             for (var i = 0; i < 30; i++) store.Record(Og, "Og", 14, At(1, 10), KillStyle.Void);   // styles count at every tier
-            Assert.IsNull(store.Record(Og, "Og", 10, At(1, 11), KillStyle.Melee), "a T10 kill counts no style either");
+            Assert.IsNull(store.Record(Og, "Og", 9, At(1, 11), KillStyle.Melee), "a kill below T10 counts no style either");
 
             var og = store.Report(At(1, 30), 2).Single();
             Assert.AreEqual(90, og.Hours[0].ByStyle["Missile"]);
@@ -741,9 +794,15 @@ namespace ACE.Server.Tests
             Assert.AreEqual("{\"14\":2,\"15\":730}", json);
             CollectionAssert.AreEqual(kills, KillRateHistory.ParseTiers(json));
 
-            var junk = KillRateHistory.ParseTiers("{\"10\":5,\"26\":5,\"x\":5,\"13\":-1,\"12\":7}");
+            var junk = KillRateHistory.ParseTiers("{\"9\":5,\"26\":5,\"x\":5,\"13\":-1,\"12\":7,\"10\":3}");
             Assert.AreEqual(7, junk[12 - KillRateStore.MinTier]);
-            Assert.AreEqual(7, junk.Sum(), "T10, T26, a bad key and a negative count are dropped");
+            Assert.AreEqual(3, junk[10 - KillRateStore.MinTier], "T10 is kept");
+            Assert.AreEqual(10, junk.Sum(), "T9, T26, a bad key and a negative count are dropped");
+
+            var t10 = new int[KillRateStore.TierCount];
+            t10[10 - KillRateStore.MinTier] = 480;
+            Assert.AreEqual("{\"10\":480}", KillRateHistory.TiersJson(t10));
+            CollectionAssert.AreEqual(t10, KillRateHistory.ParseTiers("{\"10\":480}"));
             Assert.AreEqual(0, KillRateHistory.ParseTiers("").Sum());
         }
 
