@@ -37,6 +37,8 @@ import PetGuide from './components/pet-guide/PetGuide'
 import DressingRoomGuide from './components/dressing-room/DressingRoomGuide'
 import Bonuses from './components/Bonuses'
 import BonusesPublic from './components/BonusesPublic'
+import BeyondRetail from './components/beyond-retail/BeyondRetail'
+import BeyondRetailPublicShell from './components/beyond-retail/BeyondRetailPublicShell'
 
 import QuestBuilder from './components/quest-builder/QuestBuilder'
 
@@ -140,6 +142,15 @@ function App() {
   const normalizedPath = location.pathname.replace(/\/+$/, '') || '/';
 
   const isPetGuidePath = normalizedPath === '/pets' || normalizedPath.startsWith('/pets/');
+
+  // The showcase is the page adverts link to: guests get it full width, without the portal sidebar.
+  if (!isAuthenticated && normalizedPath === '/beyond-retail') {
+    return (
+      <BeyondRetailPublicShell>
+        <BeyondRetail />
+      </BeyondRetailPublicShell>
+    );
+  }
 
   // Player Tools: guests see the tools open to everyone. Managing them needs a login, so that page goes to sign-in.
   const isPlayerToolsPath = normalizedPath === '/tools' || (normalizedPath.startsWith('/tools/') && normalizedPath !== '/tools/manage');
@@ -449,6 +460,8 @@ function App() {
             <Bonuses />
           </ProtectedRoute>
         } />
+
+        <Route path="/beyond-retail" element={<BeyondRetail />} />
 
         <Route path="/dressing-room" element={
           <ProtectedRoute pageKey="dressing-room">
