@@ -8,7 +8,7 @@ export const SERVER_LINKS = {
   /** Display name used in the page heading. */
   serverName: 'Infinite Leaftide',
   /** Discord invite, e.g. https://discord.gg/xxxx */
-  discordUrl: '',
+  discordUrl: 'https://discord.gg/hXqeXuX472',
   /** A page that explains how to install the client and connect (ThwargLauncher, server address...). */
   howToConnectUrl: '',
   /** Highest enlightenment players can reach today. Raise it here when a release lifts the cap. */
