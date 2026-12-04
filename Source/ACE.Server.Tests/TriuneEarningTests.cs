@@ -353,5 +353,97 @@ namespace ACE.Server.Tests
             Assert.AreEqual(new DateTime(2026, 4, 4, 13, 15, 0, DateTimeKind.Utc), start);
             Assert.IsTrue(TriuneEarning.NextWeekStartUtc(at, DayOfWeek.Sunday, 3, tz) > at, "the next reset is never in the past");
         }
+
+        // -- the attack skills past both weekly bands (owner 2026-12-03: "remove the stop on schools only, not the slowdown,
+        //    just the hard stop"; Creature / Item / Life keep the stop) --
+
+        /// <summary>Expected +1s for one attack skill over a steady week, kill by kill (SkillChance: what AutoGain and the corpse
+        /// gems roll).</summary>
+        private static double SkillWeek(TriuneEarning.Config cfg, TriuneTierRow r, double kph)
+        {
+            var kills = (int)(kph * TriuneEarning.HoursPerWeek);
+            var sum = 0.0;
+            for (var k = 0; k < kills; k++)
+                sum += TriuneEarning.SkillChance(cfg, r, k);
+            return sum;
+        }
+
+        [TestMethod]
+        public void Skills_Keep_The_Second_Bands_Pace_Past_Both_Bands()
+        {
+            var cfg = TriuneEarning.Defaults();
+            var r = Row();
+            Assert.IsFalse(cfg.SkillsStopWeekly, "no hard stop for the attack skills by default");
+            Assert.AreEqual(TriuneEarning.GemChance1(r), TriuneEarning.SkillChance(cfg, r, 0), 1e-15);
+            Assert.AreEqual(TriuneEarning.GemChance1(r), TriuneEarning.SkillChance(cfg, r, 33_599), 1e-15);
+            Assert.AreEqual(TriuneEarning.GemChance2(r), TriuneEarning.SkillChance(cfg, r, 33_600), 1e-15);
+            Assert.AreEqual(TriuneEarning.GemChance2(r), TriuneEarning.SkillChance(cfg, r, 67_199), 1e-15);
+            Assert.AreEqual(TriuneEarning.GemChance2(r), TriuneEarning.SkillChance(cfg, r, 67_200), 1e-15, "the slowdown stays");
+            Assert.AreEqual(TriuneEarning.GemChance2(r), TriuneEarning.SkillChance(cfg, r, 1_000_000), 1e-15, "no hard stop");
+            Assert.AreEqual(TriuneEarning.GemChance2(r), TriuneEarning.SkillChancePastBands(cfg, r), 1e-15);
+            Assert.AreEqual(448, TriuneEarning.KillsPer(TriuneEarning.SkillChancePastBands(cfg, r)), "1 per 448 kills per skill, as in band 2");
+            Assert.AreEqual(0.0, TriuneEarning.SkillChance(cfg, null, 0));
+        }
+
+        [TestMethod]
+        public void Creature_Item_Life_Still_Stop_Past_Both_Bands()
+        {
+            var r = Row();
+            Assert.AreEqual(0.0, TriuneEarning.KillValue(r, 67_200));
+            Assert.AreEqual(0.0, TriuneEarning.RewardValue(r, 1_000_000));
+            Assert.AreEqual(500.0 / 4, Week(r, 1000), 1e-6, "the rewards still end at the ceiling");
+            Assert.AreEqual(0.0, TriuneEarning.GemChance(r, 67_200), "the band chance itself is unchanged: the skills go on in SkillChance");
+        }
+
+        [TestMethod]
+        public void A_Skill_Week_Past_The_Ceiling_Goes_On_At_The_Second_Bands_Pace()
+        {
+            var cfg = TriuneEarning.Defaults();
+            var r = Row();
+            Assert.AreEqual(500.0 / 4, SkillWeek(cfg, r, 200), 1e-6, "the floor pace is unchanged");
+            Assert.AreEqual(500.0 / 2.5, SkillWeek(cfg, r, 400), 1e-6, "the ceiling pace is unchanged");
+            // 900 kph = 151,200 kills: the bands give 125 + 75 = 200, the 84,000 kills past them 1 per 448 each = 187.5 more
+            Assert.AreEqual(500.0 / 2.5 + (900 - 400) * 168 * TriuneEarning.GemChance2(r), SkillWeek(cfg, r, 900), 1e-6);
+            Assert.AreEqual(387.5, SkillWeek(cfg, r, 900), 1e-6);
+        }
+
+        [TestMethod]
+        public void Skillstop_On_Is_The_Old_Hard_Stop()
+        {
+            var cfg = TriuneEarning.Defaults();
+            cfg.SkillsStopWeekly = true;
+            var r = Row();
+            Assert.AreEqual(0.0, TriuneEarning.SkillChancePastBands(cfg, r));
+            Assert.AreEqual(0.0, TriuneEarning.SkillChance(cfg, r, 67_200));
+            Assert.AreEqual(500.0 / 2.5, SkillWeek(cfg, r, 900), 1e-6, "nothing past the ceiling");
+            for (var k = 0; k < 70_000; k += 97)
+                Assert.AreEqual(TriuneEarning.GemChance(r, k), TriuneEarning.SkillChance(cfg, r, k), 1e-15, $"kill {k}");
+            Assert.AreEqual(0.0, TriuneEarning.SkillChance(null, r, 67_200), "no settings: the old stop");
+        }
+
+        [TestMethod]
+        public void Skillstop_Survives_A_Store_Round_Trip_And_Old_Json_Reads_As_Off()
+        {
+            var cfg = TriuneEarning.Defaults();
+            cfg.SkillsStopWeekly = true;
+            var back = TriuneEarning.Normalize(Newtonsoft.Json.JsonConvert.DeserializeObject<TriuneEarning.Config>(Newtonsoft.Json.JsonConvert.SerializeObject(cfg)));
+            Assert.IsTrue(back.SkillsStopWeekly);
+            var old = TriuneEarning.Normalize(Newtonsoft.Json.JsonConvert.DeserializeObject<TriuneEarning.Config>("{\"Enabled\":true,\"GemsEnabled\":true}"));
+            Assert.IsFalse(old.SkillsStopWeekly, "a store saved before 2026-12-03: the skills go on past the bands");
+        }
+
+        [TestMethod]
+        public void A_Skill_Chance_Across_The_Band_End_Has_No_Seam()
+        {
+            // the bands end inside a kill (67,200.84): that kill's band-2 share and past-the-bands share add to the full chance
+            var cfg = TriuneEarning.Defaults();
+            var r = new TriuneTierRow { Tier = 15, FloorKph = 200.0025, CeilingKph = 400.005 };
+            var end = TriuneEarning.Band1Kills(r) + TriuneEarning.Band2Kills(r);
+            Assert.AreEqual(67_200.84, end, 1e-6);
+            Assert.AreEqual(TriuneEarning.GemChance2(r), TriuneEarning.SkillChance(cfg, r, 67_200), 1e-12);
+            Assert.AreEqual(TriuneEarning.GemChance2(r) * 0.84, TriuneEarning.GemChance(r, 67_200), 1e-9);
+            cfg.SkillsStopWeekly = true;
+            Assert.AreEqual(TriuneEarning.GemChance2(r) * 0.84, TriuneEarning.SkillChance(cfg, r, 67_200), 1e-9, "'skillstop on': only the band-2 share");
+        }
     }
 }

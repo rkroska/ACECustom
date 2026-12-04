@@ -17,12 +17,12 @@ namespace ACE.Server.Command.Handlers
     public static partial class ZoneControlCommands
     {
         private const string TriuneUsage =
-            "triune [show] | get | on | off | gems on|off | gemloot on|off | gembase <n> | drip on|off | dripbase <creature> <item/life> | reload | "
+            "triune [show] | get | on | off | gems on|off | gemloot on|off | skillstop on|off | gembase <n> | drip on|off | dripbase <creature> <item/life> | reload | "
             + "movestatus | move on|off | "
             + "reset <day> <hour 0-23> [time zone id...] | tier <11-25|all> [floor <kph>] [ceiling <kph>] [slow <weeks>] [fast <weeks>] [points <n>] [gemslow <weeks>] [gemfast <weeks>] [odds <1 in N kills, 0 = off; T15+ = band 1>] [odds2 <1 in N kills in band 2, 0 = none; T15+>] | "
             + "rollattack <0-100 % to the attack skills> | rollcap <kills an hour, 0 = no cap>";
 
-        private static readonly HashSet<string> TriuneWriteVerbs = new() { "on", "off", "gems", "gemloot", "gembase", "drip", "dripbase", "reload", "reset", "tier", "move", "rollattack", "rollcap" };
+        private static readonly HashSet<string> TriuneWriteVerbs = new() { "on", "off", "gems", "gemloot", "skillstop", "gembase", "drip", "dripbase", "reload", "reset", "tier", "move", "rollattack", "rollcap" };
 
         /// <param name="args">The re-tokenized /zonecontrol arguments: args[0] is "triune", args[1] the verb.</param>
         private static void HandleTriune(Session session, List<string> args, Action<string> Msg)
@@ -90,6 +90,19 @@ namespace ACE.Server.Command.Handlers
                     if (onOff != "on" && onOff != "off") { Msg("Usage: triune gemloot on|off   (off = T15+ attack skills gain straight onto the aug; on = the old corpse gems)"); return; }
                     var on = onOff == "on";
                     var cfg = TriuneEarning.Mutate(c => c.GemsAsLoot = on);
+                    ShowTriune(cfg, Msg);
+                    return;
+                }
+
+                case "skillstop":
+                {
+                    // owner 2026-12-03: past both weekly bands the T15+ attack skills keep the second band's pace (off, the
+                    // default); on = they stop there with Creature / Item / Life until the week turns (the rule before)
+                    var onOff = args.Count < 3 ? "" : args[2].ToLowerInvariant();
+                    if (onOff != "on" && onOff != "off")
+                    { Msg("Usage: triune skillstop on|off   (off = T15+ attack skills keep the second band's pace past both weekly bands; on = they stop there with Creature / Item / Life until the week turns)"); return; }
+                    var on = onOff == "on";
+                    var cfg = TriuneEarning.Mutate(c => c.SkillsStopWeekly = on);
                     ShowTriune(cfg, Msg);
                     return;
                 }
@@ -350,7 +363,10 @@ namespace ACE.Server.Command.Handlers
                 "rcap=" + cfg.RollMaxPerHour.ToString(CultureInfo.InvariantCulture),
                 "rodds=" + string.Join(";", cfg.Tiers.Where(r => TriuneEarning.IsDripTier(r.Tier)).Select(r => r.Tier.ToString(CultureInfo.InvariantCulture) + "~" + N(r.RollOdds))),
                 // 2026-11-28 step 2, appended: the T15+ kill roll - tier~band-1 odds~band-2 odds per T15-T25 row (0 = off)
-                "rodds15=" + string.Join(";", cfg.Tiers.Where(r => !TriuneEarning.IsDripTier(r.Tier)).Select(r => r.Tier.ToString(CultureInfo.InvariantCulture) + "~" + N(r.RollOdds) + "~" + N(r.RollOdds2))));
+                "rodds15=" + string.Join(";", cfg.Tiers.Where(r => !TriuneEarning.IsDripTier(r.Tier)).Select(r => r.Tier.ToString(CultureInfo.InvariantCulture) + "~" + N(r.RollOdds) + "~" + N(r.RollOdds2))),
+                // 2026-12-03, appended: 1 = T15+ attack skills stop past both weekly bands ('skillstop on'), 0 = they keep the
+                // second band's pace there (the default)
+                "sstop=" + (cfg.SkillsStopWeekly ? "1" : "0"));
         }
 
         private static bool TryParseDay(string s, out DayOfWeek day)
@@ -368,7 +384,9 @@ namespace ACE.Server.Command.Handlers
             Msg($"T11-T14 aug pool ('drip on' / 'drip off'): {(cfg.DripEnabled ? "ON" : "OFF")}. Each own-tier kill's value grows Creature, Item, Life and all four attack skills together, priced like the luminance NPC (skills at half), all seven reaching the next tier's gate on the same day.");
             Msg(DescribeRoll(cfg));
             Msg($"  Ladder from Creature {cfg.DripBaseCreature:N0} / Item-Life {cfg.DripBaseItem:N0} at T11 ('dripbase'). Login move of the retired Triune / charm counts: {(cfg.MoveOff ? "OFF" : "ON")}.");
-            Msg($"T15+ attack skill gains ('gems on' / 'gems off'): {(cfg.GemsEnabled ? "ON" : "OFF")}, {(cfg.GemsAsLoot ? "as corpse gems ('gemloot on')" : "straight onto the aug ('gemloot off')")}. A roll per skill at the floor ({cfg.GemBaseCap:N0}) and under the tier's ceiling.");
+            Msg($"T15+ attack skill gains ('gems on' / 'gems off'): {(cfg.GemsEnabled ? "ON" : "OFF")}, {(cfg.GemsAsLoot ? "as corpse gems ('gemloot on')" : "straight onto the aug ('gemloot off')")}. A roll per skill at the floor ({cfg.GemBaseCap:N0}) and under the tier's ceiling."
+                + (cfg.SkillsStopWeekly ? " Past both weekly bands they stop with Creature / Item / Life until the week turns ('skillstop on')."
+                    : " Past both weekly bands they keep the second band's pace; Creature / Item / Life stop there ('skillstop off')."));
             Msg($"  Week turns {(DayOfWeek)cfg.ResetDay} {cfg.ResetHour:00}:00 {cfg.ResetTimeZone} (next: {TriuneEarning.NextResetText(cfg)}).");
             foreach (var r in cfg.Tiers)
                 Msg(DescribeTriuneTier(cfg, r));
@@ -383,10 +401,16 @@ namespace ACE.Server.Command.Handlers
             if (TriuneEarning.IsDripTier(r.Tier) && AugRoll.IsOn(r))
                 return $"  T{r.Tier} (kill roll): 1 in {r.RollOdds:N0} own-tier kills adds +1 to one aug, no weekly bands, ends at Creature {TriuneEarning.DripCeiling(cfg, r.Tier, cfg.DripBaseCreature):N0} / the rest {TriuneEarning.DripCeiling(cfg, r.Tier, cfg.DripBaseItem):N0} ('odds 0' = back to the pool)";
             if (AugRoll.IsOn(r))
+            {
+                // past both weekly bands (owner 2026-12-03): the second band's odds for the attack skills only, unless 'skillstop on'
+                // or 'rollattack 0'
+                var pastOdds = AugRoll.SkillOnlyOddsFor(cfg, r, TriuneEarning.IsDripTier(r.Tier), double.PositiveInfinity);
                 return $"  T{r.Tier} (kill roll, weekly bands): first {TriuneEarning.Band1Kills(r):N0} kills a week 1 in {r.RollOdds:N0}"
-                    + (r.RollOdds2 >= 1 ? $", next {TriuneEarning.Band2Kills(r):N0} 1 in {r.RollOdds2:N0}" : "") + ", then nothing; no floor,"
+                    + (r.RollOdds2 >= 1 ? $", next {TriuneEarning.Band2Kills(r):N0} 1 in {r.RollOdds2:N0}" : "")
+                    + (pastOdds >= 1 ? $", then 1 in {pastOdds:N0} for the attack skills only (a Creature / Item / Life pick adds nothing)" : ", then nothing") + "; no floor,"
                     + $" ends at Creature {TriuneEarning.DripCeiling(cfg, r.Tier, cfg.DripBaseCreature):N0} / the rest {TriuneEarning.DripCeiling(cfg, r.Tier, cfg.DripBaseItem):N0}"
                     + $" (bands = floor {r.FloorKph:0.#} / ceiling {r.CeilingKph:0.#} kph x 168; 'odds 0' = back to the rewards + school gains)";
+            }
             if (TriuneEarning.IsDripTier(r.Tier))
                 return $"  T{r.Tier} (aug pool): tier value {AugPool.TierValue(cfg, r.Tier) / 1e12:0.0}T, ends at Creature {TriuneEarning.DripCeiling(cfg, r.Tier, cfg.DripBaseCreature):N0} / the rest {TriuneEarning.DripCeiling(cfg, r.Tier, cfg.DripBaseItem):N0}"
                     + $" | floor {r.FloorKph:0.#} kph = {r.SlowWeeks:0.##} wk ({AugPool.ValueOfRate(cfg, r, TriuneEarning.Rate1(r)) / 1e6:N0}M a kill to {TriuneEarning.Band1Kills(r):N0}/wk)"
@@ -397,7 +421,9 @@ namespace ACE.Server.Command.Handlers
                 + $" | ceiling {r.CeilingKph:0.#} kph = {r.FastWeeks:0.#} wk ({TriuneEarning.RewardPace(TriuneEarning.Rate2(r))} to"
                 + $" {TriuneEarning.Band1Kills(r) + TriuneEarning.Band2Kills(r):N0}/wk)"
                 + $" | gems {r.GemSlowWeeks:0.#} / {r.GemFastWeeks:0.#} wk: 1 per {TriuneEarning.KillsPerPoint(TriuneEarning.GemChance1(r))}"
-                + $" then 1 per {TriuneEarning.KillsPerPoint(TriuneEarning.GemChance2(r))} kills per school, school ceiling {TriuneEarning.GemCeiling(cfg, r.Tier):N0}";
+                + $" then 1 per {TriuneEarning.KillsPerPoint(TriuneEarning.GemChance2(r))} kills per school"
+                + (TriuneEarning.SkillChancePastBands(cfg, r) > 0 ? " (the same past the bands)" : " (none past the bands)")
+                + $", school ceiling {TriuneEarning.GemCeiling(cfg, r.Tier):N0}";
         }
     }
 }

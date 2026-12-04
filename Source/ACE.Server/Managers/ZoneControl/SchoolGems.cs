@@ -23,7 +23,9 @@ namespace ACE.Server.Managers.ZoneControl
     ///     a player who skips looting gets no gems;
     ///   - an independent roll per school at the tier's floor (T15+: the 4,000 luminance cap) and not yet at this tier's
     ///     ceiling (base + the summed Points of T15..tier: 4,500 at T15 ... 9,500 at T25); the chance follows the same weekly
-    ///     kill bands as the hunting rewards, on the tier's own gem weeks (4 at the floor, 2.5 at the ceiling);
+    ///     kill bands as the hunting rewards, on the tier's own gem weeks (4 at the floor, 2.5 at the ceiling); past both bands
+    ///     the second band's chance goes on for the rest of the week (owner 2026-12-03: no hard stop for the attack skills,
+    ///     TriuneEarning.SkillChance; '/zonecontrol triune skillstop on' stops them there with Creature / Item / Life);
     ///   - the gem is stamped with its earner (AllowedActivator + "Earned by ...") and its tier (PropertyInt.EarnedGemTier);
     ///   - used by anyone else: consumed, nothing added, a line about who really earned it;
     ///   - used by the earner: +1 while the school is under the gem's OWN tier's ceiling (T15 gems keep working in T16 up to
@@ -176,7 +178,7 @@ namespace ACE.Server.Managers.ZoneControl
                 // the week's band, as it stood BEFORE this kill: the count TriuneEarning took at the death, ahead of its credit
                 // (the count itself is moved on the player's own thread); a kill it did not see reads the count as it is now
                 var killsBefore = victim.TriuneWeekKillsAtDeath ?? TriuneEarning.WeekKills(player, cfg);
-                var chance = TriuneEarning.GemChance(row, killsBefore);
+                var chance = TriuneEarning.SkillChance(cfg, row, killsBefore);   // past both bands: the second band's chance goes on
                 if (!(chance > 0))
                     return;
 
@@ -216,13 +218,14 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>
         /// The gem roll without the gem (owner 2026-11-25): each attack school at the tier's floor and under its ceiling rolls the
         /// tier's gem chance for this kill (the week count BEFORE the kill) and, on a hit, gains +1 straight onto its aug with one
-        /// chat line. Same pace, floor and ceiling as the gems; nothing to loot.
+        /// chat line. Same pace, floor and ceiling as the gems; nothing to loot. Past both weekly bands the second band's chance
+        /// goes on (TriuneEarning.SkillChance, owner 2026-12-03) unless 'skillstop' is on.
         /// </summary>
         public static void AutoGain(Player player, TriuneEarning.Config cfg, int tier, TriuneTierRow row, double killsBefore)
         {
             if (player == null || row == null || row.Points <= 0 || cfg.GemsAsLoot || !GemsDropAt(cfg, tier))
                 return;
-            var chance = TriuneEarning.GemChance(row, killsBefore);
+            var chance = TriuneEarning.SkillChance(cfg, row, killsBefore);
             if (!(chance > 0))
                 return;
 
