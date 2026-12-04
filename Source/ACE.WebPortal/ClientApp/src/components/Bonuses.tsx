@@ -109,12 +109,16 @@ export default function Bonuses() {
   const [busy, setBusy] = useState(false)
   const [now, setNow] = useState(Date.now())
 
+  // overlapping loads (Refresh while a write reloads): only the newest one may publish its overview or error
+  const loadSeq = useRef(0)
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current
     try {
       setError(null)
-      setData(await api.get<Overview>('/api/bonuses/overview'))
+      const overview = await api.get<Overview>('/api/bonuses/overview')
+      if (seq === loadSeq.current) setData(overview)
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to load bonuses.')
+      if (seq === loadSeq.current) setError(e instanceof Error ? e.message : 'Failed to load bonuses.')
     }
   }, [])
 
