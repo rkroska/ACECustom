@@ -54,6 +54,8 @@ export const STAGES: { id: StageId; label: string; levels: string; blurb: string
   },
 ]
 
+type FeatureKey = keyof BeyondRetailData['features']
+
 export interface SystemCard {
   id: string
   name: string
@@ -71,8 +73,10 @@ export interface SystemCard {
   commands?: string[]
   /** Systems this one feeds or relies on (ids). */
   links?: string[]
-  /** The live feature switch that must be on for the card to show. */
-  feature?: keyof BeyondRetailData['features']
+  /** The live feature switch that must be on for the card to show; with a list, any one of them. */
+  feature?: FeatureKey | FeatureKey[]
+  /** Changes to the card once the live switches are known (for a card that covers more than one switch). */
+  live?: (d: BeyondRetailData) => Partial<SystemCard>
   /** Game icon id (Icon DID), shown through /api/icon/{id}. */
   icon: number
   /** True keeps the card off the page (not released yet). */
@@ -240,7 +244,12 @@ export const SYSTEMS: SystemCard[] = [
     name: 'Pet Bond & Potency',
     category: 'pets',
     stage: 'beyond',
-    feature: 'petBond',
+    feature: ['petBond', 'petPotency'],
+    live: d => !d.features.petPotency
+      ? { name: 'Pet Bond', here: 'Your bonded pet levels up its bond from the damage it deals and becomes steadier and stronger.' }
+      : !d.features.petBond
+        ? { name: 'Pet Potency', pitch: 'Pets you can train to keep up in the endgame.', here: 'Savage Echo crystals dropped from your pet\'s kills train extra Potency into it.' }
+        : {},
     pitch: 'Pets that grow with you and keep up in the endgame.',
     retail: 'Did not exist.',
     here: 'Your bonded pet levels up its bond from the damage it deals and becomes steadier and stronger. Savage Echo crystals dropped from your pet\'s kills train extra Potency into it.',
@@ -383,3 +392,9 @@ export const LOOPS: { title: string; steps: string[] }[] = [
   { title: 'The pet loop', steps: ['pets', 'bond', 'breeding'] },
   { title: 'The currency loop', steps: ['tiers', 'coins', 'bank', 'charms'] },
 ]
+
+/** True when the card's switch is on (any one of a list). */
+export function featureOn(feature: FeatureKey | FeatureKey[] | undefined, d: BeyondRetailData): boolean {
+  if (!feature) return true
+  return (Array.isArray(feature) ? feature : [feature]).some(k => d.features[k])
+}

@@ -1,9 +1,9 @@
-import { ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { KeyboardEvent as ReactKeyboardEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { AlertTriangle, ArrowRight, ChevronRight, Compass, ExternalLink, MessageCircle, Search, Sparkles, Terminal, X } from 'lucide-react'
 import { cn } from '../../utils/cn'
 import { useBeyondRetail, BeyondRetailData } from './beyondRetailApi'
-import { CATEGORIES, CategoryId, LOOPS, STAGES, StageId, SYSTEMS, SystemCard } from './systems'
+import { CATEGORIES, CategoryId, LOOPS, STAGES, StageId, SYSTEMS, SystemCard, featureOn } from './systems'
 import { FEATURED, SCREENSHOT_DIR, SERVER_LINKS } from './links'
 
 /**
@@ -33,9 +33,12 @@ export default function BeyondRetail() {
   const [open, setOpen] = useState<string | null>(null)
   const atlasRef = useRef<HTMLDivElement>(null)
 
-  // A system shows unless its live switch says it is off (while loading, everything shows).
+  // A system shows unless its live switch says it is off (while loading, or if the switches could not be read, everything
+  // shows and the error notice says so). A card covering several switches adjusts its text to the ones that are on.
   const systems = useMemo(
-    () => SYSTEMS.filter(s => !s.hidden && (!s.feature || !data || data.features[s.feature])),
+    () => SYSTEMS
+      .filter(s => !s.hidden && (!data || featureOn(s.feature, data)))
+      .map(s => (data && s.live ? { ...s, ...s.live(data) } : s)),
     [data]
   )
   const byId = useMemo(() => new Map(systems.map(s => [s.id, s])), [systems])
@@ -52,7 +55,7 @@ export default function BeyondRetail() {
         {error && (
           <div className="flex items-center gap-2 text-sm text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-4 py-3">
             <AlertTriangle className="w-4 h-4 shrink-0" />
-            Live numbers could not be loaded ({error}). Everything below is still accurate, just without the figures.
+            Live numbers could not be loaded ({error}). Below is every system without its figures; a few may be switched off on the server right now.
           </div>
         )}
 
@@ -330,16 +333,34 @@ function Detail({ system: s, data, byId, onOpen, onClose }: { system: SystemCard
   const facts = data && s.facts ? s.facts(data) : []
   const related = (s.links ?? []).map(id => byId.get(id)).filter((x): x is SystemCard => !!x)
 
+  const panelRef = useRef<HTMLElement>(null)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
+  // Keyboard focus moves into the drawer while it is open, Tab stays inside it, and closing gives focus back to the
+  // control that opened it.
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null
+    panelRef.current?.focus()
+    return () => opener?.focus?.()
+  }, [])
+  useEffect(() => { panelRef.current?.focus() }, [s.id])
+  const trapTab = (e: ReactKeyboardEvent) => {
+    if (e.key !== 'Tab' || !panelRef.current) return
+    const items = Array.from(panelRef.current.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'))
+    if (items.length === 0) { e.preventDefault(); return }
+    const first = items[0], last = items[items.length - 1]
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === panelRef.current)) { e.preventDefault(); last.focus() }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+  }
+
   return (
-    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={s.name}>
+    <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true" aria-label={s.name} onKeyDown={trapTab}>
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <aside className="relative w-full max-w-lg h-full bg-neutral-950 border-l border-neutral-800 overflow-y-auto p-6 md:p-8 space-y-6 shadow-2xl">
+      <aside ref={panelRef} tabIndex={-1} className="outline-none relative w-full max-w-lg h-full bg-neutral-950 border-l border-neutral-800 overflow-y-auto p-6 md:p-8 space-y-6 shadow-2xl">
         <div className="flex items-start justify-between gap-4">
           <div className="flex items-center gap-4">
             <div className="w-16 h-16 shrink-0 rounded-2xl bg-neutral-900 border border-neutral-700/60 flex items-center justify-center">
@@ -355,7 +376,7 @@ function Detail({ system: s, data, byId, onOpen, onClose }: { system: SystemCard
 
         <p className="text-base text-neutral-200 leading-relaxed">{s.pitch}</p>
 
-        <Shot file={`${s.id}.jpg`} alt={`${s.name} in game`} className="w-full rounded-xl border border-neutral-800" />
+        <Shot key={s.id} file={`${s.id}.jpg`} alt={`${s.name} in game`} className="w-full rounded-xl border border-neutral-800" />
 
         <div className="grid gap-3">
           <div className="rounded-xl border border-neutral-800 bg-neutral-900/50 p-4">
@@ -420,7 +441,7 @@ function Featured({ data }: { data: BeyondRetailData | null }) {
           : 'On top of every retail quest, there is a large library of new content. A few to start with:'}
       />
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        {FEATURED.map(f => (
+        {FEATURED.filter(f => !f.feature || !data || data.features[f.feature]).map(f => (
           <div key={f.title} className="bg-neutral-900/70 border border-neutral-800 rounded-2xl p-5 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-black uppercase tracking-wider text-orange-300">{f.tag}</span>

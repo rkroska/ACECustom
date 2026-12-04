@@ -1,3 +1,5 @@
+import type { BeyondRetailData } from './beyondRetailApi'
+
 /**
  * Calls to action on the Beyond Retail page. FILL THESE IN before the page goes public:
  * a button whose link is empty is shown greyed out as "coming soon".
@@ -24,11 +26,12 @@ export const SCREENSHOT_DIR = '/beyond-retail'
  * Hand-picked highlights for the "Things to do" strip. Keep them spoiler free (no walkthroughs, no exact
  * rewards) and list only content that is live on the production server.
  */
-export const FEATURED: { title: string; tag: string; text: string; icon: number }[] = [
+export const FEATURED: { title: string; tag: string; text: string; icon: number; feature?: keyof BeyondRetailData['features'] }[] = [
   {
     tag: 'Pets',
     title: 'The Seedy Motel',
     icon: 100667460,
+    feature: 'breeding',
     text: 'Bring two well-bonded pets to the motel off Lin and see what the next generation looks like. Some babies come out a colour nobody has seen before.',
   },
   {
@@ -47,6 +50,7 @@ export const FEATURED: { title: string; tag: string; text: string; icon: number 
     tag: 'Collection',
     title: 'Hunt for shinies',
     icon: 100671751,
+    feature: 'pets',
     text: 'Every species has rare shiny colours. Catch them for your log and climb the shiny leaderboard.',
   },
 ]
