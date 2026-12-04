@@ -135,8 +135,8 @@ namespace ACE.Server.WorldObjects
         }
 
         /// <summary>
-        /// Whether his player is still here for him: online and in the world, not in portal space, and within the pet leash
-        /// (pet_owner_max_follow_distance_m). A portal, a recall or a death takes them out of it.
+        /// Whether his player is still here for him: online and in the world, not in portal space, in his variation, and within
+        /// the pet leash (pet_owner_max_follow_distance_m). A portal, a recall, a death or a variation change takes them out of it.
         /// </summary>
         public bool IsWithPlayer()
         {
@@ -144,6 +144,11 @@ namespace ACE.Server.WorldObjects
             if (player == null || player.IsLoggingOut || player.Teleporting || player.PhysicsObj == null || PhysicsObj == null
                 || player.CurrentLandblock == null || CurrentLandblock == null
                 || !ReferenceEquals(PlayerManager.GetOnlinePlayer(PlayerGuid), player))
+                return false;
+
+            // the physics distance ignores the variation: a sibling layer at the same coordinates is not with his player
+            if (!VariationManager.SameVariationForVisibility(VariationManager.GetEffectiveVariationForVisibility(this),
+                    VariationManager.GetEffectiveVariationForVisibility(player)))
                 return false;
 
             return GetCylinderDistance(player) <= PetFollowMaxDistanceMeters;

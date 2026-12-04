@@ -20,7 +20,8 @@ namespace ACE.Server.Managers
     // reached he comes back and follows them again until they double-click him; then their ledger grows that slot, he names
     // the next quest - the count starting again - and leaves. So on to the last step (#10), after which he never comes again
     // unless the server adds a step. Bounties completed while he waits to be used don't count toward anything ("the count
-    // begins once the ledger upgrades").
+    // begins once the ledger upgrades"). While the ledger can't grow (no readable steps, or the cap at MaxSlots) whatever he
+    // was bringing waits - the quest, or the slot with its count - and he doesn't come for it until it can.
     //
     // Where a character stands is kept on the character: PropertyInt.ItemBountyLedgerQuest (LedgerQuest below), with
     // ItemBountyExtraSlots (slots grown) and ItemBountyGrowthProgress (the count). Only that state is saved; the projection
@@ -59,7 +60,7 @@ namespace ACE.Server.Managers
             Grew,
             /// <summary>The ledger grew its last slot.</summary>
             GrewLast,
-            /// <summary>The ledger can't grow after all (the server's steps changed meanwhile).</summary>
+            /// <summary>The ledger can't grow right now (the server's steps or cap changed meanwhile): what he brought waits.</summary>
             NoRoom,
         }
 
@@ -125,8 +126,9 @@ namespace ACE.Server.Managers
         /// <summary>
         /// What using Silas does. With the quest (Offer): it starts, the count at 0 (Hunting). With the slot (Reward): the
         /// ledger grows it, and the next quest starts at 0 (Hunting) - or, at the last step, the ledger is done (Done). If the
-        /// ledger can't grow any more by then (the server's steps changed), Done and NoRoom, nothing else changes. Any other
-        /// state: he had nothing (Leave), nothing changes. Bad stored values (below 0) read as 0.
+        /// ledger can't grow right now (CanGrow: the server's steps or cap changed meanwhile), NoRoom and nothing changes: the
+        /// quest or the slot - with its count - waits for him to bring it again once it can (SilasWanted). Any other state: he
+        /// had nothing (Leave), nothing changes. Bad stored values (below 0) read as 0.
         /// </summary>
         internal static (LedgerQuest Quest, int Extra, int Progress, SilasNews News) QuestUsed(LedgerQuest quest, int extra, int progress,
             IReadOnlyList<int> steps, long setting)
@@ -137,7 +139,7 @@ namespace ACE.Server.Managers
                 return (quest, extra, progress, SilasNews.Leave);
 
             if (!CanGrow(extra, steps, setting))
-                return (LedgerQuest.Done, extra, progress, SilasNews.NoRoom);
+                return (quest, extra, progress, SilasNews.NoRoom);
 
             if (quest == LedgerQuest.Offer)
                 return (LedgerQuest.Hunting, extra, 0, extra == 0 ? SilasNews.FirstQuest : SilasNews.Quest);
@@ -184,14 +186,15 @@ namespace ACE.Server.Managers
 
         /// <summary>
         /// What the Projection of Silas says when he is used, a tell per line, for a ledger that has <paramref name="extra"/>
-        /// slots grown after it (QuestUsed). A dark, stealthy bounty hunter (the owner, 2026-12-04). Plain ASCII.
+        /// slots grown after it (QuestUsed). <paramref name="done"/>: the bounties the quest just finished took - the count
+        /// recorded when it was done, which a step changed since doesn't alter. A dark, stealthy bounty hunter (the owner,
+        /// 2026-12-04). Plain ASCII.
         /// </summary>
-        internal static string[] SilasLines(SilasNews news, int extra, IReadOnlyList<int> steps, long setting)
+        internal static string[] SilasLines(SilasNews news, int extra, int done, IReadOnlyList<int> steps, long setting)
         {
             extra = Math.Max(0, extra);
             var max = MaxActive(setting, extra);
-            var next = extra < steps.Count ? steps[extra] : 0;            // the next quest's count
-            var done = extra >= 1 && extra - 1 < steps.Count ? steps[extra - 1] : 0;   // the step just done
+            var next = extra < steps.Count ? steps[extra] : 0;   // the next quest's count
 
             switch (news)
             {
@@ -216,12 +219,20 @@ namespace ACE.Server.Managers
                         $"And it can grow further. Complete {next:N0} more bounties and I will come back to open slot #{max + 1}. Good hunting.",
                     };
                 case SilasNews.GrewLast:
-                    return new[]
-                    {
-                        $"{done:N0} bounties. I had my doubts anyone would see it through. Hold out your ledger.",
-                        $"There. {max} bounties at once - as many as any ledger can hold.",
-                        "There is nothing left for me to teach you. Good hunting, bounty hunter.",
-                    };
+                    // "as many as any ledger can hold" only at MaxSlots: the server's steps may end below it
+                    return max >= MaxSlots
+                        ? new[]
+                        {
+                            $"{done:N0} bounties. I had my doubts anyone would see it through. Hold out your ledger.",
+                            $"There. {max} bounties at once - as many as any ledger can hold.",
+                            "There is nothing left for me to teach you. Good hunting, bounty hunter.",
+                        }
+                        : new[]
+                        {
+                            $"{done:N0} bounties, as promised. Hold out your ledger.",
+                            $"There. It holds {max} bounties at once now.",
+                            "That was the last of my quests for your ledger. Good hunting, bounty hunter.",
+                        };
                 case SilasNews.NoRoom:
                     return new[] { "Hm. Your ledger has no room left to grow. Nothing for me to do here - for now." };
                 default:
@@ -279,12 +290,19 @@ namespace ACE.Server.Managers
             return null;
         }
 
-        /// <summary>Whether the Projection of Silas still has something for this player: a quest to give, or a slot.</summary>
+        /// <summary>
+        /// Whether the Projection of Silas still has something for this player that he can hand over now: a quest to give, or a
+        /// slot - while the ledger can grow (CanGrow). While it can't, what he brings waits and he doesn't come for it.
+        /// </summary>
         internal static bool SilasWanted(Player player)
         {
             var quest = QuestOf(player);
-            return SilasOn && (quest == LedgerQuest.Offer || quest == LedgerQuest.Reward);
+            return SilasOn && (quest == LedgerQuest.Offer || quest == LedgerQuest.Reward) && CanHandOver(player);
         }
+
+        /// <summary>Whether this player's ledger can grow right now (CanGrow at the live steps and cap).</summary>
+        private static bool CanHandOver(Player player)
+            => CanGrow(ExtraSlots(player), GrowthSteps, ServerConfig.item_bounty_max_active.Value);
 
         /// <summary>
         /// Silas is needed (Offer, Reward): the projection is sent for (RequestSilas), or with none (SilasWeenie) it is settled
@@ -355,6 +373,10 @@ namespace ACE.Server.Managers
 
             try
             {
+                // the ledger can't grow right now: what he brings waits, and he doesn't come for it (not even by chat)
+                if (!CanHandOver(player))
+                    return;
+
                 if (SilasWeenie() == null)
                 {
                     SilasUsed(player, null);
@@ -395,6 +417,9 @@ namespace ACE.Server.Managers
             var progress = player.GetProperty(PropertyInt.ItemBountyGrowthProgress) ?? 0;
             var (newQuest, newExtra, newProgress, news) = QuestUsed(quest, extra, progress, steps, setting);
 
+            // what the finished quest took: the count recorded when it was done (a step changed since doesn't alter it)
+            var done = progress > 0 ? progress : extra < steps.Count ? steps[extra] : 0;
+
             if (newExtra != extra)
                 player.SetProperty(PropertyInt.ItemBountyExtraSlots, newExtra);
             StoreQuest(player, newQuest, newProgress);
@@ -417,7 +442,7 @@ namespace ACE.Server.Managers
             }
 
             if (silas != null)
-                silas.SpeakAndLeave(player, SilasLines(news, newExtra, steps, setting));
+                silas.SpeakAndLeave(player, SilasLines(news, newExtra, done, steps, setting));
             else
                 foreach (var line in ChatLines(news, newExtra, steps, setting))
                     Tell(player, line);
