@@ -1129,6 +1129,13 @@ namespace ACE.Entity.Enum.Properties
         /// time the ledger grows ("not cumulative": the next step counts from there). Unset = 0. 57713, free in EVERY
         /// Property enum.</summary>
         ItemBountyGrowthProgress = 57713,
+
+        /// <summary>Item bounties, on the CHARACTER (owner 2026-12-04): where the character stands in the Bounty Ledger's
+        /// growth quests with the Projection of Silas (ItemBounties.LedgerQuest): unset / 0 = not met yet (the next completed
+        /// bounty brings him), 1 = he has come with the quest for the next slot, 2 = the quest is on (completed bounties count,
+        /// ItemBountyGrowthProgress), 3 = the step is done and he has come with the slot, 4 = every slot grown. 57714, free
+        /// in EVERY Property enum.</summary>
+        ItemBountyLedgerQuest = 57714,
     }
 
     public static class PropertyIntExtensions

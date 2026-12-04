@@ -844,7 +844,9 @@ const Setup = ({ data, states, oddsError, health, healthError, canEdit, rereadin
         {(health.ledgerGrowth ?? []).length > 0
           ? <> Their Bounty Ledger grows one more slot at each step of <V>item_bounty_ledger_growth</V>
             ({(health.ledgerGrowth ?? []).map(n => n.toLocaleString()).join(', ')} completed bounties, the count starting again at each new
-            slot), up to {Math.min(health.maxSlots, health.maxActive + (health.ledgerGrowth ?? []).length)} slots.</>
+            slot), up to {Math.min(health.maxSlots, health.maxActive + (health.ledgerGrowth ?? []).length)} slots. Each step is a quest
+            from the Projection of Silas (<V>item_bounty_silas_wcid</V>), whom only that player sees: he brings it, and comes back
+            with the slot.</>
           : <> Their Bounty Ledger doesn't grow (<V>item_bounty_ledger_growth</V> is empty, or can't be read - see the server log).</>}
       </>,
     })

@@ -69,8 +69,10 @@ namespace ACE.Server.Managers
     /// (LandblockManager.RunOnThreadFor); the use-with-target handler already runs there.
     ///
     /// Every string here reaches the game client, so all of it is plain ASCII (CLAUDE.md): "->", never an arrow glyph.
+    ///
+    /// The ledger's growth steps are quests from the Projection of Silas: ItemBounties.Silas.cs.
     /// </summary>
-    public static class ItemBounties
+    public static partial class ItemBounties
     {
         /// <summary>A bounty's kind: any kill in the tier counts.</summary>
         public const int KindSweep = 1;
@@ -204,12 +206,13 @@ namespace ACE.Server.Managers
         //
         // A character starts with item_bounty_max_active slots (4). Their Bounty Ledger grows one more at each step of
         // item_bounty_ledger_growth - by default 100 completed bounties, then 500 MORE, 1,500, 4,000, 10,000 and 25,000 more -
-        // up to MaxSlots (10). Not cumulative: the count starts again at 0 each time the ledger grows. Later steps weigh more
-        // (owner 2026-12-04), as each slot grown lets a player complete bounties faster - a kill counts in every bounty going:
-        // each step is at least 2x the hunting of the one before (completions / slots held while earning it).
-        // Kept on the CHARACTER, like the slots (ItemBountyExtraSlots, ItemBountyGrowthProgress) - nothing lives on the
-        // ledger, so a replaced ledger loses nothing. A slot grown is never taken away. A bounty counts once, when it is paid
-        // and leaves its slot; an abandoned one never counts.
+        // up to MaxSlots (10). Each step is a QUEST from the Projection of Silas (owner 2026-12-04, ItemBounties.Silas.cs): he
+        // gives it, the count starts at 0 then ("not cumulative"), and when it is done he comes back with the slot and the next
+        // quest. Later steps weigh more (owner 2026-12-04), as each slot grown lets a player complete bounties faster - a kill
+        // counts in every bounty going: each step is at least 2x the hunting of the one before (completions / slots held while
+        // earning it). Kept on the CHARACTER, like the slots (ItemBountyExtraSlots, ItemBountyGrowthProgress,
+        // ItemBountyLedgerQuest) - nothing lives on the ledger, so a replaced ledger loses nothing. A slot grown is never taken
+        // away. A bounty counts once, when it is paid and leaves its slot; an abandoned one never counts.
 
         /// <summary>The most steps item_bounty_ledger_growth can have: a cap of 1 plus that many slots is MaxSlots.</summary>
         internal const int MaxGrowthSteps = MaxSlots - 1;
@@ -273,36 +276,8 @@ namespace ACE.Server.Managers
             => extra >= 0 && extra < steps.Count && MaxActive(setting, extra) < MaxSlots;
 
         /// <summary>
-        /// A ledger after <paramref name="completed"/> more completed bounties: the slots it has grown, its count toward the
-        /// next one, and how many it grew just now. Each step takes that many completions counted from the last time it grew
-        /// (the count starts again at 0). A step lowered below the count grows at the next completion; what was counted past
-        /// it isn't carried over. While the ledger can't grow (CanGrow: every step grown, MaxSlots reached, or no readable
-        /// steps) nothing is counted and the count is kept as it is. Bad stored values (below 0) read as 0. Pure; unit-tested.
-        /// </summary>
-        internal static (int Extra, int Progress, int Grew) Grow(int extra, int progress, int completed, IReadOnlyList<int> steps, long setting)
-        {
-            extra = Math.Max(0, extra);
-            progress = Math.Max(0, progress);
-            var grew = 0;
-            while (completed > 0 && CanGrow(extra, steps, setting))
-            {
-                var need = Math.Max(1, steps[extra] - progress);
-                if (completed < need)
-                {
-                    progress += completed;   // below steps[extra]: never overflows
-                    break;
-                }
-                completed -= need;
-                extra++;
-                grew++;
-                progress = 0;
-            }
-            return (extra, progress, grew);
-        }
-
-        /// <summary>
-        /// "Next slot (#5): 120 of 750 bounties completed" - how far a ledger is toward its next slot - or null when it can't
-        /// grow (CanGrow). A count past a lowered step shows as the step. Pure; unit-tested.
+        /// "Next slot (#5): 120 of 750 bounties completed" - how far a ledger is toward its next slot while its quest is on -
+        /// or null when it can't grow (CanGrow). A count past a lowered step shows as the step. Pure; unit-tested.
         /// </summary>
         internal static string GrowthLine(int extra, int progress, IReadOnlyList<int> steps, long setting)
         {
@@ -314,8 +289,9 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
-        /// What a ledger that has just grown to <paramref name="extra"/> extra slots says: the slot it grew, the new cap, and
-        /// what the next slot takes - or that it can't grow any further. Pure; unit-tested.
+        /// What a ledger that has just grown to <paramref name="extra"/> extra slots says when there is no Projection of Silas to
+        /// say it (item_bounty_silas_wcid 0, ChatLines): the slot it grew, the new cap, and what the next slot takes - or that it
+        /// can't grow any further. Pure; unit-tested.
         /// </summary>
         internal static string GrewText(int extra, IReadOnlyList<int> steps, long setting)
         {
@@ -330,10 +306,10 @@ namespace ACE.Server.Managers
         /// <summary>The slots this character's ledger has grown (ItemBountyExtraSlots); 0 for none, or no player.</summary>
         private static int ExtraSlots(Player player) => Math.Clamp(player?.GetProperty(PropertyInt.ItemBountyExtraSlots) ?? 0, 0, MaxSlots);
 
-        /// <summary>This character's GrowthLine: how far their ledger is toward its next slot, or null.</summary>
+        /// <summary>This character's ledger line: where they stand in their ledger's growth quest (QuestLine), or null.</summary>
         private static string GrowthLineFor(Player player)
-            => player == null ? null : GrowthLine(ExtraSlots(player), player.GetProperty(PropertyInt.ItemBountyGrowthProgress) ?? 0,
-                GrowthSteps, ServerConfig.item_bounty_max_active.Value);
+            => player == null ? null : QuestLine(QuestOf(player), ExtraSlots(player), player.GetProperty(PropertyInt.ItemBountyGrowthProgress) ?? 0,
+                GrowthSteps, ServerConfig.item_bounty_max_active.Value, SilasOn);
 
         /// <summary>
         /// The slot a new bounty takes: the lowest free one of #1..#<paramref name="max"/>; null while <paramref name="max"/>
@@ -1188,15 +1164,15 @@ namespace ACE.Server.Managers
                         due.Add(s);
 
                 var pay = TakeDue(player, slots, due, reachedNow);
-                // each one paid counts toward the ledger's next slot - before the save, so the tracker it pushes lists a slot
-                // grown now
-                var grew = CountCompleted(player, pay.Count);
+                // each one paid counts toward the ledger's growth quest (ItemBounties.Silas.cs), stored with the slots
+                var silas = CountCompleted(player, pay.Count);
 
                 // Saved BEFORE anything is handed over: a failure while giving can never pay the same bounty twice.
                 SaveSlots(player, slots);
                 PayOut(player, pay, slots.Count);
-                if (grew > 0)
-                    TellGrew(player);
+                // the Projection of Silas comes after the payout lines: with the quest for the next slot, or with the slot
+                if (silas)
+                    SilasCome(player);
             }
             catch (Exception ex)
             {
@@ -1281,45 +1257,35 @@ namespace ACE.Server.Managers
             var pay = TakeDue(owner, slots, waiting, new HashSet<string>());
             if (pay.Count == 0)
                 return;
-            var grew = CountCompleted(owner, pay.Count);
+            var silas = CountCompleted(owner, pay.Count);
             SaveSlots(owner, slots);
             PayOut(owner, pay, slots.Count);
-            if (grew > 0)
-                TellGrew(owner);
+            if (silas)
+                SilasCome(owner);
         }
 
         /// <summary>
-        /// Counts <paramref name="completed"/> bounties just paid (each out of its slot) toward the character's next ledger
-        /// slot (Grow) and stores the result on the character. Returns how many slots the ledger grew. On the player's thread,
-        /// BEFORE SaveSlots: the tracker display it pushes already lists a slot grown now, and the periodic save keeps the
-        /// slots and the count together.
+        /// Counts <paramref name="completed"/> bounties just paid (each out of its slot) toward the character's ledger growth
+        /// quest (QuestCompleted, ItemBounties.Silas.cs) and stores where they stand on the character. TRUE when the
+        /// Projection of Silas should come now (SilasCome, after the payout lines): at the first completed bounty, with the
+        /// quest for the next slot, and when the quest is done, with the slot. On the player's thread, BEFORE SaveSlots, so the
+        /// periodic save keeps the slots and the quest together.
         /// </summary>
-        private static int CountCompleted(Player player, int completed)
+        private static bool CountCompleted(Player player, int completed)
         {
             if (player == null || completed <= 0)
-                return 0;
+                return false;
 
-            var extra = player.GetProperty(PropertyInt.ItemBountyExtraSlots) ?? 0;
+            var quest = QuestOf(player);
             var progress = player.GetProperty(PropertyInt.ItemBountyGrowthProgress) ?? 0;
-            var (newExtra, newProgress, grew) = Grow(extra, progress, completed, GrowthSteps, ServerConfig.item_bounty_max_active.Value);
+            var (newQuest, newProgress, call) = QuestCompleted(quest, ExtraSlots(player), progress, completed, GrowthSteps,
+                ServerConfig.item_bounty_max_active.Value);
 
-            if (newExtra != extra)
-                player.SetProperty(PropertyInt.ItemBountyExtraSlots, newExtra);
-            if (newProgress != progress)
-            {
-                if (newProgress == 0)
-                    player.RemoveProperty(PropertyInt.ItemBountyGrowthProgress);
-                else
-                    player.SetProperty(PropertyInt.ItemBountyGrowthProgress, newProgress);
-            }
-            if (grew > 0)
-                log.Info($"[ItemBounty] ledger grew {player.Name}: {extra} -> {newExtra} extra slot(s), {MaxActiveFor(player)} bounties at once");
-            return grew;
+            StoreQuest(player, newQuest, newProgress);
+            if (newQuest != quest)
+                log.Info($"[ItemBounty] ledger quest {player.Name}: {quest} -> {newQuest} ({newProgress} counted, {ExtraSlots(player)} extra slot(s))");
+            return call;
         }
-
-        /// <summary>The ledger grew: which slot, the new cap, and what the next slot takes (GrewText).</summary>
-        private static void TellGrew(Player player)
-            => Tell(player, GrewText(ExtraSlots(player), GrowthSteps, ServerConfig.item_bounty_max_active.Value));
 
         // ── /bounty (BountyCommands) ─────────────────────────────────────────
 

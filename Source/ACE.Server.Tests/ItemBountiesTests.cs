@@ -96,6 +96,7 @@ namespace ACE.Server.Tests
             Assert.AreEqual(60L, ServerConfig.item_bounty_confirm_seconds.Default);
             Assert.AreEqual(98760483L, ServerConfig.item_bounty_ledger_wcid.Default);
             Assert.AreEqual("100,500,1500,4000,10000,25000", ServerConfig.item_bounty_ledger_growth.Default);
+            Assert.AreEqual(98760485L, ServerConfig.item_bounty_silas_wcid.Default, "the Projection of Silas, 2026-12-04-00-Projection-Of-Silas.sql");
         }
 
         // -- slot names --
@@ -248,29 +249,188 @@ namespace ACE.Server.Tests
         }
 
         /// <summary>
-        /// The owner's rule: 100 completed bounties grow slot #5, then the count starts again - 500 MORE grow #6, then 1,500,
-        /// 4,000, 10,000 and 25,000 more grow #7 to #10 (41,100 in all) - and then it stops.
+        /// The owner's rule (2026-12-04), each step a quest from the Projection of Silas: the first completed bounty brings him
+        /// with the quest; using him starts it at 0; 100 completed bounties bring him back with slot #5, and using him grows it
+        /// and starts the next quest at 0 - 500 MORE for #6, then 1,500, 4,000, 10,000 and 25,000 more for #7 to #10 (41,100
+        /// in all) - and then he never comes again.
         /// </summary>
         [TestMethod]
-        public void Growth_CountStartsAgainAtEachSlot()
+        public void LedgerQuest_EachStepIsAQuestFromSilas()
         {
-            Assert.AreEqual((0, 99, 0), ItemBounties.Grow(0, 0, 99, OwnerSteps, 4), "one short of the first step");
-            Assert.AreEqual((1, 0, 1), ItemBounties.Grow(0, 99, 1, OwnerSteps, 4), "the 100th grows slot #5 and the count starts again");
-            Assert.AreEqual((1, 499, 0), ItemBounties.Grow(1, 0, 499, OwnerSteps, 4), "not cumulative: 100 + 499 isn't the 6th");
-            Assert.AreEqual((2, 0, 1), ItemBounties.Grow(1, 499, 1, OwnerSteps, 4));
-            Assert.AreEqual((3, 0, 1), ItemBounties.Grow(2, 0, 1500, OwnerSteps, 4));
-            Assert.AreEqual((4, 0, 1), ItemBounties.Grow(3, 0, 4000, OwnerSteps, 4));
-            Assert.AreEqual((5, 0, 1), ItemBounties.Grow(4, 0, 10000, OwnerSteps, 4));
-            Assert.AreEqual((5, 24999, 0), ItemBounties.Grow(5, 0, 24999, OwnerSteps, 4));
-            Assert.AreEqual((6, 0, 1), ItemBounties.Grow(5, 24999, 1, OwnerSteps, 4), "the 10th slot");
-            Assert.AreEqual((6, 0, 0), ItemBounties.Grow(6, 0, 1000, OwnerSteps, 4), "every step grown: nothing more to count");
+            const ItemBounties.LedgerQuest None = ItemBounties.LedgerQuest.None, Offer = ItemBounties.LedgerQuest.Offer,
+                Hunting = ItemBounties.LedgerQuest.Hunting, Reward = ItemBounties.LedgerQuest.Reward, Done = ItemBounties.LedgerQuest.Done;
 
-            Assert.AreEqual((6, 0, 6), ItemBounties.Grow(0, 0, 41100, OwnerSteps, 4), "41,100 in all");
-            Assert.AreEqual((5, 24999, 5), ItemBounties.Grow(0, 0, 41099, OwnerSteps, 4));
-            Assert.AreEqual((1, 1, 1), ItemBounties.Grow(0, 99, 2, OwnerSteps, 4), "a second bounty done on the same kill as the 100th counts toward #6");
+            Assert.AreEqual((Offer, 0, true), ItemBounties.QuestCompleted(None, 0, 0, 1, OwnerSteps, 4), "the next completed bounty brings him");
+            Assert.AreEqual((Offer, 0, true), ItemBounties.QuestCompleted(None, 0, 0, 3, OwnerSteps, 4), "three at once: still only he comes");
+            Assert.AreEqual((Hunting, 0, 0, ItemBounties.SilasNews.FirstQuest), ItemBounties.QuestUsed(Offer, 0, 0, OwnerSteps, 4), "used: the quest starts at 0");
 
-            for (var extra = 0; extra <= OwnerSteps.Length; extra++)
-                Assert.AreEqual(4 + extra, ItemBounties.MaxActive(4, extra), "a slot per step on top of item_bounty_max_active");
+            // every step: count to it, he comes, used: the slot, the next quest at 0
+            int extra = 0, completedInAll = 0;
+            foreach (var step in OwnerSteps)
+            {
+                Assert.AreEqual((Hunting, step - 1, false), ItemBounties.QuestCompleted(Hunting, extra, 0, step - 1, OwnerSteps, 4), $"one short of {step}");
+                Assert.AreEqual((Reward, step, true), ItemBounties.QuestCompleted(Hunting, extra, step - 1, 1, OwnerSteps, 4), $"the {step}th brings him with the slot");
+                completedInAll += step;
+
+                var (quest, grown, count, news) = ItemBounties.QuestUsed(Reward, extra, step, OwnerSteps, 4);
+                Assert.AreEqual(extra + 1, grown, "used: the ledger grows the slot");
+                Assert.AreEqual(0, count, "the next quest counts from 0: not cumulative");
+                var last = grown == OwnerSteps.Length;
+                Assert.AreEqual(last ? Done : Hunting, quest);
+                Assert.AreEqual(last ? ItemBounties.SilasNews.GrewLast : ItemBounties.SilasNews.Grew, news);
+                extra = grown;
+            }
+            Assert.AreEqual(41100, completedInAll, "41,100 in all");
+            Assert.AreEqual(ItemBounties.MaxSlots, ItemBounties.MaxActive(4, extra), "the 10th slot");
+            Assert.AreEqual((Done, 0, false), ItemBounties.QuestCompleted(Done, extra, 0, 1000, OwnerSteps, 4), "every step grown: he never comes again");
+        }
+
+        /// <summary>
+        /// While Silas is on his way - with the quest or with the slot - nothing counts ("the count begins once the ledger
+        /// upgrades"); a second bounty done on the same kill as the last one isn't carried over; and only Offer and Reward
+        /// have anything for him to do when he is used.
+        /// </summary>
+        [TestMethod]
+        public void LedgerQuest_NothingCountsWhileHeWaits()
+        {
+            const ItemBounties.LedgerQuest None = ItemBounties.LedgerQuest.None, Offer = ItemBounties.LedgerQuest.Offer,
+                Hunting = ItemBounties.LedgerQuest.Hunting, Reward = ItemBounties.LedgerQuest.Reward, Done = ItemBounties.LedgerQuest.Done;
+
+            Assert.AreEqual((Offer, 0, false), ItemBounties.QuestCompleted(Offer, 0, 0, 5, OwnerSteps, 4), "the quest not taken yet: not counted");
+            Assert.AreEqual((Reward, 100, false), ItemBounties.QuestCompleted(Reward, 0, 100, 7, OwnerSteps, 4), "the slot not taken yet: not counted toward #6");
+            Assert.AreEqual((Reward, 100, true), ItemBounties.QuestCompleted(Hunting, 0, 99, 2, OwnerSteps, 4), "two on the kill that makes 100: the second is not carried over");
+
+            foreach (var quest in new[] { None, Hunting, Done })
+                Assert.AreEqual((quest, 1, 40, ItemBounties.SilasNews.Leave), ItemBounties.QuestUsed(quest, 1, 40, OwnerSteps, 4), $"{quest}: he had nothing, nothing changes");
+        }
+
+        /// <summary>
+        /// A step lowered below a count is done at the next completion; with no steps, or no room under MaxSlots, nothing is
+        /// counted and the count is kept, and he doesn't come; a step added after the last brings him again; if the ledger
+        /// can't grow by the time he is used, he says so and nothing grows; bad stored values read as 0.
+        /// </summary>
+        [TestMethod]
+        public void LedgerQuest_Edges()
+        {
+            const ItemBounties.LedgerQuest None = ItemBounties.LedgerQuest.None, Offer = ItemBounties.LedgerQuest.Offer,
+                Hunting = ItemBounties.LedgerQuest.Hunting, Reward = ItemBounties.LedgerQuest.Reward, Done = ItemBounties.LedgerQuest.Done;
+            var lowered = new[] { 100, 300, 1500, 4000, 10000, 25000 };
+
+            Assert.AreEqual((Reward, 300, true), ItemBounties.QuestCompleted(Hunting, 1, 400, 1, lowered, 4), "lowered below the count: done at the next one");
+            Assert.AreEqual((Hunting, 200, false), ItemBounties.QuestCompleted(Hunting, 1, 200, 5, Array.Empty<int>(), 4), "no steps (empty or unreadable): not counted, and kept");
+            Assert.AreEqual((None, 10, false), ItemBounties.QuestCompleted(None, 0, 10, 5, OwnerSteps, 10), "item_bounty_max_active already 10: no room, he doesn't come");
+            Assert.AreEqual((Hunting, 0, false), ItemBounties.QuestCompleted(Hunting, 2, 0, 5, OwnerSteps, 8), "8 + 2 = 10: full");
+            Assert.AreEqual((Reward, 500, true), ItemBounties.QuestCompleted(Hunting, 1, 499, 1, OwnerSteps, 8), "8 + 1 = 9 still has the 10th to earn");
+            Assert.AreEqual((Offer, 0, true), ItemBounties.QuestCompleted(Done, 2, 0, 1, OwnerSteps, 4), "done, then the server added a step: he comes again");
+            Assert.AreEqual((Hunting, 2, 0, ItemBounties.SilasNews.Quest), ItemBounties.QuestUsed(Offer, 2, 0, OwnerSteps, 4), "a quest for someone he has met");
+            Assert.AreEqual((Done, 6, 30, ItemBounties.SilasNews.NoRoom), ItemBounties.QuestUsed(Reward, 6, 30, OwnerSteps, 4), "no step left when used: nothing grows");
+            Assert.AreEqual((Done, 0, 0, ItemBounties.SilasNews.NoRoom), ItemBounties.QuestUsed(Offer, 0, 0, Array.Empty<int>(), 4));
+            Assert.AreEqual((Offer, 0, true), ItemBounties.QuestCompleted(None, -3, -7, 5, OwnerSteps, 4), "bad stored values read as 0");
+            Assert.AreEqual((Hunting, 0, false), ItemBounties.QuestCompleted(Hunting, 0, -7, 0, OwnerSteps, 4), "nothing completed: nothing changes");
+            Assert.AreEqual((Hunting, 7, 0, ItemBounties.SilasNews.Grew), ItemBounties.QuestUsed(Reward, 6, 0, Enumerable.Repeat(10, 9).ToArray(), 1),
+                "a cap of 1 and nine steps: the 8th slot grown, the 9th still to come");
+
+            Assert.AreEqual(ItemBounties.MaxSlots, ItemBounties.MaxActive(4, 99), "never past MaxSlots");
+            Assert.AreEqual(4, ItemBounties.MaxActive(4, -2), "a bad stored value adds nothing");
+            Assert.AreEqual(5, ItemBounties.MaxActive(0, 4), "item_bounty_max_active is held to 1 first");
+            Assert.AreEqual(ItemBounties.MaxSlots, ItemBounties.MaxActive(long.MaxValue, 4), "no overflow");
+        }
+
+        /// <summary>
+        /// What the ledger and /bounty say about the next slot in each state, with the Projection of Silas and without him;
+        /// what Silas says when used (a dark, stealthy bounty hunter); the chat lines without him. Plain ASCII, no "\r".
+        /// </summary>
+        [TestMethod]
+        public void LedgerQuest_Texts()
+        {
+            InEnUs(() =>
+            {
+                Assert.AreEqual("Next slot (#5): complete a bounty and the Projection of Silas will find you with its quest",
+                    ItemBounties.QuestLine(ItemBounties.LedgerQuest.None, 0, 0, OwnerSteps, 4, true));
+                Assert.AreEqual("Next slot (#5): the Projection of Silas has its quest for you - double-click him",
+                    ItemBounties.QuestLine(ItemBounties.LedgerQuest.Offer, 0, 0, OwnerSteps, 4, true));
+                Assert.AreEqual("Next slot (#6): 120 of 500 bounties completed", ItemBounties.QuestLine(ItemBounties.LedgerQuest.Hunting, 1, 120, OwnerSteps, 4, true));
+                Assert.AreEqual("Next slot (#6): done - double-click the Projection of Silas to grow your ledger",
+                    ItemBounties.QuestLine(ItemBounties.LedgerQuest.Reward, 1, 500, OwnerSteps, 4, true));
+                Assert.AreEqual("Next slot (#5): its quest starts at your next completed bounty", ItemBounties.QuestLine(ItemBounties.LedgerQuest.None, 0, 0, OwnerSteps, 4, false),
+                    "no projection: worded without him");
+                Assert.IsNull(ItemBounties.QuestLine(ItemBounties.LedgerQuest.Done, 6, 0, OwnerSteps, 4, true), "every step grown: nothing to say");
+                Assert.IsNull(ItemBounties.QuestLine(ItemBounties.LedgerQuest.Hunting, 0, 0, Array.Empty<int>(), 4, true), "no steps");
+
+                var first = ItemBounties.SilasLines(ItemBounties.SilasNews.FirstQuest, 0, OwnerSteps, 4);
+                Assert.AreEqual(3, first.Length);
+                StringAssert.Contains(first[0], "The name is Silas");
+                StringAssert.Contains(first[0], "no eyes but yours can see me");
+                StringAssert.Contains(first[1], "held to 4 bounties at a time");
+                Assert.AreEqual("Complete 100 bounties and I will find you again, and open a fifth slot in your ledger. The count starts now.", first[2]);
+
+                var grew = ItemBounties.SilasLines(ItemBounties.SilasNews.Grew, 1, OwnerSteps, 4);
+                Assert.AreEqual("100 bounties, as promised. Hold out your ledger.", grew[0]);
+                Assert.AreEqual("There. It holds 5 bounties at once now.", grew[1]);
+                Assert.AreEqual("And it can grow further. Complete 500 more bounties and I will come back to open slot #6. Good hunting.", grew[2]);
+
+                var last = ItemBounties.SilasLines(ItemBounties.SilasNews.GrewLast, 6, OwnerSteps, 4);
+                StringAssert.StartsWith(last[0], "25,000 bounties.");
+                StringAssert.Contains(last[1], "10 bounties at once - as many as any ledger can hold");
+                Assert.AreEqual(0, ItemBounties.SilasLines(ItemBounties.SilasNews.Leave, 1, OwnerSteps, 4).Length, "nothing to say: he just goes");
+
+                Assert.AreEqual("Your Bounty Ledger can grow: complete 100 bounties, counted from now, to open slot #5.",
+                    ItemBounties.ChatLines(ItemBounties.SilasNews.FirstQuest, 0, OwnerSteps, 4).Single());
+                Assert.AreEqual(ItemBounties.GrewText(1, OwnerSteps, 4), ItemBounties.ChatLines(ItemBounties.SilasNews.Grew, 1, OwnerSteps, 4).Single());
+                Assert.AreEqual(0, ItemBounties.ChatLines(ItemBounties.SilasNews.NoRoom, 6, OwnerSteps, 4).Length);
+
+                Assert.AreEqual("fifth", ItemBounties.Ordinal(5));
+                Assert.AreEqual("tenth", ItemBounties.Ordinal(10));
+                Assert.AreEqual("#11", ItemBounties.Ordinal(11));
+
+                var all = new List<string>();
+                foreach (ItemBounties.SilasNews news in Enum.GetValues(typeof(ItemBounties.SilasNews)))
+                    for (var extra = 0; extra <= OwnerSteps.Length; extra++)
+                    {
+                        all.AddRange(ItemBounties.SilasLines(news, extra, OwnerSteps, 4));
+                        all.AddRange(ItemBounties.ChatLines(news, extra, OwnerSteps, 4));
+                    }
+                foreach (ItemBounties.LedgerQuest quest in Enum.GetValues(typeof(ItemBounties.LedgerQuest)))
+                    foreach (var silas in new[] { true, false })
+                        all.Add(ItemBounties.QuestLine(quest, 2, 300, OwnerSteps, 4, silas) ?? "");
+                foreach (var t in all)
+                {
+                    Assert.IsFalse(t.Contains('\r'), "no carriage return: the client draws it as a music note");
+                    Assert.IsTrue(t.All(c => c >= 32 && c < 127), $"not plain ASCII: {t}");
+                }
+            });
+        }
+
+        /// <summary>A world object private to one player (the Projection of Silas, WorldObject_Private.cs).</summary>
+        private sealed class PrivateItem : GenericObject
+        {
+            public uint OwnerGuid;
+            public PrivateItem(Weenie weenie, ObjectGuid guid) : base(weenie, guid) { }
+            public override uint PrivateToPlayer => OwnerGuid;
+        }
+
+        /// <summary>
+        /// A private object is linked with its own player and nothing else - not another player, not any other object -
+        /// while two ordinary objects always may be; an object and itself always; a missing side is never the player.
+        /// </summary>
+        [TestMethod]
+        public void PrivateObjects_OnlyTheirOwnPlayer()
+        {
+            var owner = MakeItem(BountyWeenie(1));
+            var other = MakeItem(BountyWeenie(2));
+            var silas = new PrivateItem(BountyWeenie(3), new ObjectGuid(nextGuid++)) { OwnerGuid = owner.Guid.Full };
+            var someoneElses = new PrivateItem(BountyWeenie(4), new ObjectGuid(nextGuid++)) { OwnerGuid = other.Guid.Full };
+
+            Assert.IsTrue(WorldObject.PrivateAllows(owner, other), "two ordinary objects");
+            Assert.IsTrue(WorldObject.PrivateAllows(owner, silas), "his own player");
+            Assert.IsTrue(WorldObject.PrivateAllows(silas, owner), "either way round");
+            Assert.IsFalse(WorldObject.PrivateAllows(other, silas), "another player");
+            Assert.IsFalse(WorldObject.PrivateAllows(silas, other));
+            Assert.IsFalse(WorldObject.PrivateAllows(silas, someoneElses), "two private objects of different players");
+            Assert.IsTrue(WorldObject.PrivateAllows(silas, silas), "itself");
+            Assert.IsFalse(WorldObject.PrivateAllows(silas, null), "no world object behind the other side");
+            Assert.IsTrue(WorldObject.PrivateAllows(owner, null), "an ordinary object and a missing side");
+            Assert.AreEqual(0u, owner.PrivateToPlayer, "nothing is private unless its class says so");
         }
 
         /// <summary>
@@ -286,28 +446,6 @@ namespace ACE.Server.Tests
                 var ratio = hunting[i] / hunting[i - 1];
                 Assert.IsTrue(ratio >= 2.0, $"slot #{5 + i}: {ratio:0.00}x the step before");
             }
-        }
-
-        /// <summary>
-        /// A step lowered below a count grows at the next completion (what was counted past it isn't carried over); with no
-        /// steps, or no room left under MaxSlots, nothing is counted and the count is kept; bad stored values read as 0.
-        /// </summary>
-        [TestMethod]
-        public void Growth_Edges()
-        {
-            Assert.AreEqual((2, 0, 1), ItemBounties.Grow(1, 400, 1, new[] { 100, 300, 1500, 4000, 10000, 25000 }, 4), "lowered below the count: the next completion grows it");
-            Assert.AreEqual((1, 200, 0), ItemBounties.Grow(1, 200, 5, Array.Empty<int>(), 4), "no steps (empty or unreadable): not counted, and kept");
-            Assert.AreEqual((0, 10, 0), ItemBounties.Grow(0, 10, 5, OwnerSteps, 10), "item_bounty_max_active already 10: no room to grow");
-            Assert.AreEqual((2, 0, 0), ItemBounties.Grow(2, 0, 5, OwnerSteps, 8), "8 + 2 = 10: full");
-            Assert.AreEqual((2, 0, 1), ItemBounties.Grow(1, 499, 1, OwnerSteps, 8), "8 + 1 = 9 still grows the 10th");
-            Assert.AreEqual((0, 5, 0), ItemBounties.Grow(-3, -7, 5, OwnerSteps, 4), "bad stored values read as 0");
-            Assert.AreEqual((0, 0, 0), ItemBounties.Grow(0, 0, 0, OwnerSteps, 4), "nothing completed: nothing changes");
-            Assert.AreEqual((7, 0, 0), ItemBounties.Grow(7, 0, 5, OwnerSteps, 2), "more slots than steps (steps cut later): kept, nothing counted");
-
-            Assert.AreEqual(ItemBounties.MaxSlots, ItemBounties.MaxActive(4, 99), "never past MaxSlots");
-            Assert.AreEqual(4, ItemBounties.MaxActive(4, -2), "a bad stored value adds nothing");
-            Assert.AreEqual(5, ItemBounties.MaxActive(0, 4), "item_bounty_max_active is held to 1 first");
-            Assert.AreEqual(ItemBounties.MaxSlots, ItemBounties.MaxActive(long.MaxValue, 4), "no overflow");
         }
 
         /// <summary>
