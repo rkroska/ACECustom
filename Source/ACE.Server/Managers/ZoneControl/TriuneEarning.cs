@@ -151,6 +151,10 @@ namespace ACE.Server.Managers.ZoneControl
         // per player: "the T15+ kill roll still rolls past both weekly bands" (AugRoll.RollsPastBands) as their client last got it
         // in full - the last school reaching the tier's end must send the zero past-the-bands odds at once
         private static readonly ConditionalWeakTable<Player, StrongBox<bool>> SentRollsPastBands = new();
+        // per player: the schools' share of a kill-roll hit (AugRollAttackPermille) as their client last got it - it moves with
+        // the counts (the price weights, an aug reaching the tier's end), so a change goes out with the next hunting update, like
+        // the counts themselves, not only with the next full push
+        private static readonly ConditionalWeakTable<Player, StrongBox<long>> SentRollShare = new();
         // per player: the own tier their client last got in full - the first push after moving up (a kill, a settings edit,
         // a login) sends the whole new tier, not only the kill count
         private static readonly ConditionalWeakTable<Player, StrongBox<int>> SentOwnTier = new();
@@ -1033,6 +1037,14 @@ namespace ACE.Server.Managers.ZoneControl
             if (sentPast.Value != rollsPast)
                 full = true;
             sentPast.Value = rollsPast;
+            // the schools' (four attack skills + Summon) share of a hit: since 2026-12-03 the pick leans to the augs cheaper to
+            // raise with luminance (up to 2 to 1, AugRoll.CostWeights), so it moves with the counts (was 'rollattack'). Sent with
+            // every full push and whenever it changed since (a hit, a luminance buy, an aug reaching the tier's end); 0 off the roll
+            var rollShare = rollAny ? ToWire(AugRoll.SchoolShare(player, cfg, own) * 1000) : 0;
+            var sentShare = SentRollShare.GetValue(player, _ => new StrongBox<long>(rollShare));
+            if (full || sentShare.Value != rollShare)
+                values[PropertyInt64.AugRollAttackPermille] = rollShare;
+            sentShare.Value = rollShare;
             // the pool's need moves with every kill (and every luminance buy): sent each time, like the kill count
             if (pool)
                 values[PropertyInt64.AugPoolNeed] = tierDone ? 0 : ToWire(AugPool.NeedLeft(player, cfg, own));   // C/I/L full: the tier is done
@@ -1046,9 +1058,6 @@ namespace ACE.Server.Managers.ZoneControl
                 values[PropertyInt64.AugPoolEntryCreature] = own >= FirstTier ? DripEntry(cfg, own, cfg.DripBaseCreature) : 0;
                 values[PropertyInt64.AugPoolEntryItem] = own >= FirstTier ? DripEntry(cfg, own, cfg.DripBaseItem) : 0;
                 values[PropertyInt64.AugPoolTierValue] = pool ? ToWire(AugPool.TierValue(cfg, own)) : 0;
-                // the schools' (four attack skills + Summon) share of a hit at this push: since 2026-12-03 the pick leans to the
-                // augs cheaper to raise with luminance (up to 2 to 1, AugRoll.CostWeights), so it moves with the counts (was 'rollattack')
-                values[PropertyInt64.AugRollAttackPermille] = rollAny ? ToWire(AugRoll.SchoolShare(player, cfg, own) * 1000) : 0;
                 if (!pool)
                     values[PropertyInt64.AugPoolNeed] = 0;
                 // C/I/L full: the pool takes no more kills (no value a kill, no ETA on the card)

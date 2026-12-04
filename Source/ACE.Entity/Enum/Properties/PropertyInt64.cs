@@ -212,9 +212,9 @@ namespace ACE.Entity.Enum.Properties
         /// <summary>Pool tiers: the luminance value of the whole tier, entry to target (schools at half); 0 elsewhere.</summary>
         [SendOnLogin]
         AugPoolTierValue       = 50690,
-        /// <summary>The kill roll (mode 3): the share of hits that go to the attack skills and Summon, per mille, as it stood at
-        /// the last full update. Since 2026-12-03 the pick leans to the augs cheaper to raise with luminance (up to 2 to 1), so it
-        /// moves with the counts (before: 'rollattack', 800 = 80% to the four attack skills). 0 elsewhere.</summary>
+        /// <summary>The kill roll (mode 3): the share of hits that go to the attack skills and Summon, per mille, sent again with
+        /// the next hunting update whenever it changes. Since 2026-12-03 the pick leans to the augs cheaper to raise with luminance
+        /// (up to 2 to 1), so it moves with the counts (before: 'rollattack', 800 = 80% to the four attack skills). 0 elsewhere.</summary>
         [SendOnLogin]
         AugRollAttackPermille  = 50691,
         /// <summary>T15+ attack skills past both weekly bands (owner 2026-12-03: no hard stop for them, the slowdown stays): kills
