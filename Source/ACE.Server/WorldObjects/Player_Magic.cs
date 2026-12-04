@@ -2263,7 +2263,7 @@ namespace ACE.Server.WorldObjects
 
             // Pre-calculate target-independent combat ratings for optimization.
             var heritageMod = GetHeritageBonus(weapon) ? 1.05f : 1.0f;
-            var baseDamageRatingMod = Creature.GetPositiveRatingMod(GetDamageRating());
+            var baseDamageRatingMod = Creature.GetPositiveRatingMod(GetDamageRating(CombatType.Magic));   // + Adept's set
             var critDamageRatingMod = Creature.GetPositiveRatingMod(GetCritDamageRating());
             var pkDamageRatingMod = Creature.GetPositiveRatingMod(GetPKDamageRating());
 
@@ -2619,7 +2619,7 @@ namespace ACE.Server.WorldObjects
                         var sneakAttackMod = GetSneakAttackMod(creature);
                         var damageRatingMod = Creature.AdditiveCombine(baseDamageRatingMod, heritageMod, sneakAttackMod);
 
-                        var damageResistRatingMod = creature.GetDamageResistRatingMod(CombatType.Magic);
+                        var damageResistRatingMod = creature.GetDamageResistRatingMod(CombatType.Magic, true, spell.DamageType);   // + proof set vs this element
 
                         var critDamageOnTop = 1.0f;
                         if (criticalHit)
@@ -2657,7 +2657,7 @@ namespace ACE.Server.WorldObjects
                         // Crushing Blow as a crit-damage bonus (owner 2026-11-26): x (1 + bonus) on the final crit, after the crit
                         // compression folded into damageResistRatingMod above (1 off the mirror path)
                         if (criticalHit)
-                            finalDamage *= crushCritMult;
+                            finalDamage *= crushCritMult * GetSetCritDamageMult();   // + Dexterous set, on the final crit
 
                         // QB Deeds (3k-15k QB): the separate damage step (x1.02-x1.10) on war / void rings against monsters, as on the projectile path
                         if (spell.School == MagicSchool.WarMagic || spell.School == MagicSchool.VoidMagic)
