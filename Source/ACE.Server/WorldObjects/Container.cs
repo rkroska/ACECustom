@@ -1204,6 +1204,10 @@ namespace ACE.Server.WorldObjects
                     if (destinationItem.WeenieClassId != sourceItem.WeenieClassId || destinationItem.StackSize == destinationItem.MaxStackSize)
                         continue;
 
+                    // item bounties hold one set of terms per stack (stacks since 2026-12-04): never fold different ones together
+                    if (!ItemBounties.StacksMatch(sourceItem, destinationItem))
+                        continue;
+
                     var amount = Math.Min(sourceItem.StackSize ?? 0, (destinationItem.MaxStackSize - destinationItem.StackSize) ?? 0);
 
                     sourceItem.SetStackSize(sourceItem.StackSize - amount);

@@ -2810,6 +2810,9 @@ namespace ACE.Server.WorldObjects
                             return;
                         }
 
+                        // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
+                        ItemBounties.CopyTerms(stack, newStack);
+
                         newStack.SetStackSize(amount);
 
                         if (DoHandleActionStackableSplitToContainer(stack, stackFoundInContainer, stackRootOwner, container, containerRootOwner, newStack, placementPosition, amount))
@@ -2842,6 +2845,9 @@ namespace ACE.Server.WorldObjects
                     Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId));
                     return;
                 }
+
+                // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
+                ItemBounties.CopyTerms(stack, newStack);
 
                 newStack.SetStackSize(amount);
 
@@ -3066,6 +3072,9 @@ namespace ACE.Server.WorldObjects
                     return;
                 }
 
+                // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
+                ItemBounties.CopyTerms(stack, newStack);
+
                 newStack.SetStackSize(amount);
 
                 Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(this, PropertyInt.EncumbranceVal, EncumbranceVal ?? 0));
@@ -3271,6 +3280,9 @@ namespace ACE.Server.WorldObjects
                             return;
                         }
 
+                        // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
+                        ItemBounties.CopyTerms(stack, newStack);
+
                         newStack.SetStackSize(amount);
 
                         if (DoHandleActionGetAndWieldItem(newStack, stackFoundInContainer, stackRootOwner, false, wieldedLocation, true))
@@ -3330,6 +3342,9 @@ namespace ACE.Server.WorldObjects
                     Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId));
                     return;
                 }
+
+                // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
+                ItemBounties.CopyTerms(stack, newStack);
 
                 newStack.SetStackSize(amount);
 
@@ -3449,6 +3464,37 @@ namespace ACE.Server.WorldObjects
                 Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, "Stacks not compatible!")); // Custom error message
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, mergeFromGuid, WeenieError.YouCannotMergeDifferentStacks));
                 return;
+            }
+
+            // Item bounties stack to 1,000 (owner 2026-12-04) with ONE set of terms per stack: a merge keeps the target's kill
+            // count and tier, so a bounty only joins the same terms (ItemBounties.StacksMatch). The client aims a loot or ground
+            // pickup at a stack by wcid alone: one that stack can't take goes to a carried stack that can, else into the pack
+            // as a stack of its own. Any other merge of different terms is refused, with the reason
+            if ((ItemBounties.IsBountyItem(sourceStack) || ItemBounties.IsBountyItem(targetStack))
+                && (!ItemBounties.StacksMatch(sourceStack, targetStack) || (targetStack.StackSize ?? 1) + amount > (targetStack.MaxStackSize ?? 1)))
+            {
+                if (sourceStackRootOwner != this && targetStackRootOwner == this)
+                {
+                    var matchingStack = ItemBounties.FindStackFor(this, sourceStack, amount);
+                    if (matchingStack != null)
+                        targetStack = matchingStack;
+                    else
+                    {
+                        var bountyContainerGuid = (targetStack.Container ?? this).Guid.Full;
+                        if (amount >= (sourceStack.StackSize ?? 1))
+                            HandleActionPutItemInContainer(mergeFromGuid, bountyContainerGuid);
+                        else
+                            HandleActionStackableSplitToContainer(mergeFromGuid, bountyContainerGuid, 0, amount);
+                        return;
+                    }
+                }
+                else if (!ItemBounties.StacksMatch(sourceStack, targetStack))
+                {
+                    Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, "Those bounties have different terms (kill count, tier or reward), so they can't share a stack."));
+                    Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, mergeFromGuid, WeenieError.YouCannotMergeDifferentStacks));
+                    return;
+                }
+                // the same terms with no room left: refused below, as for any full stack
             }
 
             if (sourceStack.StackSize == null || sourceStack.StackSize == 0)
@@ -4294,6 +4340,9 @@ namespace ACE.Server.WorldObjects
                     return false;
                 }
 
+                // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
+                ItemBounties.CopyTerms(item, newStack);
+
                 newStack.SetStackSize(amount);
 
                 Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(this, PropertyInt.EncumbranceVal, EncumbranceVal ?? 0));
@@ -4579,12 +4628,15 @@ namespace ACE.Server.WorldObjects
         /// - a stack in an open trade, or inside a side pack offered in one: the trade partner would receive the reward;
         /// - a stack whose name differs from its weenie's (renamed by the player);
         /// - a stack whose palette or shade differs from its weenie's (a tinted reward given earlier);
-        /// - an item type with a Unique carry limit: new stacks are checked against it (CheckUniques), top-ups would not be.
+        /// - an item type with a Unique carry limit: new stacks are checked against it (CheckUniques), top-ups would not be;
+        /// - an item bounty (stacks since 2026-12-04): a new bounty has terms of its own, a rolled kill count, and a stack holds
+        ///   one set of terms (ItemBounties.StacksMatch).
         /// </summary>
         public List<WorldObject> GetCarriedStacksWithRoom(uint weenieClassId)
         {
             var weenie = DatabaseManager.World.GetCachedWeenie(weenieClassId);
-            if (weenie == null || weenie.GetProperty(PropertyInt.Lifespan) != null || weenie.GetProperty(PropertyInt.Unique) != null)
+            if (weenie == null || weenie.GetProperty(PropertyInt.Lifespan) != null || weenie.GetProperty(PropertyInt.Unique) != null
+                || ItemBounties.IsBountyWeenie(weenie))
                 return new List<WorldObject>();
 
             var weenieName = weenie.GetName();

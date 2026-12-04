@@ -1646,6 +1646,149 @@ namespace ACE.Server.Tests
             }
         }
 
+        // -- stacks of 1,000 (owner 2026-12-04) --
+
+        /// <summary>The weenie made into an item the way the server makes one (WorldObjectFactory.CreateWorldObject), no DB.</summary>
+        private static WorldObject Factory(Weenie w) => ACE.Server.Factories.WorldObjectFactory.CreateWorldObject(w, new ObjectGuid(nextGuid++));
+
+        /// <summary>A complete tier bounty made by the factory: <paramref name="kills"/> kills in <paramref name="tier"/>.</summary>
+        private static WorldObject StackBounty(uint wcid, int kills = 500, int tier = 15)
+            => Factory(BountyWeenie(wcid, (PropertyInt.ItemBountyTier, tier), (PropertyInt.ItemBountyKills, kills), (PropertyInt.ItemBountyRewardWcid, 78780315)));
+
+        /// <summary>
+        /// Every bounty is made as a stack of up to 1,000: a Generic bounty weenie - as bounties are authored, which ACE can't
+        /// split or merge - as a Stackable, and one loaded from the database the same way, so the bounties already out there
+        /// stack too. A kill range still to roll is a bounty as well; anything else is made as before.
+        /// </summary>
+        [TestMethod]
+        public void Stacks_EveryBountyIsAStackOf1000()
+        {
+            Assert.AreEqual(1000, ItemBounties.MaxStack);
+
+            var bounty = StackBounty(99985120);
+            Assert.IsInstanceOfType<Stackable>(bounty);
+            Assert.AreEqual((ushort)ItemBounties.MaxStack, bounty.MaxStackSize);
+            Assert.AreEqual(1, bounty.StackSize);
+
+            var ranged = Factory(BountyWeenie(99985121, (PropertyInt.ItemBountyKillsMin, 300), (PropertyInt.ItemBountyKillsMax, 900)));
+            Assert.IsInstanceOfType<Stackable>(ranged);
+            Assert.AreEqual((ushort)ItemBounties.MaxStack, ranged.MaxStackSize, "a kill range still to roll");
+
+            var plain = Factory(BountyWeenie(99985122));
+            Assert.IsInstanceOfType<GenericObject>(plain);   // not a bounty: made as before
+            Assert.IsNull(plain.MaxStackSize);
+            Assert.IsFalse(ItemBounties.StacksAsBounty(BountyWeenie(99985122)));
+
+            // saved as a plain Generic item before 2026-12-04: loads from the database as a stack too
+            var saved = ACE.Entity.Adapter.WeenieConverter.ConvertToBiota(
+                BountyWeenie(99985123, (PropertyInt.ItemBountyTier, 15), (PropertyInt.ItemBountyKills, 500)), nextGuid++);
+            Assert.AreEqual(WeenieType.Generic, saved.WeenieType);
+            var loaded = ACE.Server.Factories.WorldObjectFactory.CreateWorldObject(saved);
+            Assert.IsInstanceOfType<Stackable>(loaded);
+            Assert.AreEqual((ushort)ItemBounties.MaxStack, loaded.MaxStackSize);
+            Assert.AreEqual(500, loaded.GetProperty(PropertyInt.ItemBountyKills), "its terms as saved");
+
+            // a bounty of another weenie type keeps its class
+            var book = BountyWeenie(99985124, (PropertyInt.ItemBountyTier, 15), (PropertyInt.ItemBountyKills, 500));
+            book.WeenieType = WeenieType.Book;
+            Assert.IsTrue(ItemBounties.IsBountyWeenie(book));
+            Assert.IsFalse(ItemBounties.StacksAsBounty(book));
+            Assert.IsFalse(ItemBounties.IsBountyWeenie(null));
+        }
+
+        /// <summary>
+        /// Bounties share a stack only with the very same terms: a merge keeps the target's, so another kill count, tier, place,
+        /// reward or name never joins - a hard bounty merged into an easy stack would become easy. The description doesn't
+        /// count (appraisal writes it from the terms), and anything that isn't a bounty is not this rule's business.
+        /// </summary>
+        [TestMethod]
+        public void Stacks_OnlyTheSameTerms()
+        {
+            Assert.IsTrue(ItemBounties.StacksMatch(StackBounty(99985125), StackBounty(99985125)));
+            Assert.IsFalse(ItemBounties.StacksMatch(StackBounty(99985125), StackBounty(99985125, kills: 450)), "another kill count");
+            Assert.IsFalse(ItemBounties.StacksMatch(StackBounty(99985125), StackBounty(99985125, tier: 16)), "another tier");
+            Assert.IsFalse(ItemBounties.StacksMatch(StackBounty(99985125), StackBounty(99985126)), "another bounty weenie");
+
+            var amount = StackBounty(99985125);
+            amount.SetProperty(PropertyInt.ItemBountyRewardAmount, 2);
+            Assert.IsFalse(ItemBounties.StacksMatch(StackBounty(99985125), amount), "another reward amount");
+
+            var vod = StackBounty(99985125);
+            vod.SetProperty(PropertyString.ItemBountyRegion, "vod");
+            Assert.IsFalse(ItemBounties.StacksMatch(StackBounty(99985125), vod), "another place");
+
+            var renamed = StackBounty(99985125);
+            renamed.Name = "Old Bounty";
+            Assert.IsFalse(ItemBounties.StacksMatch(StackBounty(99985125), renamed), "a stack shows one name");
+
+            var described = StackBounty(99985125);
+            described.SetProperty(PropertyString.LongDesc, "Use it on a ring or bracelet.");
+            Assert.IsTrue(ItemBounties.StacksMatch(StackBounty(99985125), described), "the description is written from the terms");
+
+            WorldObject Mystery(int min, int max) => Factory(BountyWeenie(99985127, (PropertyInt.ItemBountyTier, 15),
+                (PropertyInt.ItemBountyKillsMin, min), (PropertyInt.ItemBountyKillsMax, max), (PropertyInt.ItemBountyMystery, ItemBounties.MysteryKills),
+                (PropertyInt.ItemBountyRewardWcid, 78780315)));
+            Assert.IsTrue(ItemBounties.StacksMatch(Mystery(300, 900), Mystery(300, 900)), "mystery counts not rolled yet: all alike");
+            Assert.IsFalse(ItemBounties.StacksMatch(Mystery(300, 900), Mystery(300, 1200)), "a range carried from before the admins changed it");
+
+            var notBounty = MakeItem(BountyWeenie(99985125));
+            Assert.IsFalse(ItemBounties.StacksMatch(StackBounty(99985125), notBounty), "a bounty never joins anything else");
+            Assert.IsFalse(ItemBounties.StacksMatch(notBounty, StackBounty(99985125)));
+            Assert.IsTrue(ItemBounties.StacksMatch(MakeItem(BountyWeenie(99985128)), MakeItem(BountyWeenie(99985128))), "not a bounty: not this rule's business");
+        }
+
+        /// <summary>
+        /// A split makes the new stack from the weenie, which rolls its own kill count (OnNewItem) and knows no tier: CopyTerms
+        /// gives it the stack's, so splitting never re-rolls a bounty. A term the stack doesn't carry is taken off the new one.
+        /// </summary>
+        [TestMethod]
+        public void Stacks_SplitKeepsTheTerms()
+        {
+            // a mystery REWARD, so the description needs no reward name (no DB); the count is rolled from the range
+            var w = BountyWeenie(99985129, (PropertyInt.ItemBountyKillsMin, 300), (PropertyInt.ItemBountyKillsMax, 3000),
+                (PropertyInt.ItemBountyMystery, ItemBounties.MysteryReward));
+            w.PropertiesString[PropertyString.ItemBountyRewardTable] = "secret_box";
+            WorldObject Made()
+            {
+                var made = Factory(w);
+                ItemBounties.OnNewItem(made, w);   // its own roll, as the split's CreateNewWorldObject gives it
+                return made;
+            }
+
+            var stack = Made();
+            ItemBounties.StampTier(stack, 17);   // dropped from a T17 kill
+            for (var i = 0; i < 20; i++)
+            {
+                var split = Made();
+                ItemBounties.CopyTerms(stack, split);
+                Assert.IsTrue(ItemBounties.StacksMatch(stack, split), "the same terms: it can go back on the stack");
+                Assert.AreEqual(stack.GetProperty(PropertyInt.ItemBountyKills), split.GetProperty(PropertyInt.ItemBountyKills));
+                Assert.AreEqual(17, split.GetProperty(PropertyInt.ItemBountyTier));
+                Assert.AreEqual(stack.GetProperty(PropertyString.LongDesc), split.GetProperty(PropertyString.LongDesc));
+                Assert.AreEqual((ushort)ItemBounties.MaxStack, split.MaxStackSize);
+            }
+
+            // a term the stack doesn't carry is taken off: a mystery count stays unrolled
+            var mysteryWeenie = BountyWeenie(99985130, (PropertyInt.ItemBountyTier, 15), (PropertyInt.ItemBountyKillsMin, 300),
+                (PropertyInt.ItemBountyKillsMax, 900), (PropertyInt.ItemBountyMystery, ItemBounties.MysteryKills), (PropertyInt.ItemBountyRewardWcid, 78780315));
+            var mystery = Factory(mysteryWeenie);
+            var rolled = Factory(mysteryWeenie);
+            rolled.SetProperty(PropertyInt.ItemBountyKills, 600);
+            ItemBounties.CopyTerms(mystery, rolled);
+            Assert.IsNull(rolled.GetProperty(PropertyInt.ItemBountyKills), "a mystery count stays unrolled");
+            Assert.IsTrue(ItemBounties.StacksMatch(mystery, rolled));
+
+            // nothing between two weenies, or from anything that isn't a bounty
+            var other = StackBounty(99985131, kills: 700);
+            ItemBounties.CopyTerms(stack, other);
+            Assert.AreEqual(700, other.GetProperty(PropertyInt.ItemBountyKills), "another weenie: left alone");
+            var plain = MakeItem(BountyWeenie(99985129));
+            var target = Made();
+            var kills = target.GetProperty(PropertyInt.ItemBountyKills);
+            ItemBounties.CopyTerms(plain, target);
+            Assert.AreEqual(kills, target.GetProperty(PropertyInt.ItemBountyKills), "not a bounty: nothing to copy");
+        }
+
         // -- the Bounty Ledger (2026-11-12) --
 
         /// <summary>A slot whose reward is a mystery, so its text needs no reward name (no DB).</summary>
