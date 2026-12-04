@@ -116,6 +116,11 @@
   details > summary { cursor: pointer; font-weight: 600; }
   details[open] > summary { margin-bottom: 10px; }
   .hidden { display: none !important; }
+  td.win { font-weight: 600; color: var(--good); }
+  td.lose { color: var(--muted); }
+  table.wrap-head th { white-space: normal; vertical-align: bottom; min-width: 64px; }
+  tr.you td { background: var(--soft); }
+  tr.total td { font-weight: 600; }
   .kbd { font-family: ui-monospace, monospace; font-size: 11.5px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; }
   @media print { .toolbar, button, .no-print { display: none !important; } .card { break-inside: avoid; } body { background: #fff; } }
 </style>
@@ -289,6 +294,140 @@
         <tbody id="bestBody"></tbody>
       </table>
     </div>
+  </section>
+
+  <section class="card" id="compareCard">
+    <h2>6. Hunt your tier, or farm luminance?</h2>
+    <p class="note">An hour at T11-T14 gives you kill-roll augs, the tier's own luminance and Prestige Coins. An hour farming luminance (at T10, say) gives you luminance to buy augs with. This puts both in luminance: the augs a tier's kill roll gives you count at what the luminance NPC would charge for them.</p>
+    <div class="fields">
+      <label class="field">Luminance an hour at T10
+        <input data-cmp="t10" placeholder="e.g. 450B" style="width:130px">
+      </label>
+      <label class="field">Kills an hour at T11-T15
+        <input type="number" min="0" step="10" data-cmp="kph">
+      </label>
+      <label class="field">Luminance a kill at T11-T15
+        <input data-cmp="lumKill" placeholder="e.g. 397M" style="width:130px">
+      </label>
+      <label class="field">Hours of hunting a day
+        <input type="number" min="0" max="24" step="0.5" data-cmp="hours">
+      </label>
+      <label class="field">Kill-roll pick
+        <select data-cmp="pick">
+          <option value="live">Today's server</option>
+          <option value="rules">Price weights (Rules card)</option>
+        </select>
+      </label>
+      <label class="field" id="shareField">Attack skills' share (%)
+        <input type="number" min="0" max="100" step="5" data-cmp="attackShare">
+      </label>
+    </div>
+    <div class="fields" style="margin-top:10px">
+      <label class="field">T11 odds: 1 in
+        <input type="number" min="1" step="1" data-cmp-odds="11">
+      </label>
+      <label class="field">T12 odds: 1 in
+        <input type="number" min="1" step="1" data-cmp-odds="12">
+      </label>
+      <label class="field">T13 odds: 1 in
+        <input type="number" min="1" step="1" data-cmp-odds="13">
+      </label>
+      <label class="field">T14 odds: 1 in
+        <input type="number" min="1" step="1" data-cmp-odds="14">
+      </label>
+    </div>
+    <div class="msg" id="cmpMsg" aria-live="polite"></div>
+    <h3>An hour at each tier against an hour at T10</h3>
+    <div class="table-wrap">
+      <table class="wrap-head">
+        <thead>
+          <tr>
+            <th class="l" scope="col">Tier</th>
+            <th scope="col">Augs an hour</th>
+            <th scope="col" title="The augs an hour, at what the luminance NPC would charge for them">Their worth</th>
+            <th scope="col">+ Own luminance</th>
+            <th scope="col">Total an hour</th>
+            <th class="l" scope="col">Winner</th>
+            <th scope="col" title="The tier wins if its own luminance an hour is above this">Tier wins from</th>
+            <th scope="col">Prestige Coins</th>
+            <th scope="col" title="Enlightened Coins the luminance NPC's gems would use for the same augs">Gems not bought</th>
+            <th scope="col" title="Hours of hunting for the whole tier (all its augs)">Tier by hunting</th>
+            <th scope="col" title="Hours at T10 for the luminance to buy the same augs">Same augs from T10</th>
+          </tr>
+        </thead>
+        <tbody id="cmpBody"></tbody>
+      </table>
+    </div>
+    <h3>Total an hour at other speeds</h3>
+    <p class="note" id="cmpSpeedNote"></p>
+    <div class="table-wrap">
+      <table>
+        <thead id="cmpSpeedHead"></thead>
+        <tbody id="cmpSpeedBody"></tbody>
+      </table>
+    </div>
+    <h3>From the T11 entry to the T15 end, kills only</h3>
+    <p class="note" id="cmpPathNote"></p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th class="l" scope="col">Tier</th><th scope="col">Hours of hunting</th><th scope="col">Days</th><th class="l" scope="col">What sets the pace</th></tr></thead>
+        <tbody id="cmpPathBody"></tbody>
+      </table>
+    </div>
+    <p class="note" style="margin-top:10px">How it is worked out: each tier row is a player at that tier's entry who hunts until Creature, Item and Life reach its end, where the kill roll stops. Every hit adds +1 to an aug still under the end. Today's server sends its share of the hits evenly to War, Void, Melee and Missile and the rest to Creature, Item and Life (Summon is not in the roll), so every aug fills by then: a tier is 3,500 hits. Buying the same augs with luminance also uses the luminance NPC's gems: 3 Enlightened Coins a Creature aug, 18 Item, 12 Life, 5 an attack skill, 36 Summon. Prestige Coins: 0.05 a kill at T11 and 20% more a tier, full for the first 375 kills an hour, then half for each further 75. A tier's own luminance is your luminance a kill times your kills an hour (397M a kill was measured at T14). Kills past the hourly roll cap (the Rules card) roll nothing but still pay luminance and coins.</p>
+  </section>
+
+  <section class="card" id="floorCard">
+    <h2>7. T15: what the attack-skill floor costs</h2>
+    <p class="note">At T15 an attack skill grows from kills only from the floor (4,000, also where the luminance NPC stops selling) up to the tier's ceiling. Below the floor you buy it with luminance. This shows what a lower floor would save you, from your War, Void, Melee and Missile counts in card 3, and how long kills take to cover the rest. Summon has no T15 kill gains today, so it is left out.</p>
+    <div class="fields">
+      <label class="field">Floor
+        <select data-cmp="floor">
+          <option value="4000">4,000 (today)</option>
+          <option value="3750">3,750</option>
+          <option value="0">No floor</option>
+        </select>
+      </label>
+      <label class="field">Past both weekly bands
+        <select data-cmp="stop">
+          <option value="stop">Stop (today)</option>
+          <option value="go">Keep band 2's pace (PR 655)</option>
+        </select>
+      </label>
+    </div>
+    <details style="margin-top:10px">
+      <summary>T15 pace</summary>
+      <div class="fields">
+        <label class="field">Band 1 kills a week
+          <input type="number" min="0" step="100" data-cmp-t15="band1">
+        </label>
+        <label class="field">Band 2 kills a week
+          <input type="number" min="0" step="100" data-cmp-t15="band2">
+        </label>
+        <label class="field">Attack skill +1, band 1: 1 in
+          <input type="number" min="1" step="0.1" data-cmp-t15="chance1">
+        </label>
+        <label class="field">Attack skill +1, band 2: 1 in
+          <input type="number" min="1" step="0.1" data-cmp-t15="chance2">
+        </label>
+        <label class="field">Creature / Item / Life reward, band 1: 1 in
+          <input type="number" min="1" step="0.1" data-cmp-t15="reward1">
+        </label>
+        <label class="field">Reward, band 2: 1 in
+          <input type="number" min="1" step="0.1" data-cmp-t15="reward2">
+        </label>
+        <label class="field">T15 ceiling
+          <input type="number" min="0" step="50" data-cmp-t15="ceiling">
+        </label>
+      </div>
+    </details>
+    <div class="table-wrap" style="margin-top:12px">
+      <table>
+        <thead><tr><th class="l" scope="col">Attack skill</th><th scope="col">Count</th><th scope="col">Buy to 4,000 today</th><th scope="col">Buy to the floor</th><th scope="col">Saved</th><th scope="col">Kills cover</th></tr></thead>
+        <tbody id="floorBody"></tbody>
+      </table>
+    </div>
+    <div id="floorOut" class="note" style="margin-top:10px"></div>
   </section>
 
   <section class="card" id="logCard">
@@ -726,6 +865,7 @@ function defaultState() {
     plan: { budget: '', goal: 'finish' },
     spent: 0, baseline: null,
     rules: clone(DEFAULT_RULES),
+    compare: defaultCompare(),
     log: []
   };
 }
@@ -769,6 +909,21 @@ function sanitizeState(o) {
   st.play.skillsPast = p.skillsPast !== false;
   st.play.weekKills = Math.round(clampNum(p.weekKills, 0, 1e9, 0));
   st.play.weekLeft = clampNum(p.weekLeft, 0, 7, 7);
+  var cm = o.compare && typeof o.compare === 'object' ? o.compare : {}, dc = d.compare;
+  var lumText = function (v, def) { return typeof v === 'string' && parseLum(v) >= 0 ? v.trim().slice(0, 20) : def; };
+  st.compare.t10 = lumText(cm.t10, dc.t10);
+  st.compare.lumKill = lumText(cm.lumKill, dc.lumKill);
+  st.compare.kph = clampNum(cm.kph, 0, 1e7, dc.kph);
+  st.compare.hours = clampNum(cm.hours, 0, 24, dc.hours);
+  st.compare.pick = cm.pick === 'rules' ? 'rules' : 'live';
+  st.compare.attackShare = clampNum(cm.attackShare, 0, 100, dc.attackShare);
+  COMPARE_TIERS.forEach(function (t) { st.compare.odds[t] = Math.round(clampNum(cm.odds && cm.odds[t], 1, 1e7, dc.odds[t])); });
+  st.compare.floor = [4000, 3750, 0].indexOf(Number(cm.floor)) >= 0 ? Number(cm.floor) : dc.floor;
+  st.compare.stop = cm.stop !== false;
+  var t15 = cm.t15 && typeof cm.t15 === 'object' ? cm.t15 : {};
+  ['band1', 'band2'].forEach(function (k) { st.compare.t15[k] = Math.round(clampNum(t15[k], 0, 1e7, dc.t15[k])); });
+  ['chance1', 'chance2', 'reward1', 'reward2'].forEach(function (k) { st.compare.t15[k] = clampNum(t15[k], 1, 1e7, dc.t15[k]); });
+  st.compare.t15.ceiling = Math.round(clampNum(t15.ceiling, 0, 100000, dc.t15.ceiling));
   var pl = o.plan || {};
   st.plan.budget = typeof pl.budget === 'string' ? pl.budget.slice(0, 30) : '';
   st.plan.goal = pl.goal === 'cheapest' ? 'cheapest' : 'finish';
@@ -782,6 +937,169 @@ function sanitizeState(o) {
   st.log = Array.isArray(o.log) ? o.log.slice(-2000).filter(function (e) { return e && typeof e.text === 'string'; })
     .map(function (e) { return { t: typeof e.t === 'string' ? e.t.slice(0, 40) : '', text: e.text.slice(0, 400) }; }) : [];
   return st;
+}
+
+// ---- hunt your tier, or farm luminance? (owner questions, 2026-12-03) ----
+// T11-T14 against luminance farmed elsewhere (T10), hour for hour: the augs a tier's kill roll gives count at what the
+// luminance NPC would charge for them. Today's server: the attack share of the hits (rollattack) to War / Void / Melee /
+// Missile, the rest to Creature / Item / Life, Summon not in the roll; or the price weights of the Rules card.
+var COMPARE_TIERS = [11, 12, 13, 14];
+var ATTACK_SKILLS = ['War', 'Void', 'Melee', 'Missile'];
+// Enlightened Coins per +1 bought: one luminance gem an aug (the Ancient Statue's price, gem Value x SellPrice 1)
+var GEM_COINS = { Creature: 3, Item: 18, Life: 12, War: 5, Void: 5, Melee: 5, Missile: 5, Summon: 36 };
+var LUM_CAP = 4000;   // where the luminance NPC stops selling an attack skill; also today's T15 attack-skill floor
+
+function defaultCompare() {
+  return {
+    t10: '450B', kph: 500, lumKill: '397M', hours: 24, pick: 'live', attackShare: 80,
+    odds: { 11: 56, 12: 94, 13: 202, 14: 342 },
+    floor: 4000, stop: true,
+    t15: { band1: 33600, band2: 33600, chance1: 268.8, chance2: 448, reward1: 134.4, reward2: 268.8, ceiling: 4500 }
+  };
+}
+
+// full-value kills an hour under the Prestige Coin kill cap: 375 full, then each further 75 at half the step before
+function coinKills(kph) {
+  var k = Math.max(0, Number(kph) || 0), full = Math.min(k, 375), done = full, share = 1, n;
+  while (done < k && share > 1e-9) { share /= 2; n = Math.min(75, k - done); full += n * share; done += n; }
+  return full;
+}
+function coinsPerKill(tier) { return 0.05 * Math.pow(1.2, tier - 11); }
+
+// one hit's share per aug on today's server: the attack skills (school, not Summon: it is not in the roll) split the attack
+// share evenly, Creature / Item / Life the rest; only open augs, re-weighted over them (a full aug re-rolls); open augs that
+// all weigh nothing share evenly (AugRoll.Pick)
+function liveShares(counts, ends, rules, attackShare) {
+  var n = AUGS.length, w = [], open = [], total = 0, openCount = 0, attack = 0, others = 0, i;
+  var share = Math.min(1, Math.max(0, isFinite(attackShare) ? attackShare : 0.8));
+  for (i = 0; i < n; i++) if (AUGS[i] !== 'Summon') { if (rules.augs[AUGS[i]].school) attack++; else others++; }
+  for (i = 0; i < n; i++) {
+    open[i] = AUGS[i] !== 'Summon' && counts[i] < ends[i] - 1e-9;
+    w[i] = !open[i] ? 0 : rules.augs[AUGS[i]].school ? (attack ? share / attack : 0) : (others ? (1 - share) / others : 0);
+    if (open[i]) { openCount++; total += w[i]; }
+  }
+  return w.map(function (x, k) { return total > 0 ? x / total : open[k] && openCount ? 1 / openCount : 0; });
+}
+
+// one tier from these counts until Creature, Item and Life reach its end (the roll stops there): the augs gained (one a hit
+// that lands), their worth at the luminance NPC's prices and the gems buying them would use. Each step is one hit spread
+// over the open augs by their shares; the part of a share past an aug's end is re-rolled (the next step).
+function tierRun(counts, ends, rules, pick, attackShare) {
+  var c = counts.slice(), n = AUGS.length, hits = 0, value = 0, coins = 0, steps = 0, i;
+  function cilDone() { return c[0] >= ends[0] - 1e-9 && c[1] >= ends[1] - 1e-9 && c[2] >= ends[2] - 1e-9; }
+  while (!cilDone() && steps++ < 400000) {
+    var share = pick === 'rules' ? weightsAt(c, ends, rules).share : liveShares(c, ends, rules, attackShare), used = 0;
+    for (i = 0; i < n; i++) {
+      var add = Math.min(share[i], Math.max(0, ends[i] - c[i]));
+      if (!(add > 0)) continue;
+      value += costBetween(rules.augs[AUGS[i]], c[i], c[i] + add);
+      coins += add * (GEM_COINS[AUGS[i]] || 0);
+      c[i] += add; used += add;
+    }
+    if (!(used > 1e-12)) break;   // no open aug can take a hit
+    hits += used;
+  }
+  return { hits: hits, value: value, coins: coins, final: c, done: cilDone() };
+}
+
+// the luminance NPC's price for the part of the counts from a to b (fractions of an aug at that aug's own price)
+function costBetween(r, a, b) {
+  var s = 0, n = Math.floor(a + 1e-9);
+  for (; n < b - 1e-9; n++) s += price(r, n) * (Math.min(b, n + 1) - Math.max(a, n));
+  return s;
+}
+
+// a tier's entry and end on the ladder, per aug
+function tierStart(rules, tier) { return AUGS.map(function (a) { return ladderEnd(rules, a, tier - 1); }); }
+function tierEnd(rules, tier) { return AUGS.map(function (a) { return ladderEnd(rules, a, tier); }); }
+
+// an hour hunting <tier> (from these counts) against an hour of T10 luminance
+function compareRow(st, tier, counts, ends) {
+  var cmp = st.compare, odds = cmp.odds[tier], cap = st.rules.hourCap > 0 ? st.rules.hourCap : Infinity;
+  var kph = Math.max(0, cmp.kph), rollKph = Math.min(kph, cap), t10 = parseLum(cmp.t10), lumKill = parseLum(cmp.lumKill);
+  var run = tierRun(counts, ends, st.rules, cmp.pick, cmp.attackShare / 100);
+  var hitsHour = odds >= 1 ? rollKph / odds : 0;
+  var hours = run.hits > 0 ? (hitsHour > 0 ? run.hits / hitsHour : Infinity) : 0;
+  var worth = hours > 0 && isFinite(hours) ? run.value / hours : 0;
+  var own = lumKill >= 0 ? lumKill * kph : 0, total = worth + own;
+  return {
+    tier: tier, odds: odds, augsHour: run.hits > 0 ? hitsHour : 0, worth: worth, own: own, total: total, t10: t10,
+    winner: !(t10 >= 0) || !(kph > 0) ? null : total > t10 ? 'tier' : 'T10', margin: Math.abs(total - t10),
+    tieOwn: Math.max(0, t10 - worth), coinsHour: coinKills(kph) * coinsPerKill(tier),
+    gemsHour: hours > 0 && isFinite(hours) ? run.coins / hours : 0, hoursHunt: hours,
+    hoursT10: t10 > 0 ? run.value / t10 : Infinity, gems: run.coins, value: run.value, augs: run.hits, done: run.hits <= 0
+  };
+}
+
+// every tier T11-T14, a player at its entry
+function compareTable(st) {
+  return COMPARE_TIERS.map(function (t) { return compareRow(st, t, tierStart(st.rules, t), tierEnd(st.rules, t)); });
+}
+
+// the same row's total an hour at another kill rate (the roll's worth a hit and the own luminance a kill stay the same)
+function totalAt(st, row, kph) {
+  var cap = st.rules.hourCap > 0 ? st.rules.hourCap : Infinity, lumKill = parseLum(st.compare.lumKill);
+  var perHit = row.augs > 0 ? row.value / row.augs : 0;
+  return perHit * Math.min(kph, cap) / row.odds + (lumKill >= 0 ? lumKill * kph : 0);
+}
+
+function overlap(a, z, lo, hi) { return Math.max(0, Math.min(z, hi) - Math.max(a, lo)); }
+
+// days (from a weekly reset) until <target> things are earned at the T15 weekly bands: the first b1 kills of each week at
+// 1 in r1, the next b2 at 1 in r2, past them 1 in rPast (0 = nothing until the reset); hunting <hoursADay> each day
+function bandDays(target, kph, hoursADay, b1, b2, r1, r2, rPast) {
+  if (!(target > 0)) return 0;
+  var day = Math.max(0, Math.min(24, hoursADay)), got = 0, week = 0, p1 = r1 >= 1 ? 1 / r1 : 0, p2 = r2 >= 1 ? 1 / r2 : 0, p3 = rPast >= 1 ? 1 / rPast : 0;
+  if (!(kph > 0) || !(day > 0)) return Infinity;
+  for (var h = 0; h < 24 * 365 * 20; h++) {
+    if (h % 168 === 0) week = 0;
+    var frac = Math.max(0, Math.min(1, day - h % 24));
+    if (!(frac > 0)) continue;
+    var a = week, z = week + kph * frac, segs = [[0, b1, p1], [b1, b1 + b2, p2], [b1 + b2, Infinity, p3]];
+    for (var i = 0; i < 3; i++) {
+      var k = overlap(a, z, segs[i][0], segs[i][1]), g = k * segs[i][2];
+      if (g > 0 && got + g >= target - 1e-9) return (h + (Math.max(a, segs[i][0]) - a + (target - got) / segs[i][2]) / kph) / 24;
+      got += g;
+    }
+    week = z;
+  }
+  return Infinity;
+}
+
+// T15 on today's band rules: Creature / Item / Life need 3 x perTier rewards; the attack skills grow from where they are
+// (at least the floor) to the ceiling. The tier is done when both are.
+function t15Path(st, schoolsFrom) {
+  var cmp = st.compare, t = cmp.t15, perTier = st.rules.ladder.perTier;
+  var cil = bandDays(3 * perTier, cmp.kph, cmp.hours, t.band1, t.band2, t.reward1, t.reward2, 0);
+  var skills = bandDays(Math.max(0, t.ceiling - schoolsFrom), cmp.kph, cmp.hours, t.band1, t.band2, t.chance1, t.chance2, cmp.stop ? 0 : t.chance2);
+  return { cilDays: cil, skillDays: skills, days: Math.max(cil, skills) };
+}
+
+// T15's attack-skill floor: what buying each skill to the floor costs today (4,000) and with the chosen floor, and how much
+// kills then cover (from the higher of the count and the floor up to 4,000)
+function t15Floor(st) {
+  var cmp = st.compare, F = cmp.floor, total = { today: 0, todayCoins: 0, withF: 0, withFCoins: 0 };
+  var rows = ATTACK_SKILLS.map(function (a) {
+    var r = st.rules.augs[a], c = Math.max(0, Number(st.counts[a]) || 0);
+    var row = {
+      aug: a, count: c,
+      today: c < LUM_CAP ? lumBetween(r, c, LUM_CAP) : 0, todayCoins: Math.max(0, LUM_CAP - c) * GEM_COINS[a],
+      withF: c < F ? lumBetween(r, c, Math.min(F, LUM_CAP)) : 0, withFCoins: Math.max(0, Math.min(F, LUM_CAP) - c) * GEM_COINS[a],
+      cover: Math.max(0, LUM_CAP - Math.max(c, F))
+    };
+    total.today += row.today; total.todayCoins += row.todayCoins; total.withF += row.withF; total.withFCoins += row.withFCoins;
+    return row;
+  });
+  var lowest = Math.min.apply(null, rows.map(function (r) { return r.count; }));
+  var t = cmp.t15, stopP = cmp.stop ? 0 : t.chance2;
+  var coverMax = Math.max.apply(null, rows.map(function (r) { return r.cover; }));
+  return {
+    rows: rows, total: total, saved: total.today - total.withF, savedCoins: total.todayCoins - total.withFCoins,
+    coverDays: bandDays(coverMax, cmp.kph, cmp.hours, t.band1, t.band2, t.chance1, t.chance2, stopP), cover: coverMax,
+    // the lowest skill to the ceiling: bought to 4,000 today, or bought to the floor and the rest by kills
+    ceilingToday: bandDays(Math.max(0, t.ceiling - Math.max(lowest, LUM_CAP)), cmp.kph, cmp.hours, t.band1, t.band2, t.chance1, t.chance2, stopP),
+    ceilingWithF: bandDays(Math.max(0, t.ceiling - Math.max(lowest, Math.min(F, LUM_CAP))), cmp.kph, cmp.hours, t.band1, t.band2, t.chance1, t.chance2, stopP)
+  };
 }
 // ==CORE END==
 
@@ -906,7 +1224,7 @@ function redo() {
 
 // ---------- rendering ----------
 function render() {
-  renderToolbar(); renderAugs(); renderPlay(); renderPredict(); renderPlan(); renderLog(); renderRules();
+  renderToolbar(); renderAugs(); renderPlay(); renderPredict(); renderPlan(); renderCompare(); renderFloor(); renderLog(); renderRules();
 }
 
 function renderToolbar() {
@@ -1219,7 +1537,118 @@ function renderRules() {
   $('rulesNote').textContent = JSON.stringify(r) === JSON.stringify(DEFAULT_RULES) ? 'Using the server\'s rules.' : 'Rules changed from the server\'s.';
 }
 
+
+function fmtHours(h) {
+  if (!isFinite(h)) return 'never';
+  return fmtInt(h) + ' h';
+}
+function fmtDaysShort(d) { return isFinite(d) ? (d < 10 ? d.toFixed(1) : fmtInt(d)) + ' d' : 'never'; }
+
+function renderCompare() {
+  var cmp = state.compare;
+  ['t10', 'lumKill', 'kph', 'hours', 'pick', 'attackShare'].forEach(function (k) { setVal('[data-cmp="' + k + '"]', cmp[k]); });
+  COMPARE_TIERS.forEach(function (t) { setVal('[data-cmp-odds="' + t + '"]', cmp.odds[t]); });
+  $('shareField').classList.toggle('hidden', cmp.pick !== 'live');
+  var t10 = parseLum(cmp.t10), rows = compareTable(state), body = $('cmpBody');
+  body.replaceChildren();
+  function addRow(label, r, cls) {
+    var tr = el('tr', { class: cls || null });
+    tr.append(el('td', { class: 'l', text: label }));
+    if (r.done) { tr.append(el('td', { class: 'l', colspan: 10, text: 'Creature, Item and Life are at this tier\'s end: the kill roll gives nothing more here.' })); body.append(tr); return; }
+    tr.append(el('td', { text: r.augsHour.toFixed(2) }));
+    tr.append(el('td', { text: fmtLum(r.worth) }));
+    tr.append(el('td', { text: fmtLum(r.own) }));
+    tr.append(el('td', { text: fmtLum(r.total) }));
+    tr.append(el('td', { class: 'l ' + (r.winner ? 'win' : ''), text: !r.winner ? '-' : (r.winner === 'tier' ? 'T' + r.tier : 'T10') + ' by ' + fmtLum(r.margin) }));
+    tr.append(el('td', { text: fmtLum(r.tieOwn) }));
+    tr.append(el('td', { text: r.coinsHour.toFixed(1) }));
+    tr.append(el('td', { text: r.gemsHour.toFixed(1) }));
+    tr.append(el('td', { text: fmtHours(r.hoursHunt) }));
+    tr.append(el('td', { text: fmtHours(r.hoursT10) }));
+    body.append(tr);
+  }
+  rows.forEach(function (r) { addRow('T' + r.tier + ' (1 in ' + fmtInt(r.odds) + ')', r); });
+  if (COMPARE_TIERS.indexOf(state.tier) >= 0) {
+    var mine = compareRow(state, state.tier, countsOf(state), endsFor(state));
+    addRow('You: T' + state.tier + ', your counts', mine, 'you');
+  }
+  var msg = $('cmpMsg');
+  if (!(t10 >= 0)) { msg.textContent = 'Enter the luminance you farm an hour, like 450B.'; msg.className = 'msg err'; }
+  else if (!(cmp.kph > 0)) { msg.textContent = 'Enter your kills an hour.'; msg.className = 'msg err'; }
+  else if (msg.className.indexOf('err') >= 0) { msg.textContent = ''; msg.className = 'msg'; }
+
+  // other speeds: the tier's total an hour, the winner marked
+  var speeds = [300, 400, 500, 600, 700];
+  if (speeds.indexOf(Math.round(cmp.kph)) < 0 && cmp.kph > 0) { speeds.push(Math.round(cmp.kph)); speeds.sort(function (a, b) { return a - b; }); }
+  var head = $('cmpSpeedHead'), sb = $('cmpSpeedBody'), hr = el('tr', null, el('th', { class: 'l', scope: 'col', text: 'Tier' }));
+  speeds.forEach(function (k) { hr.append(el('th', { scope: 'col', text: fmtInt(k) + ' kph' })); });
+  head.replaceChildren(hr); sb.replaceChildren();
+  rows.forEach(function (r) {
+    var tr = el('tr', null, el('td', { class: 'l', text: 'T' + r.tier }));
+    speeds.forEach(function (k) {
+      var v = totalAt(state, r, k), beats = t10 >= 0 && v > t10;
+      tr.append(el('td', { class: beats ? 'win' : 'lose', text: fmtLum(v), title: beats ? 'Beats T10' : 'T10 wins' }));
+    });
+    sb.append(tr);
+  });
+  $('cmpSpeedNote').textContent = 'Each tier\'s kill-roll augs plus its own luminance, an hour. Bold green beats T10\'s ' + fmtLum(t10) + ' an hour; grey means T10 wins.';
+
+  // the whole path, kills only: each tier from its entry, then T15 on the weekly bands
+  var pb = $('cmpPathBody'); pb.replaceChildren();
+  var hoursADay = Math.max(0, Math.min(24, cmp.hours)), totalHours = 0, totalDays = 0;
+  rows.forEach(function (r) {
+    var d = hoursADay > 0 ? r.hoursHunt / hoursADay : Infinity;
+    totalHours += r.hoursHunt; totalDays += d;
+    pb.append(el('tr', null, el('td', { class: 'l', text: 'T' + r.tier }), el('td', { text: fmtHours(r.hoursHunt) }), el('td', { text: fmtDaysShort(d) }),
+      el('td', { class: 'l', text: fmtInt(r.augs) + ' kill-roll hits at 1 in ' + fmtInt(r.odds) })));
+  });
+  var t15 = t15Path(state, Math.max(LUM_CAP, cmp.floor));
+  var t15Hours = t15.days * hoursADay;
+  totalHours += t15Hours; totalDays += t15.days;
+  pb.append(el('tr', null, el('td', { class: 'l', text: 'T15' }), el('td', { text: fmtHours(t15Hours) }), el('td', { text: fmtDaysShort(t15.days) }),
+    el('td', { class: 'l', text: t15.cilDays >= t15.skillDays ? 'Creature, Item and Life: ' + fmtInt(3 * state.rules.ladder.perTier) + ' weekly rewards (attack skills done in ' + fmtDaysShort(t15.skillDays) + ')' : 'The attack skills to ' + fmtInt(cmp.t15.ceiling) + ' (Creature, Item and Life done in ' + fmtDaysShort(t15.cilDays) + ')' })));
+  pb.append(el('tr', { class: 'total' }, el('td', { class: 'l', text: 'All of it' }), el('td', { text: fmtHours(totalHours) }), el('td', { text: fmtDaysShort(totalDays) }),
+    el('td', { class: 'l', text: isFinite(totalDays) ? 'about ' + (totalDays / 30.44).toFixed(1) + ' months' : '' })));
+  $('cmpPathNote').textContent = 'At ' + fmtInt(cmp.kph) + ' kills an hour, ' + (hoursADay >= 24 ? 'around the clock' : hoursADay + ' hours a day') + ', no luminance spent: Creature 4,000 and everything else 2,000 at the T11 entry, to the T15 end. Enlightenment is taken as no hold-up.';
+}
+
+function renderFloor() {
+  var cmp = state.compare;
+  setVal('[data-cmp="floor"]', String(cmp.floor));
+  setVal('[data-cmp="stop"]', cmp.stop ? 'stop' : 'go');
+  ['band1', 'band2', 'chance1', 'chance2', 'reward1', 'reward2', 'ceiling'].forEach(function (k) { setVal('[data-cmp-t15="' + k + '"]', cmp.t15[k]); });
+  var f = t15Floor(state), body = $('floorBody'); body.replaceChildren();
+  f.rows.forEach(function (r) {
+    body.append(el('tr', null,
+      el('td', { class: 'l', text: r.aug }), el('td', { text: fmtInt(r.count) }),
+      el('td', { text: r.today > 0 ? fmtLum(r.today) + ', ' + fmtInt(r.todayCoins) + ' EC' : '-' }),
+      el('td', { text: r.withF > 0 ? fmtLum(r.withF) + ', ' + fmtInt(r.withFCoins) + ' EC' : '-' }),
+      el('td', { text: r.today - r.withF > 0 ? fmtLum(r.today - r.withF) : '-' }),
+      el('td', { text: r.cover > 0 ? '+' + fmtInt(r.cover) : '-' })));
+  });
+  body.append(el('tr', { class: 'total' },
+    el('td', { class: 'l', text: 'All four' }), el('td', { text: '' }),
+    el('td', { text: f.total.today > 0 ? fmtLum(f.total.today) + ', ' + fmtInt(f.total.todayCoins) + ' EC' : '-' }),
+    el('td', { text: f.total.withF > 0 ? fmtLum(f.total.withF) + ', ' + fmtInt(f.total.withFCoins) + ' EC' : '-' }),
+    el('td', { text: f.saved > 0 ? fmtLum(f.saved) + ', ' + fmtInt(f.savedCoins) + ' EC' : '-' }),
+    el('td', { text: f.cover > 0 ? '+' + fmtInt(f.cover) : '-' })));
+  var out = $('floorOut'); out.replaceChildren();
+  var t10 = parseLum(cmp.t10), pace = cmp.stop ? 'with today\'s weekly stop' : 'with no weekly stop for the attack skills (PR 655)';
+  if (!(f.total.today > 0)) { out.append('Your War, Void, Melee and Missile are at 4,000 or more: the floor costs you nothing.'); return; }
+  if (cmp.floor >= LUM_CAP) {
+    out.append('Today you buy all four to 4,000 for ', el('strong', { text: fmtLum(f.total.today) }), ' luminance and ', el('strong', { text: fmtInt(f.total.todayCoins) }), ' Enlightened Coins' + (t10 > 0 ? ' (' + fmtHours(f.total.today / t10) + ' of T10 luminance)' : '') + '. Pick a lower floor above to see what it would save.');
+    return;
+  }
+  out.append((cmp.floor > 0 ? 'A floor of ' + fmtInt(cmp.floor) : 'No floor') + ' saves you ', el('strong', { text: fmtLum(f.saved) }), ' luminance and ', el('strong', { text: fmtInt(f.savedCoins) }),
+    ' Enlightened Coins' + (t10 > 0 ? ' (' + fmtHours(f.saved / t10) + ' of T10 luminance)' : '') + '. Kills then cover the rest of the way to 4,000 (+' + fmtInt(f.cover) + ' on your lowest attack skill) in about ',
+    el('strong', { text: fmtDays(f.coverDays) }), ' at ' + fmtInt(cmp.kph) + ' kills an hour, ' + pace + '. Your lowest attack skill reaches the T15 ceiling (' + fmtInt(cmp.t15.ceiling) + ') in about ',
+    el('strong', { text: fmtDays(f.ceilingWithF) }), ', against ', el('strong', { text: fmtDays(f.ceilingToday) }), ' if you buy it to 4,000 first.');
+}
+
 // ---------- editing ----------
+var CMP_LABEL = { t10: 'T10 luminance an hour', lumKill: 'Luminance a kill', kph: 'Comparison kills an hour', hours: 'Comparison hours a day', pick: 'Comparison pick', attackShare: 'Attack skills\' share', floor: 'T15 floor', stop: 'Past the weekly bands' };
+var T15_LABEL = { band1: 'band 1 kills', band2: 'band 2 kills', chance1: 'attack skill band 1, 1 in', chance2: 'attack skill band 2, 1 in', reward1: 'reward band 1, 1 in', reward2: 'reward band 2, 1 in', ceiling: 'ceiling' };
+function cmpText(k, v) { return k === 'pick' ? (v === 'rules' ? 'price weights' : 'today\'s server') : k === 'stop' ? (v ? 'stop' : 'go on') : k === 'floor' ? (v > 0 ? fmtInt(v) : 'none') : String(v); }
 var PLAY_LABEL = { kph: 'Kills an hour', hours: 'Hours a day', odds: 'Odds 1 in', odds2: 'Odds after band 1, 1 in', band1: 'Band 1 kills', band2: 'Band 2 kills', mode: 'Roll type', skillsPast: 'Schools past the bands', weekKills: 'Kills this week', weekLeft: 'Days until the reset' };
 
 document.addEventListener('change', function (ev) {
@@ -1236,6 +1665,25 @@ document.addEventListener('change', function (ev) {
     v = k === 'mode' ? t.value : k === 'skillsPast' ? t.checked : clampNum(t.value, k === 'odds' ? 1 : 0, k === 'hours' ? 24 : k === 'weekLeft' ? 7 : 1e7, old);
     if (k === 'odds' || k === 'odds2' || k === 'band1' || k === 'band2' || k === 'weekKills') v = Math.round(v);
     commit(PLAY_LABEL[k] + ' ' + old + ' -> ' + v, function (st) { st.play[k] = v; });
+  } else if (t.dataset.cmp) {
+    var ck = t.dataset.cmp, cold = state.compare[ck];
+    if (ck === 't10' || ck === 'lumKill') {
+      v = t.value.trim().slice(0, 20);
+      if (!(parseLum(v) >= 0)) { flash('cmpMsg', 'Enter an amount like 450B or 397M.', true); t.value = cold; return; }
+    } else if (ck === 'pick') v = t.value === 'rules' ? 'rules' : 'live';
+    else if (ck === 'floor') v = [4000, 3750, 0].indexOf(Number(t.value)) >= 0 ? Number(t.value) : 4000;
+    else if (ck === 'stop') v = t.value !== 'go';
+    else v = clampNum(t.value, 0, ck === 'hours' ? 24 : ck === 'attackShare' ? 100 : 1e7, cold);
+    commit(CMP_LABEL[ck] + ' ' + cmpText(ck, cold) + ' -> ' + cmpText(ck, v), function (st) { st.compare[ck] = v; });
+  } else if (t.dataset.cmpOdds) {
+    var ot = Number(t.dataset.cmpOdds), oold = state.compare.odds[ot];
+    v = Math.round(clampNum(t.value, 1, 1e7, oold));
+    commit('T' + ot + ' odds 1 in ' + oold + ' -> ' + v, function (st) { st.compare.odds[ot] = v; });
+  } else if (t.dataset.cmpT15) {
+    var tk = t.dataset.cmpT15, told = state.compare.t15[tk];
+    v = clampNum(t.value, /^(chance|reward)/.test(tk) ? 1 : 0, tk === 'ceiling' ? 100000 : 1e7, told);
+    if (tk === 'band1' || tk === 'band2' || tk === 'ceiling') v = Math.round(v);
+    commit('T15 ' + T15_LABEL[tk] + ' ' + told + ' -> ' + v, function (st) { st.compare.t15[tk] = v; });
   } else if (t.dataset.rule) {
     var rk = t.dataset.rule, rold = state.rules[rk]; v = clampNum(t.value, 0, rk === 'hourCap' ? 1000000 : 1000, rold);
     if (rk === 'hourCap') v = Math.round(v);

@@ -145,7 +145,7 @@ namespace ACE.Server.Web
             {
                 Id = "aug-planner",
                 Title = "Aug Planner",
-                Description = "Paste your /aug to see your kill-roll drop weights, predict how long your tier takes and plan what to buy with luminance. Your plans save in your browser.",
+                Description = "Paste your /aug to see your kill-roll drop weights, predict how long your tier takes and plan what to buy with luminance. Compare an hour at your tier with an hour farming luminance, and see what the T15 attack-skill floor costs. Your plans save in your browser.",
                 Category = "Augmentations",
                 Icon = "calculator",
                 Resource = "PlayerTools.aug-planner.html",
