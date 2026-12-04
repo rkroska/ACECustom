@@ -122,6 +122,19 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void SaveIntent_CreateNeverOverwrites_EditNeverRecreates()
+        {
+            Assert.IsNotNull(CommunityGoalRules.SaveIntentProblem(true, true, "g1"));    // New goal on a taken id: refused
+            Assert.IsNull(CommunityGoalRules.SaveIntentProblem(true, false, "g1"));      // New goal on a free id
+            Assert.IsNull(CommunityGoalRules.SaveIntentProblem(false, true, "g1"));      // edit of an existing goal: unchanged
+            Assert.IsNotNull(CommunityGoalRules.SaveIntentProblem(false, false, "g1"));  // edit of a deleted goal: refused
+            Assert.IsNull(CommunityGoalRules.SaveIntentProblem(null, true, "g1"));       // no intent: as before
+            Assert.IsNull(CommunityGoalRules.SaveIntentProblem(null, false, "g1"));
+            foreach (var c in CommunityGoalRules.SaveIntentProblem(true, true, "g1"))
+                Assert.IsTrue(c >= 32 && c < 127);
+        }
+
+        [TestMethod]
         public void SettingValues_RoundTrip()
         {
             Assert.IsTrue(CommunityGoalRules.TryParse("double", "2", out var d));

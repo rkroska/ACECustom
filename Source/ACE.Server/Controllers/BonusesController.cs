@@ -435,6 +435,8 @@ namespace ACE.Server.Web.Controllers
             public string Description { get; set; }
             public string RewardCurrency { get; set; }
             public long RewardAmount { get; set; }
+            /// <summary>true from the New goal form, false from Edit; null = create or update (older clients).</summary>
+            public bool? Create { get; set; }
         }
 
         private string GoalWrite(string action, string id, Func<CommunityGoalStore, string> edit)
@@ -458,6 +460,9 @@ namespace ACE.Server.Web.Controllers
             {
                 var g = s.Goals.FirstOrDefault(x => x.Id == id);
                 var isNew = g == null;
+                // checked under the same lock as the write, so two staff creating one id cannot overwrite each other
+                var intent = CommunityGoalRules.SaveIntentProblem(d.Create, !isNew, id);
+                if (intent != null) return intent;
                 var candidate = new CommunityGoal
                 {
                     Id = id,

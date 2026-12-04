@@ -390,9 +390,9 @@ function GoalsTab({ data, ro, send }: TabProps) {
         setEditing({ ...emptyGoal(), ...GAUNTLET_EXAMPLE, bonuses: GAUNTLET_EXAMPLE.bonuses.map(b => ({ ...b })), id: freeExampleId(data.goals.map(x => x.id)) })
         setIsNew(true); setFormSeq(n => n + 1)
       }} />
-      {editing && <GoalEditor key={isNew ? `new-${formSeq}` : editing.id} goal={editing} isNew={isNew} data={data} ro={ro}
+      {editing && <GoalEditor key={isNew ? `new-${formSeq}` : `edit-${editing.id}`} goal={editing} isNew={isNew} data={data} ro={ro}
         onCancel={() => setEditing(null)}
-        onSave={async g => { if (await send(`/api/bonuses/goals/${encodeURIComponent(g.id)}`, g, 'Goal saved.')) setEditing(null) }} />}
+        onSave={async g => { if (await send(`/api/bonuses/goals/${encodeURIComponent(g.id)}`, { ...g, create: isNew }, 'Goal saved.')) setEditing(null) }} />}
       {data.goals.map(g => (
         <div key={g.id} className={card}>
           <div className="flex flex-wrap items-center gap-3">

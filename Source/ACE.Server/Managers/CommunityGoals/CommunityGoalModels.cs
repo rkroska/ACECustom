@@ -332,6 +332,20 @@ namespace ACE.Server.Managers.CommunityGoals
         /// <summary>Whether <paramref name="add"/> can go onto <paramref name="balance"/> without passing long.MaxValue.</summary>
         public static bool Fits(long balance, long add) => add <= 0 || balance <= long.MaxValue - add;
 
+        /// <summary>
+        /// Whether a portal save may go ahead: <paramref name="create"/> true = the New goal form (refused when the id is
+        /// already taken, so it never overwrites someone else's goal), false = an edit (refused when the goal is gone),
+        /// null = no intent sent (old callers: create or update). Null when allowed, else the message (ASCII).
+        /// </summary>
+        public static string SaveIntentProblem(bool? create, bool exists, string id)
+        {
+            if (create == true && exists)
+                return $"A goal with id {id} already exists. Pick another id, or edit that goal.";
+            if (create == false && !exists)
+                return $"Goal {id} no longer exists (deleted?). Refresh the page.";
+            return null;
+        }
+
         public static bool IsValidId(string id)
         {
             if (string.IsNullOrEmpty(id) || id.Length > 32)

@@ -29,7 +29,9 @@ export function GoalExample({ onLoad, ro }: { onLoad: () => void; ro: boolean })
   return (
     <Example id="bonus-goal-gauntlet" title="See example: 300 Gauntlet wins unlock a 2x shiny week">
       <ol className="list-decimal pl-5 space-y-1">
-        <li>Press <V>New goal</V>. Requirement: <V>Quest completions (quest flag)</V>, quest flag <V>GauntletWinsCounter</V>.</li>
+        <li>Press <V>New goal</V>. Id <V>gauntlet-300</V> (lower case, unused), name players see <V>Gauntlet Shiny Week</V>, and a
+          short description such as <V>300 Gauntlet wins unlock double shiny chance for a week.</V></li>
+        <li>Requirement: <V>Quest completions (quest flag)</V>, quest flag <V>GauntletWinsCounter</V>.</li>
         <li>Target <V>300</V>. Max per account <V>0</V>, so every win counts (1 would need 300 different accounts).</li>
         <li>Bonus length <V>168</V> hours (7 days), cooldown <V>720</V> hours, time limit <V>0</V>.</li>
         <li>Under "Bonus unlocked for everyone", keep one row: <V>Shiny spawn chance</V> x<V>2</V>.</li>
