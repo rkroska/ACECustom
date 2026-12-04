@@ -119,9 +119,10 @@ namespace ACE.Server.Managers.ZoneControl
         }
 
         /// <summary>
-        /// The aug a skills-only hit goes to (past the T15+ week's bands, SkillOnlyOddsFor): the usual pick over the open augs
-        /// (Pick), kept only when it lands on an attack skill; -1 = lost (a Creature / Item / Life pick, or nothing open). No
-        /// re-roll onto the skills: each open skill keeps exactly the share it has in the second band.
+        /// The aug a skills-only hit goes to (past the T15+ week's bands, SkillOnlyOddsFor; and every hit on a tier whose Creature /
+        /// Item / Life earn on a weekly pace of their own, TriuneEarning.CilOnBands): the usual pick over the open augs (Pick), kept
+        /// only when it lands on an attack skill; -1 = lost (a Creature / Item / Life pick, or nothing open). No re-roll onto the
+        /// skills: each open skill keeps exactly the share it has in the full roll.
         /// </summary>
         public static int PickSkillOnly(double roll, bool[] open, AugPool.Counter[] counters, double attackShare)
         {
@@ -233,7 +234,8 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>One own-tier kill on a roll tier at <paramref name="odds"/> (OddsFor): the hourly cap, the chance, the pick,
         /// +1 onto the aug and one chat line. Odds below 1 roll nothing. <paramref name="skillsOnly"/> (a T15+ kill past the week's
-        /// bands, at SkillOnlyOddsFor): only a pick that lands on an attack skill adds (PickSkillOnly).</summary>
+        /// bands, at SkillOnlyOddsFor; or any kill on a tier whose Creature / Item / Life earn on a weekly pace of their own,
+        /// TriuneEarning.CilOnBands, owner 2026-12-04): only a pick that lands on an attack skill adds (PickSkillOnly).</summary>
         public static void Roll(Player player, TriuneEarning.Config cfg, int tier, TriuneTierRow row, double odds, bool skillsOnly = false)
         {
             if (!IsOn(row) || !(odds >= 1))

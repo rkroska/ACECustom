@@ -218,6 +218,15 @@ namespace ACE.Entity.Enum.Properties
         /// on', no second-band pace, 'rollattack 0' under the kill roll, the tier done, or no skill can grow here).</summary>
         [SendOnLogin]
         AugHuntSchoolsPastBands = 50692,
+        /// <summary>The T15+ kill roll (mode 3) with Creature / Item / Life on a weekly pace of their own (owner 2026-12-04,
+        /// '/zonecontrol triune cilpace'): kills per Creature / Item / Life reward in the first band, rounded. The roll's odds
+        /// (AugHuntKillsPerReward1 / 2) then grow the attack skills only. 0 = Creature / Item / Life ride the roll (or the tier
+        /// is done).</summary>
+        [SendOnLogin]
+        AugHuntCilKillsPerReward1 = 50693,
+        /// <summary>The same in the second band, rounded (0 = none there).</summary>
+        [SendOnLogin]
+        AugHuntCilKillsPerReward2 = 50694,
         // Levelled charm coin ledger (owner 2026-10-24): the PLAYER keeps the Prestige Coins put into each levelled charm
         // with Charm Infusion Gems; the level (1-100) is worked out from them by the charm's live price curve, so a retune
         // re-levels everyone without touching what they spent. The charm item only shows the level (PropertyInt.CharmLevel

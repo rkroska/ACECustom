@@ -44,6 +44,15 @@ namespace ACE.Server.Managers.ZoneControl
         /// ceiling roll these odds for the attack skills only (owner 2026-12-03, AugRoll.SkillOnlyOddsFor; 'skillstop on' or
         /// 'rollattack 0' = nothing there). 0 = no rolls in band 2 or past it. Always 0 on T11-T14 (no bands there).</summary>
         public double RollOdds2 { get; set; }
+        /// <summary>
+        /// Creature / Item / Life on their own weekly pace (owner 2026-12-04: "change the rate at which creature item and life
+        /// augs are awarded on T16 ... School aug rates should not be touched"; '/zonecontrol triune cilpace'). On a T15+ kill-roll
+        /// tier they then earn the weekly band rewards (SlowWeeks / FastWeeks, as on a band tier) and the roll grows the attack
+        /// skills only: a hit that picks Creature, Item or Life adds nothing (AugRoll.PickSkillOnly), so each attack skill keeps
+        /// exactly the chance it had. No effect without the kill roll (a band tier paces them with SlowWeeks / FastWeeks already)
+        /// or on T11-T14. Off by default (and in a store saved before it).
+        /// </summary>
+        public bool CilBands { get; set; }
     }
 
     /// <summary>
@@ -64,7 +73,9 @@ namespace ACE.Server.Managers.ZoneControl
     ///   - T11-T14 (owner 2026-11-25) are the aug POOL instead (AugPool): each kill's value grows Creature, Item, Life and all four
     ///     attack schools together, priced like the luminance NPC, schools at half - no rolls there;
     ///   - T15+ attack schools (owner 2026-11-25) gain +1 straight onto the aug at the gem pace (SchoolGems.AutoGain) unless
-    ///     GemsAsLoot puts the old corpse gems back.
+    ///     GemsAsLoot puts the old corpse gems back;
+    ///   - a T15+ kill-roll tier with CilBands (owner 2026-12-04, '/zonecontrol triune cilpace'): Creature / Item / Life earn the
+    ///     weekly band rewards above on their own pace, and the roll grows the attack skills only (their chance unchanged).
     /// Settings live in the shard config store (zc_triune_earning, JSON) and are edited with /zonecontrol triune. Off by default.
     /// The victim's thread reads the kill; the player's own thread reads and writes everything about the player.
     /// </summary>
@@ -539,6 +550,33 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>True when every school has used this tier's rolls.</summary>
         public static bool RollsDone(Player player, TriuneTierRow row) => row == null || RollsTaken(player, row.Tier).All(r => r >= row.Points);
 
+        /// <summary>The rolls a school at <paramref name="count"/> has used up by its count alone: how far it has climbed into a
+        /// tier that starts at <paramref name="entry"/>, clamp(count - entry, 0, points). Pure, tested.</summary>
+        public static long RollsClimbed(long count, long entry, long points) => Math.Clamp(count - entry, 0, Math.Max(0, points));
+
+        /// <summary>
+        /// Creature / Item / Life on their own pace beside the kill roll (CilBands, owner 2026-12-04): a school's rolls taken this
+        /// tier are never fewer than how far its count has already climbed into the tier (RollsClimbed). What the kill roll added
+        /// before the switch - or any other gain - counts as rolls taken, so the weekly rewards end exactly where each school's
+        /// room ends and none is lost on a full school. Writes (and sends) a roll count only when it moves up; nothing for a
+        /// character whose roll counts belong to another tier (EnsureRollTier moves them first).
+        /// </summary>
+        public static void SyncRollsToCounts(Player player, Config cfg, int tier, TriuneTierRow row)
+        {
+            if (player == null || cfg == null || row == null || (player.GetProperty(PropertyInt64.AugRollTier) ?? 0) != tier)
+                return;
+            var taken = RollsTaken(player, tier);
+            for (var i = 0; i < DripSchools.Length; i++)
+            {
+                var s = DripSchools[i];
+                var climbed = RollsClimbed(s.Count(player), DripEntry(cfg, tier, s.IsCreature ? cfg.DripBaseCreature : cfg.DripBaseItem), row.Points);
+                if (climbed <= taken[i])
+                    continue;
+                player.SetProperty(s.RollsProperty, climbed);
+                player.Session?.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt64(player, s.RollsProperty, climbed));
+            }
+        }
+
         /// <summary>
         /// Moves the roll counts to <paramref name="tier"/> when they belong to another tier (a new own tier starts with every
         /// roll unused). Returns true when it changed anything (the caller pushes the new state to the client).
@@ -605,6 +643,19 @@ namespace ACE.Server.Managers.ZoneControl
         /// 1 reward per ~134 kills in the first band, ~269 in the second.
         /// </summary>
         public static double RewardValue(TriuneTierRow r, double killsBefore) => KillValue(r, killsBefore) * DripSchools.Length;
+
+        /// <summary>
+        /// Do Creature / Item / Life earn the weekly band rewards on their own pace beside the kill roll on this row (owner
+        /// 2026-12-04, CilBands)? Only on a T15+ tier with the kill roll on: there the roll then grows the attack skills only.
+        /// A band tier paces them with SlowWeeks / FastWeeks anyway; T11-T14 are left as they are. Pure, tested.
+        /// </summary>
+        public static bool CilOnBands(TriuneTierRow r) => r != null && r.CilBands && AugRoll.IsOn(r) && !IsDripTier(r.Tier);
+
+        /// <summary>The slow weeks a Creature / Item / Life pace set by its fast weeks alone gets: today's band shape (6 / 4).</summary>
+        public const double CilSlowPerFast = 1.5;
+
+        /// <summary>Weeks in a month (365.25 / 12 / 7), for the months shown beside a pace.</summary>
+        public const double WeeksPerMonth = 365.25 / 12 / 7;
 
         /// <summary>Kills per +1 for a per-kill chance (rounded, bounded like KillsPerReward; 0 when the chance is 0).</summary>
         public static long KillsPer(double chance)
@@ -770,6 +821,9 @@ namespace ACE.Server.Managers.ZoneControl
                 // the kill roll (2026-11-28): T11-T14 one chance every kill; T15+ the same roll inside the weekly bands (the
                 // count BEFORE this kill picks the band), replacing the Creature / Item / Life rewards AND the attack-school gains
                 var roll = on && AugRoll.IsOn(row);
+                // a T15+ roll tier with Creature / Item / Life on their own weekly pace (owner 2026-12-04, 'cilpace'): the roll grows
+                // the attack skills only, Creature / Item / Life earn the band rewards (the same weekly count, value above)
+                var cilBands = on && CilOnBands(row);
                 // the T11-T14 kill roll has no weekly bands: its kills do not count toward the week, so a player who moves up
                 // mid-week starts T15 / T16 with the whole week's bands (a new week still stores its 0). They count on their own,
                 // for the card's kill count and pace.
@@ -791,10 +845,20 @@ namespace ACE.Server.Managers.ZoneControl
                     // past both T15+ weekly bands the roll goes on at the second band's odds for the attack skills only (owner
                     // 2026-12-03: "remove the stop on schools only, not the slowdown, just the hard stop")
                     var odds = AugRoll.OddsFor(row, pool, kills);
+                    // inside the bands with Creature / Item / Life on their own pace: the same roll and pick, but only a hit that
+                    // picks an attack skill adds (AugRoll.PickSkillOnly), so each skill keeps exactly the chance it had
                     if (odds >= 1)
-                        AugRoll.Roll(player, cfg, killTier, row, odds);
+                        AugRoll.Roll(player, cfg, killTier, row, odds, skillsOnly: cilBands);
                     else
                         AugRoll.Roll(player, cfg, killTier, row, AugRoll.SkillOnlyOddsFor(cfg, row, pool, kills), skillsOnly: true);
+                    if (cilBands && !tierDone)
+                    {
+                        // what Creature / Item / Life already climbed here (the roll before the switch) counts as rolls taken, so
+                        // the rewards end where each one's room ends
+                        SyncRollsToCounts(player, cfg, killTier, row);
+                        if (!RollsDone(player, row))
+                            GrantRewards(player, cfg, killTier, row, value);
+                    }
                 }
                 else if (on && pool)
                 {
@@ -824,6 +888,29 @@ namespace ACE.Server.Managers.ZoneControl
                 // (read again: this kill may have just used the tier's last roll). The T15+ kill roll: only its own augs count.
                 if (!canStillEarn && (roll || !SchoolGems.CanEarnAny(player, cfg, killTier)))
                     return;
+                // Creature / Item / Life on their own pace beside the roll (owner 2026-12-04): one line at each band's end says
+                // what both earn next
+                if (cilBands)
+                {
+                    var storedC = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
+                    var openC = AugRoll.OpenMask(player, cfg, killTier);
+                    if (kills < b2 && after >= b2)
+                        player.SendMessage(AugRoll.RollsPastBands(cfg, row, openC, AugPool.Counters)
+                            ? $"Creature, Item and Life earn nothing more here until the week turns ({NextResetText(cfg, storedC)}). Attack skills keep the same chance."
+                            : $"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, storedC)}).", ChatMessageType.Broadcast);
+                    else if (kills < b1 && after >= b1)
+                    {
+                        var cilNow = Rate2(row) > 0 && !RollsDone(player, row);
+                        var skillsNow = row.RollOdds2 >= 1 && AugRoll.AnySchoolOpen(openC, AugPool.Counters);
+                        player.SendMessage(!cilNow && !skillsNow
+                            ? $"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, storedC)})."
+                            : $"Your kills here now earn "
+                                + (cilNow ? $"Creature, Item and Life at {PoolPace(Rate1(row), Rate2(row))}" : "nothing more for Creature, Item and Life")
+                                + (skillsNow ? $" and a 1 in {row.RollOdds2:N0} chance each for the attack skills" : " and nothing more for the attack skills")
+                                + $", until the week turns ({NextResetText(cfg, storedC)}).", ChatMessageType.Broadcast);
+                    }
+                    return;
+                }
                 // the T15+ kill roll with no band-2 odds: the first line already means "nothing more this week"
                 // (and band 2's end says nothing again)
                 if (roll && !(row.RollOdds2 >= 1))
@@ -930,6 +1017,7 @@ namespace ACE.Server.Managers.ZoneControl
             PropertyInt64.AugPoolValuePerKill1, PropertyInt64.AugPoolValuePerKill2, PropertyInt64.AugHuntKillsPerSchool1,
             PropertyInt64.AugHuntKillsPerSchool2, PropertyInt64.AugPoolEntryCreature, PropertyInt64.AugPoolEntryItem,
             PropertyInt64.AugPoolTierValue, PropertyInt64.AugRollAttackPermille, PropertyInt64.AugHuntSchoolsPastBands,
+            PropertyInt64.AugHuntCilKillsPerReward1, PropertyInt64.AugHuntCilKillsPerReward2,
         };
 
         /// <summary>A number for the wire: rounded, NaN / Infinity / negative = 0, at most long.MaxValue / 2 (never a cast overflow).</summary>
@@ -1058,6 +1146,11 @@ namespace ACE.Server.Managers.ZoneControl
                 values[PropertyInt64.AugHuntKillsPerReward1] = tierDone ? 0 : rollAny ? (long)Math.Round(row.RollOdds) : on && !pool ? KillsPerReward(Rate1(row)) : 0;
                 values[PropertyInt64.AugHuntKillsPerReward2] = tierDone ? 0 : rollBands ? (long)Math.Round(row.RollOdds2) : on && !pool ? KillsPerReward(Rate2(row)) : 0;
                 values[PropertyInt64.AugHuntRollsPerSchool] = on && !pool && !rollBands ? row.Points : 0;
+                // the kill roll with Creature / Item / Life on a weekly pace of their own (owner 2026-12-04, 'cilpace'): their band
+                // pace (the roll's odds above then grow the attack skills only); 0 = they ride the roll, or the tier is done
+                var cilOwn = rollBands && CilOnBands(row) && !tierDone;
+                values[PropertyInt64.AugHuntCilKillsPerReward1] = cilOwn ? KillsPerReward(Rate1(row)) : 0;
+                values[PropertyInt64.AugHuntCilKillsPerReward2] = cilOwn ? KillsPerReward(Rate2(row)) : 0;
                 values[PropertyInt64.AugRollTier] = player.GetProperty(PropertyInt64.AugRollTier) ?? 0;
                 foreach (var s in DripSchools)
                     values[s.RollsProperty] = player.GetProperty(s.RollsProperty) ?? 0;
@@ -1137,6 +1230,41 @@ namespace ACE.Server.Managers.ZoneControl
             return k > 0 ? $"1 reward per {k:N0} kills" : "no rewards";
         }
 
+        /// <summary>
+        /// One line on a T15+ tier's Creature / Item / Life pace (owner 2026-12-04, '/zonecontrol triune cilpace'): on the kill
+        /// roll with the attack skills, or a weekly pace of their own - the weeks around the clock at the ceiling (the quickest a
+        /// tier can be finished) and at the floor, the most a week, and each band's kills per reward. Plain ASCII, invariant
+        /// numbers. Pure, tested.
+        /// </summary>
+        public static string CilPaceText(Config cfg, TriuneTierRow r)
+        {
+            if (r == null)
+                return "";
+            if (IsDripTier(r.Tier) && !AugRoll.IsOn(r))
+                return FormattableString.Invariant($"T{r.Tier} Creature / Item / Life: in the aug pool with the attack skills - no pace of their own here.");
+            if (AugRoll.IsOn(r) && !CilOnBands(r))
+            {
+                var share = (1 - Math.Clamp(cfg?.RollAttackShare ?? 0.8, 0, 1)) * 100;
+                return FormattableString.Invariant($"T{r.Tier} Creature / Item / Life: on the kill roll with the attack skills ({share:0.#}% of its hits; 1 in {r.RollOdds:N0}")
+                    + (IsDripTier(r.Tier) || !(r.RollOdds2 >= 1) ? "" : FormattableString.Invariant($", then 1 in {r.RollOdds2:N0}"))
+                    + (IsDripTier(r.Tier) ? ") - no weekly pace of their own here." : FormattableString.Invariant($") - no pace of their own ('cilpace {r.Tier} <weeks>' sets one)."));
+            }
+            static string Pace(double rate)
+            {
+                var k = KillsPerReward(rate);
+                return k > 0 ? FormattableString.Invariant($"1 reward per {k:N0} kills") : "no rewards";
+            }
+            var b1 = Band1Kills(r);
+            var b2 = b1 + Band2Kills(r);
+            var perWeek = r.FastWeeks > 0 ? r.Points / r.FastWeeks : 0.0;   // each of the three, a week at the ceiling pace or more
+            return FormattableString.Invariant($"T{r.Tier} Creature / Item / Life ")
+                + (AugRoll.IsOn(r) ? "(own pace; the kill roll grows the attack skills only)" : "(weekly rewards)")
+                + FormattableString.Invariant($": {r.Points:N0} each in the tier, at most {perWeek:0.#} a week each;")
+                + FormattableString.Invariant($" around the clock at {r.CeilingKph:0.#} kph or more {r.FastWeeks:0.#} wk ({r.FastWeeks / WeeksPerMonth:0.0} months),")
+                + FormattableString.Invariant($" at {r.FloorKph:0.#} kph {r.SlowWeeks:0.#} wk ({r.SlowWeeks / WeeksPerMonth:0.0} months);")
+                + FormattableString.Invariant($" {Pace(Rate1(r))} to {b1:N0} kills a week, then {Pace(Rate2(r))} to {b2:N0}.");
+        }
+
         /// <summary>One kill per point, rounded: "403".</summary>
         public static string KillsPerPoint(double rate) => rate > 0 ? Math.Round(1.0 / rate).ToString("N0", CultureInfo.InvariantCulture) : "-";
 
@@ -1193,6 +1321,29 @@ namespace ACE.Server.Managers.ZoneControl
             {
                 lines.Add("Hunting rewards:");
                 lines.Add($"  Each kill here has a 1 in {row.RollOdds:N0} chance to add 1 to one of your seven augmentations{RollPickNote(cfg)}. No weekly limit.");
+                lines.Add($"  This tier so far: {string.Join(", ", AugPool.Counters.Select(c => SoFar(c.Name, c.Power(player), AugPool.Target(cfg, own, c))))}."
+                    + TierEndNote(player, cfg, own));
+                return lines;
+            }
+            // a T15+ roll tier with Creature / Item / Life on their own weekly pace (owner 2026-12-04, 'cilpace'): the band
+            // rewards for them, the roll for the attack skills only
+            if (on && CilOnBands(row))
+            {
+                var wkC = WeekKills(player, cfg);
+                var c1 = Math.Ceiling(Band1Kills(row));   // whole kills (the same ends the card shows)
+                var c2 = Math.Ceiling(Band1Kills(row) + Band2Kills(row));
+                var pastC = AugRoll.RollsPastBands(cfg, row, AugRoll.OpenMask(player, cfg, own), AugPool.Counters);
+                lines.Add("Hunting rewards this week:");
+                lines.Add("  Each reward adds 1 to Creature, Item or Life at random. Attack skills grow on the kill roll: a hit that picks Creature, Item or Life adds nothing.");
+                lines.Add($"  Kills this week: {wkC:N0}");
+                lines.Add($"    First {c1:N0} kills:    {RewardPace(Rate1(row))}; attack skills a 1 in {row.RollOdds:N0} chance each{Here(wkC < c1, c1 - wkC)}");
+                lines.Add($"    After {c1:N0} kills:    {RewardPace(Rate2(row))}; attack skills "
+                    + (row.RollOdds2 >= 1 ? $"a 1 in {row.RollOdds2:N0} chance each" : "nothing") + Here(wkC >= c1 && wkC < c2, c2 - wkC));
+                lines.Add($"    Beyond {c2:N0} kills:   no rewards until the week resets; attack skills "
+                    + (pastC ? $"the same 1 in {row.RollOdds2:N0}" : "nothing") + Here(wkC >= c2, 0));
+                var startC = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
+                var (whenC, leftC) = NextResetParts(cfg, wkC > 0 ? startC : 0);
+                lines.Add($"  Week resets {whenC} (in {leftC}).");
                 lines.Add($"  This tier so far: {string.Join(", ", AugPool.Counters.Select(c => SoFar(c.Name, c.Power(player), AugPool.Target(cfg, own, c))))}."
                     + TierEndNote(player, cfg, own));
                 return lines;

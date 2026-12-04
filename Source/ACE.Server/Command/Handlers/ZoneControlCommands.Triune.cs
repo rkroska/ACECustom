@@ -20,7 +20,14 @@ namespace ACE.Server.Command.Handlers
             "triune [show] | get | on | off | gems on|off | gemloot on|off | skillstop on|off | gembase <n> | drip on|off | dripbase <creature> <item/life> | reload | "
             + "movestatus | move on|off | "
             + "reset <day> <hour 0-23> [time zone id...] | tier <11-25|all> [floor <kph>] [ceiling <kph>] [slow <weeks>] [fast <weeks>] [points <n>] [gemslow <weeks>] [gemfast <weeks>] [odds <1 in N kills, 0 = off; T15+ = band 1>] [odds2 <1 in N kills in band 2, 0 = none; T15+>] | "
-            + "rollattack <0-100 % to the attack skills> | rollcap <kills an hour, 0 = no cap>";
+            + "rollattack <0-100 % to the attack skills> | rollcap <kills an hour, 0 = no cap> | "
+            + "cilpace [<15-25|all> [<fast weeks> [<slow weeks>] | off]]";
+
+        /// <summary>'/zonecontrol triune cilpace' (owner 2026-12-04): Creature / Item / Life on a weekly pace of their own.</summary>
+        private const string CilPaceUsage =
+            "Usage: triune cilpace [<15-25|all> [<fast weeks> [<slow weeks>] | off]]   (Creature / Item / Life only: fast = weeks around the clock at the "
+            + "ceiling kph or more - the quickest a tier can be finished; slow = at the floor kph, 1.5 x fast if left out. On a kill-roll tier the roll then "
+            + "grows the attack skills only, at the same chance; 'off' = Creature / Item / Life back on the roll. No tier = show every tier's pace. Changes need Admin.)";
 
         private static readonly HashSet<string> TriuneWriteVerbs = new() { "on", "off", "gems", "gemloot", "skillstop", "gembase", "drip", "dripbase", "reload", "reset", "tier", "move", "rollattack", "rollcap" };
 
@@ -30,8 +37,9 @@ namespace ACE.Server.Command.Handlers
             var verb = args.Count > 1 ? args[1].ToLowerInvariant() : "show";
 
             // Triune is augmentation power: looking is Developer (the /zonecontrol level), changing it is Admin, like a Bounty
-            // (a mistyped verb gets the usage line below, not this)
-            if (TriuneWriteVerbs.Contains(verb) && session != null && session.AccessLevel < AccessLevel.Admin)
+            // (a mistyped verb gets the usage line below, not this). 'cilpace' with a tier only looks; with a pace or 'off' it changes
+            var write = TriuneWriteVerbs.Contains(verb) || (verb == "cilpace" && args.Count > 3);
+            if (write && session != null && session.AccessLevel < AccessLevel.Admin)
             { Msg("Changing the hunting rewards needs Admin access."); return; }
 
             try
@@ -147,6 +155,11 @@ namespace ACE.Server.Command.Handlers
                     Msg(DescribeRoll(cfg));
                     return;
                 }
+
+                case "cilpace":
+                    // Creature / Item / Life at a weekly pace of their own on any T15-T25 tier (owner 2026-12-04)
+                    HandleCilPace(args, Msg);
+                    return;
 
                 case "dripbase":
                 {
@@ -304,6 +317,99 @@ namespace ACE.Server.Command.Handlers
         }
 
         /// <summary>
+        /// '/zonecontrol triune cilpace [&lt;15-25|all&gt; [&lt;fast weeks&gt; [&lt;slow weeks&gt;] | off]]' (owner 2026-12-04: "a command ...
+        /// that can change the pacing for any tier when run by an admin"): Creature / Item / Life at a weekly pace of their own on
+        /// any T15-T25 tier. It sets the tier's slow / fast weeks - read by the Creature / Item / Life rewards only (Rate1 /
+        /// Rate2); the attack skills read gemslow / gemfast, the bands and the roll's odds, none of which change - and, on a
+        /// kill-roll tier, takes Creature / Item / Life off the roll (CilBands: the roll then grows the attack skills only, at the
+        /// same chance). Fast weeks = around the clock at the ceiling kph or more, the quickest a tier can be finished; slow =
+        /// at the floor kph (1.5 x fast if left out, today's 6 / 4 shape). 'off' puts Creature / Item / Life back on the roll.
+        /// T11-T14 are refused: Creature / Item / Life can be bought with luminance up to the T14 end there, so a kill pace sets
+        /// no minimum. No tier = every tier's pace (looking is Developer, a change Admin - see HandleTriune).
+        /// </summary>
+        private static void HandleCilPace(List<string> args, Action<string> Msg)
+        {
+            var cfg = TriuneEarning.Current;
+            if (args.Count == 2)
+            {
+                foreach (var r in cfg.Tiers.Where(r => r.Tier >= TriuneEarning.MinTier))
+                    Msg("  " + TriuneEarning.CilPaceText(cfg, r));
+                return;
+            }
+
+            var tiers = new List<int>();
+            var tierArg = args[2].TrimStart('t', 'T');
+            if (args[2].Equals("all", StringComparison.OrdinalIgnoreCase))
+            {
+                for (var t = TriuneEarning.MinTier; t <= TriuneEarning.MaxTier; t++)
+                    tiers.Add(t);
+            }
+            else if (int.TryParse(tierArg, NumberStyles.Integer, CultureInfo.InvariantCulture, out var one) && one >= TriuneEarning.MinTier && one <= TriuneEarning.MaxTier)
+                tiers.Add(one);
+            else if (int.TryParse(tierArg, NumberStyles.Integer, CultureInfo.InvariantCulture, out var low) && TriuneEarning.IsDripTier(low))
+            {
+                Msg($"T{low}: Creature, Item and Life can be bought with luminance up to the T{TriuneEarning.DripMaxTier} end, so no kill pace sets how long a tier takes there."
+                    + $" cilpace covers T{TriuneEarning.MinTier}-T{TriuneEarning.MaxTier}; T{low}'s kill share is set with 'tier {low} odds' (or the pool weeks).");
+                return;
+            }
+            else
+            {
+                Msg(CilPaceUsage);
+                return;
+            }
+
+            if (args.Count == 3)
+            {
+                foreach (var r in cfg.Tiers.Where(r => tiers.Contains(r.Tier)))
+                    Msg("  " + TriuneEarning.CilPaceText(cfg, r));
+                return;
+            }
+
+            var off = args[3].Equals("off", StringComparison.OrdinalIgnoreCase);
+            if (args.Count > 5 || (off && args.Count != 4))
+            {
+                Msg(CilPaceUsage);
+                return;
+            }
+
+            TriuneEarning.Config saved;
+            if (off)
+                saved = TriuneEarning.Mutate(c =>
+                {
+                    foreach (var r in c.Tiers.Where(r => tiers.Contains(r.Tier)))
+                        r.CilBands = false;
+                });
+            else
+            {
+                if (!double.TryParse(args[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var fast) || !double.IsFinite(fast)
+                    || fast < TriuneEarning.MinWeeks || fast > TriuneEarning.MaxWeeks)
+                {
+                    Msg(FormattableString.Invariant($"Fast weeks must be {TriuneEarning.MinWeeks:0.##} - {TriuneEarning.MaxWeeks:N0}. ") + CilPaceUsage);
+                    return;
+                }
+                var slow = Math.Min(TriuneEarning.MaxWeeks, fast * TriuneEarning.CilSlowPerFast);
+                if (args.Count == 5 && (!double.TryParse(args[4], NumberStyles.Float, CultureInfo.InvariantCulture, out slow) || !double.IsFinite(slow)
+                    || slow < fast || slow > TriuneEarning.MaxWeeks))
+                {
+                    Msg(FormattableString.Invariant($"Slow weeks must be from the fast weeks ({fast:0.##}) to {TriuneEarning.MaxWeeks:N0}. ") + CilPaceUsage);
+                    return;
+                }
+                saved = TriuneEarning.Mutate(c =>
+                {
+                    foreach (var r in c.Tiers.Where(r => tiers.Contains(r.Tier)))
+                    {
+                        r.CilBands = true;
+                        r.SlowWeeks = slow;
+                        r.FastWeeks = fast;
+                    }
+                });
+            }
+            foreach (var r in saved.Tiers.Where(r => tiers.Contains(r.Tier)))
+                Msg("  " + TriuneEarning.CilPaceText(saved, r));
+            Msg("  The attack skills' pace is unchanged (gemslow / gemfast, the bands and the roll's odds are not touched).");
+        }
+
+        /// <summary>
         /// Each tier's rewards should end where the NEXT tier's gates start (weapon scaling MinWieldCreature / MinWieldAugs /
         /// MinWieldLife) - the two are tuned separately, so say so when they part (e.g. points 400 at T15 strands players 100
         /// short of what T16 asks).
@@ -366,7 +472,10 @@ namespace ACE.Server.Command.Handlers
                 "rodds15=" + string.Join(";", cfg.Tiers.Where(r => !TriuneEarning.IsDripTier(r.Tier)).Select(r => r.Tier.ToString(CultureInfo.InvariantCulture) + "~" + N(r.RollOdds) + "~" + N(r.RollOdds2))),
                 // 2026-12-03, appended: 1 = T15+ attack skills stop past both weekly bands ('skillstop on'), 0 = they keep the
                 // second band's pace there (the default)
-                "sstop=" + (cfg.SkillsStopWeekly ? "1" : "0"));
+                "sstop=" + (cfg.SkillsStopWeekly ? "1" : "0"),
+                // 2026-12-04, appended: the kill-roll tiers whose Creature / Item / Life earn on a weekly pace of their own
+                // ('cilpace'; the t= row's slow / fast are theirs, the roll grows the attack skills only), ';'-separated, may be empty
+                "cilb=" + string.Join(";", cfg.Tiers.Where(r => TriuneEarning.CilOnBands(r)).Select(r => r.Tier.ToString(CultureInfo.InvariantCulture))));
         }
 
         private static bool TryParseDay(string s, out DayOfWeek day)
@@ -383,6 +492,10 @@ namespace ACE.Server.Command.Handlers
             Msg($"Hunting rewards T15-T25 ('on' / 'off'): {(cfg.Enabled ? "ON" : "OFF")}. Own-tier kills only, top damager; each reward +1 to ONE of Creature / Item / Life at random (Points rolls per school per tier), straight onto the aug count, up to the tier's end.");
             Msg($"T11-T14 aug pool ('drip on' / 'drip off'): {(cfg.DripEnabled ? "ON" : "OFF")}. Each own-tier kill's value grows Creature, Item, Life and all four attack skills together, priced like the luminance NPC (skills at half), all seven reaching the next tier's gate on the same day.");
             Msg(DescribeRoll(cfg));
+            // owner 2026-12-04: the kill-roll tiers whose Creature / Item / Life earn on a weekly pace of their own
+            var ownPaceTiers = cfg.Tiers.Where(r => TriuneEarning.CilOnBands(r)).Select(r => "T" + r.Tier).ToList();
+            Msg($"  Creature / Item / Life on a weekly pace of their own beside the kill roll ('cilpace'): {(ownPaceTiers.Count > 0 ? string.Join(", ", ownPaceTiers) : "none")}"
+                + " - there a roll that picks one of them adds nothing.");
             Msg($"  Ladder from Creature {cfg.DripBaseCreature:N0} / Item-Life {cfg.DripBaseItem:N0} at T11 ('dripbase'). Login move of the retired Triune / charm counts: {(cfg.MoveOff ? "OFF" : "ON")}.");
             Msg($"T15+ attack skill gains ('gems on' / 'gems off'): {(cfg.GemsEnabled ? "ON" : "OFF")}, {(cfg.GemsAsLoot ? "as corpse gems ('gemloot on')" : "straight onto the aug ('gemloot off')")}. A roll per skill at the floor ({cfg.GemBaseCap:N0}) and under the tier's ceiling."
                 + (cfg.SkillsStopWeekly ? " Past both weekly bands they stop with Creature / Item / Life until the week turns ('skillstop on')."
@@ -405,10 +518,16 @@ namespace ACE.Server.Command.Handlers
                 // past both weekly bands (owner 2026-12-03): the second band's odds for the attack skills only, unless 'skillstop on'
                 // or 'rollattack 0'
                 var pastOdds = AugRoll.SkillOnlyOddsFor(cfg, r, TriuneEarning.IsDripTier(r.Tier), double.PositiveInfinity);
-                return $"  T{r.Tier} (kill roll, weekly bands): first {TriuneEarning.Band1Kills(r):N0} kills a week 1 in {r.RollOdds:N0}"
+                // Creature / Item / Life on a weekly pace of their own (owner 2026-12-04, 'cilpace'): the roll is the attack skills'
+                var ownPace = TriuneEarning.CilOnBands(r);
+                return $"  T{r.Tier} (kill roll{(ownPace ? " for the attack skills only" : "")}, weekly bands): first {TriuneEarning.Band1Kills(r):N0} kills a week 1 in {r.RollOdds:N0}"
                     + (r.RollOdds2 >= 1 ? $", next {TriuneEarning.Band2Kills(r):N0} 1 in {r.RollOdds2:N0}" : "")
                     + (pastOdds >= 1 ? $", then 1 in {pastOdds:N0} for the attack skills only (a Creature / Item / Life pick adds nothing)" : ", then nothing") + "; no floor,"
                     + $" ends at Creature {TriuneEarning.DripCeiling(cfg, r.Tier, cfg.DripBaseCreature):N0} / the rest {TriuneEarning.DripCeiling(cfg, r.Tier, cfg.DripBaseItem):N0}"
+                    + (!ownPace ? ""
+                        : $"; Creature / Item / Life on their own pace ('cilpace'): {r.Points} rolls each | floor {r.FloorKph:0.#} kph = {r.SlowWeeks:0.#} wk"
+                            + $" ({TriuneEarning.RewardPace(TriuneEarning.Rate1(r))} to {TriuneEarning.Band1Kills(r):N0}/wk) | ceiling {r.CeilingKph:0.#} kph = {r.FastWeeks:0.#} wk"
+                            + $" ({TriuneEarning.RewardPace(TriuneEarning.Rate2(r))} to {TriuneEarning.Band1Kills(r) + TriuneEarning.Band2Kills(r):N0}/wk)")
                     + $" (bands = floor {r.FloorKph:0.#} / ceiling {r.CeilingKph:0.#} kph x 168; 'odds 0' = back to the rewards + school gains)";
             }
             if (TriuneEarning.IsDripTier(r.Tier))
