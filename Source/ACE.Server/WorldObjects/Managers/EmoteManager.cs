@@ -3828,6 +3828,13 @@ namespace ACE.Server.WorldObjects.Managers
                                         player.ConfirmationManager.EnqueueSend(new Confirmation_Custom(player.Guid, (bool response, bool _) =>
                                         {
                                             if (!response) return;
+                                            // the price above was worked out on summonAugs: Summon also grows from kills since 2026-12-03 (a
+                                            // school like War), so a gain that landed while the box was open changes it
+                                            if ((player.LuminanceAugmentSummonCount ?? 0) != summonAugs)
+                                            {
+                                                player.Session.Network.EnqueueSend(new GameMessageSystemChat("Your augmentations changed while this was open - use the gem again for the new price.", ChatMessageType.Broadcast));
+                                                return;
+                                            }
                                             if (!CheckAugmentationCap(player, "Summon", player.LuminanceAugmentSummonCount ?? 0, augCount))
                                                 return;
                                             if (player.BankedLuminance < totalCost)
@@ -3860,7 +3867,7 @@ namespace ACE.Server.WorldObjects.Managers
                                             }
 
                                             // Apply the augmentations
-                                            player.LuminanceAugmentSummonCount = summonAugs + augCount;
+                                            player.LuminanceAugmentSummonCount = (player.LuminanceAugmentSummonCount ?? 0) + augCount; // fresh read: kill gains can land while the box is open
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your summons attributes and skills by {augCount} point(s) each.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} point(s) to all of your summons attributes and skills. Are you sure?");

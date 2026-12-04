@@ -35,14 +35,14 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>School gems (owner 2026-11-01): weeks for one school to gain Points at floor pace / at ceiling pace.</summary>
         public double GemSlowWeeks { get; set; } = 4;
         public double GemFastWeeks { get; set; } = 2.5;
-        /// <summary>The kill roll (owner 2026-11-28, AugRoll): 1 in this many own-tier kills adds +1 to one of the seven augs.
+        /// <summary>The kill roll (owner 2026-11-28, AugRoll): 1 in this many own-tier kills adds +1 to one of the eight augs.
         /// T11-T14: every kill, instead of the weekly-band pool. T15+ (step 2, same night): the FIRST weekly band's odds (the
         /// first FloorKph x 168 kills of the week), instead of the Creature / Item / Life rewards and the attack-school gains.
         /// 0 = off (the old system as before).</summary>
         public double RollOdds { get; set; }
         /// <summary>T15+ kill roll: the SECOND weekly band's odds (the next (CeilingKph - FloorKph) x 168 kills); kills past the
-        /// ceiling roll these odds for the attack skills only (owner 2026-12-03, AugRoll.SkillOnlyOddsFor; 'skillstop on' or
-        /// 'rollattack 0' = nothing there). 0 = no rolls in band 2 or past it. Always 0 on T11-T14 (no bands there).</summary>
+        /// ceiling roll these odds for the schools only (the attack skills and Summon; owner 2026-12-03, AugRoll.SkillOnlyOddsFor;
+        /// 'skillstop on' = nothing there). 0 = no rolls in band 2 or past it. Always 0 on T11-T14 (no bands there).</summary>
         public double RollOdds2 { get; set; }
     }
 
@@ -64,7 +64,10 @@ namespace ACE.Server.Managers.ZoneControl
     ///   - T11-T14 (owner 2026-11-25) are the aug POOL instead (AugPool): each kill's value grows Creature, Item, Life and all four
     ///     attack schools together, priced like the luminance NPC, schools at half - no rolls there;
     ///   - T15+ attack schools (owner 2026-11-25) gain +1 straight onto the aug at the gem pace (SchoolGems.AutoGain) unless
-    ///     GemsAsLoot puts the old corpse gems back.
+    ///     GemsAsLoot puts the old corpse gems back;
+    ///   - Summon is a school too since 2026-12-03 (owner): the pool, the kill roll and the T15+ gains treat it like the four
+    ///     attack schools (half price, the Item / Life ladder, no floor); it has no gem, so it always gains
+    ///     straight onto the aug.
     /// Settings live in the shard config store (zc_triune_earning, JSON) and are edited with /zonecontrol triune. Off by default.
     /// The victim's thread reads the kill; the player's own thread reads and writes everything about the player.
     /// </summary>
@@ -95,7 +98,9 @@ namespace ACE.Server.Managers.ZoneControl
             public string ResetTimeZone { get; set; } = "Eastern Standard Time";
             /// <summary>School gem drops (SchoolGems.cs) - their own switch; they share the weekly kill count with Triune.</summary>
             public bool GemsEnabled { get; set; }
-            /// <summary>The bought (luminance) school aug a player needs before that school's gems drop or work.</summary>
+            /// <summary>The T15+ school ceiling's base: a school ends T15 at base + T15's points (4,500), T16 at base + T15-T16's
+            /// (5,000), and so on (GemCeiling). Until 2026-12-03 it was also the floor a school needed (bought with luminance)
+            /// before it gained at T15+; there is no school floor now (GemFloor = 0).</summary>
             public int GemBaseCap { get; set; } = 4000;
             /// <summary>T11-T14 hunting rewards (owner 2026-11-08) - their own switch; T15-T25 use Enabled.</summary>
             public bool DripEnabled { get; set; }
@@ -110,9 +115,10 @@ namespace ACE.Server.Managers.ZoneControl
             /// <summary>T15+ attack school gains (owner 2026-11-25): false (default) = +1 straight onto the aug at the gem pace;
             /// true = the old Gem of War / Void / Melee / Missile Augmentation drops in the corpse.</summary>
             public bool GemsAsLoot { get; set; }
-            /// <summary>T11-T14 kill roll (AugRoll): the share of hits that go to the attack skills (War / Void / Melee / Missile,
-            /// evenly); the rest go to Creature / Item / Life. 0.8 = 80% (owner 2026-11-28).</summary>
-            public double RollAttackShare { get; set; } = 0.8;
+            // the kill roll's attack-skill share (RollAttackShare, 'rollattack', 2026-11-28) is retired (owner 2026-12-03): a hit
+            // picks among the augs still under the tier's end, weighted by the luminance price of each one's next +1
+            // (AugRoll.CostWeights). A store that still holds it reads fine (Newtonsoft skips the unknown member) and drops it at
+            // the next save.
             /// <summary>T11-T14 kill roll safety cap: own-tier kills that roll per character per clock hour (0 = no cap).</summary>
             public int RollMaxPerHour { get; set; } = 1000;
             /// <summary>T15+ attack skills past both weekly bands (owner 2026-12-03: "remove the stop on schools only, not the
@@ -143,7 +149,7 @@ namespace ACE.Server.Managers.ZoneControl
         // (or bought up to the floor) must send the skill pace at once, not on the next full push
         private static readonly ConditionalWeakTable<Player, StrongBox<bool>> SentSkillsGrow = new();
         // per player: "the T15+ kill roll still rolls past both weekly bands" (AugRoll.RollsPastBands) as their client last got it
-        // in full - the last attack skill reaching the tier's end must send the zero past-the-bands odds at once
+        // in full - the last school reaching the tier's end must send the zero past-the-bands odds at once
         private static readonly ConditionalWeakTable<Player, StrongBox<bool>> SentRollsPastBands = new();
         // per player: the own tier their client last got in full - the first push after moving up (a kill, a settings edit,
         // a login) sends the whole new tier, not only the kill count
@@ -227,7 +233,6 @@ namespace ACE.Server.Managers.ZoneControl
             cfg.GemBaseCap = Math.Clamp(cfg.GemBaseCap, 0, MaxGemBaseCap);
             cfg.DripBaseCreature = Math.Clamp(cfg.DripBaseCreature, 0, MaxGemBaseCap);
             cfg.DripBaseItem = Math.Clamp(cfg.DripBaseItem, 0, MaxGemBaseCap);
-            cfg.RollAttackShare = InRange(cfg.RollAttackShare, 0, 1, 0.8) + 0.0;   // + 0.0: a stored -0 reads as 0 (never "-0%")
             cfg.RollMaxPerHour = Math.Clamp(cfg.RollMaxPerHour, 0, AugRoll.MaxPerHourLimit);
             return cfg;
         }
@@ -442,9 +447,11 @@ namespace ACE.Server.Managers.ZoneControl
         /// attack school follows the Item / Life ladder (T11 2,500 ... T14 4,000); T15+: the base cap + the Triune points.</summary>
         public static long GemCeiling(Config cfg, int tier) => IsDripTier(tier) ? DripCeiling(cfg, tier, cfg.DripBaseItem) : cfg.GemBaseCap + TierCap(cfg, tier);
 
-        /// <summary>The school count a school needs before its gems drop or work at <paramref name="tier"/>:
-        /// T11-T14 = that tier's entry on the Item / Life ladder; T15+ = the base cap (4,000).</summary>
-        public static long GemFloor(Config cfg, int tier) => IsDripTier(tier) ? DripEntry(cfg, tier, cfg.DripBaseItem) : cfg.GemBaseCap;
+        /// <summary>The count a school needs before it gains, drops a gem or takes a held gem at <paramref name="tier"/>: 0 at
+        /// every tier since 2026-12-03 (owner: "change the aug floor across all tiers to zero for only the schools"). Before:
+        /// T11-T14 that tier's entry on the Item / Life ladder, T15+ the base cap (4,000). The ceiling (GemCeiling) is unchanged,
+        /// and Creature / Item / Life have no floor of their own.</summary>
+        public static long GemFloor(Config cfg, int tier) => 0;
 
         // ---- the augmentation ladder ------------------------------------------------------------------------------------
 
@@ -784,7 +791,7 @@ namespace ACE.Server.Managers.ZoneControl
                 if (on && EnsureRollTier(player, killTier))
                     full = true;
                 // Creature / Item / Life at the tier's end: the tier is done - no roll, no pool share (owner 2026-11-29). The T15+
-                // attack-skill gain at the gem pace goes on (owner 2026-11-30): it only lands from the tier's floor (4,000) up
+                // attack-skill gain at the gem pace goes on (owner 2026-11-30), up to the tier's ceiling (no floor since 2026-12-03)
                 var tierDone = AugRoll.TierDone(player, cfg, killTier);
                 if (roll)
                 {
@@ -799,7 +806,7 @@ namespace ACE.Server.Managers.ZoneControl
                 else if (on && pool)
                 {
                     if (!tierDone)
-                        AugPool.Grant(player, cfg, killTier, row, kills);   // T11-T14: all seven grow together
+                        AugPool.Grant(player, cfg, killTier, row, kills);   // T11-T14: all eight grow together
                 }
                 else if (on && !RollsDone(player, row))
                     GrantRewards(player, cfg, killTier, row, value);
@@ -807,9 +814,10 @@ namespace ACE.Server.Managers.ZoneControl
                 tierDone = AugRoll.TierDone(player, cfg, killTier);
                 // T15+ attack skills: +1 straight onto the aug at the gem pace (the kill count BEFORE this kill, as the gem roll) -
                 // not with the kill roll on, which grows them itself (no floor). Full Creature / Item / Life do not stop it
-                // (owner 2026-11-30): the floor and the ceiling still do. Past both weekly bands it keeps the second band's pace
-                // (owner 2026-12-03) unless 'skillstop' is on
-                if (!pool && !roll && !cfg.GemsAsLoot)
+                // (owner 2026-11-30): the ceiling still does (no floor since 2026-12-03). Past both weekly bands it keeps the second band's pace
+                // (owner 2026-12-03) unless 'skillstop' is on. Summon is a school too (owner 2026-12-03); with 'gemloot on' it is
+                // the only one AutoGain grows (it has no gem), the others drop gems in the corpse
+                if (!pool && !roll)
                     SchoolGems.AutoGain(player, cfg, killTier, row, kills);
                 var canStillEarn = on && !tierDone && (pool || roll || !RollsDone(player, row));
 
@@ -845,7 +853,9 @@ namespace ACE.Server.Managers.ZoneControl
                         player.SendMessage($"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, stored)}).", ChatMessageType.Broadcast);
                     else if (canStillEarn)
                         player.SendMessage($"Creature, Item and Life earn nothing more here until the week turns ({NextResetText(cfg, stored)}). "
-                            + (roll ? "Attack skills keep the same chance." : cfg.GemsAsLoot ? "Attack skill gems keep dropping at the same pace." : "Attack skills keep growing at the same pace."),
+                            + (roll ? "Attack skills and Summon keep the same chance."
+                                : cfg.GemsAsLoot ? "Attack skill gems keep dropping and Summon keeps growing at the same pace."
+                                : "Attack skills and Summon keep growing at the same pace."),
                             ChatMessageType.Broadcast);
                     // else only the attack skills were still earning here: they go on as they were, nothing to say
                 }
@@ -935,22 +945,22 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>A number for the wire: rounded, NaN / Infinity / negative = 0, at most long.MaxValue / 2 (never a cast overflow).</summary>
         public static long ToWire(double v) => !double.IsFinite(v) || v <= 0 ? 0 : v >= long.MaxValue / 2 ? long.MaxValue / 2 : (long)Math.Round(v);
 
-        /// <summary>The end of a "This tier so far" line: all seven full, or Creature / Item / Life full (the tier is done).</summary>
+        /// <summary>The end of a "This tier so far" line: all eight full, or Creature / Item / Life full (the tier is done).</summary>
         private static string TierEndNote(Player player, TriuneEarning.Config cfg, int tier)
         {
             if (!AugPool.CanEarn(player, cfg, tier))
-                return " All seven are full for this tier.";
+                return " All eight are full for this tier.";
             return AugRoll.TierDone(player, cfg, tier) ? " Creature, Item and Life are full for this tier: kills here add nothing more." : "";
         }
 
-        /// <summary>Which augs a kill-roll hit most often lands on, from 'rollattack' (the attack skills' share of the hits); a
-        /// full aug is never picked.</summary>
-        private static string RollPickNote(Config cfg)
-        {
-            var pick = cfg.RollAttackShare > 0.5 ? ", most often an attack skill (War, Void, Melee or Missile)"
-                : cfg.RollAttackShare < 0.5 ? ", most often Creature, Item or Life" : "";
-            return pick + " (a full one is never picked)";
-        }
+        /// <summary>Which aug a kill-roll hit lands on (owner 2026-12-03, AugRoll.CostWeights): any one still under the tier's
+        /// end, the cheaper it is to raise with luminance the likelier (the cheapest twice as likely as the dearest); a full aug
+        /// is never picked.</summary>
+        private const string RollPickNote = ", any one still under this tier's end - the cheaper it is to raise with luminance, the likelier (up to twice as likely)";
+
+        /// <summary>The /aug line with the player's own pick weights on a kill-roll tier (owner 2026-12-03: "Add in where players
+        /// can see their own weights when doing /aug"): each aug's weight and the chance a hit lands on it (AugRoll.WeightsText).</summary>
+        private static string WeightsLine(Player player, Config cfg, int tier) => $"  Your drop weights (chance per hit): {AugRoll.WeightsText(player, cfg, tier)}.";
 
         /// <summary>The per-school roll counts, in DripSchools order.</summary>
         private static readonly PropertyInt64[] RollProps = DripSchools.Select(s => s.RollsProperty).ToArray();
@@ -1009,15 +1019,15 @@ namespace ACE.Server.Managers.ZoneControl
             var kills = (long)Math.Floor(roll ? WeekRollKills(player, cfg) : WeekKills(player, cfg));
             var values = new Dictionary<PropertyInt64, long> { [PropertyInt64.AugHuntWeekKills] = kills };
             var schools = row != null && row.Points > 0 && SchoolGems.GemsDropAt(cfg, own) && !AugMove.AwaitsMove(player);
-            // the T15+ attack-skill pace: also with C/I/L full (owner 2026-11-30), only while a skill sits from the floor up to
+            // the T15+ attack-skill pace: also with C/I/L full (owner 2026-11-30), only while a skill sits from the floor (0) up to
             // under the ceiling (what AutoGain can grow)
             var skillsGrow = schools && !rollBands && SchoolGems.CanEarnAny(player, cfg, own);
             var sentGrow = SentSkillsGrow.GetValue(player, _ => new StrongBox<bool>(skillsGrow));
             if (sentGrow.Value != skillsGrow)
                 full = true;
             sentGrow.Value = skillsGrow;
-            // the T15+ kill roll past both bands rolls for the attack skills only (owner 2026-12-03): its odds go on the card only
-            // while Roll would grant them (AugRoll.RollsPastBands: the tier not done and an attack skill still open)
+            // the T15+ kill roll past both bands rolls for the schools only (owner 2026-12-03): its odds go on the card only while
+            // Roll would grant them (AugRoll.RollsPastBands: the tier not done and a school still open)
             var rollsPast = rollBands && AugRoll.RollsPastBands(cfg, row, AugRoll.OpenMask(player, cfg, own), AugPool.Counters);
             var sentPast = SentRollsPastBands.GetValue(player, _ => new StrongBox<bool>(rollsPast));
             if (sentPast.Value != rollsPast)
@@ -1032,11 +1042,13 @@ namespace ACE.Server.Managers.ZoneControl
                 values[PropertyInt64.AugPoolTargetCreature] = own >= FirstTier ? DripCeiling(cfg, own, cfg.DripBaseCreature) : 0;
                 values[PropertyInt64.AugPoolTargetItem] = own >= FirstTier ? DripCeiling(cfg, own, cfg.DripBaseItem) : 0;
                 values[PropertyInt64.AugPoolTargetSchool] = pool || rollBands ? DripCeiling(cfg, own, cfg.DripBaseItem) : schools ? GemCeiling(cfg, own) : 0;
-                values[PropertyInt64.AugPoolSchoolFloor] = !pool && !rollBands && schools ? GemFloor(cfg, own) : 0;   // the T15+ roll has no floor
+                values[PropertyInt64.AugPoolSchoolFloor] = !pool && !rollBands && schools ? GemFloor(cfg, own) : 0;   // 0 everywhere since 2026-12-03
                 values[PropertyInt64.AugPoolEntryCreature] = own >= FirstTier ? DripEntry(cfg, own, cfg.DripBaseCreature) : 0;
                 values[PropertyInt64.AugPoolEntryItem] = own >= FirstTier ? DripEntry(cfg, own, cfg.DripBaseItem) : 0;
                 values[PropertyInt64.AugPoolTierValue] = pool ? ToWire(AugPool.TierValue(cfg, own)) : 0;
-                values[PropertyInt64.AugRollAttackPermille] = rollAny ? ToWire(cfg.RollAttackShare * 1000) : 0;
+                // the schools' (four attack skills + Summon) share of a hit at this push: since 2026-12-03 the pick leans to the
+                // augs cheaper to raise with luminance (up to 2 to 1, AugRoll.CostWeights), so it moves with the counts (was 'rollattack')
+                values[PropertyInt64.AugRollAttackPermille] = rollAny ? ToWire(AugRoll.SchoolShare(player, cfg, own) * 1000) : 0;
                 if (!pool)
                     values[PropertyInt64.AugPoolNeed] = 0;
                 // C/I/L full: the pool takes no more kills (no value a kill, no ETA on the card)
@@ -1044,8 +1056,8 @@ namespace ACE.Server.Managers.ZoneControl
                 values[PropertyInt64.AugPoolValuePerKill2] = pool && !roll && !tierDone ? ToWire(AugPool.ValueOfRate(cfg, row, Rate2(row))) : 0;
                 values[PropertyInt64.AugHuntKillsPerSchool1] = skillsGrow ? KillsPer(GemChance1(row)) : 0;
                 values[PropertyInt64.AugHuntKillsPerSchool2] = skillsGrow ? KillsPer(GemChance2(row)) : 0;
-                // past both weekly bands (owner 2026-12-03): the attack skills keep the second band's pace - kills per +1 per
-                // school, or the T15+ kill roll's 1 in N (only a hit that picks an attack skill counts); 0 = they stop there too
+                // past both weekly bands (owner 2026-12-03): the schools (attack skills and Summon) keep the second band's pace -
+                // kills per +1 per school, or the T15+ kill roll's 1 in N (only a hit that picks a school counts); 0 = they stop too
                 values[PropertyInt64.AugHuntSchoolsPastBands] = skillsGrow ? KillsPer(SkillChancePastBands(cfg, row))
                     : rollsPast ? ToWire(AugRoll.SkillOnlyOddsFor(cfg, row, false, double.PositiveInfinity)) : 0;
                 var stored = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
@@ -1072,7 +1084,7 @@ namespace ACE.Server.Managers.ZoneControl
                     player.Session?.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt64(player, prop, v));
             }
 
-            // the seven aug counts the card draws: any that moved since this client last got it (a luminance buy, say)
+            // the eight aug counts the card draws: any that moved since this client last got it (a luminance buy, say)
             AugPool.SyncCounts(player, full, send);
         }
 
@@ -1151,7 +1163,7 @@ namespace ACE.Server.Managers.ZoneControl
         ///     Kills this week: 12,400
         ///       First 33,600 kills:    1 reward per 134 kills   &lt;- you are here (21,200 kills left)
         ///       After 33,600 kills:    1 reward per 269 kills
-        ///       Beyond 67,200 kills:   no rewards until the week resets (attack skills keep growing)
+        ///       Beyond 67,200 kills:   no rewards until the week resets (attack skills and Summon keep growing)
         ///     Week resets Friday 12:00 Eastern (in 2 days 4 hours).
         ///     This tier so far: Creature 6,312 of 6,500, Item 4,298 of 4,500, Life 4,305 of 4,500.
         /// </summary>
@@ -1192,7 +1204,8 @@ namespace ACE.Server.Managers.ZoneControl
             if (pool && AugRoll.IsOn(row))
             {
                 lines.Add("Hunting rewards:");
-                lines.Add($"  Each kill here has a 1 in {row.RollOdds:N0} chance to add 1 to one of your seven augmentations{RollPickNote(cfg)}. No weekly limit.");
+                lines.Add($"  Each kill here has a 1 in {row.RollOdds:N0} chance to add 1 to one of your eight augmentations{RollPickNote}. No weekly limit.");
+                lines.Add(WeightsLine(player, cfg, own));
                 lines.Add($"  This tier so far: {string.Join(", ", AugPool.Counters.Select(c => SoFar(c.Name, c.Power(player), AugPool.Target(cfg, own, c))))}."
                     + TierEndNote(player, cfg, own));
                 return lines;
@@ -1205,16 +1218,17 @@ namespace ACE.Server.Managers.ZoneControl
                 var r2 = Math.Ceiling(Band1Kills(row) + Band2Kills(row));
                 var second = row.RollOdds2 >= 1;
                 lines.Add("Hunting rewards this week:");
-                lines.Add($"  Each kill can add 1 to one of your seven augmentations{RollPickNote(cfg)}.");
+                lines.Add($"  Each kill can add 1 to one of your eight augmentations{RollPickNote}.");
+                lines.Add(WeightsLine(player, cfg, own));
                 lines.Add($"  Kills this week: {wk:N0}");
                 lines.Add($"    First {r1:N0} kills:    a 1 in {row.RollOdds:N0} chance each{Here(wk < r1, r1 - wk)}");
                 if (second)
                 {
                     lines.Add($"    After {r1:N0} kills:    a 1 in {row.RollOdds2:N0} chance each{Here(wk >= r1 && wk < r2, r2 - wk)}");
-                    // past both bands (owner 2026-12-03): the same roll goes on, but only a hit that picks an attack skill adds
+                    // past both bands (owner 2026-12-03): the same roll goes on, but only a hit that picks a school adds
                     var skillsPast = AugRoll.RollsPastBands(cfg, row, AugRoll.OpenMask(player, cfg, own), AugPool.Counters);
                     lines.Add($"    Beyond {r2:N0} kills:   "
-                        + (skillsPast ? $"the same 1 in {row.RollOdds2:N0}, attack skills only (Creature, Item and Life wait for the reset)" : "nothing until the week resets")
+                        + (skillsPast ? $"the same 1 in {row.RollOdds2:N0}, attack skills and Summon only (Creature, Item and Life wait for the reset)" : "nothing until the week resets")
                         + Here(wk >= r2, 0));
                 }
                 else
@@ -1226,9 +1240,9 @@ namespace ACE.Server.Managers.ZoneControl
                     + TierEndNote(player, cfg, own));
                 return lines;
             }
-            var schoolLine = cfg.GemsAsLoot ? "Attack skill gems drop on their own." : "Attack skills grow on their own.";
+            var schoolLine = cfg.GemsAsLoot ? "Attack skill gems drop on their own; Summon grows on its own." : "Attack skills and Summon grow on their own.";
             lines.Add("Hunting rewards this week:");
-            lines.Add(pool ? "  Your kills grow Creature, Item, Life and all four attack skills together, the ones furthest from the next tier the most. Kills stop adding once Creature, Item and Life are full."
+            lines.Add(pool ? "  Your kills grow Creature, Item, Life, all four attack skills and Summon together, the ones furthest from the next tier the most. Kills stop adding once Creature, Item and Life are full."
                 : on && gems ? "  Each reward adds 1 to Creature, Item or Life at random. " + schoolLine
                 : on ? "  Each reward adds 1 to Creature, Item or Life at random."
                 : "  " + schoolLine);
@@ -1250,7 +1264,7 @@ namespace ACE.Server.Managers.ZoneControl
                 // the rewards stop there; the attack skills keep the second band's pace (owner 2026-12-03) unless 'skillstop' is on
                 var skillsPast = gems && SkillChancePastBands(cfg, row) > 0 && SchoolGems.CanEarnAny(player, cfg, own);
                 lines.Add($"    Beyond {b2:N0} kills:   no rewards until the week resets"
-                    + (!skillsPast ? "" : cfg.GemsAsLoot ? " (attack skill gems keep dropping)" : " (attack skills keep growing)")
+                    + (!skillsPast ? "" : cfg.GemsAsLoot ? " (attack skill gems keep dropping, Summon keeps growing)" : " (attack skills and Summon keep growing)")
                     + Here(kills >= b2, 0));
             }
             var storedStart = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
@@ -1269,9 +1283,9 @@ namespace ACE.Server.Managers.ZoneControl
             {
                 var floor = GemFloor(cfg, own);
                 var ceiling = GemCeiling(cfg, own);
-                lines.Add($"  Attack skills ({floor:N0} needed to grow here): {string.Join(", ", SchoolGems.Schools.Select(sc => SchoolSoFar(sc.Name, SchoolGems.Power(player, sc), floor, ceiling)))}."
+                lines.Add($"  Attack skills and Summon ({(floor > 0 ? $"{floor:N0} needed to grow here" : $"each grows up to {ceiling:N0} here")}): {string.Join(", ", SchoolGems.Schools.Select(sc => SchoolSoFar(sc.Name, SchoolGems.Power(player, sc), floor, ceiling)))}."
                     + (!AugRoll.TierDone(player, cfg, own) ? ""
-                        : SchoolGems.CanEarnAny(player, cfg, own) ? " Creature, Item and Life are full for this tier; attack skills still grow here."
+                        : SchoolGems.CanEarnAny(player, cfg, own) ? " Creature, Item and Life are full for this tier; attack skills and Summon still grow here."
                         : " Creature, Item and Life are full for this tier."));
             }
 

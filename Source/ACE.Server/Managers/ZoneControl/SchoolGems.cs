@@ -21,7 +21,8 @@ namespace ACE.Server.Managers.ZoneControl
     /// school's LumAug count (no separate counter):
     ///   - a kill at the player's own tier, in the corpse of the top damager (the corpse owner), never straight into the pack -
     ///     a player who skips looting gets no gems;
-    ///   - an independent roll per school at the tier's floor (T15+: the 4,000 luminance cap) and not yet at this tier's
+    ///   - an independent roll per school from the tier's floor (0 at every tier since 2026-12-03; T15+ was the 4,000 luminance
+    ///     cap) and not yet at this tier's
     ///     ceiling (base + the summed Points of T15..tier: 4,500 at T15 ... 9,500 at T25); the chance follows the same weekly
     ///     kill bands as the hunting rewards, on the tier's own gem weeks (4 at the floor, 2.5 at the ceiling); past both bands
     ///     the second band's chance goes on for the rest of the week (owner 2026-12-03: no hard stop for the attack skills,
@@ -36,6 +37,9 @@ namespace ACE.Server.Managers.ZoneControl
     /// Since 2026-11-25 (owner): T15+ only (the T11-T14 aug pool grows the schools there), and by default no gem drops at all -
     /// the same roll adds +1 straight onto the school's aug (AutoGain) on the player's thread. '/zonecontrol triune gemloot on'
     /// puts the corpse gems back. Gems already carried keep working as below.
+    /// Since 2026-12-03 (owner: "Summon augs should be added to the school pool of aug drops and treated the same with scaling
+    /// cap just like the other schools") Summon is a fifth school: the same floor (none), ceiling and pace. It has no gem, so it
+    /// always gains straight onto the aug, also with 'gemloot on'.
     /// </summary>
     public static class SchoolGems
     {
@@ -50,6 +54,8 @@ namespace ACE.Server.Managers.ZoneControl
             public string GemName;
             /// <summary>The ONE count (owner 2026-11-22): luminance bought, kills and gems all add here.</summary>
             public PropertyInt64 AugCount;
+            /// <summary>False for Summon (no gem weenie): it never drops a gem and always gains straight onto the aug.</summary>
+            public bool HasGem => GemWcid != 0;
         }
 
         public static readonly School[] Schools =
@@ -58,9 +64,11 @@ namespace ACE.Server.Managers.ZoneControl
             new School { Name = "Void",    GemWcid = 777700057, GemName = "Gem of Void Augmentation",    AugCount = PropertyInt64.LumAugVoidCount },
             new School { Name = "Melee",   GemWcid = 777700062, GemName = "Gem of Melee Augmentation",   AugCount = PropertyInt64.LumAugMeleeCount },
             new School { Name = "Missile", GemWcid = 777700067, GemName = "Gem of Missile Augmentation", AugCount = PropertyInt64.LumAugMissileCount },
+            // owner 2026-12-03: Summon joins the schools - no gem (GemWcid 0), so AutoGain grows it in either gem mode
+            new School { Name = "Summon",  GemWcid = 0,         GemName = null,                          AugCount = PropertyInt64.LumAugSummonCount },
         };
 
-        public static School ForGem(uint wcid) => Schools.FirstOrDefault(s => s.GemWcid == wcid);
+        public static School ForGem(uint wcid) => wcid == 0 ? null : Schools.FirstOrDefault(s => s.HasGem && s.GemWcid == wcid);
 
         /// <summary>A school's count (the one stat).</summary>
         public static long Total(Player p, School s) => p.GetProperty(s.AugCount) ?? 0;
@@ -173,7 +181,7 @@ namespace ACE.Server.Managers.ZoneControl
                     return;   // old counters not moved yet: no gem on them (the move adds them later)
                 if (TierRewardScale.OwnTier(player) != killTier)
                     return;
-                // full Creature / Item / Life do not stop the attack-skill gems (owner 2026-11-30): the floor and ceiling do
+                // full Creature / Item / Life do not stop the attack-skill gems (owner 2026-11-30): the ceiling does (no floor since 2026-12-03)
 
                 // the week's band, as it stood BEFORE this kill: the count TriuneEarning took at the death, ahead of its credit
                 // (the count itself is moved on the player's own thread); a kill it did not see reads the count as it is now
@@ -186,6 +194,8 @@ namespace ACE.Server.Managers.ZoneControl
                 var floor = TriuneEarning.GemFloor(cfg, killTier);
                 foreach (var school in Schools)
                 {
+                    if (!school.HasGem)
+                        continue;   // Summon: no gem - AutoGain grows it on the player's thread, also with 'gemloot on'
                     if (!Qualifies(Power(player, school), floor, ceiling))
                         continue;
                     if (ThreadSafeRandom.Next(0.0f, 1.0f) >= chance)
@@ -216,14 +226,15 @@ namespace ACE.Server.Managers.ZoneControl
         // ---- the auto gain (the player's thread, from TriuneEarning.Credit) ---------------------------------------------
 
         /// <summary>
-        /// The gem roll without the gem (owner 2026-11-25): each attack school at the tier's floor and under its ceiling rolls the
+        /// The gem roll without the gem (owner 2026-11-25): each attack school from the tier's floor (0) and under its ceiling rolls the
         /// tier's gem chance for this kill (the week count BEFORE the kill) and, on a hit, gains +1 straight onto its aug with one
         /// chat line. Same pace, floor and ceiling as the gems; nothing to loot. Past both weekly bands the second band's chance
-        /// goes on (TriuneEarning.SkillChance, owner 2026-12-03) unless 'skillstop' is on.
+        /// goes on (TriuneEarning.SkillChance, owner 2026-12-03) unless 'skillstop' is on. With 'gemloot on' only the schools
+        /// without a gem (Summon) gain here - the others drop their gems in the corpse (AddToCorpse).
         /// </summary>
         public static void AutoGain(Player player, TriuneEarning.Config cfg, int tier, TriuneTierRow row, double killsBefore)
         {
-            if (player == null || row == null || row.Points <= 0 || cfg.GemsAsLoot || !GemsDropAt(cfg, tier))
+            if (player == null || row == null || row.Points <= 0 || !GemsDropAt(cfg, tier))
                 return;
             var chance = TriuneEarning.SkillChance(cfg, row, killsBefore);
             if (!(chance > 0))
@@ -233,6 +244,8 @@ namespace ACE.Server.Managers.ZoneControl
             var floor = TriuneEarning.GemFloor(cfg, tier);
             foreach (var school in Schools)
             {
+                if (cfg.GemsAsLoot && school.HasGem)
+                    continue;   // 'gemloot on': its gem drops in the corpse instead (AddToCorpse) - a gain or a gem, never both
                 if (!Qualifies(Power(player, school), floor, ceiling))
                     continue;
                 if (ThreadSafeRandom.Next(0.0f, 1.0f) >= chance)
@@ -372,7 +385,7 @@ namespace ACE.Server.Managers.ZoneControl
         {
             if (player == null)
                 return;
-            foreach (var school in Schools)
+            foreach (var school in Schools.Where(s => s.HasGem))
                 // only EARNED gems take the new name: an old vendor gem of the same wcid keeps its name (it is no longer used)
                 foreach (var gem in player.GetInventoryItemsOfWCID(school.GemWcid))
                     if (Stamp(gem) != null && gem.Name != school.GemName)

@@ -35,8 +35,8 @@ namespace ACE.Entity.Enum.Properties
         [SendOnLogin]
         BankedLuminance       = 9005,
         QuestCount            = 9006,
-        // the seven augs the hunting rewards grow go to the owner's client (owner 2026-11-25: the Augmentations card); changes
-        // are sent by AugPool.SendCount / SyncCounts
+        // the eight augs the hunting rewards grow (Summon since 2026-12-03) go to the owner's client (owner 2026-11-25: the
+        // Augmentations card); changes are sent by AugPool.SendCount / SyncCounts
         [SendOnLogin]
         LumAugCreatureCount   = 9007,
         [SendOnLogin]
@@ -55,6 +55,9 @@ namespace ACE.Entity.Enum.Properties
         BankedLegendaryKeys   = 9015,
         LumAugDurationCount   = 9016,
         LumAugSpecializeCount = 9017,
+        /// <summary>Luminance Summoning augmentations. [SendOnLogin] since 2026-12-03: Summon grows from kills like the attack
+        /// skills (AugPool, SchoolGems), and the Augs card draws it with the other counts.</summary>
+        [SendOnLogin]
         LumAugSummonCount     = 9018,
         [SendOnLogin]
         BankedEnlightenedCoins = 9020,
@@ -166,8 +169,8 @@ namespace ACE.Entity.Enum.Properties
         /// <summary>Rolls each school has this tier (500 at the defaults). 0 = no rewards here right now.</summary>
         [SendOnLogin]
         AugHuntRollsPerSchool  = 50677,
-        // T11-T14 aug pool (owner 2026-11-25): own-tier kills fill one value pool that grows all seven augs together, priced like
-        // the luminance NPC (attack schools at half). T15+ keeps the random Creature / Item / Life rolls; the attack schools gain
+        // T11-T14 aug pool (owner 2026-11-25): own-tier kills fill one value pool that grows all eight augs together, priced like
+        // the luminance NPC (attack schools and Summon at half). T15+ keeps the random Creature / Item / Life rolls; the attack schools gain
         // +1 straight onto the aug at the gem pace. PropertyInt64 50678-50692, all a copy for the client (written + sent with the
         // hunting numbers above), so a plugin can draw the augmentation card live.
         /// <summary>How this tier earns: 0 = nothing here, 1 = the T11-T14 pool, 2 = T15+ rolls + school gains, 3 = the kill roll.</summary>
@@ -179,13 +182,13 @@ namespace ACE.Entity.Enum.Properties
         /// <summary>Where Item and Life stop this tier.</summary>
         [SendOnLogin]
         AugPoolTargetItem      = 50680,
-        /// <summary>Where each attack school stops this tier (T11-T14 = the Item / Life target; T15+ = the gem ceiling).</summary>
+        /// <summary>Where each attack school (and Summon) stops this tier (T11-T14 = the Item / Life target; T15+ = the gem ceiling).</summary>
         [SendOnLogin]
         AugPoolTargetSchool    = 50681,
-        /// <summary>T15+: the count an attack school needs before it gains here (4,000). 0 = no floor (the pool tiers).</summary>
+        /// <summary>The count a school needs before it gains here. 0 = no floor: every tier since 2026-12-03 (was 4,000 at T15+).</summary>
         [SendOnLogin]
         AugPoolSchoolFloor     = 50682,
-        /// <summary>Pool tiers: the luminance value still needed to fill all seven to this tier's targets (schools at half).</summary>
+        /// <summary>Pool tiers: the luminance value still needed to fill all eight to this tier's targets (schools at half).</summary>
         [SendOnLogin]
         AugPoolNeed            = 50683,
         /// <summary>Pool tiers: luminance value one kill adds in the first weekly band (0 = none).</summary>
@@ -209,13 +212,15 @@ namespace ACE.Entity.Enum.Properties
         /// <summary>Pool tiers: the luminance value of the whole tier, entry to target (schools at half); 0 elsewhere.</summary>
         [SendOnLogin]
         AugPoolTierValue       = 50690,
-        /// <summary>The kill roll (mode 3): the share of hits that go to the attack skills, per mille (800 = 80%, 'rollattack'); 0 elsewhere.</summary>
+        /// <summary>The kill roll (mode 3): the share of hits that go to the attack skills and Summon, per mille, as it stood at
+        /// the last full update. Since 2026-12-03 the pick leans to the augs cheaper to raise with luminance (up to 2 to 1), so it
+        /// moves with the counts (before: 'rollattack', 800 = 80% to the four attack skills). 0 elsewhere.</summary>
         [SendOnLogin]
         AugRollAttackPermille  = 50691,
         /// <summary>T15+ attack skills past both weekly bands (owner 2026-12-03: no hard stop for them, the slowdown stays): kills
         /// per +1 on one attack school there, rounded (the second band's pace); the kill roll (mode 3): its 1 in N for the rest of
         /// the week, where only a hit that picks an attack skill counts. 0 = none past the bands ('/zonecontrol triune skillstop
-        /// on', no second-band pace, 'rollattack 0' under the kill roll, the tier done, or no skill can grow here).</summary>
+        /// on', no second-band pace, the tier done, or no skill can grow here).</summary>
         [SendOnLogin]
         AugHuntSchoolsPastBands = 50692,
         // Levelled charm coin ledger (owner 2026-10-24): the PLAYER keeps the Prestige Coins put into each levelled charm

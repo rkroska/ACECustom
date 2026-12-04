@@ -111,13 +111,14 @@ namespace ACE.Server.Tests
         public void School_Gem_Floor_And_Ceiling_Per_Tier()
         {
             var cfg = TriuneEarning.Defaults();
-            // T11-T14: the attack school rides the Item / Life ladder
-            Assert.AreEqual(2000, TriuneEarning.GemFloor(cfg, 11));
+            // owner 2026-12-03: no school floor at any tier (it was the ladder entry at T11-T14 and the 4,000 base cap at T15+)
+            for (var t = TriuneEarning.DripMinTier; t <= TriuneEarning.MaxTier; t++)
+                Assert.AreEqual(0, TriuneEarning.GemFloor(cfg, t), $"T{t}");
+            Assert.IsTrue(SchoolGems.Qualifies(0, TriuneEarning.GemFloor(cfg, 15), TriuneEarning.GemCeiling(cfg, 15)), "a school at 0 grows at T15");
+            // T11-T14: the attack school's ceiling rides the Item / Life ladder
             Assert.AreEqual(2500, TriuneEarning.GemCeiling(cfg, 11));
-            Assert.AreEqual(3500, TriuneEarning.GemFloor(cfg, 14));
             Assert.AreEqual(4000, TriuneEarning.GemCeiling(cfg, 14));
-            // T15+: unchanged (base cap 4,000, ceiling base + Triune points)
-            Assert.AreEqual(4000, TriuneEarning.GemFloor(cfg, 15));
+            // T15+: the ceiling is the base cap (4,000) + the Triune points
             Assert.AreEqual(4500, TriuneEarning.GemCeiling(cfg, 15));
             Assert.AreEqual(9500, TriuneEarning.GemCeiling(cfg, 25));
             // ceilings never go down tier to tier (the pickup-room rule orders carried gems by tier)
