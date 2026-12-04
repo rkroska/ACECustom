@@ -1,5 +1,5 @@
-import { useState, useRef, FormEvent } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useState, useRef, useEffect, useCallback, FormEvent } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { Search, Activity, Package } from 'lucide-react'
 import { api } from '../../services/api'
 import { AccountItemSearchResult } from '../../types'
@@ -7,25 +7,22 @@ import { getIconUrl, getIconBgClass } from '../../utils/icon'
 
 /**
  * Searches the inventories of every character on the logged-in account.
- * Clicking a result opens that character's inventory filtered to the item.
+ * Clicking a result opens that character's inventory filtered to the item. The search lives in the URL (?item=), so
+ * Back from that inventory returns to the same results, and each result is a real link (open in a new tab works).
  */
 export default function AccountItemSearch() {
-  const navigate = useNavigate()
-  const [query, setQuery] = useState('')
+  const [params, setParams] = useSearchParams()
+  const urlItem = params.get('item') ?? ''
+  const [query, setQuery] = useState(urlItem)
   const [result, setResult] = useState<AccountItemSearchResult | null>(null)
   const [searchedFor, setSearchedFor] = useState('')
   const [isLoading, setIsLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  // a link with a one-letter ?item= says why nothing was searched, like the change handler below does
+  const [error, setError] = useState<string | null>(urlItem && urlItem.length < 2 ? 'Enter at least 2 characters.' : null)
   // Bumped on every search and on Clear, so a late response from an older request is ignored.
   const requestId = useRef(0)
 
-  const runSearch = async (e: FormEvent) => {
-    e.preventDefault()
-    const q = query.trim()
-    if (q.length < 2) {
-      setError('Enter at least 2 characters.')
-      return
-    }
+  const search = useCallback(async (q: string) => {
     const id = ++requestId.current
     try {
       setError(null)
@@ -40,6 +37,35 @@ export default function AccountItemSearch() {
     } finally {
       if (id === requestId.current) setIsLoading(false)
     }
+  }, [])
+
+  // The URL drives the search both ways: a submit writes ?item=, coming back (Back) runs it again, and a URL without a
+  // usable ?item= (the Characters link, a hand-edited one) empties the box and the results to match.
+  const [seenItem, setSeenItem] = useState(urlItem)
+  if (urlItem !== seenItem) {
+    setSeenItem(urlItem)
+    setQuery(urlItem)
+    if (urlItem.length < 2) {
+      requestId.current++
+      setIsLoading(false)
+      setResult(null)
+      setSearchedFor('')
+      setError(urlItem ? 'Enter at least 2 characters.' : null)
+    }
+  }
+  useEffect(() => {
+    if (urlItem.length >= 2) void search(urlItem)
+  }, [urlItem, search])
+
+  const runSearch = (e: FormEvent) => {
+    e.preventDefault()
+    const q = query.trim()
+    if (q.length < 2) {
+      setError('Enter at least 2 characters.')
+      return
+    }
+    if (q === urlItem) void search(q)
+    else setParams(prev => { const next = new URLSearchParams(prev); next.set('item', q); return next }, { replace: true })
   }
 
   const clear = () => {
@@ -49,6 +75,7 @@ export default function AccountItemSearch() {
     setResult(null)
     setSearchedFor('')
     setError(null)
+    if (urlItem) setParams(prev => { const next = new URLSearchParams(prev); next.delete('item'); return next }, { replace: true })
   }
 
   return (
@@ -71,7 +98,7 @@ export default function AccountItemSearch() {
         >
           {isLoading ? <Activity className="w-4 h-4 animate-spin" /> : 'Search'}
         </button>
-        {result && (
+        {(result || error || query) && (
           <button
             type="button"
             onClick={clear}
@@ -100,12 +127,12 @@ export default function AccountItemSearch() {
           ) : (
             <div className="max-h-[420px] overflow-y-auto custom-scrollbar">
               {result.matches.map(m => (
-                <button
+                <Link
                   key={`${m.characterGuid}-${m.item.guid}`}
-                  onClick={() => navigate(`/characters/${m.characterGuid}/inventory?q=${encodeURIComponent(m.item.name)}`)}
-                  className="w-full grid grid-cols-[1fr,140px,140px] gap-3 px-4 py-2 items-center text-left hover:bg-white/[0.03] transition-colors"
+                  to={`/characters/${m.characterGuid}/inventory?q=${encodeURIComponent(m.item.name)}`}
+                  className="w-full grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] sm:grid-cols-[minmax(0,1fr)_140px_140px] gap-x-3 gap-y-0.5 px-4 py-2 items-center text-left hover:bg-white/[0.03] transition-colors"
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0 col-span-2 sm:col-span-1">
                     {m.item.iconId ? (
                       <div className={`p-0.5 shrink-0 ${getIconBgClass(m.item)}`}>
                         <img src={getIconUrl(m.item)} alt={m.item.name} className="w-7 h-7 object-contain" loading="lazy" />
@@ -125,7 +152,7 @@ export default function AccountItemSearch() {
                     {m.characterName}
                   </span>
                   <span className="text-[11px] text-neutral-500 truncate" title={m.location}>{m.location}</span>
-                </button>
+                </Link>
               ))}
             </div>
           )}

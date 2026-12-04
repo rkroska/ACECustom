@@ -224,7 +224,8 @@ namespace ACE.Server.Command.Handlers
                     }
                     if (gwTotal <= 0)
                         sb.AppendLine("  (no grade weights authored - drops use the legacy uniform 0-1000 roll)");
-                    Msg(sb.ToString().TrimEnd());
+                    // AppendLine writes \r\n on Windows; the AC client draws a bare \r as a music note
+                    Msg(sb.ToString().Replace("\r\n", "\n").TrimEnd());
                     return;
                 }
 
@@ -268,7 +269,7 @@ namespace ACE.Server.Command.Handlers
                         prevD = dealt;
                     }
                     sbL.AppendLine($"  S -> F- spread: {WeaponScalingManager.DealtWeaponTerm(row, cfgL.TightenStrength, 1000) / Math.Max(1e-9, WeaponScalingManager.DealtWeaponTerm(row, cfgL.TightenStrength, 83)):0.###}x dealt damage");
-                    Msg(sbL.ToString().TrimEnd());
+                    Msg(sbL.ToString().Replace("\r\n", "\n").TrimEnd());
                     return;
                 }
 

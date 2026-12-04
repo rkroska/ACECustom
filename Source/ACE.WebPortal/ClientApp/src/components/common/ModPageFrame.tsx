@@ -1,7 +1,13 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { Activity, ExternalLink, Puzzle } from 'lucide-react'
-import { useModPages } from '../../modPages'
+import { Activity, ExternalLink, LogIn, Puzzle, RefreshCw } from 'lucide-react'
+import { retryModPages, useModPages } from '../../modPages'
+import { useAuthStore } from '../../store/useAuthStore'
+import { setLoginReturn } from '../../utils/portalNavigation'
+import LoginPage from '../LoginPage'
+
+/** Failed requests in a row (with no list yet) after which the spinner gives way to an error and a Retry button. */
+const SPIN_LIMIT = 3
 
 /**
  * A mod's page (ACE.Server.Web.ModWeb) shown inside the portal. The page is the mod's own file at /mods/<mod>/...,
@@ -9,27 +15,81 @@ import { useModPages } from '../../modPages'
  */
 const ModPageFrame: React.FC = () => {
   const { mod, key } = useParams()
-  const { pages, loaded, failed } = useModPages()
+  const { pages, loaded, failed, failures, gaveUp } = useModPages()
+  const isAuthenticated = useAuthStore(s => s.isAuthenticated)
+  const [signingIn, setSigningIn] = useState(false)
   const page = pages.find(p => p.mod === mod && p.key === key)
 
-  if (!page) {
+  // Leaving the page any way at all (Back, a link) drops the sign-in return path and a stale login error.
+  useEffect(() => () => {
+    setLoginReturn(null)
+    useAuthStore.getState().clearError()
+  }, [])
+
+  if (signingIn && !isAuthenticated) {
+    // Sign in over the page; the sign-in lands back here (setLoginReturn), where the list is fetched for the new login.
     return (
-      <div className="flex-1 flex items-center justify-center p-8 text-center">
-        {/* While a refresh is failing, a missing page may only be missing from the old list. */}
-        {loaded && !failed ? (
-          <div className="max-w-md">
-            <Puzzle className="w-10 h-10 text-neutral-600 mx-auto mb-4" />
-            <h2 className="text-white font-bold mb-2">Page not available</h2>
-            <p className="text-neutral-500 text-sm">This page comes from a server mod that is not running right now, or your login cannot see it.</p>
-          </div>
-        ) : (
-          <div>
-            <Activity className="w-8 h-8 text-blue-500 animate-spin opacity-50 mx-auto" />
-            {failed && <p className="text-neutral-500 text-sm mt-4">Could not load the page list. Trying again...</p>}
-          </div>
-        )}
+      <div className="fixed inset-0 z-50 overflow-y-auto">
+        <LoginPage />
+        <button
+          onClick={() => { setLoginReturn(null); useAuthStore.getState().clearError(); setSigningIn(false) }}
+          className="fixed top-4 right-4 px-3 py-1.5 rounded-lg text-xs font-bold text-neutral-400 hover:text-white bg-neutral-900 border border-neutral-800 cursor-pointer"
+        >
+          Back to the page
+        </button>
       </div>
     )
+  }
+
+  if (!page) {
+    const signIn = () => { setLoginReturn(`/mod/${mod}/${key}`); setSigningIn(true) }
+    const retry = (
+      <button onClick={retryModPages} className="inline-flex items-center gap-1.5 mt-4 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-neutral-800 hover:bg-neutral-700 cursor-pointer">
+        <RefreshCw className="w-3.5 h-3.5" /> Retry
+      </button>
+    )
+
+    let body: React.ReactNode
+    if (loaded) {
+      // A list was loaded for this login and the page is not on it. A refresh that failed since does not change that.
+      body = (
+        <div className="max-w-md">
+          <Puzzle className="w-10 h-10 text-neutral-600 mx-auto mb-4" />
+          <h2 className="text-white font-bold mb-2">Page not available</h2>
+          <p className="text-neutral-500 text-sm">
+            {isAuthenticated
+              ? 'This page comes from a server mod that is not running right now, or your login cannot see it.'
+              : 'This page comes from a server mod that is not running right now, or it needs you to sign in.'}
+          </p>
+          {!isAuthenticated && (
+            <button onClick={signIn} className="inline-flex items-center gap-1.5 mt-4 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-blue-600 hover:bg-blue-500 cursor-pointer">
+              <LogIn className="w-3.5 h-3.5" /> Sign in to view this page
+            </button>
+          )}
+          {failed && <div>{retry}</div>}
+        </div>
+      )
+    } else if (failed && (gaveUp || failures >= SPIN_LIMIT)) {
+      body = (
+        <div className="max-w-md">
+          <Puzzle className="w-10 h-10 text-neutral-600 mx-auto mb-4" />
+          <h2 className="text-white font-bold mb-2">Could not load mod pages</h2>
+          <p className="text-neutral-500 text-sm">
+            {gaveUp ? 'This server does not offer mod pages.' : 'The server did not answer. It may be restarting.'}
+          </p>
+          {retry}
+        </div>
+      )
+    } else {
+      body = (
+        <div>
+          <Activity className="w-8 h-8 text-blue-500 animate-spin opacity-50 mx-auto" />
+          {failed && <p className="text-neutral-500 text-sm mt-4">Could not load the page list. Trying again...</p>}
+        </div>
+      )
+    }
+
+    return <div className="flex-1 flex items-center justify-center p-8 text-center">{body}</div>
   }
 
   return (
