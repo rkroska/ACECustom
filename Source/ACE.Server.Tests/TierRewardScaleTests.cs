@@ -349,6 +349,9 @@ namespace ACE.Server.Tests
             Assert.IsFalse(TierRewardScale.IsT10Landblock(0xA9B4, "01C9 junk ;EAE5"), "bad entries are skipped");
             Assert.IsTrue(TierRewardScale.IsT10Landblock(0xEAE5, "01C9 junk ;EAE5"));
             Assert.IsFalse(TierRewardScale.IsT10Landblock(0x01C9, null));
+            Assert.IsTrue(TierRewardScale.IsT10Landblock(0x01C9, "0x01C90123"), "a full cell id from @loc counts as its landblock");
+            Assert.IsTrue(TierRewardScale.IsT10Landblock(0xEAE5, "EAE5	01C9"), "tab separated");
+            Assert.IsFalse(TierRewardScale.IsT10Landblock(0x01C9, "0x01C9012345"), "too long: skipped");
         }
 
         [TestMethod]

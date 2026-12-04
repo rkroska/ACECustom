@@ -22,6 +22,8 @@ namespace ACE.Server.Managers.ZoneControl
     /// </summary>
     public static class TierRewardScale
     {
+        private static readonly log4net.ILog log = log4net.LogManager.GetLogger(typeof(TierRewardScale));
+
         /// <summary>The lowest tier the dip applies to.</summary>
         public const int MinTier = TierHitGate.MinGatedVariation;
 
@@ -103,7 +105,7 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>
         /// Share of a T10 kill's XP / luminance a player of <paramref name="ownTier"/> keeps. The cut grows by one more step each
-        /// tier (owner 2026-12-03: T11 98, T12 94, T13 88 pct at a 0.02 step): 1 - step x n(n+1)/2 with n = tier - 10, the tier
+        /// tier (owner 2026-12-03: T11 97, T12 91, T13 82, T14 70, T15 55 pct at the 0.03 default step): 1 - step x n(n+1)/2 with n = tier - 10, the tier
         /// counted no higher than <paramref name="maxTier"/>. 1.0 for a player below T11, for a step of 0 or less (or NaN) and
         /// for a max tier below 11. Never below 0.
         /// </summary>
@@ -174,7 +176,10 @@ namespace ACE.Server.Managers.ZoneControl
         // the last parsed list, swapped as one object so a reader never pairs one text with another text's set
         private static Tuple<string, HashSet<ushort>> _extraCache = Tuple.Create("", new HashSet<ushort>());
 
-        /// <summary>Hex landblock ids ("01C9, EAE5", "0x01C9") to a set; bad entries are skipped. Cached by the text.</summary>
+        /// <summary>
+        /// Hex landblock ids ("01C9, EAE5", "0x01C9") to a set. A full 8-digit cell id copied from @loc ("0x01C90123") counts as
+        /// its landblock (the top 4 digits). Entries that are not hex are skipped and logged once per new text. Cached by the text.
+        /// </summary>
         internal static HashSet<ushort> ParseLandblocks(string text)
         {
             text ??= "";
@@ -183,12 +188,19 @@ namespace ACE.Server.Managers.ZoneControl
                 return cache.Item2;
 
             var set = new HashSet<ushort>();
-            foreach (var raw in text.Split(new[] { ',', ' ', ';', '	' }, StringSplitOptions.RemoveEmptyEntries))
+            var skipped = new List<string>();
+            foreach (var raw in text.Split(new[] { ',', ' ', ';', '\t' }, StringSplitOptions.RemoveEmptyEntries))
             {
                 var s = raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? raw.Substring(2) : raw;
-                if (ushort.TryParse(s, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var lb))
+                if (s.Length <= 4 && ushort.TryParse(s, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var lb))
                     set.Add(lb);
+                else if (s.Length <= 8 && uint.TryParse(s, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var cell))
+                    set.Add((ushort)(cell >> 16));
+                else
+                    skipped.Add(raw);
             }
+            if (skipped.Count > 0)
+                log.Warn($"[T10 DIP] zc_t10_dip_extra_landblocks: skipped {string.Join(", ", skipped)} (not a hex landblock or cell id)");
             _extraCache = Tuple.Create(text, set);
             return set;
         }
