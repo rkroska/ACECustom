@@ -394,6 +394,17 @@ namespace ACE.Server.Command.Handlers
                     Msg(FormattableString.Invariant($"Slow weeks must be from the fast weeks ({fast:0.##}) to {TriuneEarning.MaxWeeks:N0}. ") + CilPaceUsage);
                     return;
                 }
+                // a pace far too quick for a tier's bands would make one kill worth more rewards than a kill can grant (CodeRabbit
+                // #660): refuse it, naming the tiers, rather than save a pace the server would cut short
+                var tooQuick = cfg.Tiers.Where(r => tiers.Contains(r.Tier) && !TriuneEarning.RewardsFitOneKill(new TriuneTierRow
+                {
+                    Tier = r.Tier, FloorKph = r.FloorKph, CeilingKph = r.CeilingKph, Points = r.Points, SlowWeeks = slow, FastWeeks = fast,
+                })).Select(r => "T" + r.Tier).ToList();
+                if (tooQuick.Count > 0)
+                {
+                    Msg(FormattableString.Invariant($"{string.Join(", ", tooQuick)}: at {fast:0.##} / {slow:0.##} weeks one kill would be worth more than {TriuneEarning.MaxRewardsPerKill} rewards (the most a kill grants) on those bands - give it more weeks. Nothing was changed."));
+                    return;
+                }
                 saved = TriuneEarning.Mutate(c =>
                 {
                     foreach (var r in c.Tiers.Where(r => tiers.Contains(r.Tier)))

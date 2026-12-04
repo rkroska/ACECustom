@@ -657,6 +657,13 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>The slow weeks a Creature / Item / Life pace set by its fast weeks alone gets: today's band shape (6 / 4).</summary>
         public const double CilSlowPerFast = 1.5;
 
+        /// <summary>
+        /// Does every kill of this row stay within what one kill can grant (MaxRewardsPerKill)? A pace far too quick for its bands
+        /// (a 0.1-week pace on 0.01 / 0.02 kph bands, say) would be worth thousands of rewards a kill, and GrantRewards drops
+        /// whole rewards past the limit - so such a pace is refused rather than saved (CodeRabbit #660). Pure, tested.
+        /// </summary>
+        public static bool RewardsFitOneKill(TriuneTierRow r) => r != null && Math.Max(Rate1(r), Rate2(r)) * DripSchools.Length <= MaxRewardsPerKill;
+
         /// <summary>Weeks in a month (365.25 / 12 / 7), for the months shown beside a pace.</summary>
         public const double WeeksPerMonth = 365.25 / 12 / 7;
 
@@ -1248,8 +1255,8 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>
         /// One line on a T15+ tier's Creature / Item / Life pace (owner 2026-12-04, '/zonecontrol triune cilpace'): on the kill
         /// roll with the attack skills, or a weekly pace of their own - the weeks around the clock at the ceiling (the quickest a
-        /// tier can be finished) and at the floor, the most a week, and each band's kills per reward. Plain ASCII, invariant
-        /// numbers. Pure, tested.
+        /// tier can be finished) and at the floor, the rewards a week (all three, and each one's average), and each band's kills
+        /// per reward. Plain ASCII, invariant numbers. Pure, tested.
         /// </summary>
         public static string CilPaceText(Config cfg, TriuneTierRow r)
         {
@@ -1271,10 +1278,12 @@ namespace ACE.Server.Managers.ZoneControl
             }
             var b1 = Band1Kills(r);
             var b2 = b1 + Band2Kills(r);
-            var perWeek = r.FastWeeks > 0 ? r.Points / r.FastWeeks : 0.0;   // each of the three, a week at the ceiling pace or more
+            // a week at the ceiling pace or more: the rewards in all are capped; each picks one of the three at random, so one aug
+            // can get a little more or less than its average share in a week (CodeRabbit #660)
+            var perWeek = r.FastWeeks > 0 ? r.Points / r.FastWeeks : 0.0;
             return FormattableString.Invariant($"T{r.Tier} Creature / Item / Life ")
                 + (AugRoll.IsOn(r) ? "(own pace; the kill roll grows the attack skills only)" : "(weekly rewards)")
-                + FormattableString.Invariant($": {r.Points:N0} each in the tier, at most {perWeek:0.#} a week each;")
+                + FormattableString.Invariant($": {r.Points:N0} each in the tier; up to {perWeek * DripSchools.Length:0.#} rewards a week in all, about {perWeek:0.#} each;")
                 + FormattableString.Invariant($" around the clock at {r.CeilingKph:0.#} kph or more {r.FastWeeks:0.#} wk ({r.FastWeeks / WeeksPerMonth:0.0} months),")
                 + FormattableString.Invariant($" at {r.FloorKph:0.#} kph {r.SlowWeeks:0.#} wk ({r.SlowWeeks / WeeksPerMonth:0.0} months);")
                 + FormattableString.Invariant($" {Pace(Rate1(r))} to {b1:N0} kills a week, then {Pace(Rate2(r))} to {b2:N0}.");

@@ -92,6 +92,19 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void A_Pace_Too_Quick_For_Its_Bands_Does_Not_Fit_One_Kill()
+        {
+            // what 'cilpace' refuses (CodeRabbit #660): one kill may grant at most MaxRewardsPerKill rewards
+            Assert.IsTrue(TriuneEarning.RewardsFitOneKill(PacedT16()), "cilpace 16 23 on the live bands");
+            Assert.IsTrue(TriuneEarning.RewardsFitOneKill(new TriuneTierRow { Tier = 15 }), "the default T15 row");
+            var tiny = new TriuneTierRow { Tier = 16, FloorKph = 0.01, CeilingKph = 0.02, Points = 500, SlowWeeks = 0.15, FastWeeks = 0.1 };
+            Assert.IsFalse(TriuneEarning.RewardsFitOneKill(tiny), "0.1 weeks on 0.01 / 0.02 kph bands: thousands of rewards a kill");
+            tiny.SlowWeeks = tiny.FastWeeks = 520;
+            Assert.IsTrue(TriuneEarning.RewardsFitOneKill(tiny), "the same bands at 520 weeks fit");
+            Assert.IsFalse(TriuneEarning.RewardsFitOneKill(null));
+        }
+
+        [TestMethod]
         public void Own_Pace_Only_Beside_A_T15_Plus_Kill_Roll()
         {
             Assert.IsTrue(TriuneEarning.CilOnBands(PacedT16()));
@@ -168,7 +181,8 @@ namespace ACE.Server.Tests
             var cfg = TriuneEarning.Defaults();
             var text = TriuneEarning.CilPaceText(cfg, PacedT16());
             StringAssert.Contains(text, "T16 Creature / Item / Life (own pace; the kill roll grows the attack skills only)");
-            StringAssert.Contains(text, "500 each in the tier, at most 21.7 a week each;");
+            // the rewards in all are capped a week; each picks one of the three at random, so "about" each (CodeRabbit #660)
+            StringAssert.Contains(text, "500 each in the tier; up to 65.2 rewards a week in all, about 21.7 each;");
             StringAssert.Contains(text, "around the clock at 500 kph or more 23 wk (5.3 months),");
             StringAssert.Contains(text, "at 250 kph 34.5 wk (7.9 months);");
             StringAssert.Contains(text, "1 reward per 966 kills to 42,000 kills a week, then 1 reward per 1,932 kills to 84,000.");
