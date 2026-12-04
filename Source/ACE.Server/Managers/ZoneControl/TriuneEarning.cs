@@ -156,6 +156,9 @@ namespace ACE.Server.Managers.ZoneControl
         // per player: "the T15+ kill roll still rolls past both weekly bands" (AugRoll.RollsPastBands) as their client last got it
         // in full - the last attack skill reaching the tier's end must send the zero past-the-bands odds at once
         private static readonly ConditionalWeakTable<Player, StrongBox<bool>> SentRollsPastBands = new();
+        // per player: "the roll adds nothing here" on a tier with Creature / Item / Life on a weekly pace of their own (every
+        // attack skill at the tier's end) as their client last got it in full - its odds must leave the card at once
+        private static readonly ConditionalWeakTable<Player, StrongBox<bool>> SentRollIdle = new();
         // per player: the own tier their client last got in full - the first push after moving up (a kill, a settings edit,
         // a login) sends the whole new tier, not only the kill count
         private static readonly ConditionalWeakTable<Player, StrongBox<int>> SentOwnTier = new();
@@ -1111,6 +1114,13 @@ namespace ACE.Server.Managers.ZoneControl
             if (sentPast.Value != rollsPast)
                 full = true;
             sentPast.Value = rollsPast;
+            // Creature / Item / Life on a weekly pace of their own (owner 2026-12-04, 'cilpace'): the roll grows the attack skills
+            // only, so with every one of them at the tier's end it adds nothing and its odds leave the card
+            var rollIdle = rollBands && CilOnBands(row) && !AugRoll.AnySchoolOpen(AugRoll.OpenMask(player, cfg, own), AugPool.Counters);
+            var sentIdle = SentRollIdle.GetValue(player, _ => new StrongBox<bool>(rollIdle));
+            if (sentIdle.Value != rollIdle)
+                full = true;
+            sentIdle.Value = rollIdle;
             // the pool's need moves with every kill (and every luminance buy): sent each time, like the kill count
             if (pool)
                 values[PropertyInt64.AugPoolNeed] = tierDone ? 0 : ToWire(AugPool.NeedLeft(player, cfg, own));   // C/I/L full: the tier is done
@@ -1151,6 +1161,11 @@ namespace ACE.Server.Managers.ZoneControl
                 var cilOwn = rollBands && CilOnBands(row) && !tierDone;
                 values[PropertyInt64.AugHuntCilKillsPerReward1] = cilOwn ? KillsPerReward(Rate1(row)) : 0;
                 values[PropertyInt64.AugHuntCilKillsPerReward2] = cilOwn ? KillsPerReward(Rate2(row)) : 0;
+                if (rollIdle)
+                {
+                    values[PropertyInt64.AugHuntKillsPerReward1] = 0;
+                    values[PropertyInt64.AugHuntKillsPerReward2] = 0;
+                }
                 values[PropertyInt64.AugRollTier] = player.GetProperty(PropertyInt64.AugRollTier) ?? 0;
                 foreach (var s in DripSchools)
                     values[s.RollsProperty] = player.GetProperty(s.RollsProperty) ?? 0;
@@ -1332,15 +1347,19 @@ namespace ACE.Server.Managers.ZoneControl
                 var wkC = WeekKills(player, cfg);
                 var c1 = Math.Ceiling(Band1Kills(row));   // whole kills (the same ends the card shows)
                 var c2 = Math.Ceiling(Band1Kills(row) + Band2Kills(row));
-                var pastC = AugRoll.RollsPastBands(cfg, row, AugRoll.OpenMask(player, cfg, own), AugPool.Counters);
+                var openC = AugRoll.OpenMask(player, cfg, own);
+                var pastC = AugRoll.RollsPastBands(cfg, row, openC, AugPool.Counters);
+                // every attack skill at the tier's end: the roll adds nothing here any more (Roll's own skills-only check)
+                var skillsC = AugRoll.AnySchoolOpen(openC, AugPool.Counters);
                 lines.Add("Hunting rewards this week:");
                 lines.Add("  Each reward adds 1 to Creature, Item or Life at random. Attack skills grow on the kill roll: a hit that picks Creature, Item or Life adds nothing.");
                 lines.Add($"  Kills this week: {wkC:N0}");
-                lines.Add($"    First {c1:N0} kills:    {RewardPace(Rate1(row))}; attack skills a 1 in {row.RollOdds:N0} chance each{Here(wkC < c1, c1 - wkC)}");
+                lines.Add($"    First {c1:N0} kills:    {RewardPace(Rate1(row))}; attack skills "
+                    + (!skillsC ? "full for this tier" : $"a 1 in {row.RollOdds:N0} chance each") + Here(wkC < c1, c1 - wkC));
                 lines.Add($"    After {c1:N0} kills:    {RewardPace(Rate2(row))}; attack skills "
-                    + (row.RollOdds2 >= 1 ? $"a 1 in {row.RollOdds2:N0} chance each" : "nothing") + Here(wkC >= c1 && wkC < c2, c2 - wkC));
+                    + (!skillsC ? "full for this tier" : row.RollOdds2 >= 1 ? $"a 1 in {row.RollOdds2:N0} chance each" : "nothing") + Here(wkC >= c1 && wkC < c2, c2 - wkC));
                 lines.Add($"    Beyond {c2:N0} kills:   no rewards until the week resets; attack skills "
-                    + (pastC ? $"the same 1 in {row.RollOdds2:N0}" : "nothing") + Here(wkC >= c2, 0));
+                    + (!skillsC ? "full for this tier" : pastC ? $"the same 1 in {row.RollOdds2:N0}" : "nothing") + Here(wkC >= c2, 0));
                 var startC = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
                 var (whenC, leftC) = NextResetParts(cfg, wkC > 0 ? startC : 0);
                 lines.Add($"  Week resets {whenC} (in {leftC}).");
