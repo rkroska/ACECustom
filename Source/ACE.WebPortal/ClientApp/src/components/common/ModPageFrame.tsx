@@ -18,6 +18,7 @@ const ModPageFrame: React.FC = () => {
   const { pages, loaded, failed, failures, gaveUp } = useModPages()
   const isAuthenticated = useAuthStore(s => s.isAuthenticated)
   const [signingIn, setSigningIn] = useState(false)
+  const loginPending = useAuthStore(s => s.isLoading)
   const page = pages.find(p => p.mod === mod && p.key === key)
 
   // Leaving the page any way at all (Back, a link) drops the sign-in return path and a stale login error.
@@ -33,7 +34,9 @@ const ModPageFrame: React.FC = () => {
         <LoginPage />
         <button
           onClick={() => { setLoginReturn(null); useAuthStore.getState().clearError(); setSigningIn(false) }}
-          className="fixed top-4 right-4 px-3 py-1.5 rounded-lg text-xs font-bold text-neutral-400 hover:text-white bg-neutral-900 border border-neutral-800 cursor-pointer"
+          // leaving while a sign-in is on its way would drop the return path and land it on the character list
+          disabled={loginPending}
+          className="fixed top-4 right-4 px-3 py-1.5 rounded-lg text-xs font-bold text-neutral-400 hover:text-white bg-neutral-900 border border-neutral-800 cursor-pointer disabled:opacity-50 disabled:cursor-default"
         >
           Back to the page
         </button>

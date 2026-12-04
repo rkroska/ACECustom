@@ -388,11 +388,12 @@ export default function KillRates() {
     return () => clearTimeout(t)
   }, [qInput, urlQ, setParam])
 
-  // a new page, page size or filter starts the table at the top instead of where the last one was scrolled to
+  // a new page, page size, filter or sort starts the table at the top; it stays put sideways, so a sorted hour column
+  // far to the right is still on screen
   const tableScrollRef = useRef<HTMLDivElement>(null)
   const paramsKey = params.toString()
   useEffect(() => {
-    tableScrollRef.current?.scrollTo({ top: 0, left: 0 })
+    tableScrollRef.current?.scrollTo({ top: 0 })
   }, [paramsKey])
 
   // the "How kills are counted" popover closes on Escape or a click outside it

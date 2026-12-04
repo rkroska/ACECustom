@@ -5,6 +5,9 @@ import { api } from '../../services/api'
 import { AccountItemSearchResult } from '../../types'
 import { getIconUrl, getIconBgClass } from '../../utils/icon'
 
+/** A little over the server's one-search-per-account cooldown (CharacterController.AccountItemSearchCooldown). */
+const COOLDOWN_RETRY_MS = 2100
+
 /**
  * Searches the inventories of every character on the logged-in account.
  * Clicking a result opens that character's inventory filtered to the item. The search lives in the URL (?item=), so
@@ -27,7 +30,14 @@ export default function AccountItemSearch() {
     try {
       setError(null)
       setIsLoading(true)
-      const data = await api.get<AccountItemSearchResult>(`/api/character/inventory-search?q=${encodeURIComponent(q)}`)
+      const ask = () => api.get<AccountItemSearchResult>(`/api/character/inventory-search?q=${encodeURIComponent(q)}`)
+      const data = await ask().catch(async (err: unknown) => {
+        // Back within the cooldown of the last search is refused (429): wait it out and ask once more
+        if ((err as { code?: string }).code !== '429') throw err
+        await new Promise(resolve => setTimeout(resolve, COOLDOWN_RETRY_MS))
+        if (id !== requestId.current) throw err
+        return ask()
+      })
       if (id !== requestId.current) return
       setResult(data)
       setSearchedFor(q)
