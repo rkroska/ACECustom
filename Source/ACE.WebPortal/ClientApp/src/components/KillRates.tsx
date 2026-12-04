@@ -388,6 +388,14 @@ export default function KillRates() {
     return () => clearTimeout(t)
   }, [qInput, urlQ, setParam])
 
+  // a new page, page size, filter or sort starts the table at the top; it stays put sideways, so a sorted hour column
+  // far to the right is still on screen
+  const tableScrollRef = useRef<HTMLDivElement>(null)
+  const paramsKey = params.toString()
+  useEffect(() => {
+    tableScrollRef.current?.scrollTo({ top: 0 })
+  }, [paramsKey])
+
   // the "How kills are counted" popover closes on Escape or a click outside it
   const [infoOpen, setInfoOpen] = useState(false)
   const infoRef = useRef<HTMLDivElement>(null)
@@ -764,7 +772,7 @@ export default function KillRates() {
               )}
             </div>
           ) : (
-            <div className={`flex-1 min-h-0 overflow-auto transition-opacity ${loading ? 'opacity-60' : ''}`}>
+            <div ref={tableScrollRef} className={`flex-1 min-h-0 overflow-auto transition-opacity ${loading ? 'opacity-60' : ''}`}>
               <table className="w-full text-left text-xs border-separate border-spacing-0">
                 <thead className="sticky top-0 z-20">
                   {/* day row: which day each block of hours belongs to */}
