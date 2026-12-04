@@ -902,23 +902,27 @@ namespace ACE.Server.Managers.ZoneControl
                 // what both earn next
                 if (cilBands)
                 {
+                    // only a kill that ends a band says anything (the open augs are read then, not on every kill)
+                    var endsBoth = kills < b2 && after >= b2;
+                    if (!endsBoth && !(kills < b1 && after >= b1))
+                        return;
                     var storedC = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
                     var openC = AugRoll.OpenMask(player, cfg, killTier);
-                    if (kills < b2 && after >= b2)
+                    if (endsBoth)
+                    {
                         player.SendMessage(AugRoll.RollsPastBands(cfg, row, openC, AugPool.Counters)
                             ? $"Creature, Item and Life earn nothing more here until the week turns ({NextResetText(cfg, storedC)}). Attack skills keep the same chance."
                             : $"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, storedC)}).", ChatMessageType.Broadcast);
-                    else if (kills < b1 && after >= b1)
-                    {
-                        var cilNow = Rate2(row) > 0 && !RollsDone(player, row);
-                        var skillsNow = row.RollOdds2 >= 1 && AugRoll.AnySchoolOpen(openC, AugPool.Counters);
-                        player.SendMessage(!cilNow && !skillsNow
-                            ? $"Your kills here earn no augmentations until the week turns ({NextResetText(cfg, storedC)})."
-                            : $"Your kills here now earn "
-                                + (cilNow ? $"Creature, Item and Life at {PoolPace(Rate1(row), Rate2(row))}" : "nothing more for Creature, Item and Life")
-                                + (skillsNow ? $" and a 1 in {row.RollOdds2:N0} chance each for the attack skills" : " and nothing more for the attack skills")
-                                + $", until the week turns ({NextResetText(cfg, storedC)}).", ChatMessageType.Broadcast);
+                        return;
                     }
+                    // the end of band 1: Creature / Item / Life at the second band's pace, the attack skills at its roll
+                    var cilNow = Rate2(row) > 0 && !RollsDone(player, row);
+                    var skillsNow = row.RollOdds2 >= 1 && AugRoll.AnySchoolOpen(openC, AugPool.Counters);
+                    var until = $"until the week turns ({NextResetText(cfg, storedC)})";
+                    player.SendMessage(cilNow && skillsNow ? $"Your kills here now earn Creature, Item and Life at {PoolPace(Rate1(row), Rate2(row))}, and the attack skills a 1 in {row.RollOdds2:N0} roll a kill, {until}."
+                        : cilNow ? $"Your kills here now earn Creature, Item and Life at {PoolPace(Rate1(row), Rate2(row))} (nothing more for the attack skills) {until}."
+                        : skillsNow ? $"Your kills here now earn only the attack skills, a 1 in {row.RollOdds2:N0} roll a kill, {until}."
+                        : $"Your kills here earn no augmentations {until}.", ChatMessageType.Broadcast);
                     return;
                 }
                 // the T15+ kill roll with no band-2 odds: the first line already means "nothing more this week"
@@ -1162,10 +1166,11 @@ namespace ACE.Server.Managers.ZoneControl
                 // C/I/L full: no chance left (the card shows the tier done)
                 values[PropertyInt64.AugHuntKillsPerReward1] = tierDone ? 0 : rollAny ? (long)Math.Round(row.RollOdds) : on && !pool ? KillsPerReward(Rate1(row)) : 0;
                 values[PropertyInt64.AugHuntKillsPerReward2] = tierDone ? 0 : rollBands ? (long)Math.Round(row.RollOdds2) : on && !pool ? KillsPerReward(Rate2(row)) : 0;
-                values[PropertyInt64.AugHuntRollsPerSchool] = on && !pool && !rollBands ? row.Points : 0;
-                // the kill roll with Creature / Item / Life on a weekly pace of their own (owner 2026-12-04, 'cilpace'): their band
-                // pace (the roll's odds above then grow the attack skills only); 0 = they ride the roll, or the tier is done
+                // the kill roll with Creature / Item / Life on a weekly pace of their own (owner 2026-12-04, 'cilpace'): they take
+                // rolls again (their rewards), and their band pace goes in its own two numbers (the roll's odds above then grow the
+                // attack skills only); 0 = they ride the roll, or the tier is done
                 var cilOwn = rollBands && CilOnBands(row) && !tierDone;
+                values[PropertyInt64.AugHuntRollsPerSchool] = on && !pool && (!rollBands || CilOnBands(row)) ? row.Points : 0;
                 values[PropertyInt64.AugHuntCilKillsPerReward1] = cilOwn ? KillsPerReward(Rate1(row)) : 0;
                 values[PropertyInt64.AugHuntCilKillsPerReward2] = cilOwn ? KillsPerReward(Rate2(row)) : 0;
                 if (rollIdle)
@@ -1258,19 +1263,16 @@ namespace ACE.Server.Managers.ZoneControl
         /// tier can be finished) and at the floor, the rewards a week (all three, and each one's average), and each band's kills
         /// per reward. Plain ASCII, invariant numbers. Pure, tested.
         /// </summary>
-        public static string CilPaceText(Config cfg, TriuneTierRow r)
+        public static string CilPaceText(TriuneTierRow r)
         {
             if (r == null)
                 return "";
             if (IsDripTier(r.Tier) && !AugRoll.IsOn(r))
                 return FormattableString.Invariant($"T{r.Tier} Creature / Item / Life: in the aug pool with the attack skills - no pace of their own here.");
             if (AugRoll.IsOn(r) && !CilOnBands(r))
-            {
-                var share = (1 - Math.Clamp(cfg?.RollAttackShare ?? 0.8, 0, 1)) * 100;
-                return FormattableString.Invariant($"T{r.Tier} Creature / Item / Life: on the kill roll with the attack skills ({share:0.#}% of its hits; 1 in {r.RollOdds:N0}")
+                return FormattableString.Invariant($"T{r.Tier} Creature / Item / Life: on the kill roll with the attack skills (1 in {r.RollOdds:N0}")
                     + (IsDripTier(r.Tier) || !(r.RollOdds2 >= 1) ? "" : FormattableString.Invariant($", then 1 in {r.RollOdds2:N0}"))
                     + (IsDripTier(r.Tier) ? ") - no weekly pace of their own here." : FormattableString.Invariant($") - no pace of their own ('cilpace {r.Tier} <weeks>' sets one)."));
-            }
             static string Pace(double rate)
             {
                 var k = KillsPerReward(rate);
@@ -1363,12 +1365,13 @@ namespace ACE.Server.Managers.ZoneControl
                 lines.Add("Hunting rewards this week:");
                 lines.Add("  Each reward adds 1 to Creature, Item or Life at random. Attack skills grow on the kill roll: a hit that picks Creature, Item or Life adds nothing.");
                 lines.Add($"  Kills this week: {wkC:N0}");
-                lines.Add($"    First {c1:N0} kills:    {RewardPace(Rate1(row))}; attack skills "
-                    + (!skillsC ? "full for this tier" : $"a 1 in {row.RollOdds:N0} chance each") + Here(wkC < c1, c1 - wkC));
-                lines.Add($"    After {c1:N0} kills:    {RewardPace(Rate2(row))}; attack skills "
-                    + (!skillsC ? "full for this tier" : row.RollOdds2 >= 1 ? $"a 1 in {row.RollOdds2:N0} chance each" : "nothing") + Here(wkC >= c1 && wkC < c2, c2 - wkC));
-                lines.Add($"    Beyond {c2:N0} kills:   no rewards until the week resets; attack skills "
-                    + (!skillsC ? "full for this tier" : pastC ? $"the same 1 in {row.RollOdds2:N0}" : "nothing") + Here(wkC >= c2, 0));
+                // the roll's 1 in N is per kill: a hit then picks one aug and adds only when that is an attack skill
+                lines.Add($"    First {c1:N0} kills:    {RewardPace(Rate1(row))}; attack skills: "
+                    + (!skillsC ? "full for this tier" : $"a 1 in {row.RollOdds:N0} roll a kill") + Here(wkC < c1, c1 - wkC));
+                lines.Add($"    After {c1:N0} kills:    {RewardPace(Rate2(row))}; attack skills: "
+                    + (!skillsC ? "full for this tier" : row.RollOdds2 >= 1 ? $"a 1 in {row.RollOdds2:N0} roll a kill" : "nothing") + Here(wkC >= c1 && wkC < c2, c2 - wkC));
+                lines.Add($"    Beyond {c2:N0} kills:   no rewards until the week resets; attack skills: "
+                    + (!skillsC ? "full for this tier" : pastC ? $"the same 1 in {row.RollOdds2:N0} roll a kill" : "nothing") + Here(wkC >= c2, 0));
                 var startC = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
                 var (whenC, leftC) = NextResetParts(cfg, wkC > 0 ? startC : 0);
                 lines.Add($"  Week resets {whenC} (in {leftC}).");

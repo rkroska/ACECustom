@@ -14,12 +14,6 @@ namespace ACE.Server.Tests
     [TestClass]
     public class CilPaceTests
     {
-        private static readonly AugPool.Counter[] Cs = AugPool.Counters;
-
-        private static bool[] Open(params string[] names) => Cs.Select(c => names.Contains(c.Name)).ToArray();
-
-        private static bool[] AllOpen() => Cs.Select(_ => true).ToArray();
-
         /// <summary>The live T16 row (2026-12-04): floor 250 / ceiling 500 kph, the roll 1 in 96 then 1 in 285.</summary>
         private static TriuneTierRow LiveT16() => new TriuneTierRow { Tier = 16, FloorKph = 250, CeilingKph = 500, RollOdds = 96, RollOdds2 = 285 };
 
@@ -71,24 +65,8 @@ namespace ACE.Server.Tests
                 Assert.AreEqual(AugRoll.SkillOnlyOddsFor(cfg, before, false, k), AugRoll.SkillOnlyOddsFor(cfg, after, false, k), $"past-band odds at kill {k}");
                 Assert.AreEqual(TriuneEarning.SkillChance(cfg, before, k), TriuneEarning.SkillChance(cfg, after, k), $"band-tier skill chance at kill {k}");
             }
-            // inside the bands a hit is picked exactly as before and kept only on an attack skill (PickSkillOnly): each skill lands
-            // as often as it did, and Creature / Item / Life never grow on the roll
-            const int n = 70_000;
-            foreach (var open in new[] { AllOpen(), Open("Creature", "Item", "War", "Void"), Open("Life", "Melee", "Missile") })
-            {
-                var full = new int[Cs.Length];
-                var only = new int[Cs.Length];
-                for (var i = 0; i < n; i++)
-                {
-                    var roll = (i + 0.5) / n;
-                    full[AugRoll.Pick(roll, open, Cs, cfg.RollAttackShare)]++;
-                    var p = AugRoll.PickSkillOnly(roll, open, Cs, cfg.RollAttackShare);
-                    if (p >= 0)
-                        only[p]++;
-                }
-                for (var i = 0; i < Cs.Length; i++)
-                    Assert.AreEqual(Cs[i].IsSchool ? full[i] : 0, only[i], Cs[i].Name);
-            }
+            // inside the bands a hit is then picked exactly as before and kept only on an attack skill (AugRoll.PickSkillOnly), so
+            // each skill lands as often as it did: AugRollTests.A_Skills_Only_Hit_Keeps_Each_Skills_Band_2_Share_And_Loses_The_Rest
         }
 
         [TestMethod]
@@ -178,8 +156,7 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void The_Pace_Line_Reads_The_Numbers()
         {
-            var cfg = TriuneEarning.Defaults();
-            var text = TriuneEarning.CilPaceText(cfg, PacedT16());
+            var text = TriuneEarning.CilPaceText(PacedT16());
             StringAssert.Contains(text, "T16 Creature / Item / Life (own pace; the kill roll grows the attack skills only)");
             // the rewards in all are capped a week; each picks one of the three at random, so "about" each (CodeRabbit #660)
             StringAssert.Contains(text, "500 each in the tier; up to 65.2 rewards a week in all, about 21.7 each;");
@@ -187,14 +164,14 @@ namespace ACE.Server.Tests
             StringAssert.Contains(text, "at 250 kph 34.5 wk (7.9 months);");
             StringAssert.Contains(text, "1 reward per 966 kills to 42,000 kills a week, then 1 reward per 1,932 kills to 84,000.");
             Assert.IsTrue(text.All(ch => ch >= 32 && ch < 127), "plain ASCII");
-            StringAssert.Contains(TriuneEarning.CilPaceText(cfg, LiveT16()),
-                "T16 Creature / Item / Life: on the kill roll with the attack skills (20% of its hits; 1 in 96, then 1 in 285)");
-            var t15 = TriuneEarning.CilPaceText(cfg, new TriuneTierRow { Tier = 15 });
+            StringAssert.Contains(TriuneEarning.CilPaceText(LiveT16()),
+                "T16 Creature / Item / Life: on the kill roll with the attack skills (1 in 96, then 1 in 285) - no pace of their own ('cilpace 16 <weeks>' sets one).");
+            var t15 = TriuneEarning.CilPaceText(new TriuneTierRow { Tier = 15 });
             StringAssert.Contains(t15, "T15 Creature / Item / Life (weekly rewards)");
             StringAssert.Contains(t15, "around the clock at 400 kph or more 4 wk (0.9 months),");
             StringAssert.Contains(t15, "1 reward per 134 kills to 33,600 kills a week, then 1 reward per 269 kills to 67,200.");
-            StringAssert.Contains(TriuneEarning.CilPaceText(cfg, new TriuneTierRow { Tier = 12 }), "in the aug pool");
-            Assert.AreEqual("", TriuneEarning.CilPaceText(cfg, null));
+            StringAssert.Contains(TriuneEarning.CilPaceText(new TriuneTierRow { Tier = 12 }), "in the aug pool");
+            Assert.AreEqual("", TriuneEarning.CilPaceText(null));
         }
     }
 }

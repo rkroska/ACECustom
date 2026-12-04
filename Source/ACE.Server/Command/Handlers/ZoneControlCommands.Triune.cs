@@ -48,7 +48,8 @@ namespace ACE.Server.Command.Handlers
             }
             catch (InvalidOperationException ex)
             {
-                // the store could not be read (TriuneEarning refuses to save over it) - nothing changed
+                // the store could not be read (TriuneEarning refuses to save over it), or an edit refused itself inside
+                // TriuneEarning.Mutate ('cilpace' too quick for a tier's bands) - nothing changed
                 Msg("Hunting rewards: " + ex.Message);
             }
         }
@@ -333,7 +334,7 @@ namespace ACE.Server.Command.Handlers
             if (args.Count == 2)
             {
                 foreach (var r in cfg.Tiers.Where(r => r.Tier >= TriuneEarning.MinTier))
-                    Msg("  " + TriuneEarning.CilPaceText(cfg, r));
+                    Msg("  " + TriuneEarning.CilPaceText(r));
                 return;
             }
 
@@ -361,7 +362,7 @@ namespace ACE.Server.Command.Handlers
             if (args.Count == 3)
             {
                 foreach (var r in cfg.Tiers.Where(r => tiers.Contains(r.Tier)))
-                    Msg("  " + TriuneEarning.CilPaceText(cfg, r));
+                    Msg("  " + TriuneEarning.CilPaceText(r));
                 return;
             }
 
@@ -394,20 +395,20 @@ namespace ACE.Server.Command.Handlers
                     Msg(FormattableString.Invariant($"Slow weeks must be from the fast weeks ({fast:0.##}) to {TriuneEarning.MaxWeeks:N0}. ") + CilPaceUsage);
                     return;
                 }
-                // a pace far too quick for a tier's bands would make one kill worth more rewards than a kill can grant (CodeRabbit
-                // #660): refuse it, naming the tiers, rather than save a pace the server would cut short
-                var tooQuick = cfg.Tiers.Where(r => tiers.Contains(r.Tier) && !TriuneEarning.RewardsFitOneKill(new TriuneTierRow
-                {
-                    Tier = r.Tier, FloorKph = r.FloorKph, CeilingKph = r.CeilingKph, Points = r.Points, SlowWeeks = slow, FastWeeks = fast,
-                })).Select(r => "T" + r.Tier).ToList();
-                if (tooQuick.Count > 0)
-                {
-                    Msg(FormattableString.Invariant($"{string.Join(", ", tooQuick)}: at {fast:0.##} / {slow:0.##} weeks one kill would be worth more than {TriuneEarning.MaxRewardsPerKill} rewards (the most a kill grants) on those bands - give it more weeks. Nothing was changed."));
-                    return;
-                }
                 saved = TriuneEarning.Mutate(c =>
                 {
-                    foreach (var r in c.Tiers.Where(r => tiers.Contains(r.Tier)))
+                    var rows = c.Tiers.Where(r => tiers.Contains(r.Tier)).ToList();
+                    // a pace far too quick for a tier's bands would make one kill worth more rewards than a kill can grant (CodeRabbit
+                    // #660): checked here, on the very rows being saved, and refused whole - the throw leaves the store as it was and
+                    // HandleTriune shows the message
+                    var tooQuick = rows.Where(r => !TriuneEarning.RewardsFitOneKill(new TriuneTierRow
+                    {
+                        Tier = r.Tier, FloorKph = r.FloorKph, CeilingKph = r.CeilingKph, Points = r.Points, SlowWeeks = slow, FastWeeks = fast,
+                    })).Select(r => "T" + r.Tier).ToList();
+                    if (tooQuick.Count > 0)
+                        throw new InvalidOperationException(FormattableString.Invariant(
+                            $"{string.Join(", ", tooQuick)}: at {fast:0.##} / {slow:0.##} weeks one kill would be worth more than {TriuneEarning.MaxRewardsPerKill} rewards (the most a kill grants) on those bands - give it more weeks. Nothing was changed."));
+                    foreach (var r in rows)
                     {
                         r.CilBands = true;
                         r.SlowWeeks = slow;
@@ -416,7 +417,11 @@ namespace ACE.Server.Command.Handlers
                 });
             }
             foreach (var r in saved.Tiers.Where(r => tiers.Contains(r.Tier)))
-                Msg("  " + TriuneEarning.CilPaceText(saved, r));
+                Msg("  " + TriuneEarning.CilPaceText(r));
+            // 'off' moves nothing on a tier without the kill roll: its Creature / Item / Life already earn on its slow / fast weeks
+            var noRoll = saved.Tiers.Where(r => tiers.Contains(r.Tier) && !AugRoll.IsOn(r)).Select(r => "T" + r.Tier).ToList();
+            if (off && noRoll.Count > 0)
+                Msg($"  {string.Join(", ", noRoll)}: no kill roll there, so 'off' changes nothing - Creature / Item / Life earn on the tier's slow / fast weeks ('cilpace <tier> <fast> [slow]' sets them).");
             Msg("  The attack skills' pace is unchanged (gemslow / gemfast, the bands and the roll's odds are not touched).");
         }
 
@@ -505,8 +510,8 @@ namespace ACE.Server.Command.Handlers
             Msg(DescribeRoll(cfg));
             // owner 2026-12-04: the kill-roll tiers whose Creature / Item / Life earn on a weekly pace of their own
             var ownPaceTiers = cfg.Tiers.Where(r => TriuneEarning.CilOnBands(r)).Select(r => "T" + r.Tier).ToList();
-            Msg($"  Creature / Item / Life on a weekly pace of their own beside the kill roll ('cilpace'): {(ownPaceTiers.Count > 0 ? string.Join(", ", ownPaceTiers) : "none")}"
-                + " - there a roll that picks one of them adds nothing.");
+            Msg("  Creature / Item / Life on a weekly pace of their own beside the kill roll ('cilpace'): "
+                + (ownPaceTiers.Count > 0 ? string.Join(", ", ownPaceTiers) + " - there a roll that picks one of them adds nothing." : "none."));
             Msg($"  Ladder from Creature {cfg.DripBaseCreature:N0} / Item-Life {cfg.DripBaseItem:N0} at T11 ('dripbase'). Login move of the retired Triune / charm counts: {(cfg.MoveOff ? "OFF" : "ON")}.");
             Msg($"T15+ attack skill gains ('gems on' / 'gems off'): {(cfg.GemsEnabled ? "ON" : "OFF")}, {(cfg.GemsAsLoot ? "as corpse gems ('gemloot on')" : "straight onto the aug ('gemloot off')")}. A roll per skill at the floor ({cfg.GemBaseCap:N0}) and under the tier's ceiling."
                 + (cfg.SkillsStopWeekly ? " Past both weekly bands they stop with Creature / Item / Life until the week turns ('skillstop on')."
