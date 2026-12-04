@@ -340,8 +340,10 @@ namespace ACE.Server.Mods
 
             //Set before taking the lock so nothing can enable the mod from here on
             _isUnloaded = true;
-            if (Loader is not null)
-                Loader.Reloaded -= Reload;
+            //Read once: a thread already holding the lock may release the container and clear Loader at any moment now
+            var loader = Loader;
+            if (loader is not null)
+                loader.Reloaded -= Reload;
 
             return WithLock("drop", () => { }) ? _releasedAssembly : null;
         }
@@ -369,7 +371,6 @@ namespace ACE.Server.Mods
             Instance = null;
             ModType = null;
             ModAssembly = null;
-            Status = failed ? ModStatus.LoadFailure : ModStatus.Unloaded;
 
             try
             {
@@ -378,10 +379,12 @@ namespace ACE.Server.Mods
             }
             catch (Exception ex)
             {
+                failed = true;
                 log.Error($"Error disposing loader for {FolderName}: {ex}");
             }
             Loader = null;
 
+            Status = failed ? ModStatus.LoadFailure : ModStatus.Unloaded;
             _cleanupFailed = failed;
             _released = true;
         }
