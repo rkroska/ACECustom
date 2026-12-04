@@ -148,8 +148,10 @@ function problem(d: Draft, takenIds: Set<string>, canTrust: boolean): string | n
     if (RESERVED_IDS.includes(d.id)) return `"${d.id}" is a word the portal uses. Pick another id.`
     if (takenIds.has(d.id)) return 'A tool with that id already exists.'
   }
-  if (d.fileReading) return 'Wait for the file to finish loading.'
-  if (d.fileError) return d.fileError
+  // The upload checks are for a page an admin adds or edits: a picked file means nothing once the tool is a link.
+  const uploading = d.source === 'admin' && d.kind === 'page'
+  if (uploading && d.fileReading) return 'Wait for the file to finish loading.'
+  if (uploading && d.fileError) return d.fileError
   if (d.source === 'admin' && d.kind === 'link' && !d.url.trim()) return 'Give the link the tool opens.'
   if (d.source === 'admin' && d.kind === 'page' && d.html === null && !d.savedFile) return 'Choose the HTML page to upload.'
   if (d.source === 'admin' && d.kind === 'page' && d.trusted && !canTrust && (d.isNew || d.html !== null))
@@ -177,7 +179,7 @@ export default function PlayerToolsManage() {
   const [order, setOrder] = useState<string[] | null>(null)
   const [removing, setRemoving] = useState<{ id: string; title: string; revision: number; added: boolean } | null>(null)
   const [removeOpen, setRemoveOpen] = useState(false)
-  const editorRef = useRef<HTMLDivElement>(null)
+  const editorRef = useRef<HTMLFieldSetElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   /** Each load or change gets a number; an answer is shown only if nothing newer started after it. */
   const latest = useRef(0)
@@ -378,7 +380,9 @@ export default function PlayerToolsManage() {
         )}
 
         {draft && data && (
-          <div ref={editorRef} className="bg-neutral-950/60 border border-blue-500/30 rounded-2xl p-6 space-y-5 shadow-xl scroll-mt-6">
+          // A fieldset, so that while a save is under way nothing in the editor can change: the save sends the draft as it
+          // was and closes the editor when it is done, so an edit made meanwhile would be lost without a word.
+          <fieldset ref={editorRef} disabled={busy} aria-busy={busy} className="min-w-0 bg-neutral-950/60 border border-blue-500/30 rounded-2xl p-6 space-y-5 shadow-xl scroll-mt-6">
             <div className="flex items-center justify-between gap-4">
               <h2 className="text-lg font-black text-white tracking-tight">
                 {draft.isNew ? 'Add a tool' : `Edit "${draft.title || draft.id}"`}
@@ -600,12 +604,12 @@ export default function PlayerToolsManage() {
               </div>
               <div className="flex gap-2">
                 <button type="button" className={buttonClass} onClick={() => { setDraft(null); setFormError(null) }} disabled={busy}>Cancel</button>
-                <button type="button" className={primaryClass} onClick={save} disabled={busy || draft.fileReading}>
+                <button type="button" className={primaryClass} onClick={save} disabled={busy || (draft.kind === 'page' && draft.fileReading)}>
                   <Save className="w-3.5 h-3.5" /> {draft.isNew ? 'Add the tool' : 'Save'}
                 </button>
               </div>
             </div>
-          </div>
+          </fieldset>
         )}
 
         {data && (

@@ -151,15 +151,27 @@ namespace ACE.Server.Web
         /// An added page tool's uploaded HTML at <paramref name="revision"/>, the one its access was checked against; null
         /// when the tool has no page, is not known to be current, or has been saved again since.
         /// </summary>
-        public string Html(string id, int revision)
+        public string Html(string id, int revision) => Html(id, revision, out _);
+
+        /// <summary>
+        /// As <see cref="Html(string, int)"/>; <paramref name="unavailable"/> is true when the page could not be read (the
+        /// rows are not known to be current, or storage failed): it may well exist, so the caller should ask to try again
+        /// rather than say it is not there.
+        /// </summary>
+        public string Html(string id, int revision, out bool unavailable)
         {
+            unavailable = false;
             PlayerToolRecord current;
             lock (gate)
             {
                 if ((records == null || unsure) && now() - failedAt >= RetryAfter)
                     Load();
-                if (records == null || unsure || !records.TryGetValue(id ?? "", out current)
-                    || current.HtmlSize <= 0 || current.Revision != revision)
+                if (records == null || unsure)
+                {
+                    unavailable = true;
+                    return null;
+                }
+                if (!records.TryGetValue(id ?? "", out current) || current.HtmlSize <= 0 || current.Revision != revision)
                     return null;
             }
             lock (cacheGate)
@@ -175,6 +187,7 @@ namespace ACE.Server.Web
             catch (Exception ex)
             {
                 log.Error($"[PLAYER TOOLS] Reading the page of '{current.Id}' failed", ex);
+                unavailable = true;
                 return null;
             }
             // The row moved on between the check and the read: the page may not match the access that was checked.

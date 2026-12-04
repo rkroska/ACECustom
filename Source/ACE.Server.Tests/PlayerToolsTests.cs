@@ -936,6 +936,28 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Page_AnUploadThatCannotBeReadAsksToTryAgain_NotNotFound()
+        {
+            var storage = new MemoryStorage();
+            var store = new PlayerToolStore(storage);
+            PlayerToolStore.Instance = store;
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("upload", "<p>up</p>"), true, "admin", true, out _));
+
+            // The rows were read; then the database goes down before the page is first opened (it is not cached yet).
+            storage.FailReads = true;
+            Assert.IsNull(store.Html("upload", 1, out var unavailable));
+            Assert.IsTrue(unavailable);
+            var page = Controller().Page("upload");
+            Assert.IsInstanceOfType<ContentResult>(page);
+            Assert.AreEqual((int?)500, ((ContentResult)page).StatusCode);
+
+            storage.FailReads = false;
+            Assert.AreEqual("<p>up</p>", ((ContentResult)Controller().Page("upload")).Content);
+            Assert.IsNull(store.Html("upload", 7, out unavailable), "a revision that is not the current one");
+            Assert.IsFalse(unavailable);
+        }
+
+        [TestMethod]
         public void Page_KeepsToolsFromLoginsThatCannotSeeThem()
         {
             var store = new PlayerToolStore(new MemoryStorage());

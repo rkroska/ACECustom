@@ -30,6 +30,10 @@ namespace ACE.Server.Web.Controllers
 
         private const string TryAgainMessage = "The tools cannot be listed right now. Try again in a minute.";
 
+        /// <summary>A page that cannot be shown for now (storage): 500, because the portal reads a 503 as "portal off".</summary>
+        private static ContentResult TryAgainPage() =>
+            new ContentResult { StatusCode = 500, ContentType = "text/plain; charset=utf-8", Content = "This tool cannot be shown right now. Try again in a minute." };
+
         /// <summary>The tools this caller may see, in page order, and whether they may manage them.</summary>
         [AllowAnonymous]
         [HttpGet("/api/player-tools")]
@@ -62,17 +66,19 @@ namespace ACE.Server.Web.Controllers
             // not known to be the stored ones, that could be out of date and an uploaded page could be missing from the
             // list (so a missing id proves nothing): every page waits.
             if (!available)
-                return new ContentResult { StatusCode = 500, ContentType = "text/plain; charset=utf-8", Content = "This tool cannot be shown right now. Try again in a minute." };
+                return TryAgainPage();
             var tool = tools.FirstOrDefault(t => t.Kind == PlayerToolKind.Page && string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
             // A hidden tool is gone for players; the people who manage tools can still open it to check it.
             if (tool == null || (tool.Hidden && !manager))
                 return NotFound();
             if (!ModWeb.Allowed(tool.MinAccess, caller) && !manager)
                 return caller.HasValue ? Forbid() : Unauthorized();
-            // The page of exactly the version whose access was just checked: a save in between gives none.
-            var html = tool.Source == PlayerToolSource.BuiltIn ? PlayerTools.BuiltInHtml(tool.Id) : PlayerToolStore.Instance.Html(tool.Id, tool.Revision);
+            // The page of exactly the version whose access was just checked: a save in between gives none. A page that
+            // could not be read (storage failed) may well exist: try again, not 404.
+            var unavailable = false;
+            var html = tool.Source == PlayerToolSource.BuiltIn ? PlayerTools.BuiltInHtml(tool.Id) : PlayerToolStore.Instance.Html(tool.Id, tool.Revision, out unavailable);
             if (html == null)
-                return NotFound();
+                return unavailable ? TryAgainPage() : NotFound();
 
             Response.Headers.CacheControl = tool.MinAccess.HasValue || tool.Hidden ? "private, no-cache" : "no-cache";
             Response.Headers.XContentTypeOptions = "nosniff";

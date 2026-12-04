@@ -418,7 +418,7 @@
           <input type="number" min="1" step="0.1" data-cmp-t15="reward2">
         </label>
         <label class="field">T15 ceiling
-          <input type="number" min="0" step="50" data-cmp-t15="ceiling">
+          <input type="number" min="4000" step="50" data-cmp-t15="ceiling" title="At least 4,000, where the luminance NPC stops selling">
         </label>
       </div>
     </details>
@@ -954,7 +954,7 @@ function sanitizeState(o) {
   var t15 = cm.t15 && typeof cm.t15 === 'object' ? cm.t15 : {};
   ['band1', 'band2'].forEach(function (k) { st.compare.t15[k] = Math.round(clampNum(t15[k], 0, 1e7, dc.t15[k])); });
   ['chance1', 'chance2', 'reward1', 'reward2'].forEach(function (k) { st.compare.t15[k] = clampNum(t15[k], 1, 1e7, dc.t15[k]); });
-  st.compare.t15.ceiling = Math.round(clampNum(t15.ceiling, 0, 100000, dc.t15.ceiling));
+  st.compare.t15.ceiling = Math.round(clampNum(t15.ceiling, LUM_CAP, 100000, dc.t15.ceiling));
   var pl = o.plan || {};
   st.plan.budget = typeof pl.budget === 'string' ? pl.budget.slice(0, 30) : '';
   st.plan.goal = pl.goal === 'cheapest' ? 'cheapest' : 'finish';
@@ -1026,6 +1026,9 @@ function tierRun(counts, ends, rules, pick, attackShare) {
       value += costBetween(rules.augs[AUGS[i]], c[i], c[i] + add);
       coins += add * (GEM_COINS[AUGS[i]] || 0);
       c[i] += add; used += add;
+      // a share that rounds to within a hair of the end is the end (thousands of fractional steps add up to float error,
+      // which would otherwise take one more step and hand the open augs a sliver of a hit that never happened)
+      if (ends[i] - c[i] < 1e-7) c[i] = ends[i];
     }
     if (!(used > 1e-12)) break;   // no open aug can take a hit
     hits += used;
@@ -1058,13 +1061,23 @@ function compareRow(st, tier, counts, ends) {
     winner: !(t10 >= 0) || !(kph > 0) ? null : total > t10 ? 'tier' : 'T10', margin: Math.abs(total - t10),
     tieOwn: Math.max(0, t10 - worth), coinsHour: coinKills(kph) * coinsPerKill(tier),
     gemsHour: hours > 0 && isFinite(hours) ? run.coins / hours : 0, hoursHunt: hours,
-    hoursT10: t10 > 0 ? run.value / t10 : Infinity, gems: run.coins, value: run.value, augs: run.hits, done: run.hits <= 0
+    hoursT10: t10 > 0 ? run.value / t10 : Infinity, gems: run.coins, value: run.value, augs: run.hits, done: run.hits <= 0,
+    final: run.final
   };
 }
 
 // every tier T11-T14, a player at its entry
 function compareTable(st) {
   return COMPARE_TIERS.map(function (t) { return compareRow(st, t, tierStart(st.rules, t), tierEnd(st.rules, t)); });
+}
+
+// the kills-only path from the T11 entry: each tier starts from the counts the tier before it ended with (an aug its roll
+// did not fill stays where it was, under the next tier's entry), and T15 from the attack skills those runs left. The
+// hourly comparison above keeps a player at each tier's entry instead.
+function pathRows(st) {
+  var c = tierStart(st.rules, COMPARE_TIERS[0]), rows = [];
+  COMPARE_TIERS.forEach(function (t) { var r = compareRow(st, t, c, tierEnd(st.rules, t)); rows.push(r); c = r.final; });
+  return { rows: rows, final: c, lowestSkill: Math.min.apply(null, ATTACK_SKILLS.map(function (a) { return c[AUGS.indexOf(a)]; })) };
 }
 
 // the same row's total an hour at another kill rate (the roll's worth a hit and the own luminance a kill stay the same)
@@ -1098,12 +1111,15 @@ function bandDays(target, kph, hoursADay, b1, b2, r1, r2, rPast) {
 }
 
 // T15 on today's band rules: Creature / Item / Life need 3 x perTier rewards; the attack skills grow from where they are
-// (at least the floor) to the ceiling. The tier is done when both are.
+// to the ceiling, but only from the floor up (one under it gains nothing from kills: it is bought, up to 4,000). The tier
+// is done when both are. T15's weekly rewards and attack-skill gains take every kill (TriuneEarning.GrantRewards,
+// SchoolGems.AutoGain): the hourly roll cap belongs to the kill roll (AugRoll.Roll), which T15 uses only when its tier row
+// turns the roll on, so the T15 sums here count every kill an hour.
 function t15Path(st, schoolsFrom) {
-  var cmp = st.compare, t = cmp.t15, perTier = st.rules.ladder.perTier;
+  var cmp = st.compare, t = cmp.t15, perTier = st.rules.ladder.perTier, below = schoolsFrom < cmp.floor - 1e-9;
   var cil = bandDays(3 * perTier, cmp.kph, cmp.hours, t.band1, t.band2, t.reward1, t.reward2, 0);
-  var skills = bandDays(Math.max(0, t.ceiling - schoolsFrom), cmp.kph, cmp.hours, t.band1, t.band2, t.chance1, t.chance2, cmp.stop ? 0 : t.chance2);
-  return { cilDays: cil, skillDays: skills, days: Math.max(cil, skills) };
+  var skills = below ? Infinity : bandDays(Math.max(0, t.ceiling - schoolsFrom), cmp.kph, cmp.hours, t.band1, t.band2, t.chance1, t.chance2, cmp.stop ? 0 : t.chance2);
+  return { cilDays: cil, skillDays: skills, days: Math.max(cil, skills), below: below, schoolsFrom: schoolsFrom };
 }
 
 // T15's attack-skill floor: what buying each skill to the floor costs today (4,000) and with the chosen floor, and how much
@@ -1651,23 +1667,25 @@ function renderCompare() {
   });
   $('cmpSpeedNote').textContent = 'Each tier\'s kill-roll augs plus its own luminance, an hour. Bold green beats T10\'s ' + fmtLum(t10) + ' an hour; grey means T10 wins.';
 
-  // the whole path, kills only: each tier from its entry, then T15 on the weekly bands
+  // the whole path, kills only: each tier from the counts the one before left, then T15 on the weekly bands
   var pb = $('cmpPathBody'); pb.replaceChildren();
-  var hoursADay = Math.max(0, Math.min(24, cmp.hours)), totalHours = 0, totalDays = 0;
-  rows.forEach(function (r) {
+  var hoursADay = Math.max(0, Math.min(24, cmp.hours)), totalHours = 0, totalDays = 0, path = pathRows(state);
+  path.rows.forEach(function (r) {
     var d = hoursADay > 0 ? r.hoursHunt / hoursADay : Infinity;
     totalHours += r.hoursHunt; totalDays += d;
     pb.append(el('tr', null, el('td', { class: 'l', text: 'T' + r.tier }), el('td', { text: fmtHours(r.hoursHunt) }), el('td', { text: fmtDaysShort(d) }),
       el('td', { class: 'l', text: fmtInt(r.augs) + ' kill-roll hits at 1 in ' + fmtInt(r.odds) })));
   });
-  var t15 = t15Path(state, Math.max(LUM_CAP, cmp.floor));
+  var t15 = t15Path(state, path.lowestSkill);
   var t15Hours = t15.days * hoursADay;
   totalHours += t15Hours; totalDays += t15.days;
   pb.append(el('tr', null, el('td', { class: 'l', text: 'T15' }), el('td', { text: fmtHours(t15Hours) }), el('td', { text: fmtDaysShort(t15.days) }),
-    el('td', { class: 'l', text: t15.cilDays >= t15.skillDays ? 'Creature, Item and Life: ' + fmtInt(3 * state.rules.ladder.perTier) + ' weekly rewards (attack skills done in ' + fmtDaysShort(t15.skillDays) + ')' : 'The attack skills to ' + fmtInt(cmp.t15.ceiling) + ' (Creature, Item and Life done in ' + fmtDaysShort(t15.cilDays) + ')' })));
+    el('td', { class: 'l', text: t15.below
+      ? 'The lowest attack skill ends T14 at ' + fmtInt(t15.schoolsFrom) + ', under the floor (' + fmtInt(cmp.floor) + '): T15 kills cannot raise it, so it has to be bought'
+      : t15.cilDays >= t15.skillDays ? 'Creature, Item and Life: ' + fmtInt(3 * state.rules.ladder.perTier) + ' weekly rewards (attack skills done in ' + fmtDaysShort(t15.skillDays) + ')' : 'The attack skills to ' + fmtInt(cmp.t15.ceiling) + ' (Creature, Item and Life done in ' + fmtDaysShort(t15.cilDays) + ')' })));
   pb.append(el('tr', { class: 'total' }, el('td', { class: 'l', text: 'All of it' }), el('td', { text: fmtHours(totalHours) }), el('td', { text: fmtDaysShort(totalDays) }),
-    el('td', { class: 'l', text: isFinite(totalDays) ? 'about ' + (totalDays / 30.44).toFixed(1) + ' months' : '' })));
-  $('cmpPathNote').textContent = 'At ' + fmtInt(cmp.kph) + ' kills an hour, ' + (hoursADay >= 24 ? 'around the clock' : hoursADay + ' hours a day') + ', no luminance spent: Creature 4,000 and everything else 2,000 at the T11 entry, to the T15 end. Enlightenment is taken as no hold-up.';
+    el('td', { class: 'l', text: isFinite(totalDays) ? 'about ' + (totalDays / 30.44).toFixed(1) + ' months' : 'not by kills alone' })));
+  $('cmpPathNote').textContent = 'At ' + fmtInt(cmp.kph) + ' kills an hour, ' + (hoursADay >= 24 ? 'around the clock' : hoursADay + ' hours a day') + ', no luminance spent: Creature 4,000 and everything else 2,000 at the T11 entry, each tier going on from the counts the one before left, to the T15 end. Enlightenment is taken as no hold-up.';
 }
 
 function renderFloor() {
@@ -1747,7 +1765,7 @@ document.addEventListener('change', function (ev) {
     commit('T' + ot + ' odds 1 in ' + oold + ' -> ' + v, function (st) { st.compare.odds[ot] = v; });
   } else if (t.dataset.cmpT15) {
     var tk = t.dataset.cmpT15, told = state.compare.t15[tk];
-    v = clampNum(t.value, /^(chance|reward)/.test(tk) ? 1 : 0, tk === 'ceiling' ? 100000 : 1e7, told);
+    v = clampNum(t.value, /^(chance|reward)/.test(tk) ? 1 : tk === 'ceiling' ? LUM_CAP : 0, tk === 'ceiling' ? 100000 : 1e7, told);
     if (tk === 'band1' || tk === 'band2' || tk === 'ceiling') v = Math.round(v);
     commit('T15 ' + T15_LABEL[tk] + ' ' + told + ' -> ' + v, function (st) { st.compare.t15[tk] = v; });
   } else if (t.dataset.rule) {
