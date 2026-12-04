@@ -12,7 +12,9 @@ namespace ACE.Server.Command.Handlers
     /// bounty on the server and the player's progress on each, so they can choose where to go. See BountyManager.
     ///
     /// Item bounties (owner 2026-11-10, ItemBounties; Bounty Ledger rework 2026-11-12): /bounty also lists the character's
-    /// bounties going, #1 to #4 (item_bounty_max_active). A bounty is started by using it on the Bounty Ledger, not here; the
+    /// bounties going, #1 to #4 (item_bounty_max_active) and up to #10 as their ledger grows (item_bounty_ledger_growth), and
+    /// how far it is toward its next slot - each slot a quest from the Projection of Silas (/bounty silas: where they stand,
+    /// and Silas sent for if he should be with them). A bounty is started by using it on the Bounty Ledger, not here; the
     /// ledger also shows everything /bounty does, so players need no command at all except to abandon one.
     /// /bounty abandon (remove, drop) &lt;#&gt; says what it would forfeit; the same command again within item_bounty_confirm_seconds
     /// does it (no code, nothing else to type; doing nothing cancels). /bounty data and /bounty sync feed the Bounty Tracker
@@ -23,8 +25,8 @@ namespace ACE.Server.Command.Handlers
     {
         /// <summary>
         /// /bounty and its subcommands. Any player: none (the bounties where they stand, then their own bounties going), list
-        /// / all, abandon (remove, drop), data, sync. Admin: a player's name (that player's bounties), abandon
-        /// # name. Developer: make, droptable. Anything else gets the usage line for the caller's access level.
+        /// / all, abandon (remove, drop), data, sync, silas. Admin: a player's name (that player's bounties), abandon
+        /// # name. Developer: make, droptable, silas set. Anything else gets the usage line for the caller's access level.
         /// </summary>
         /// <param name="session">The calling player's session.</param>
         /// <param name="parameters">The words after /bounty.</param>
@@ -69,6 +71,12 @@ namespace ACE.Server.Command.Handlers
                 case "sync":
                     // no chat output: re-sends the character's ItemBountyDisplay property for the Bounty Tracker window
                     ItemBounties.Sync(player);
+                    return;
+
+                case "silas":
+                    // the ledger's growth quest: where the player stands, and the Projection of Silas sent for if he should be
+                    // with them and isn't; developer: /bounty silas set <0-4> [count] [slots grown]
+                    ItemBounties.SilasCommand(player, parameters.Skip(1).ToArray(), isDev);
                     return;
 
                 case "droptable":
@@ -152,12 +160,12 @@ namespace ACE.Server.Command.Handlers
         }
 
         /// <summary>Every player's /bounty forms (the [CommandHandler] usage, and the reply to a typo).</summary>
-        private const string Usage = "/bounty [list|all]  |  /bounty abandon <#> (twice: the second time does it)  |  /bounty data  |  /bounty sync  (start a bounty by using it on your Bounty Ledger)";
+        private const string Usage = "/bounty [list|all]  |  /bounty abandon <#> (twice: the second time does it)  |  /bounty data  |  /bounty sync  |  /bounty silas  (start a bounty by using it on your Bounty Ledger)";
 
         /// <summary>The forms an Admin adds, appended to an Admin's usage reply.</summary>
         private const string AdminUsage = "  |  Admin: /bounty <online player>  |  /bounty abandon <#> <online player>";
 
         /// <summary>The forms a Developer adds, appended to a Developer's usage reply.</summary>
-        private const string DeveloperUsage = "  |  Developer: /bounty make <wcid> [tier 11-25]  |  /bounty droptable";
+        private const string DeveloperUsage = "  |  Developer: /bounty make <wcid> [tier 11-25]  |  /bounty droptable  |  /bounty silas set <0-4> [count] [slots grown]";
     }
 }

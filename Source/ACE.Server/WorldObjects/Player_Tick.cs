@@ -228,6 +228,10 @@ namespace ACE.Server.WorldObjects
             // quest-gated objects (Player_QuestVisibility.cs): hide the ones whose quest timer ran out
             QuestGatedObjectsTick();
 
+            // item bounties: the Projection of Silas comes back to a player he still has a ledger quest or a slot for
+            // (ItemBounties.Silas.cs) - after a login, a portal or a death. One property read for everyone else.
+            ItemBounties.SilasHeartbeat(this);
+
             PhysicsObj.ObjMaint.DestroyObjects();
 
             // Check if we're due for our periodic SavePlayer

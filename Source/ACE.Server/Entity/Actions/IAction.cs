@@ -499,6 +499,7 @@ namespace ACE.Server.Entity.Actions
         TierRewards_KillRateOwnTier,        // staff kill rates: a character's own tier looked up on their own thread, once per clock hour
         TriuneEarning_PushSettings,         // Triune earning: a settings edit / reload sends an online character's card numbers on their own thread
         CommunityGoal_Reward,               // community goals: a contributor reward banked on the contributor's own thread
+        ItemBounty_Silas,                   // item bounties: the Projection of Silas speaks, bows and leaves, or a stale one left behind is removed on its own thread
     }
     public static class ActionTypeConverter
     {

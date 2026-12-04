@@ -190,7 +190,7 @@ namespace ACE.Entity.Enum.Properties
         /// "%s's Reflection".</summary>
         ReflectionNameFormat = 59201,
 
-        /// <summary>Item bounties (2026-11-10), on the CHARACTER: the bounties going, slots #1-#4 (keys "1".."8"; R1, R2, B1,
+        /// <summary>Item bounties (2026-11-10), on the CHARACTER: the bounties going, slots #1-#4, up to #10 as the ledger grows (keys "1".."10"; R1, R2, B1,
         /// B2 before the 2026-11-12 Bounty Ledger rework, still read as #1-#4), one entry per filled slot (ItemBounties.cs owns
         /// the format). 57700, free in EVERY Property enum.</summary>
         ItemBountySlots = 57700,

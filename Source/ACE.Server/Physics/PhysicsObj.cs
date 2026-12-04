@@ -443,6 +443,11 @@ namespace ACE.Server.Physics
             if (IsPetVsPlayerCollision(obstacle, mover))
                 return false;
 
+            // The Projection of Silas (private to one player): no one else can see him, so he must never stop a monster or be
+            // stopped by one - ethereal, he passes through like he does through players.
+            if (obstacle.WeenieObj?.WorldObject is SilasProjection || mover.WeenieObj?.WorldObject is SilasProjection)
+                return false;
+
             return true;
         }
 
