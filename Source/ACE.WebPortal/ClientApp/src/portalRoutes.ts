@@ -1,6 +1,5 @@
 import {
   LucideIcon,
-  Sparkles,
   User,
   Users,
   Globe,
