@@ -36,22 +36,21 @@ const ModPageFrame: React.FC = () => {
     useAuthStore.getState().clearError()
   }, [mod, key])
 
-  if (signingIn && !isAuthenticated) {
-    // Sign in over the page; the sign-in lands back here (setLoginReturn), where the list is fetched for the new login.
-    return (
-      <SignInOverlay>
-        <LoginPage />
-        <button
-          onClick={() => { setLoginReturn(null); useAuthStore.getState().clearError(); setSigningIn(false) }}
-          // leaving while a sign-in is on its way would drop the return path and land it on the character list
-          disabled={loginPending}
-          className="fixed top-4 right-4 px-3 py-1.5 rounded-lg text-xs font-bold text-neutral-400 hover:text-white bg-neutral-900 border border-neutral-800 cursor-pointer disabled:opacity-50 disabled:cursor-default"
-        >
-          Back to the page
-        </button>
-      </SignInOverlay>
-    )
-  }
+  // Sign in over the page; the sign-in lands back here (setLoginReturn), where the list is fetched for the new login. The
+  // page stays mounted underneath, so the button that opened the form is still there to take focus back when it closes.
+  const overlay = signingIn && !isAuthenticated && (
+    <SignInOverlay>
+      <LoginPage />
+      <button
+        onClick={() => { setLoginReturn(null); useAuthStore.getState().clearError(); setSigningIn(false) }}
+        // leaving while a sign-in is on its way would drop the return path and land it on the character list
+        disabled={loginPending}
+        className="fixed top-4 right-4 px-3 py-1.5 rounded-lg text-xs font-bold text-neutral-400 hover:text-white bg-neutral-900 border border-neutral-800 cursor-pointer disabled:opacity-50 disabled:cursor-default"
+      >
+        Back to the page
+      </button>
+    </SignInOverlay>
+  )
 
   if (!page) {
     const signIn = () => { setLoginReturn(`/mod/${mod}/${key}`); setSigningIn(true) }
@@ -101,7 +100,7 @@ const ModPageFrame: React.FC = () => {
       )
     }
 
-    return <div className="flex-1 flex items-center justify-center p-8 text-center">{body}</div>
+    return <><div className="flex-1 flex items-center justify-center p-8 text-center">{body}</div>{overlay}</>
   }
 
   return (
