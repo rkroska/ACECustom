@@ -30,6 +30,7 @@ import {
   LayoutList,
   Wifi,
   MessageCircle,
+  Wrench,
 } from 'lucide-react'
 import { headingKey } from './modPages'
 
@@ -49,6 +50,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'leaderboards', path: '/leaderboards', label: 'Leaderboards', section: 'Player', icon: Trophy },
   { key: 'connection-history', path: '/connection-history', label: 'Connection History', section: 'Player', icon: Wifi },
   { key: 'pet-guide', path: '/pets', label: 'Pet Guide', section: 'Player', icon: PawPrint },
+  { key: 'player-tools', path: '/tools', label: 'Player Tools', section: 'Player', icon: Wrench },
   { key: 'dressing-room', path: '/dressing-room', label: 'Dressing Room', section: 'Player', icon: Shirt },
   { key: 'active-bonuses', path: '/active-bonuses', label: 'Active Bonuses', section: 'Player', icon: Sparkles },
   { key: 'patch-notes', path: '/patch-notes', label: 'Patch Notes', section: 'Player', icon: FileText },
@@ -75,12 +77,13 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'events', path: '/events', label: 'Server Events', section: 'Server Management', icon: Calendar },
   { key: 'portal-security', path: '/portal-security', label: 'Portal Security', section: 'Server Management', icon: Shield },
   { key: 'patch-notes-admin', path: '/patch-notes/manage', label: 'Manage Patch Notes', section: 'Server Management', icon: FileText },
+  { key: 'player-tools-admin', path: '/tools/manage', label: 'Manage Player Tools', section: 'Server Management', icon: Wrench },
   { key: 'menu-layout', path: '/menu-layout', label: 'Menu Layout', section: 'Server Management', icon: LayoutList },
   { key: 'discord-roles', path: '/discord-roles', label: 'Discord Roles', section: 'Server Management', icon: MessageCircle },
 ]
 
 /** Entries the menu lists at the top, outside Admin Tools. */
-export const TOP_LEVEL_ROUTE_KEYS = ['characters', 'leaderboards', 'pet-guide', 'dressing-room', 'beyond-retail']
+export const TOP_LEVEL_ROUTE_KEYS = ['characters', 'leaderboards', 'pet-guide', 'player-tools', 'dressing-room', 'beyond-retail']
 
 /** The portal's own Admin Tools headings, in menu order. Mod pages can be placed under them. */
 export const ADMIN_HEADINGS = Array.from(

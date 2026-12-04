@@ -31,6 +31,8 @@ public partial class AuthDbContext : DbContext
 
     public virtual DbSet<PortalModMenuLayout> PortalModMenuLayout { get; set; }
 
+    public virtual DbSet<PortalPlayerTool> PortalPlayerTool { get; set; }
+
     private static ServerVersion _cachedServerVersion;
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
@@ -199,6 +201,22 @@ public partial class AuthDbContext : DbContext
             entity.Property(e => e.Id).HasColumnName("id").ValueGeneratedNever();
             entity.Property(e => e.Revision).HasColumnName("revision");
             entity.Property(e => e.LayoutJson).HasColumnName("layout_json").HasColumnType("mediumtext").IsRequired();
+            entity.Property(e => e.UpdatedBy).HasColumnName("updated_by").HasMaxLength(64);
+            entity.Property(e => e.UpdatedAt).HasColumnName("updated_at").HasColumnType("datetime");
+        });
+
+        modelBuilder.Entity<PortalPlayerTool>(entity =>
+        {
+            entity.HasKey(e => e.ToolId).HasName("PRIMARY");
+
+            entity.ToTable("portal_player_tool");
+
+            entity.Property(e => e.ToolId).HasColumnName("tool_id").HasMaxLength(100).ValueGeneratedNever();
+            entity.Property(e => e.Revision).HasColumnName("revision");
+            entity.Property(e => e.SettingsJson).HasColumnName("settings_json").HasColumnType("text").IsRequired();
+            entity.Property(e => e.FileName).HasColumnName("file_name").HasMaxLength(255);
+            entity.Property(e => e.Html).HasColumnName("html").HasColumnType("mediumtext");
+            entity.Property(e => e.HtmlSize).HasColumnName("html_size");
             entity.Property(e => e.UpdatedBy).HasColumnName("updated_by").HasMaxLength(64);
             entity.Property(e => e.UpdatedAt).HasColumnName("updated_at").HasColumnType("datetime");
         });

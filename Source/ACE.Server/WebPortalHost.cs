@@ -194,8 +194,10 @@ namespace ACE.Server.Web
                 app.MapGet("/api/health", () => "OK");
 
                 // Handle React routing - fallback to index.html for non-API routes.
-                // /mods/<mod>/ is mod files (ModWebController), not a React route.
-                app.MapWhen(ctx => !ctx.Request.Path.StartsWithSegments("/api") && !ctx.Request.Path.StartsWithSegments("/mods"), builder =>
+                // /mods/<mod>/ is mod files (ModWebController) and /player-tools/<id> is a Player Tools page
+                // (PlayerToolsController), not React routes.
+                app.MapWhen(ctx => !ctx.Request.Path.StartsWithSegments("/api") && !ctx.Request.Path.StartsWithSegments("/mods")
+                    && !ctx.Request.Path.StartsWithSegments("/player-tools"), builder =>
                 {
                     builder.UseStaticFiles();
                     builder.UseRouting();

@@ -8,7 +8,7 @@ This is written for people and for AI coding assistants (Claude and others). The
 [ModWeb.cs](../Source/ACE.Server/Web/ModWeb.cs) and
 [ModWebController.cs](../Source/ACE.Server/Controllers/ModWebController.cs).
 
-## The four calls
+## The calls
 
 ```csharp
 string RegisterFiles(string mod, string folder, AccessLevel? minAccess = null)
@@ -19,6 +19,9 @@ void RegisterPage(string mod, string key, string title, string path = "", string
 void RegisterApi(string mod, string route, Func<ModWebRequest, ModWebResponse> handler,
     AccessLevel? minAccess = null, params string[] methods)
 
+void RegisterTool(string mod, string key, string title, string description = null, string path = "",
+    string category = null, string icon = null, AccessLevel? minAccess = null, int order = 0)
+
 void Unregister(string mod)
 ```
 
@@ -27,13 +30,14 @@ void Unregister(string mod)
 | `RegisterFiles` | Serves a folder of the mod's own files (html, js, css, json, images). Returns the address. | `/mods/<mod>/` |
 | `RegisterPage` | Adds a portal menu entry that opens one of those files inside the portal. `path` is the file inside the folder (`""` = `index.html`). | `#/mod/<mod>/<key>` |
 | `RegisterApi` | Calls your handler for one route, with the caller's portal login. | `/api/mods/<mod>/<route>` |
+| `RegisterTool` | Adds a card to the portal's **Player Tools** page that opens one of those files inside the portal (see [Player Tools entries](#player-tools-entries)). | `#/tools/<mod>.<key>` |
 | `Unregister` | Removes everything this mod registered. Call it when the mod stops. | |
 
 - `mod` and `key`: letters, digits and dashes, starting with a letter or digit, at most 48 characters. They are
   stored in lower case. The name `pages` is reserved. A bad name, a missing title or folder, or a `path` containing
   `..` or `://` throws `ArgumentException`.
-- Each mod has **one** folder, each `mod` + `key` is one menu entry, and each `mod` + `route` is one API call.
-  Registering the same one again **replaces** it.
+- Each mod has **one** folder, each `mod` + `key` is one menu entry (and, separately, one player tool), and each
+  `mod` + `route` is one API call. Registering the same one again **replaces** it.
 - A route is matched exactly, ignoring case and outer slashes. It may contain slashes (`signups/list`); `""` is the
   mod's root, `/api/mods/<mod>`. There are no wildcards or path parameters: use the query string.
 - `methods` defaults to `GET`. A route that takes two methods needs **one** registration naming both
@@ -82,6 +86,7 @@ level or higher (`AccessLevel.Player` = any signed-in player).
 | `RegisterPage` | Only whether the menu lists the entry. It does **not** protect the file or any API call. |
 | `RegisterFiles` | Every file in the folder (one level for the whole folder). |
 | `RegisterApi` | That one route. |
+| `RegisterTool` | Only whether the Player Tools page lists the card, like `RegisterPage`. |
 
 A staff-only page therefore needs the level on its files if they hold anything private, and **always** on the API
 calls that return private data or change something. One mod name has one level for all its files, so put data that
@@ -256,6 +261,34 @@ keep running the old copy of the mod until something replaces them.
 - Pages inside the portal are framed with a dark colour scheme, so pages that follow `prefers-color-scheme` render
   dark. "Open on its own" opens the same file without the portal around it.
 
+## Player Tools entries
+
+The portal has a **Player Tools** page (`#/tools`, under Pet Guide in the menu) for calculators, planners and
+guides. Some ship with the server, admins add their own on **Admin Tools > Server Management > Manage Player
+Tools**, and a mod adds one with `RegisterTool`:
+
+```csharp
+ModWeb.RegisterFiles("mymod", site);
+ModWeb.RegisterTool("mymod", "loot", "Loot Calculator",
+    "Work out what a run of kills drops on average.", path: "loot.html",
+    category: "Hunting", icon: "calculator");
+```
+
+- The card opens `/mods/<mod>/<path>` inside the portal at `#/tools/<mod>.<key>`, so register the folder with
+  `RegisterFiles` too. `path` is a file name (its parts are URL-encoded in the link). Like a mod page, the file runs
+  as part of the portal (the same security rules apply).
+- `description` is the line under the title (at most 400 characters). `category` is the heading players can filter
+  by (`null` = `General`, at most 40 characters). Lower `order` comes first; the built-in tools start at 10.
+- `icon` is a mod page icon name (above) or one of `wrench`, `calculator`, `sparkles`, `book`, `flask`, `paw`,
+  `coins`, `hammer`, `compass`.
+- `minAccess` only decides who sees the card. The file keeps the level its folder was registered with.
+- A tool is not a menu entry: register a page too if the mod also wants one in the menu.
+- An admin can rename, re-group, re-level, feature, hide or re-order a mod's tool on Manage Player Tools. The change is
+  kept in `ace_auth.portal_player_tool` while the mod is away and applies again when it is back. **Reset** removes it.
+- `Unregister` removes the tool along with everything else. Players see the change the next time the page loads.
+
+See [PLAYER_TOOLS.md](PLAYER_TOOLS.md) for the page itself.
+
 ## What the caller gets back
 
 | Status | When |
@@ -289,8 +322,8 @@ keep running the old copy of the mod until something replaces them.
 5. Disable the mod (`/mod disable MyMod`): the addresses should answer 404, and the menu entry should be gone after
    a refresh. If they still answer, `Unregister` isn't being called.
 
-While working on the portal itself, `npm run dev` in `Source/ACE.WebPortal/ClientApp` forwards `/api`, `/mods` and
-`/hubs` to `localhost:5001`. The portal's own tests for this feature:
+While working on the portal itself, `npm run dev` in `Source/ACE.WebPortal/ClientApp` forwards `/api`, `/mods`,
+`/player-tools` and `/hubs` to `localhost:5001`. The portal's own tests for this feature:
 
 ```
 dotnet test Source/ACE.Server.Tests/ACE.Server.Tests.csproj -c Release -p:Platform=x64 --filter FullyQualifiedName~ModWebTests
@@ -308,12 +341,15 @@ if (modWeb != null)
     modWeb.GetMethod("RegisterFiles")!.Invoke(null, new object[] { "mymod", site, null });
     modWeb.GetMethod("RegisterPage")!.Invoke(null,
         new object[] { "mymod", "signup", "Sign-up", "", null, "users", null, 0 });
+    // Player Tools, on servers that have it:
+    modWeb.GetMethod("RegisterTool")?.Invoke(null,
+        new object[] { "mymod", "loot", "Loot Calculator", null, "loot.html", "Hunting", "calculator", null, 0 });
 }
 
 // and in Stop():
 modWeb?.GetMethod("Unregister")!.Invoke(null, new object[] { "mymod" });
 ```
 
-This covers files and menu entries. `RegisterApi` takes a handler typed with `ModWebRequest` and `ModWebResponse`,
+This covers files, menu entries and player tools. `RegisterApi` takes a handler typed with `ModWebRequest` and `ModWebResponse`,
 which don't exist on an older server, so a mod that needs API calls is simplest when it requires a server with
 `ModWeb`.

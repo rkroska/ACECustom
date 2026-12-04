@@ -67,6 +67,10 @@ import PatchNoteDetail from './components/patch-notes/PatchNoteDetail'
 
 import PatchNotesManage from './components/patch-notes/PatchNotesManage'
 
+import PlayerTools from './components/player-tools/PlayerTools'
+import PlayerToolView from './components/player-tools/PlayerToolView'
+import PlayerToolsManage from './components/player-tools/PlayerToolsManage'
+
 import { isPublicPatchNotesPath } from './utils/patchNotesPaths'
 
 import { FileCode, Terminal, Activity } from 'lucide-react'
@@ -148,10 +152,13 @@ function App() {
     );
   }
 
+  // Player Tools: guests see the tools open to everyone. Managing them needs a login, so that page goes to sign-in.
+  const isPlayerToolsPath = normalizedPath === '/tools' || (normalizedPath.startsWith('/tools/') && normalizedPath !== '/tools/manage');
+
   // Pages from server mods: guests see the public ones (the server only lists what this login may see).
   const isModPagePath = normalizedPath.startsWith('/mod/');
 
-  if (!isAuthenticated && (isModPagePath || normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || normalizedPath === '/active-bonuses' || isPetGuidePath)) {
+  if (!isAuthenticated && (isModPagePath || normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || normalizedPath === '/active-bonuses' || isPetGuidePath || isPlayerToolsPath)) {
     return (
       <MainLayout>
         <Routes>
@@ -160,6 +167,8 @@ function App() {
           } />
           <Route path="/pet-breeding" element={<PetBreedingCalculator />} />
           <Route path="/pets/:section?" element={<PetGuide />} />
+          <Route path="/tools" element={<PlayerTools />} />
+          <Route path="/tools/:id" element={<PlayerToolView />} />
           <Route path="/dressing-room" element={<DressingRoomGuide />} />
           <Route path="/active-bonuses" element={<BonusesPublic />} />
           <Route path="/mod/:mod/:key" element={<ModPageFrame />} />
@@ -419,6 +428,24 @@ function App() {
         <Route path="/pets/:section?" element={
           <ProtectedRoute pageKey="pet-guide">
             <PetGuide />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/tools" element={
+          <ProtectedRoute pageKey="player-tools">
+            <PlayerTools />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/tools/manage" element={
+          <ProtectedRoute pageKey="player-tools-admin">
+            <PlayerToolsManage />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/tools/:id" element={
+          <ProtectedRoute pageKey="player-tools">
+            <PlayerToolView />
           </ProtectedRoute>
         } />
 
