@@ -248,8 +248,24 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void Gem_Schools_Map_To_The_Four_Plus_One_Gems()
         {
-            CollectionAssert.AreEqual(new uint[] { 777700052, 777700057, 777700062, 777700067 }, SchoolGems.Schools.Select(s => s.GemWcid).ToArray());
+            CollectionAssert.AreEqual(new uint[] { 777700052, 777700057, 777700062, 777700067 }, SchoolGems.Schools.Where(s => s.HasGem).Select(s => s.GemWcid).ToArray());
             Assert.IsNull(SchoolGems.ForGem(777700053), "the old +10 gem is not an earned gem");
+        }
+
+        [TestMethod]
+        public void Summon_Is_A_Fifth_School_Without_A_Gem()
+        {
+            // owner 2026-12-03: Summon gains like the attack schools (same floor, ceiling and pace) but has no gem weenie, so it
+            // always gains straight onto the aug - also with 'gemloot on'
+            CollectionAssert.AreEqual(new[] { "War", "Void", "Melee", "Missile", "Summon" }, SchoolGems.Schools.Select(s => s.Name).ToArray());
+            var summon = SchoolGems.Schools.Single(s => s.Name == "Summon");
+            Assert.AreEqual(ACE.Entity.Enum.Properties.PropertyInt64.LumAugSummonCount, summon.AugCount);
+            Assert.IsFalse(summon.HasGem);
+            Assert.IsNull(SchoolGems.ForGem(0), "no item matches the gem-less school");
+            Assert.IsTrue(SchoolGems.Schools.Where(s => s.Name != "Summon").All(s => s.HasGem));
+            // the school names match the pool / roll counters, so a gain reads the same everywhere
+            CollectionAssert.IsSubsetOf(SchoolGems.Schools.Select(s => s.Name).ToArray(), AugPool.Counters.Where(c => c.IsSchool).Select(c => c.Name).ToArray());
+            CollectionAssert.AreEqual(SchoolGems.Schools.Select(s => s.AugCount).ToArray(), AugPool.Counters.Where(c => c.IsSchool).Select(c => c.AugProperty).ToArray());
         }
         // -- review round 1 (2026-11-01) --
 

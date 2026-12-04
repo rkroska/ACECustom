@@ -435,7 +435,8 @@ namespace ACE.Entity.Enum.Properties
         AugDripFraction = 57020,
 
         /// <summary>T11-T14 aug pool (owner 2026-11-25), on a CHARACTER: the luminance value each counter holds toward its next
-        /// +1 (never banked past the tier's target; cleared when the own tier changes). Server-only. 57021-57027.</summary>
+        /// +1 (never banked past the tier's target; cleared when the own tier changes). Server-only. 57021-57028 (Summon since
+        /// 2026-12-03).</summary>
         AugPoolCarryCreature = 57021,
         AugPoolCarryItem = 57022,
         AugPoolCarryLife = 57023,
@@ -443,6 +444,7 @@ namespace ACE.Entity.Enum.Properties
         AugPoolCarryVoid = 57025,
         AugPoolCarryMelee = 57026,
         AugPoolCarryMissile = 57027,
+        AugPoolCarrySummon = 57028,
 
         // REFLECTION BOSS ids: 59200+ (moved 2026-11-10 from 58000-58001 here and 58000-58004 in PropertyInt, which sit in
         // the Zone loot property block 58000-58999, ZoneLootProps). Weenies set ReflectionLives / Wcid / DamageRatingStep /

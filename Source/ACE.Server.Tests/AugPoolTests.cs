@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 
+using ACE.Entity.Enum.Properties;
 using ACE.Server.Managers.ZoneControl;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -77,13 +78,48 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void Tier_Values_Match_The_Design_Doc()
         {
-            // C/I/L full + the four schools at half, from each tier's gate to the next: 58.5 / 91.1 / 201.8 / 297.3 T
+            // C/I/L full + the schools at half, from each tier's gate to the next. The design doc's four schools gave
+            // 58.5 / 91.1 / 201.8 / 297.3 T; Summon (owner 2026-12-03, priced like Item, at half) adds 7.4 / 9.1 / 21.5 / 37.1 T
             var cfg = TriuneEarning.Defaults();
-            var expected = new[] { (11, 58.5), (12, 91.1), (13, 201.8), (14, 297.3) };
+            var expected = new[] { (11, 65.9), (12, 100.5), (13, 222.8), (14, 334.1) };
             foreach (var (tier, t) in expected)
                 Assert.AreEqual(t, AugPool.TierValue(cfg, tier) / 1e12, 0.6, $"T{tier}");
-            // T11 to T15 in all: about 649T
-            Assert.AreEqual(649, Enumerable.Range(11, 4).Sum(t => AugPool.TierValue(cfg, t)) / 1e12, 2);
+            // T11 to T15 in all: about 723T (649T without Summon)
+            Assert.AreEqual(723, Enumerable.Range(11, 4).Sum(t => AugPool.TierValue(cfg, t)) / 1e12, 2);
+            // Summon's own share is exactly half of Item's (the same price rule, the same ladder)
+            foreach (var tier in new[] { 11, 12, 13, 14 })
+                Assert.AreEqual(AugPool.Need(C("Item"), AugPool.Entry(cfg, tier, C("Item")), AugPool.Target(cfg, tier, C("Item"))) / 2,
+                    AugPool.Need(C("Summon"), AugPool.Entry(cfg, tier, C("Summon")), AugPool.Target(cfg, tier, C("Summon"))), 1, $"T{tier}");
+        }
+
+        [TestMethod]
+        public void Summon_Is_The_Eighth_Counter_A_School_Priced_Like_Its_Gem()
+        {
+            // owner 2026-12-03: Summon joins the schools - the Summon gem 2003001 (1,000,000 / 0.65, Item's steps), half price in
+            // the pool, the attack schools' Item / Life ladder
+            var s = C("Summon");
+            Assert.AreEqual(8, AugPool.Counters.Length);
+            Assert.IsTrue(s.IsSchool);
+            Assert.IsFalse(s.IsCreature);
+            Assert.AreEqual(AugPool.SchoolWeight, s.Weight);
+            Assert.AreEqual(PropertyInt64.LumAugSummonCount, s.AugProperty);
+            Assert.AreEqual(PropertyFloat.AugPoolCarrySummon, s.CarryProperty);
+            Assert.AreEqual(AugPool.Counters.Length, AugPool.CarryProps.Distinct().Count(), "every counter has its own carry");
+            Assert.AreEqual(AugPool.Counters.Length, AugPool.Counters.Select(c => c.AugProperty).Distinct().Count());
+            // aug n costs (1,000,000 + n x 1,650,000) x the step: x4 from 1,250, x8 from 2,000, x16 from 3,000, x24 from 3,500
+            Assert.AreEqual(1_000_000 + 1249 * 1_650_000.0, AugPool.Price(s, 1249), 1);
+            Assert.AreEqual((1_000_000 + 1250 * 1_650_000.0) * 4, AugPool.Price(s, 1250), 1);
+            Assert.AreEqual(8, AugPool.Multiplier(s, 2000));
+            Assert.AreEqual(16, AugPool.Multiplier(s, 3000));
+            Assert.AreEqual(24, AugPool.Multiplier(s, 3500));
+            // the same ladder as the attack schools: T11 2,000 -> 2,500 ... T14 -> 4,000, T16 -> 5,000
+            var cfg = TriuneEarning.Defaults();
+            Assert.AreEqual(2000, AugPool.Entry(cfg, 11, s));
+            Assert.AreEqual(2500, AugPool.Target(cfg, 11, s));
+            Assert.AreEqual(4000, AugPool.Target(cfg, 14, s));
+            Assert.AreEqual(5000, AugPool.Target(cfg, 16, s));
+            foreach (var tier in new[] { 11, 13, 15, 20 })
+                Assert.AreEqual(AugPool.Target(cfg, tier, C("War")), AugPool.Target(cfg, tier, s), $"T{tier}");
         }
 
         [TestMethod]
@@ -117,7 +153,7 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void A_Standard_Player_Fills_All_Seven_Together()
+        public void A_Standard_Player_Fills_All_Eight_Together()
         {
             var cfg = TriuneEarning.Defaults();
             foreach (var tier in new[] { 11, 14 })
@@ -143,8 +179,8 @@ namespace ACE.Server.Tests
             var perKill = AugPool.TierValue(cfg, 11) / 20_000;
             var (kills, doneAt) = Run(counts, Targets(cfg, 11), perKill);
             Assert.IsTrue(kills > 0);
-            // the cheap low augs cost a little extra time, then every counter lands together
-            Assert.IsTrue(kills < 20_000 * 1.2, $"T11 with three schools at 0 took {kills} kills");
+            // the cheap low augs cost a little extra time, then every counter lands together (Summon at 0 too: ~23,160 kills)
+            Assert.IsTrue(kills < 20_000 * 1.2, $"T11 with four schools at 0 took {kills} kills");
             foreach (var d in doneAt)
                 Assert.IsTrue(d >= kills * 0.98);
         }
@@ -166,7 +202,7 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void Nothing_Banks_Once_All_Seven_Are_Full()
+        public void Nothing_Banks_Once_All_Eight_Are_Full()
         {
             var cfg = TriuneEarning.Defaults();
             var counts = Targets(cfg, 12);

@@ -2935,6 +2935,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentCreatureCount = (player.LuminanceAugmentCreatureCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.TriuneEarning.OnAugCountsChanged(player);   // the Augs card at once: count, pool need, roll share
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Creature casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Creature spell effects. Are you sure?");
@@ -3040,6 +3041,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentItemCount = (player.LuminanceAugmentItemCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.TriuneEarning.OnAugCountsChanged(player);   // the Augs card at once: count, pool need, roll share
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Item casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Item spell effects. Are you sure?");
@@ -3146,6 +3148,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentLifeCount = (player.LuminanceAugmentLifeCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.TriuneEarning.OnAugCountsChanged(player);   // the Augs card at once: count, pool need, roll share
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Life casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Life spell effects. Are you sure?");
@@ -3252,6 +3255,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentWarCount = (player.LuminanceAugmentWarCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.TriuneEarning.OnAugCountsChanged(player);   // the Augs card at once: count, pool need, roll share
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your War casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your War spell effects. Are you sure?");
@@ -3357,6 +3361,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentVoidCount = (player.LuminanceAugmentVoidCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.TriuneEarning.OnAugCountsChanged(player);   // the Augs card at once: count, pool need, roll share
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Void casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Void spell effects. Are you sure?");
@@ -3462,6 +3467,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentMeleeCount = (player.LuminanceAugmentMeleeCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.TriuneEarning.OnAugCountsChanged(player);   // the Augs card at once: count, pool need, roll share
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Melee casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Melee spell effects. Are you sure?");
@@ -3567,6 +3573,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentMissileCount = (player.LuminanceAugmentMissileCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.TriuneEarning.OnAugCountsChanged(player);   // the Augs card at once: count, pool need, roll share
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Missile casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Missile spell effects. Are you sure?");
@@ -3828,6 +3835,13 @@ namespace ACE.Server.WorldObjects.Managers
                                         player.ConfirmationManager.EnqueueSend(new Confirmation_Custom(player.Guid, (bool response, bool _) =>
                                         {
                                             if (!response) return;
+                                            // the price above was worked out on summonAugs: Summon also grows from kills since 2026-12-03 (a
+                                            // school like War), so a gain that landed while the box was open changes it
+                                            if ((player.LuminanceAugmentSummonCount ?? 0) != summonAugs)
+                                            {
+                                                player.Session.Network.EnqueueSend(new GameMessageSystemChat("Your augmentations changed while this was open - use the gem again for the new price.", ChatMessageType.Broadcast));
+                                                return;
+                                            }
                                             if (!CheckAugmentationCap(player, "Summon", player.LuminanceAugmentSummonCount ?? 0, augCount))
                                                 return;
                                             if (player.BankedLuminance < totalCost)
@@ -3860,7 +3874,8 @@ namespace ACE.Server.WorldObjects.Managers
                                             }
 
                                             // Apply the augmentations
-                                            player.LuminanceAugmentSummonCount = summonAugs + augCount;
+                                            player.LuminanceAugmentSummonCount = (player.LuminanceAugmentSummonCount ?? 0) + augCount; // fresh read: kill gains can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.TriuneEarning.OnAugCountsChanged(player);   // the Augs card at once: count, pool need, roll share
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your summons attributes and skills by {augCount} point(s) each.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} point(s) to all of your summons attributes and skills. Are you sure?");
