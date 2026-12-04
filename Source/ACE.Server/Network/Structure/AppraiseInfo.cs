@@ -377,6 +377,30 @@ namespace ACE.Server.Network.Structure
                 }
             }
 
+            // T9+ armour set bonuses (owner 2026-11-30): what this piece's set gives the EXAMINER now and as a full set.
+            // Appraisal output only; inserted above the provenance block like the weapon projection above.
+            {
+                var setMsg = Creature.BuildSetRatingAppraisal(wo, examiner);
+                if (!string.IsNullOrEmpty(setMsg))
+                {
+                    if (PropertiesString.TryGetValue(PropertyString.LongDesc, out var ldSet) && !string.IsNullOrEmpty(ldSet))
+                    {
+                        var provIdx = ldSet.IndexOf("Dropped by", StringComparison.Ordinal);
+                        if (provIdx < 0)
+                            provIdx = ldSet.IndexOf("Dropped in ", StringComparison.Ordinal);
+                        if (provIdx < 0)
+                            provIdx = ldSet.IndexOf("Created by", StringComparison.Ordinal);
+                        if (provIdx < 0)
+                            provIdx = ldSet.IndexOf("Location:", StringComparison.Ordinal);
+                        PropertiesString[PropertyString.LongDesc] = provIdx >= 0
+                            ? ldSet.Insert(provIdx, $"{setMsg}\n\n")
+                            : ldSet + $"\n\n{setMsg}";
+                    }
+                    else
+                        PropertiesString[PropertyString.LongDesc] = setMsg;
+                }
+            }
+
             // Pet Bonding System - display bond info on PetDevice appraisal
             // This is intentionally done in appraisal output (not persisted to wo.LongDesc).
             if (wo is ACE.Server.WorldObjects.PetDevice petDevice)

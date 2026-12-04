@@ -8,10 +8,10 @@ using Microsoft.AspNetCore.Mvc;
 namespace ACE.Server.Web.Controllers
 {
     /// <summary>
-    /// Kill Rates page (owner 2026-11-26): T11+ kills per character per clock hour from the in-memory counters
-    /// (KillRateTracker, the same numbers as /killrate), or with ?days= per UTC day from the saved kill_rate_hour history
-    /// plus memory (KillRateHistory). Read-only: the hourly windows touch no database, the daily ones one SELECT. Gated by
-    /// the "kill-rates" portal page level (admins by default).
+    /// Kill Rates page (owner 2026-11-26): T10+ kills per character per clock hour (the same numbers as /killrate), or with
+    /// ?days= per UTC day. Both read this server run's counters in memory plus the saved kill_rate_hour history
+    /// (KillRateHistory), so the hours before a restart still show. Read-only: at most one SELECT per request. Gated by the
+    /// "kill-rates" portal page level (admins by default).
     /// </summary>
     [ApiController]
     [Route("api/audit/kill-rates")]
@@ -21,13 +21,15 @@ namespace ACE.Server.Web.Controllers
         public const int MaxDays = 90;
 
         /// <summary>
-        /// Every character with T11+ kills in the window, with its rows: the last <paramref name="hours"/> clock hours from
-        /// memory (one row per hour), or with <paramref name="days"/> the last that many UTC days from the kill_rate_hour history
-        /// plus memory (one row per day).
+        /// Every character with T10+ kills in the window, with its rows: the last <paramref name="hours"/> clock hours (one row
+        /// per hour), or with <paramref name="days"/> the last that many UTC days (one row per day), from the kill_rate_hour
+        /// history plus memory.
         /// </summary>
         /// <param name="hours">The hourly window, 1-48 clock hours including the running one (default 24).</param>
         /// <param name="days">A daily window instead, 1-90 UTC days including today; 0 (default) = hourly.</param>
-        /// <returns>403 without page access, 400 for a window out of range, 500 when the history can't be read, else the report.</returns>
+        /// <returns>403 without page access, 400 for a window out of range, 500 when a daily window's history can't be read,
+        /// else the report. An hourly window whose history can't be read comes back with this run's hours and
+        /// HistoryUnavailable true.</returns>
         [HttpGet]
         public IActionResult Get([FromQuery] int hours = 24, [FromQuery] int days = 0)
         {
@@ -44,7 +46,8 @@ namespace ACE.Server.Web.Controllers
                 var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 var nowHour = KillRateStore.HourOf(now);
                 // the same now for the report and its column starts, so they line up
-                var report = days > 0 ? KillRateTracker.DayReport(now, days) : KillRateTracker.Report(now, hours);
+                var historyUnavailable = false;
+                var report = days > 0 ? KillRateTracker.DayReport(now, days) : KillRateTracker.Report(now, hours, out historyUnavailable);
                 var bucket = days > 0 ? 24 * KillRateStore.HourSeconds : KillRateStore.HourSeconds;
                 var count = days > 0 ? days : hours;
                 var newest = days > 0 ? nowHour / 24 * 24 * KillRateStore.HourSeconds : nowHour * KillRateStore.HourSeconds;
@@ -62,6 +65,8 @@ namespace ACE.Server.Web.Controllers
                     PartHourSlackMinutes = KillRateStore.PartHourSlackSeconds / 60,
                     CleanOwnShare = KillRateStore.CleanOwnShare,
                     MinSteadyHours = KillRateStore.MinSteadyHours,
+                    // the saved history could not be read: the hourly report holds this server run's hours only
+                    HistoryUnavailable = historyUnavailable,
                     // every column (clock hour or UTC day) of the window, oldest first, so the page can show ones nobody killed in
                     HourStarts = Enumerable.Range(0, count).Select(i => newest - (count - 1 - i) * bucket).ToList(),
                     Characters = report.Select(c => new

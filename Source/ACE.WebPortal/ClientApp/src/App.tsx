@@ -35,6 +35,8 @@ import CombatCalculator from './components/CombatCalculator'
 import PetBreedingCalculator from './components/PetBreedingCalculator'
 import PetGuide from './components/pet-guide/PetGuide'
 import DressingRoomGuide from './components/dressing-room/DressingRoomGuide'
+import Bonuses from './components/Bonuses'
+import BonusesPublic from './components/BonusesPublic'
 
 import QuestBuilder from './components/quest-builder/QuestBuilder'
 
@@ -145,7 +147,7 @@ function App() {
   // Pages from server mods: guests see the public ones (the server only lists what this login may see).
   const isModPagePath = normalizedPath.startsWith('/mod/');
 
-  if (!isAuthenticated && (isModPagePath || normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || isPetGuidePath || isPlayerToolsPath)) {
+  if (!isAuthenticated && (isModPagePath || normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || normalizedPath === '/active-bonuses' || isPetGuidePath || isPlayerToolsPath)) {
     return (
       <MainLayout>
         <Routes>
@@ -157,6 +159,7 @@ function App() {
           <Route path="/tools" element={<PlayerTools />} />
           <Route path="/tools/:id" element={<PlayerToolView />} />
           <Route path="/dressing-room" element={<DressingRoomGuide />} />
+          <Route path="/active-bonuses" element={<BonusesPublic />} />
           <Route path="/mod/:mod/:key" element={<ModPageFrame />} />
           <Route path="*" element={<Navigate to="/map" replace />} />
         </Routes>
@@ -432,6 +435,18 @@ function App() {
         <Route path="/tools/:id" element={
           <ProtectedRoute pageKey="player-tools">
             <PlayerToolView />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/active-bonuses" element={
+          <ProtectedRoute pageKey="active-bonuses">
+            <BonusesPublic />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/bonuses" element={
+          <ProtectedRoute pageKey="bonuses">
+            <Bonuses />
           </ProtectedRoute>
         } />
 

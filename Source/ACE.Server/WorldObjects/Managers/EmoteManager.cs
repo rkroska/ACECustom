@@ -487,7 +487,13 @@ namespace ACE.Server.WorldObjects.Managers
                 case EmoteType.AwardLuminance:
 
                     if (player != null)
-                        player.EarnLuminance(emote.Amount64 ?? emote.HeroXP64 ?? 0, XpType.Quest, ShareType.None);
+                    {
+                        var lumAmount = emote.Amount64 ?? emote.HeroXP64 ?? 0;
+                        // bonus engine (quest_lum): only from a non-attackable NPC that is not a converter (BonusQuestRules)
+                        if (lumAmount > 0 && ACE.Server.Managers.Bonuses.BonusQuestRules.Applies(WorldObject, player))
+                            lumAmount = ACE.Server.Managers.Bonuses.BonusEngine.ApplyLum(ACE.Server.Managers.Bonuses.BonusReward.QuestLum, 99, lumAmount, player.Account?.AccountId ?? 0);
+                        player.EarnLuminance(lumAmount, XpType.Quest, ShareType.None);
+                    }
 
                     break;
 
@@ -770,14 +776,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                     if (player != null && emote.WeenieClassId != null)
                     {
-                        if (stackSize > 0 && (emote.WeenieClassId == 300004 || emote.WeenieClassId == 300003)) // coin WCIDs
-                        {
-                            var coinMult = ServerConfig.coin_reward_mult.Value;
-                            if (double.IsNaN(coinMult) || double.IsInfinity(coinMult))
-                                coinMult = 0;
-                            coinMult = Math.Max(0, coinMult);
-                            stackSize = (int)(stackSize * coinMult);
-                        }
+                        stackSize = RewardGiveAmount(emote.WeenieClassId.Value, stackSize, null, null, false); // coin_reward_mult
 
                         // ── Look-ahead batch pre-check ───────────────────────────────────────────
                         // DoEnqueue processes all emotes synchronously when delay == 0, meaning
@@ -788,7 +787,7 @@ namespace ACE.Server.WorldObjects.Managers
                         // index forward captures all remaining Gives without touching earlier
                         // Gives that already fired in previous interactions.
                         var currentEmoteIdx = emoteSet.PropertiesEmoteAction.IndexOf(emote);
-                        var batchItems = BuildRewardBatch(player, emoteSet, currentEmoteIdx);
+                        var batchItems = BuildRewardBatch(player, emoteSet, currentEmoteIdx, owner: WorldObject);
 
                         if (batchItems.PlayerExceedsLimits)
                         {
@@ -809,6 +808,10 @@ namespace ACE.Server.WorldObjects.Managers
 
 
                         var giveAmount = stackSize > 0 ? stackSize : 1;
+                        // bonus engine (quest_coins / quest_enl): applied only now, after the pack check passed (which counted
+                        // the multiplied stack's upper bound), so a refused hand-in never counts toward the account's bonus cap
+                        if (stackSize > 0)
+                            giveAmount = QuestBonusGive(emote.WeenieClassId.Value, giveAmount, WorldObject, player);
                         var motionChain = new ActionChain();
 
                         if (!WorldObject.DontTurnOrMoveWhenGiving && creature != null && targetCreature != null)
@@ -861,7 +864,11 @@ namespace ACE.Server.WorldObjects.Managers
                         }
 
                         var current = targetObject.GetProperty(int64Property) ?? 0;
-                        current += emote.Amount64 ?? 1;
+                        var increment = emote.Amount64 ?? 1;
+                        // bonus engine (quest_lum / quest_coins / quest_enl on the bank stats), same NPC rule as the Give path
+                        if (increment > 0 && targetObject is Player statTarget)
+                            increment = QuestBonusStat((long)int64Property, increment, WorldObject, statTarget);
+                        current += increment;
                         targetObject.SetProperty(int64Property, current);
 
                         // what was stored: a locked bank (/banklock) refuses the write, and the client must not show it as made
@@ -1046,7 +1053,14 @@ namespace ACE.Server.WorldObjects.Managers
                     questTarget = GetQuestTarget((EmoteType)emote.Type, targetCreature, creature);
 
                     if (questTarget != null)
+                    {
+                        // community goals: only a count that really went up counts (max solves stop it)
+                        var solvesBefore = questTarget is Player ? questTarget.QuestManager.GetCurrentSolves(emote.Message) : 0;
                         questTarget.QuestManager.Increment(emote.Message, emote.Amount ?? 1);
+                        if (questTarget is Player incrementedPlayer)
+                            ACE.Server.Managers.CommunityGoals.CommunityGoalManager.OnQuestStamped(incrementedPlayer, emote.Message,
+                                incrementedPlayer.QuestManager.GetCurrentSolves(emote.Message) - solvesBefore);
+                    }
 
                     break;
 
@@ -2060,7 +2074,13 @@ namespace ACE.Server.WorldObjects.Managers
                             log.Warn($"0x{WorldObject.Guid}:{WorldObject.Name} ({WorldObject.WeenieClassId}).EmoteManager.ExecuteEmote: EmoteType.StampQuest({questName}) is a depreciated kill task method.");
 
 
+                        // community goals: only a count that really went up counts (max solves stop it); StampMyQuest
+                        // stamps the NPC itself, never a player, so it never counts
+                        var stampSolvesBefore = questTarget is Player ? questTarget.QuestManager.GetCurrentSolves(emote.Message) : 0;
                         questTarget.QuestManager.Stamp(emote.Message);
+                        if (questTarget is Player stampedPlayer)
+                            ACE.Server.Managers.CommunityGoals.CommunityGoalManager.OnQuestStamped(stampedPlayer, emote.Message,
+                                stampedPlayer.QuestManager.GetCurrentSolves(emote.Message) - stampSolvesBefore);
                     }
                     break;
 
@@ -4408,7 +4428,7 @@ namespace ACE.Server.WorldObjects.Managers
                 var preCheckPlayer = targetObject as Player;
                 if (preCheckPlayer != null)
                 {
-                    var batchItems = BuildRewardBatch(preCheckPlayer, emoteSet, emoteIdx);
+                    var batchItems = BuildRewardBatch(preCheckPlayer, emoteSet, emoteIdx, owner: WorldObject);
 
                     // If no upcoming Gives, the batch has no requirements and PlayerExceedsLimits is false.
                     if (batchItems.PlayerExceedsLimits)
@@ -4871,6 +4891,10 @@ namespace ACE.Server.WorldObjects.Managers
 
         public void OnUse(Creature activator)
         {
+            // community goal NPC: the goal's progress first, then its own Use emotes (flavour)
+            if (activator is Player goalViewer && ACE.Server.Managers.CommunityGoals.CommunityGoalManager.GoalIdFor(WorldObject) != null)
+                ACE.Server.Managers.CommunityGoals.CommunityGoalManager.ShowProgress(goalViewer, WorldObject);
+
             ExecuteEmoteSet(EmoteCategory.Use, null, activator);
         }
 
@@ -5042,6 +5066,70 @@ namespace ACE.Server.WorldObjects.Managers
         }
 
         /// <summary>
+        /// The amount an emote Give hands out: coin_reward_mult on Enlightened / Weakly Enlightened Coins, then (when an owner is
+        /// given and <paramref name="preview"/>) the upper bound of a live quest bonus, for the pack / burden pre-check.
+        /// </summary>
+        public static int RewardGiveAmount(uint wcid, int stackSize, WorldObject owner, Player player, bool preview)
+        {
+            var amount = stackSize;
+            if (amount > 0 && (wcid == 300004 || wcid == 300003)) // coin WCIDs
+            {
+                var coinMult = ServerConfig.coin_reward_mult.Value;
+                if (double.IsNaN(coinMult) || double.IsInfinity(coinMult))
+                    coinMult = 0;
+                coinMult = Math.Max(0, coinMult);
+                amount = (int)(amount * coinMult);
+            }
+            if (amount > 0 && owner != null && player != null)
+            {
+                var reward = QuestRewardFor(wcid);
+                if (reward.HasValue && ACE.Server.Managers.Bonuses.BonusQuestRules.Applies(owner, player))
+                {
+                    var mult = ACE.Server.Managers.Bonuses.BonusEngine.Mult(reward.Value);
+                    if (mult > 1.0)
+                        amount = preview
+                            ? (int)Math.Min(int.MaxValue, Math.Ceiling(amount * mult))
+                            : (int)Math.Clamp(ACE.Server.Managers.Bonuses.BonusEngine.Apply(reward.Value, 99, amount, player.Account?.AccountId ?? 0), amount, int.MaxValue);
+                }
+            }
+            return amount;
+        }
+
+        private static ACE.Server.Managers.Bonuses.BonusReward? QuestRewardFor(uint wcid) => wcid switch
+        {
+            300003 or 300004 => ACE.Server.Managers.Bonuses.BonusReward.QuestCoins,
+            300000 => ACE.Server.Managers.Bonuses.BonusReward.QuestEnl,
+            _ => null,
+        };
+
+        /// <summary>A quest Give after a live quest bonus (counted toward the account's bonus); unchanged for any other item.</summary>
+        private static int QuestBonusGive(uint wcid, int amount, WorldObject owner, Player player)
+        {
+            var reward = QuestRewardFor(wcid);
+            if (!reward.HasValue || amount <= 0 || !ACE.Server.Managers.Bonuses.BonusQuestRules.Applies(owner, player))
+                return amount;
+            return (int)Math.Clamp(ACE.Server.Managers.Bonuses.BonusEngine.Apply(reward.Value, 99, amount, player.Account?.AccountId ?? 0), amount, int.MaxValue);
+        }
+
+        /// <summary>A quest IncrementInt64Stat on a bank stat (luminance 9005, coins 9020 / 9027, Enlightenment Tokens 50602) after a
+        /// live quest bonus; any other stat unchanged.</summary>
+        private static long QuestBonusStat(long stat, long amount, WorldObject owner, Player player)
+        {
+            ACE.Server.Managers.Bonuses.BonusReward? reward = stat switch
+            {
+                9005 => ACE.Server.Managers.Bonuses.BonusReward.QuestLum,
+                9020 or 9027 => ACE.Server.Managers.Bonuses.BonusReward.QuestCoins,
+                50602 => ACE.Server.Managers.Bonuses.BonusReward.QuestEnl,
+                _ => null,
+            };
+            if (!reward.HasValue || amount <= 0 || !ACE.Server.Managers.Bonuses.BonusQuestRules.Applies(owner, player))
+                return amount;
+            return reward.Value == ACE.Server.Managers.Bonuses.BonusReward.QuestLum
+                ? ACE.Server.Managers.Bonuses.BonusEngine.ApplyLum(reward.Value, 99, amount, player.Account?.AccountId ?? 0)
+                : ACE.Server.Managers.Bonuses.BonusEngine.Apply(reward.Value, 99, amount, player.Account?.AccountId ?? 0);
+        }
+
+        /// <summary>
         /// Builds an <see cref="ItemsToReceive"/> batch describing the reward items an emote set would
         /// hand out: every Give action (with the coin-reward multiplier applied to pyreal/lucent rewards),
         /// minus any TakeItems actions which free space. Scans from <paramref name="startIndex"/> forward.
@@ -5049,7 +5137,7 @@ namespace ACE.Server.WorldObjects.Managers
         /// is never consumed when the player cannot actually carry the rewards.
         /// </summary>
         public static ItemsToReceive BuildRewardBatch(Player player, PropertiesEmote emoteSet, int startIndex,
-            uint turnInWcid = 0, int turnInAmount = 0)
+            uint turnInWcid = 0, int turnInAmount = 0, WorldObject owner = null)
         {
             var batch = new ItemsToReceive(player);
 
@@ -5087,15 +5175,9 @@ namespace ACE.Server.WorldObjects.Managers
                 switch ((EmoteType)action.Type)
                 {
                     case EmoteType.Give:
-                        var amount = action.StackSize ?? 1;
-                        if (amount > 0 && (action.WeenieClassId == 300004 || action.WeenieClassId == 300003))
-                        {
-                            var coinMult = ServerConfig.coin_reward_mult.Value;
-                            if (double.IsNaN(coinMult) || double.IsInfinity(coinMult))
-                                coinMult = 0;
-                            coinMult = Math.Max(0, coinMult);
-                            amount = (int)(amount * coinMult);
-                        }
+                        // the same amount the Give will hand out, incl. an upper bound of a live quest bonus (Fable review:
+                        // the pack check must see the multiplied stack, or a full pack aborts after the stamp)
+                        var amount = RewardGiveAmount(action.WeenieClassId ?? 0, action.StackSize ?? 1, owner, player, true);
                         // Gives are scheduled in data order before any later TakeItems run, so a
                         // running batch that exceeds here must fail now — a later Remove must not
                         // mask an earlier over-capacity Give.

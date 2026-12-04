@@ -12,7 +12,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace ACE.Server.Tests
 {
     /// <summary>
-    /// Staff kill rates (owner 2026-11-26): KillRateStore's in-memory per-character, per-clock-hour T11+ kill counts and the
+    /// Staff kill rates (owner 2026-11-26): KillRateStore's in-memory per-character, per-clock-hour T10+ kill counts and the
     /// rules that turn them into the /killrate and portal numbers - hour rollover, the 48-hour ring, per-tier counts, part
     /// hours, and the own-tier average over clean hours. No DB, no world.
     /// </summary>
@@ -38,22 +38,75 @@ namespace ACE.Server.Tests
         // ---- counting and rollover ---------------------------------------------------------------------------------
 
         [TestMethod]
-        public void Counts_Per_Tier_And_Ignores_Tiers_Outside_T11_T25()
+        public void Counts_Per_Tier_And_Ignores_Tiers_Outside_T10_T25()
         {
             var store = new KillRateStore();
             store.Record(Og, "Og", 15, At(0, 1));
             store.Record(Og, "Og", 15, At(0, 2));
             store.Record(Og, "Og", 14, At(0, 3));
-            Assert.IsNull(store.Record(Og, "Og", 10, At(0, 4)), "T10 is not counted");
-            Assert.IsNull(store.Record(Og, "Og", 26, At(0, 4)), "past T25 is not counted");
+            store.Record(Og, "Og", 10, At(0, 4));
+            Assert.IsNull(store.Record(Og, "Og", 9, At(0, 5)), "below T10 is not counted");
+            Assert.IsNull(store.Record(Og, "Og", 0, At(0, 5)), "tier 0 (not a counted kill) is not counted");
+            Assert.IsNull(store.Record(Og, "Og", 26, At(0, 5)), "past T25 is not counted");
 
             var hour = store.Report(At(0, 30), 1).Single().Hours.Single();
-            Assert.AreEqual(3, hour.Total);
-            CollectionAssert.AreEqual(new[] { 14, 15 }, hour.ByTier.Keys.ToArray());
+            Assert.AreEqual(4, hour.Total);
+            CollectionAssert.AreEqual(new[] { 10, 14, 15 }, hour.ByTier.Keys.ToArray());
             Assert.AreEqual(2, hour.ByTier[15]);
             Assert.AreEqual(1, hour.ByTier[14]);
+            Assert.AreEqual(1, hour.ByTier[10]);
             Assert.AreEqual(At(0, 1), hour.First);
-            Assert.AreEqual(At(0, 3), hour.Last);
+            Assert.AreEqual(At(0, 4), hour.Last);
+        }
+
+        [TestMethod]
+        public void Only_T11_Zone_Kills_And_Thaelaryn_Kills_Are_Tracked()
+        {
+            Assert.AreEqual(15, KillRateStore.TrackedTier(15, null), "a T11+ zone kill keeps its tier");
+            Assert.AreEqual(10, KillRateStore.TrackedTier(0, "t10"), "Thaelaryn Island counts as T10");
+            Assert.AreEqual(0, KillRateStore.TrackedTier(0, "vod"), "the Valley of Death is not counted");
+            Assert.AreEqual(0, KillRateStore.TrackedTier(0, null), "anywhere else is not counted");
+        }
+
+        [TestMethod]
+        public void Region_Rule_Holds_Below_T11_Only()
+        {
+            var thaelaryn = ACE.Server.Entity.LandblockCollections.ThaelarynIslandLandblocks.First();
+            var vod = ACE.Server.Entity.LandblockCollections.ValleyOfDeathLandblocks.First();
+            Assert.AreEqual("t10", ZoneControlManager.RegionKey(thaelaryn, 0));
+            Assert.AreEqual("t10", ZoneControlManager.RegionKey(thaelaryn, 10), "the last variation below T11");
+            Assert.IsNull(ZoneControlManager.RegionKey(thaelaryn, 11), "at T11 the landblock belongs to a tier");
+            Assert.AreEqual("vod", ZoneControlManager.RegionKey(vod, 0));
+            Assert.IsNull(ZoneControlManager.RegionKey(vod, 11));
+            Assert.IsNull(ZoneControlManager.RegionKey(0x0001, 0), "outside every region");
+
+            // what the kill path then counts: Thaelaryn below T11 as T10, the Valley of Death nothing
+            Assert.AreEqual(10, KillRateStore.TrackedTier(0, ZoneControlManager.RegionKey(thaelaryn, 0)));
+            Assert.AreEqual(0, KillRateStore.TrackedTier(0, ZoneControlManager.RegionKey(vod, 0)));
+        }
+
+        [TestMethod]
+        public void A_Character_Below_T11_Has_Own_Tier_T10_And_A_T10_Average()
+        {
+            Assert.AreEqual(15, KillRateStore.ReportOwnTier(15));
+            Assert.AreEqual(10, KillRateStore.ReportOwnTier(0), "no T11+ own tier: own tier T10");
+
+            // a T10 hunter: own tier T10, so their full T10 hours are clean and averaged
+            var store = new KillRateStore();
+            store.SetOwnTier(Nerd, store.Record(Nerd, "Nerd", 10, At(0, 0)), KillRateStore.ReportOwnTier(0));
+            FullHour(store, Nerd, "Nerd", 10, 499, 0);
+            var r = store.Report(At(1, 0), 2).Single();
+            Assert.AreEqual(10, r.OwnTier);
+            Assert.AreEqual(500, r.OwnKills);
+            Assert.AreEqual(1, r.CleanHours);
+            Assert.AreEqual(500.0, r.AvgOwnPerHour);
+
+            // a T15 character's T10 kills are off-tier: in the total, not the own-tier count
+            store.SetOwnTier(Og, store.Record(Og, "Og", 15, At(0, 0)), KillRateStore.ReportOwnTier(15));
+            FullHour(store, Og, "Og", 10, 50, 0);
+            var og = store.Report(At(1, 0), 2).Single(c => c.Name == "Og");
+            Assert.AreEqual(1, og.OwnKills);
+            Assert.AreEqual(51, og.TotalKills);
         }
 
         [TestMethod]
@@ -362,7 +415,7 @@ namespace ACE.Server.Tests
             for (var i = 0; i < 90; i++) store.Record(Og, "Og", 15, At(0, 10), KillStyle.Missile);
             for (var i = 0; i < 10; i++) store.Record(Og, "Og", 15, At(0, 20), KillStyle.War);
             for (var i = 0; i < 30; i++) store.Record(Og, "Og", 14, At(1, 10), KillStyle.Void);   // styles count at every tier
-            Assert.IsNull(store.Record(Og, "Og", 10, At(1, 11), KillStyle.Melee), "a T10 kill counts no style either");
+            Assert.IsNull(store.Record(Og, "Og", 9, At(1, 11), KillStyle.Melee), "a kill below T10 counts no style either");
 
             var og = store.Report(At(1, 30), 2).Single();
             Assert.AreEqual(90, og.Hours[0].ByStyle["Missile"]);
@@ -537,6 +590,148 @@ namespace ACE.Server.Tests
             Assert.AreEqual(2, store.Snapshot(Hour, runId: 1, partial: false).Single().Total);
         }
 
+        // ---- the hourly report over memory + saved history (a restart doesn't blank the hours before it) ------------------
+
+        /// <summary>Every hour <paramref name="store"/> holds in the window, as the tracker passes them (memory copies).</summary>
+        private static List<KillRateStore.HourRecord> MemoryRecords(KillRateStore store, long now, int hours, long runId)
+        {
+            var nowHour = KillRateStore.HourOf(now);
+            var list = new List<KillRateStore.HourRecord>();
+            for (var h = nowHour - hours + 1; h <= nowHour; h++)
+                list.AddRange(store.Snapshot(h, runId, partial: h == nowHour));
+            return list;
+        }
+
+        [TestMethod]
+        public void This_Runs_Own_Saved_Hours_Change_Nothing()
+        {
+            var store = new KillRateStore();
+            store.SetOwnTier(Og, store.Record(Og, "Og", 15, At(0, 0)), 15);
+            FullHour(store, Og, "Og", 15, 300, 0);
+            FullHour(store, Og, "Og", 15, 280, 1);
+            FullHour(store, Og, "Og", 14, 50, 2);          // an off-tier hour
+            store.Record(Og, "Og", 15, At(3, 20));          // the running hour
+            store.SetOwnTier(Nerd, store.Record(Nerd, "Nerd", 13, At(1, 30)), 13);   // a part hour
+
+            // no restart: the live report reads memory AND this run's own saved copy of every finished hour (the timer saved
+            // them); the duplicates must count once, so the report equals memory alone, field by field
+            var now = At(3, 30);
+            var nowHour = KillRateStore.HourOf(now);
+            var saved = new List<KillRateStore.HourRecord>();
+            for (var h = nowHour - 5; h < nowHour; h++)
+                saved.AddRange(store.Snapshot(h, runId: 1, partial: false));
+            Assert.IsTrue(saved.Count >= 4, "the finished hours were saved");
+
+            var expected = KillRateStore.HourReport(MemoryRecords(store, now, 6, runId: 1), now, 6);
+            var actual = KillRateStore.HourReport(MemoryRecords(store, now, 6, runId: 1).Concat(saved), now, 6);
+
+            static string Map(Dictionary<string, int> d) => string.Join(",", d.Select(kv => $"{kv.Key}:{kv.Value}"));
+            static string Tiers(SortedDictionary<int, int> d) => string.Join(",", d.Select(kv => $"{kv.Key}:{kv.Value}"));
+            Assert.AreEqual(2, expected.Count);
+            Assert.AreEqual(expected.Count, actual.Count);
+            for (var i = 0; i < expected.Count; i++)
+            {
+                Assert.AreEqual(expected[i].Name, actual[i].Name);
+                Assert.AreEqual(expected[i].OwnTier, actual[i].OwnTier);
+                Assert.AreEqual(expected[i].AvgOwnPerHour, actual[i].AvgOwnPerHour);
+                Assert.AreEqual(expected[i].CleanHours, actual[i].CleanHours);
+                Assert.AreEqual(expected[i].OwnKills, actual[i].OwnKills);
+                Assert.AreEqual(expected[i].TotalKills, actual[i].TotalKills);
+                Assert.AreEqual(expected[i].MainStyle, actual[i].MainStyle);
+                Assert.AreEqual(Map(expected[i].ByStyle), Map(actual[i].ByStyle));
+                CollectionAssert.AreEqual(
+                    expected[i].Hours.Select(h => (h.Hour, h.OwnTier, h.Own, h.Total, h.Part, h.Clean, h.Current, h.ShowsTotal, Tiers(h.ByTier), Map(h.ByStyle))).ToList(),
+                    actual[i].Hours.Select(h => (h.Hour, h.OwnTier, h.Own, h.Total, h.Part, h.Clean, h.Current, h.ShowsTotal, Tiers(h.ByTier), Map(h.ByStyle))).ToList());
+            }
+        }
+
+        [TestMethod]
+        public void A_Failed_History_Read_Falls_Back_To_Memory_And_Skips_The_Database_A_While()
+        {
+            KillRateTracker.ResetHistorySkip();
+            try
+            {
+                var calls = 0;
+                List<KillRateStore.HourRecord> Down(long from, long to)
+                {
+                    calls++;
+                    throw new InvalidOperationException("database down");
+                }
+                var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+                KillRateTracker.Report(now, 6, out var unavailable, Down);
+                Assert.IsTrue(unavailable, "the failed read is reported, not thrown");
+                Assert.AreEqual(1, calls);
+
+                KillRateTracker.Report(now, 6, out unavailable, Down);
+                Assert.IsTrue(unavailable, "still flagged during the skip");
+                Assert.AreEqual(1, calls, "the next report within a minute doesn't wait on the database again");
+
+                KillRateTracker.ResetHistorySkip();
+                var seen = (from: 0L, to: 0L);
+                KillRateTracker.Report(now, 6, out unavailable, (from, to) => { seen = (from, to); return new List<KillRateStore.HourRecord>(); });
+                Assert.IsFalse(unavailable, "a working read clears the flag");
+                var nowHour = KillRateStore.HourOf(now);
+                Assert.AreEqual((nowHour - 5, nowHour), seen, "it reads exactly the window's hours");
+            }
+            finally
+            {
+                KillRateTracker.ResetHistorySkip();
+            }
+        }
+
+        [TestMethod]
+        public void A_Saved_Hour_From_Before_The_Restart_Shows_In_The_Live_Report()
+        {
+            KillRateTracker.ResetHistorySkip();
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var nowHour = KillRateStore.HourOf(now);
+            const uint ghost = 0x5FFFFFF1;   // a character only in the saved history, never in this run's memory
+            var saved = Rec(ghost, "Ghost", nowHour - 2, run: 1, own: 250);
+
+            var report = KillRateTracker.Report(now, 6, out var unavailable, (from, to) => new List<KillRateStore.HourRecord> { saved });
+            Assert.IsFalse(unavailable);
+            var r = report.Single(c => c.Guid == ghost);
+            Assert.AreEqual(nowHour - 2, r.Hours.Single().Hour);
+            Assert.AreEqual(250, r.Hours.Single().Own);
+            Assert.IsTrue(r.Hours.Single().Clean);
+        }
+
+        [TestMethod]
+        public void Hour_Report_Shows_The_Hours_Saved_Before_A_Restart()
+        {
+            // run 1 saved 06:00-08:59 and stopped; run 2 (memory) counts the running 09:00 hour
+            var saved = new[] { Rec(Og, "Og", Hour, run: 1, own: 300), Rec(Og, "Og", Hour + 1, run: 1, own: 320), Rec(Og, "Og", Hour + 2, run: 1, own: 310) };
+            var store = new KillRateStore();
+            store.SetOwnTier(Og, store.Record(Og, "Og", 15, At(3, 5)), 15);
+            var now = At(3, 30);
+
+            var r = KillRateStore.HourReport(MemoryRecords(store, now, 24, runId: 2).Concat(saved), now, 24).Single();
+            CollectionAssert.AreEqual(new[] { Hour, Hour + 1, Hour + 2, Hour + 3 }, r.Hours.Select(h => h.Hour).ToArray());
+            Assert.IsTrue(r.Hours[^1].Current, "the running hour from memory");
+            Assert.AreEqual(3, r.CleanHours, "the three saved full hours count toward the average");
+            Assert.AreEqual(310.0, r.AvgOwnPerHour.Value, 1e-9);
+            Assert.IsTrue(r.Steady);
+        }
+
+        [TestMethod]
+        public void Hour_Report_Keeps_Only_The_Window_And_Joins_A_Split_Hour()
+        {
+            // 06:00-06:19 saved by run 1 at shutdown, 06:25-06:58 in run 2's memory: one full clean hour of 500
+            var first = Rec(Og, "Og", Hour, run: 1, own: 200);
+            first = new KillRateStore.HourRecord { Guid = Og, Name = "Og", Hour = Hour, RunId = 1, OwnTier = 15, Kills = first.Kills, Styles = first.Styles, First = At(0, 1), Last = At(0, 19), Partial = true };
+            var store = new KillRateStore();
+            store.SetOwnTier(Og, store.Record(Og, "Og", 15, At(0, 25)), 15);
+            for (var i = 0; i < 299; i++) store.Record(Og, "Og", 15, At(0, 58));
+            var tooOld = Rec(Og, "Og", Hour - 5, run: 1, own: 999);   // outside a 2-hour window
+
+            var now = At(1, 10);
+            var r = KillRateStore.HourReport(MemoryRecords(store, now, 2, runId: 2).Concat(new[] { first, tooOld }), now, 2).Single();
+            Assert.AreEqual(1, r.Hours.Count, "the hour 5 hours back is outside the window");
+            Assert.AreEqual(500, r.Hours[0].Own);
+            Assert.IsTrue(r.Hours[0].Clean, "two halves of a restarted hour are one full hour");
+        }
+
         [TestMethod]
         public void A_Restart_Mid_Hour_Still_Gives_A_Full_Clean_Hour()
         {
@@ -599,9 +794,15 @@ namespace ACE.Server.Tests
             Assert.AreEqual("{\"14\":2,\"15\":730}", json);
             CollectionAssert.AreEqual(kills, KillRateHistory.ParseTiers(json));
 
-            var junk = KillRateHistory.ParseTiers("{\"10\":5,\"26\":5,\"x\":5,\"13\":-1,\"12\":7}");
+            var junk = KillRateHistory.ParseTiers("{\"9\":5,\"26\":5,\"x\":5,\"13\":-1,\"12\":7,\"10\":3}");
             Assert.AreEqual(7, junk[12 - KillRateStore.MinTier]);
-            Assert.AreEqual(7, junk.Sum(), "T10, T26, a bad key and a negative count are dropped");
+            Assert.AreEqual(3, junk[10 - KillRateStore.MinTier], "T10 is kept");
+            Assert.AreEqual(10, junk.Sum(), "T9, T26, a bad key and a negative count are dropped");
+
+            var t10 = new int[KillRateStore.TierCount];
+            t10[10 - KillRateStore.MinTier] = 480;
+            Assert.AreEqual("{\"10\":480}", KillRateHistory.TiersJson(t10));
+            CollectionAssert.AreEqual(t10, KillRateHistory.ParseTiers("{\"10\":480}"));
             Assert.AreEqual(0, KillRateHistory.ParseTiers("").Sum());
         }
 

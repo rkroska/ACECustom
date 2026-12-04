@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 using ACE.Common;
 using ACE.Entity.Enum;
@@ -38,6 +39,12 @@ namespace ACE.Server.Factories.Tables
             EquipmentSet.Lightningproof,
         };
 
+        /// <summary>T11+ loot (owner 2026-11-30, T11+ armour set ratings): the same list without Tinker's and Crafter's,
+        /// which have no combat bonus and would only take drops away from the sets that do.</summary>
+        private static readonly List<EquipmentSet> armorSetsT11 = armorSets
+            .Where(s => s != EquipmentSet.Tinkers && s != EquipmentSet.Crafters)
+            .ToList();
+
         public static EquipmentSet? Roll(WorldObject wo, TreasureDeath profile, TreasureRoll roll)
         {
             if (profile.Tier < 6 || !roll.HasArmorLevel(wo))
@@ -51,9 +58,11 @@ namespace ACE.Server.Factories.Tables
                 return null;
 
             // each armor set has an even chance of being selected
-            var rng = ThreadSafeRandom.Next(0, armorSets.Count - 1);
+            var sets = profile.Tier >= LootGenerationFactory.ZoneLootSetMinTier && ACE.Server.Managers.ServerConfig.set_ratings_enabled.Value
+                ? armorSetsT11 : armorSets;   // only while the set bonuses are on
+            var rng = ThreadSafeRandom.Next(0, sets.Count - 1);
 
-            return armorSets[rng];
+            return sets[rng];
         }
     }
 
