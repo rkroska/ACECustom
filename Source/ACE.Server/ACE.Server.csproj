@@ -139,6 +139,11 @@
     </None>
   </ItemGroup>
   <ItemGroup>
+    <!-- Player Tools pages built into the server (Web/PlayerTools.cs, PlayerTools.BuiltIns) -->
+    <None Remove="Web\PlayerTools\aug-planner.html" />
+    <EmbeddedResource Include="Web\PlayerTools\aug-planner.html" LogicalName="PlayerTools.aug-planner.html" />
+  </ItemGroup>
+  <ItemGroup>
     <EmbeddedResource Include="Entity\Mutations\ArmorLevel\armor_level_extremity.txt" />
     <EmbeddedResource Include="Entity\Mutations\ArmorLevel\armor_level_non_extremity.txt" />
     <EmbeddedResource Include="Entity\Mutations\ArmorLevel\covenant_armor.txt" />

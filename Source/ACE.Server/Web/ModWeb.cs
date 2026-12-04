@@ -21,6 +21,7 @@ namespace ACE.Server.Web
     /// <item><see cref="RegisterApi"/>: answer requests at <c>/api/mods/&lt;mod&gt;/&lt;route&gt;</c>, with the caller's
     /// portal login (account, access level) handed in. Pages shown inside the portal send the login cookie, so a page's
     /// own fetch() calls are signed in.</item>
+    /// <item><see cref="RegisterTool"/>: add one of those files to the portal's Player Tools page.</item>
     /// </list>
     /// Everything a mod registered goes with <see cref="Unregister"/>, which a mod calls when it stops (hot reload).
     /// All methods are thread-safe; handlers run on web request threads, not the world thread.
@@ -38,6 +39,7 @@ namespace ACE.Server.Web
         private static readonly ConcurrentDictionary<string, ModFiles> files = new ConcurrentDictionary<string, ModFiles>(StringComparer.OrdinalIgnoreCase);
         private static readonly ConcurrentDictionary<string, ModWebPage> pages = new ConcurrentDictionary<string, ModWebPage>(StringComparer.OrdinalIgnoreCase);
         private static readonly ConcurrentDictionary<string, ModApi> apis = new ConcurrentDictionary<string, ModApi>(StringComparer.OrdinalIgnoreCase);
+        private static readonly ConcurrentDictionary<string, ModWebTool> tools = new ConcurrentDictionary<string, ModWebTool>(StringComparer.OrdinalIgnoreCase);
 
         internal sealed class ModFiles
         {
@@ -104,6 +106,47 @@ namespace ACE.Server.Web
         }
 
         /// <summary>
+        /// Adds a tool to the portal's Player Tools page (#/tools). It opens <c>/mods/&lt;mod&gt;/&lt;path&gt;</c> inside
+        /// the portal at <c>#/tools/&lt;mod&gt;.&lt;key&gt;</c>, so register the folder with <see cref="RegisterFiles"/> too.
+        /// <paramref name="path"/> is a file inside the folder (its names are URL-encoded for the link).
+        /// <paramref name="description"/> is the line under the title (at most 400 characters); <paramref name="category"/>
+        /// the heading it is listed under (null = "General"); <paramref name="icon"/> a name from the portal's icon set.
+        /// <paramref name="minAccess"/> null = anyone, including guests; it only decides who sees the entry, like a page's:
+        /// the files keep their own level from RegisterFiles. Lower <paramref name="order"/> comes first (the built-in tools
+        /// start at 10). An admin can rename, move, hide or re-level the entry on Manage Player Tools.
+        /// </summary>
+        public static void RegisterTool(string mod, string key, string title, string description = null, string path = "",
+            string category = null, string icon = null, AccessLevel? minAccess = null, int order = 0)
+        {
+            mod = CheckName(mod);
+            key = CheckName(key);
+            if (string.IsNullOrWhiteSpace(title))
+                throw new ArgumentException("A title is required.", nameof(title));
+            path = (path ?? "").Replace('\\', '/').TrimStart('/');
+            if (path.Contains(".."))
+                throw new ArgumentException("The path must be a file inside the mod's folder.", nameof(path));
+            // What ResolveInside refuses when the link is opened (a colon, which also rules out "https://"): the tool
+            // would only ever open a 404.
+            if (path.Contains(':') || path.Contains('\0'))
+                throw new ArgumentException("The mod's file route cannot open a name with ':' or a NUL in it. Rename the file.", nameof(path));
+
+            tools[$"{mod}/{key}"] = new ModWebTool
+            {
+                Mod = mod,
+                Key = key,
+                Title = PlayerTools.FitLine(title, PlayerTools.MaxTitleLength),
+                Description = PlayerTools.FitLine(description, PlayerTools.MaxDescriptionLength),
+                // Each name is encoded, so a file called "notes#1.html" is asked for as a file, not a fragment.
+                Url = $"/mods/{mod}/" + string.Join("/", path.Split('/').Select(part => Uri.EscapeDataString(part))),
+                Category = PlayerTools.FitCategory(category),
+                Icon = PlayerTools.FitIcon(icon),
+                MinAccess = minAccess,
+                Order = Math.Clamp(order, 0, PlayerTools.MaxOrder),
+            };
+            log.Info($"[MOD WEB] {mod}: player tool '{title}' -> /mods/{mod}/{path}");
+        }
+
+        /// <summary>
         /// Answers <c>/api/mods/&lt;mod&gt;/&lt;route&gt;</c> (route "" = the mod's root; a route can have slashes, e.g.
         /// "signups/list"). <paramref name="methods"/> empty = GET only. <paramref name="minAccess"/> null = anyone; a level
         /// means signed in with at least that level (AccessLevel.Player = any signed-in player).
@@ -125,7 +168,7 @@ namespace ACE.Server.Web
             log.Info($"[MOD WEB] {mod}: api {string.Join(",", api.Methods)} /api/mods/{mod}/{route}");
         }
 
-        /// <summary>Removes the mod's files, pages and API calls (call it when the mod stops).</summary>
+        /// <summary>Removes the mod's files, pages, API calls and player tools (call it when the mod stops).</summary>
         public static void Unregister(string mod)
         {
             if (string.IsNullOrWhiteSpace(mod))
@@ -136,6 +179,8 @@ namespace ACE.Server.Web
                 pages.TryRemove(k, out _);
             foreach (var k in apis.Keys.Where(k => k.StartsWith(mod + "/", StringComparison.OrdinalIgnoreCase)).ToList())
                 apis.TryRemove(k, out _);
+            foreach (var k in tools.Keys.Where(k => k.StartsWith(mod + "/", StringComparison.OrdinalIgnoreCase)).ToList())
+                tools.TryRemove(k, out _);
             log.Info($"[MOD WEB] {mod}: unregistered");
         }
 
@@ -145,6 +190,9 @@ namespace ACE.Server.Web
         public static List<ModWebPage> PagesFor(AccessLevel? level) =>
             pages.Values.Where(p => Allowed(p.MinAccess, level))
                 .OrderBy(p => p.Order).ThenBy(p => p.Title, StringComparer.OrdinalIgnoreCase).ToList();
+
+        /// <summary>Every running mod's player tools (the Player Tools page filters them for each caller).</summary>
+        public static List<ModWebTool> AllTools() => tools.Values.ToList();
 
         internal static ModApi FindApi(string mod, string route) =>
             apis.TryGetValue($"{mod}/{NormalizeRoute(route)}", out var api) ? api : null;
@@ -203,6 +251,20 @@ namespace ACE.Server.Web
         public string Title { get; set; } = "";
         public string Url { get; set; } = "";
         public string Section { get; set; }
+        public string Icon { get; set; }
+        public AccessLevel? MinAccess { get; set; }
+        public int Order { get; set; }
+    }
+
+    /// <summary>An entry on the portal's Player Tools page added by a mod.</summary>
+    public sealed class ModWebTool
+    {
+        public string Mod { get; set; } = "";
+        public string Key { get; set; } = "";
+        public string Title { get; set; } = "";
+        public string Description { get; set; } = "";
+        public string Url { get; set; } = "";
+        public string Category { get; set; } = PlayerTools.DefaultCategory;
         public string Icon { get; set; }
         public AccessLevel? MinAccess { get; set; }
         public int Order { get; set; }
