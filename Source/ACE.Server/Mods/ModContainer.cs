@@ -5,11 +5,15 @@ using log4net;
 using McMaster.NETCore.Plugins;
 
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
+using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading;
 
 namespace ACE.Server.Mods
 {
@@ -43,13 +47,24 @@ namespace ACE.Server.Mods
         public PluginLoader Loader { get; private set; }
         private DateTime _lastChange = DateTime.Now;
 
-        // Hot reload runs on a file watcher thread, so it can race a command that drops the container
+        // Hot reload runs on a file watcher thread, so it can race a command that drops the container.
+        // The wait is limited: a mod whose Initialize or Dispose waits on the world thread must not hang it for good
+        private static readonly TimeSpan LOCK_TIMEOUT = TimeSpan.FromSeconds(10);
         private readonly object _lifecycle = new();
+        private int _lockDepth;
+        private bool _released;
+        private WeakReference _releasedAssembly;
+        private volatile bool _isUnloaded;
 
         /// <summary>
         /// True once Unload has run.  A dropped container can never be enabled again
         /// </summary>
-        public bool IsUnloaded { get; private set; }
+        public bool IsUnloaded => _isUnloaded;
+
+        // HotReload as the loader was created with it
+        private bool _loaderHotReload;
+        // Hashes of the other DLLs in the mod folder when ModAssembly was loaded
+        private Dictionary<string, string> _dependencies = new();
 
         /// <summary>
         /// Sets up mod watchers for a valid mod Meta.json
@@ -62,13 +77,14 @@ namespace ACE.Server.Mods
                 return;
             }
 
+            _loaderHotReload = Meta.HotReload;
             Loader = PluginLoader.CreateFromAssemblyFile(
                 assemblyFile: DllPath,
                 isUnloadable: true,
                 sharedTypes: new Type[] { },
                 configure: config =>
                 {
-                    config.EnableHotReload = Meta.HotReload;
+                    config.EnableHotReload = _loaderHotReload;
                     config.IsLazyLoaded = false;
                     config.PreferSharedTypes = true;
                 }
@@ -81,11 +97,7 @@ namespace ACE.Server.Mods
         /// <summary>
         /// Loads assembly and activates an instance of the mod
         /// </summary>
-        public void Enable()
-        {
-            lock (_lifecycle)
-                EnableLocked();
-        }
+        public void Enable() => WithLock("enable", EnableLocked);
 
         private void EnableLocked()
         {
@@ -150,11 +162,7 @@ namespace ACE.Server.Mods
         /// <summary>
         /// Disposes a mod and removes its chat commands
         /// </summary>
-        public void Disable()
-        {
-            lock (_lifecycle)
-                DisableLocked();
-        }
+        public void Disable() => WithLock("disable", DisableLocked);
 
         private void DisableLocked()
         {
@@ -177,12 +185,41 @@ namespace ACE.Server.Mods
             Status = ModStatus.Inactive;
         }
 
-        public void Restart()
+        public void Restart() => WithLock("restart", () =>
         {
-            lock (_lifecycle)
+            DisableLocked();
+            EnableLocked();
+        });
+
+        /// <summary>
+        /// Runs a lifecycle step while holding the container lock.  Returns false, without running it, if the lock
+        /// could not be taken in time.  A container that was unloaded meanwhile is released on the way out.
+        /// </summary>
+        private bool WithLock(string verb, Action action)
+        {
+            if (!Monitor.TryEnter(_lifecycle, LOCK_TIMEOUT))
             {
-                Disable();
-                Enable();
+                log.Error($"Gave up waiting to {verb} {FolderName}: another thread is still starting or stopping it");
+                return false;
+            }
+
+            try
+            {
+                _lockDepth++;
+                try
+                {
+                    action();
+                }
+                finally
+                {
+                    if (--_lockDepth == 0 && IsUnloaded)
+                        ReleaseLocked();
+                }
+                return true;
+            }
+            finally
+            {
+                Monitor.Exit(_lifecycle);
             }
         }
 
@@ -190,42 +227,54 @@ namespace ACE.Server.Mods
         /// Lets this container survive a /mod find when the DLL on disk is the build it already loaded.  Loading that build
         /// a second time would put two assemblies with one module id in memory (Harmony mods are never fully released), and
         /// Harmony could then run the old copy.  On true the mod is left disabled with the new metadata, ready to enable.
-        /// Static state in the mod assembly carries over, as it does with /mod restart.
+        /// Static state in the mod assembly carries over, as it does with /mod restart.  Changes that need a second copy
+        /// (HotReload, or other DLLs in the folder) are logged as needing a server restart.
         /// </summary>
         public bool TryKeep(ModMetadata meta)
         {
-            lock (_lifecycle)
+            var keep = false;
+            WithLock("keep", () => keep = TryKeepLocked(meta));
+            return keep;
+        }
+
+        private bool TryKeepLocked(ModMetadata meta)
+        {
+            if (IsUnloaded || Status == ModStatus.LoadFailure || ModAssembly is null || meta is null)
+                return false;
+
+            if (!IsLoadedBuildOnDisk())
+                return false;
+
+            try
             {
-                //HotReload is fixed when the loader is created
-                if (IsUnloaded || Status == ModStatus.LoadFailure || ModAssembly is null || meta is null || meta.HotReload != Meta.HotReload)
-                    return false;
-
-                if (!IsLoadedBuildOnDisk())
-                    return false;
-
-                try
-                {
-                    Disable();
-                    //Left behind when Initialize threw
-                    Instance?.Dispose();
-                    Instance = null;
-                }
-                catch (Exception ex)
-                {
-                    log.Error($"Error disabling {FolderName}: {ex}");
-                    return false;
-                }
-
-                Meta = meta;
-                return true;
+                DisableLocked();
+                //Left behind when Initialize threw
+                Instance?.Dispose();
+                Instance = null;
             }
+            catch (Exception ex)
+            {
+                log.Error($"Error disabling {FolderName}: {ex}");
+                return false;
+            }
+
+            Meta = meta;
+
+            if (meta.HotReload && !_loaderHotReload)
+                log.Warn($"{FolderName}: turning HotReload on needs a server restart");
+
+            var changed = ChangedDependencies();
+            if (changed.Count > 0)
+                log.Warn($"{FolderName}: restart the server to load changed files: {string.Join(", ", changed)}");
+
+            return true;
         }
 
         private bool IsLoadedBuildOnDisk()
         {
             try
             {
-                using var stream = new FileStream(DllPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var stream = OpenShared(DllPath);
                 using var pe = new PEReader(stream);
                 var reader = pe.GetMetadataReader();
 
@@ -238,51 +287,90 @@ namespace ACE.Server.Mods
             }
         }
 
+        private static FileStream OpenShared(string path) =>
+            new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+        private Dictionary<string, string> HashDependencies()
+        {
+            var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
+            try
+            {
+                var main = Path.GetFullPath(DllPath);
+                foreach (var path in Directory.EnumerateFiles(FolderPath, "*.dll", SearchOption.AllDirectories))
+                {
+                    if (string.Equals(Path.GetFullPath(path), main, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    using var stream = OpenShared(path);
+                    hashes[Path.GetRelativePath(FolderPath, path)] = Convert.ToHexString(SHA256.HashData(stream));
+                }
+            }
+            catch (Exception ex)
+            {
+                log.Warn($"Unable to check the other DLLs of {FolderName}: {ex.Message}");
+            }
+            return hashes;
+        }
+
+        private List<string> ChangedDependencies()
+        {
+            var current = HashDependencies();
+            return current.Keys.Union(_dependencies.Keys)
+                .Where(name => current.GetValueOrDefault(name) != _dependencies.GetValueOrDefault(name))
+                .ToList();
+        }
+
         /// <summary>
         /// Permanently drops this container: disables the mod, stops watching the DLL and unloads the assembly.
         /// Returns a weak reference to the assembly (null if none was loaded) so the caller can check it was released.
+        /// If another thread is stuck starting or stopping the mod, that thread releases it when it finishes.
         /// </summary>
         public WeakReference Unload()
         {
-            lock (_lifecycle)
+            if (IsUnloaded)
+                return null;
+
+            //Set before taking the lock so nothing can enable the mod from here on
+            _isUnloaded = true;
+            if (Loader is not null)
+                Loader.Reloaded -= Reload;
+
+            return WithLock("drop", () => { }) ? _releasedAssembly : null;
+        }
+
+        private void ReleaseLocked()
+        {
+            if (_released)
+                return;
+            _released = true;
+
+            try
             {
-                if (IsUnloaded)
-                    return null;
-                IsUnloaded = true;
-
-                if (Loader is not null)
-                    Loader.Reloaded -= Reload;
-
-                try
-                {
-                    Disable();
-                    //A mod whose Initialize threw is not Active but may be partly patched
-                    Instance?.Dispose();
-                }
-                catch (Exception ex)
-                {
-                    log.Error($"Error unloading {FolderName}: {ex}");
-                }
-
-                var released = ModAssembly is null ? null : new WeakReference(ModAssembly);
-                Instance = null;
-                ModType = null;
-                ModAssembly = null;
-                Status = ModStatus.Unloaded;
-
-                try
-                {
-                    //Disposes the DLL watcher and unloads the load context
-                    Loader?.Dispose();
-                }
-                catch (Exception ex)
-                {
-                    log.Error($"Error disposing loader for {FolderName}: {ex}");
-                }
-                Loader = null;
-
-                return released;
+                DisableLocked();
+                //A mod whose Initialize threw is not Active but may be partly patched
+                Instance?.Dispose();
             }
+            catch (Exception ex)
+            {
+                log.Error($"Error unloading {FolderName}: {ex}");
+            }
+
+            _releasedAssembly = ModAssembly is null ? null : new WeakReference(ModAssembly);
+            Instance = null;
+            ModType = null;
+            ModAssembly = null;
+            Status = ModStatus.Unloaded;
+
+            try
+            {
+                //Disposes the DLL watcher and unloads the load context
+                Loader?.Dispose();
+            }
+            catch (Exception ex)
+            {
+                log.Error($"Error disposing loader for {FolderName}: {ex}");
+            }
+            Loader = null;
         }
 
         private bool TryLoadModAssembly()
@@ -297,7 +385,13 @@ namespace ACE.Server.Mods
             {
                 //Todo: check if an assembly is loaded?
                 //ModAssembly = Loader.LoadAssemblyFromPath(DllPath);
-                ModAssembly = Loader.LoadDefaultAssembly();
+                var assembly = Loader.LoadDefaultAssembly();
+                if (!ReferenceEquals(assembly, ModAssembly))
+                {
+                    _dependencies = HashDependencies();
+                    WarnIfBuildAlreadyLoaded(assembly);
+                }
+                ModAssembly = assembly;
 
                 //Safer to use the dll to get the type than using convention
                 //ModType = ModAssembly.GetTypes().Where(x => x.IsAssignableFrom(typeof(IHarmonyMod))).FirstOrDefault();
@@ -319,6 +413,14 @@ namespace ACE.Server.Mods
 
             Status = ModStatus.Inactive;
             return true;
+        }
+
+        // An earlier copy of this exact build that never unloaded (Harmony keeps patched mods) can win patch lookups
+        private void WarnIfBuildAlreadyLoaded(Assembly assembly)
+        {
+            var id = assembly.ManifestModule.ModuleVersionId;
+            if (AppDomain.CurrentDomain.GetAssemblies().Any(x => x != assembly && !x.IsDynamic && x.ManifestModule.ModuleVersionId == id))
+                log.Warn($"{FolderName}: an earlier copy of this build is still in memory. Restart the server if its patches misbehave.");
         }
 
         private bool TryCreateModInstance()
@@ -349,10 +451,13 @@ namespace ACE.Server.Mods
 
         #region Events
         //If Loader has hot reload enabled this triggers after the assembly is loaded again (after GC)
-        private void Reload(object sender, PluginReloadedEventArgs eventArgs)
+        private void Reload(object sender, PluginReloadedEventArgs eventArgs) => WithLock("reload", ReloadLocked);
+
+        private void ReloadLocked()
         {
             //A reload already in flight can arrive after the handler was removed
-            if (IsUnloaded)
+            //HotReload can be switched off by /mod find while the loader is still watching
+            if (IsUnloaded || !Meta.HotReload)
                 return;
 
             var lapsed = DateTime.Now - _lastChange;
@@ -363,7 +468,17 @@ namespace ACE.Server.Mods
                 //Shutdown();
             }
 
-            Restart();
+            //A new build of a mod that is switched off is left for the next enable
+            if (!Meta.Enabled && Status != ModStatus.Active)
+            {
+                ModType = null;
+                ModAssembly = null;
+                log.Info($"Not enabling disabled mod {FolderName} after its DLL changed");
+                return;
+            }
+
+            DisableLocked();
+            EnableLocked();
             log.Info($"Reloaded {FolderName} @ {DateTime.Now} after {lapsed.TotalSeconds}/{RELOAD_TIMEOUT.TotalSeconds} seconds");
         }
 

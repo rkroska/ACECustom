@@ -86,7 +86,16 @@ namespace ACE.Server.Mods
 
             foreach (var entry in entries.Where(x => !kept.Contains(x)))
             {
-                entry.Initialize();
+                //One broken folder must not abort the find and lose track of the other mods
+                try
+                {
+                    entry.Initialize();
+                }
+                catch (Exception ex)
+                {
+                    entry.Status = ModStatus.LoadFailure;
+                    log.Error($"Unable to set up mod {entry.FolderName}: {ex}");
+                }
             }
             return entries;
         }
@@ -145,6 +154,12 @@ namespace ACE.Server.Mods
             {
                 var metadata = JsonSerializer.Deserialize<ModMetadata>(File.ReadAllText(metadataPath), ConfigManager.SerializerOptions);
 
+                if (metadata is null)
+                {
+                    log.Error($"Empty mod metadata in: {metadataPath}");
+                    return false;
+                }
+
                 container = new ModContainer()
                 {
                     Meta = metadata,
@@ -198,6 +213,8 @@ namespace ACE.Server.Mods
             }
         }
 
+        private const int UNLOAD_GC_PASSES = 2;
+
         /// <summary>
         /// Swaps kept containers into the new entries and drops the rest before any new one is created.  Disabling alone
         /// leaves the old loader watching its DLL, and a second loaded copy of a mod can make Harmony run patch methods
@@ -209,7 +226,8 @@ namespace ACE.Server.Mods
             var released = DropContainers(entries, kept);
 
             //Unloading only completes once the GC has collected the load contexts
-            for (var i = 0; i < 10 && released.Any(x => x.Assembly.IsAlive); i++)
+            //Few passes: a mod that used Harmony stays alive however often we collect, and each pass stalls the server
+            for (var i = 0; i < UNLOAD_GC_PASSES && released.Any(x => x.Assembly.IsAlive); i++)
             {
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
@@ -231,7 +249,8 @@ namespace ACE.Server.Mods
             var released = new List<(string, WeakReference)>();
             foreach (var container in Mods)
             {
-                var index = entries.FindIndex(x => string.Equals(x.FolderPath, container.FolderPath, StringComparison.OrdinalIgnoreCase));
+                //Both paths come from listing ModPath, so an exact match is right on any file system
+                var index = entries.FindIndex(x => string.Equals(x.FolderPath, container.FolderPath, StringComparison.Ordinal));
 
                 if (index >= 0 && container.TryKeep(entries[index].Meta))
                 {
@@ -245,7 +264,6 @@ namespace ACE.Server.Mods
                 if (assembly is not null)
                     released.Add((container.FolderName, assembly));
             }
-            Mods = new();
 
             return released;
         }
