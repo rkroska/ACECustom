@@ -84,6 +84,8 @@ Gear ratings: T8 armour rolls 1-2, T9 2-4, T10 6-10. The rule is SetRatings.Piec
   damage of that element.
 - The retail set spells are untouched.
 - Loot: Tinker's and Crafter's no longer roll on T11+ armour (EquipmentSetChance). T9/T10 rolls are unchanged.
+- Loot: how often T11+ armour gets a set is the live setting `zc_set_piece_chance` (0-1, default 0.34 = the old
+  fixed rate). Only that roll changes; item counts, lines, the set list and T10-and-below loot do not.
 
 ## How it works
 

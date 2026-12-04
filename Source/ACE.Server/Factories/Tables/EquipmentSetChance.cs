@@ -53,16 +53,42 @@ namespace ACE.Server.Factories.Tables
             if (wo.ClothingPriority == null || (wo.ClothingPriority & (CoverageMask)CoverageMaskHelper.Outerwear) == 0)
                 return null;
 
+            var isT11 = profile.Tier >= LootGenerationFactory.ZoneLootSetMinTier;
+
             // loot quality mod?
-            if (!armorSetChance.Roll(profile.LootQualityMod))
+            var hasSet = isT11
+                ? RollsT11Set(ThreadSafeRandom.Next(0.0f, 1.0f), ACE.Server.Managers.ServerConfig.zc_set_piece_chance.Value, profile.LootQualityMod)
+                : armorSetChance.Roll(profile.LootQualityMod);
+            if (!hasSet)
                 return null;
 
             // each armor set has an even chance of being selected
-            var sets = profile.Tier >= LootGenerationFactory.ZoneLootSetMinTier && ACE.Server.Managers.ServerConfig.set_ratings_enabled.Value
+            var sets = isT11 && ACE.Server.Managers.ServerConfig.set_ratings_enabled.Value
                 ? armorSetsT11 : armorSets;   // only while the set bonuses are on
             var rng = ThreadSafeRandom.Next(0, sets.Count - 1);
 
             return sets[rng];
+        }
+
+        public const double DefaultT11SetChance = 0.34;
+
+        /// <summary>
+        /// The T11+ "does this armour piece get a set" roll, against the live zc_set_piece_chance. Same shape as the
+        /// ChanceTable roll below T11, so at the default 0.34 nothing changes: the top <paramref name="chance"/> of the
+        /// draw wins, and a loot profile whose quality mod is above the miss share (1 - chance) always wins.
+        /// 0 or less = no sets (whatever the quality), 1 or more = every piece; NaN reads as the default.
+        /// </summary>
+        internal static bool RollsT11Set(double draw, double chance, float qualityMod)
+        {
+            if (double.IsNaN(chance))
+                chance = DefaultT11SetChance;
+            if (chance <= 0)
+                return false;
+            if (chance >= 1)
+                return true;
+
+            var miss = (float)(1.0 - chance);
+            return draw >= miss || qualityMod > miss;
         }
     }
 
