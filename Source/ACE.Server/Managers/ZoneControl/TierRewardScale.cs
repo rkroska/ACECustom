@@ -206,12 +206,14 @@ namespace ACE.Server.Managers.ZoneControl
         }
 
         /// <summary>
-        /// The killer's own tier for the T10 dip on the shares their kill hands out, or <see cref="NoKiller"/> when the dip does
-        /// not apply (off, or not a below-T11 kill). Call it on the killer's thread, before the shares are queued to each member.
+        /// The killer's own tier for the T10 dip on the shares their kill hands out, or <see cref="NoKiller"/> when this is not
+        /// a below-T11 kill. Read whether the dip is on or not: a share queued while it is off can be granted after it is
+        /// switched on, and <see cref="ScaleXp"/> does the on / off check. Call it on the killer's thread, before the shares are
+        /// queued to each member.
         /// </summary>
         public static int KillerTierForShares(Player killer, int killTier)
         {
-            if (killer == null || killTier != BelowZoneTier || !ServerConfig.zc_t10_dip_enabled.Value)
+            if (killer == null || killTier != BelowZoneTier)
                 return NoKiller;
 
             return OwnTier(killer);
