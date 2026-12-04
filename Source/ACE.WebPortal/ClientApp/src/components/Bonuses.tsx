@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Sparkles, Plus, Trash2, Save, Power, RefreshCw, Play, Square, Clock } from 'lucide-react'
 import { api } from '../services/api'
 import PageHeader from './common/PageHeader'
+import { GoalExample, GAUNTLET_EXAMPLE, freeExampleId } from './BonusGoalExample'
 
 // ---------------------------------------------------------------- types (api/bonuses/overview)
 
@@ -374,16 +375,22 @@ const emptyGoal = (): Goal => ({
 function GoalsTab({ data, ro, send }: TabProps) {
   const [editing, setEditing] = useState<Goal | null>(null)
   const [isNew, setIsNew] = useState(false)
+  const [formSeq, setFormSeq] = useState(0)
   const [progress, setProgress] = useState<Record<string, number>>({})
 
   return (
     <>
       {data.goalsLoadFailed && <div className="text-sm text-red-300">The stored goals could not be read. Nothing can be changed until that is fixed.</div>}
       <div className="flex gap-2">
-        <button className={btnBlue} disabled={ro} onClick={() => { setEditing(emptyGoal()); setIsNew(true) }}><Plus className="w-3 h-3" /> New goal</button>
+        <button className={btnBlue} disabled={ro} onClick={() => { setEditing(emptyGoal()); setIsNew(true); setFormSeq(n => n + 1) }}><Plus className="w-3 h-3" /> New goal</button>
         <span className="text-xs text-neutral-500 self-center">Goal bonuses stack with the rotation and events, capped at {fmtMult(data.store.cap)} in total. Milestones post at {data.store.announce.goalPercents.join('/')}%.</span>
       </div>
-      {editing && <GoalEditor key={isNew ? "new" : editing.id} goal={editing} isNew={isNew} data={data} ro={ro}
+      <GoalExample ro={ro} onLoad={() => {
+        // fills a New goal form only; saving stays a staff click
+        setEditing({ ...emptyGoal(), ...GAUNTLET_EXAMPLE, bonuses: GAUNTLET_EXAMPLE.bonuses.map(b => ({ ...b })), id: freeExampleId(data.goals.map(x => x.id)) })
+        setIsNew(true); setFormSeq(n => n + 1)
+      }} />
+      {editing && <GoalEditor key={isNew ? `new-${formSeq}` : editing.id} goal={editing} isNew={isNew} data={data} ro={ro}
         onCancel={() => setEditing(null)}
         onSave={async g => { if (await send(`/api/bonuses/goals/${encodeURIComponent(g.id)}`, g, 'Goal saved.')) setEditing(null) }} />}
       {data.goals.map(g => (
