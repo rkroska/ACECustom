@@ -12,7 +12,8 @@ namespace ACE.Server.Command.Handlers
     /// bounty on the server and the player's progress on each, so they can choose where to go. See BountyManager.
     ///
     /// Item bounties (owner 2026-11-10, ItemBounties; Bounty Ledger rework 2026-11-12): /bounty also lists the character's
-    /// bounties going, #1 to #4 (item_bounty_max_active). A bounty is started by using it on the Bounty Ledger, not here; the
+    /// bounties going, #1 to #4 (item_bounty_max_active) and up to #10 as their ledger grows (item_bounty_ledger_growth), and
+    /// how far it is toward its next slot. A bounty is started by using it on the Bounty Ledger, not here; the
     /// ledger also shows everything /bounty does, so players need no command at all except to abandon one.
     /// /bounty abandon (remove, drop) &lt;#&gt; says what it would forfeit; the same command again within item_bounty_confirm_seconds
     /// does it (no code, nothing else to type; doing nothing cancels). /bounty data and /bounty sync feed the Bounty Tracker

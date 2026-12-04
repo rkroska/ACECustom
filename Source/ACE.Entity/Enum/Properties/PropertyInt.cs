@@ -1119,6 +1119,16 @@ namespace ACE.Entity.Enum.Properties
         /// names. The place (tier or region) is never hidden. Unset / 0 = nothing hidden. 57711.</summary>
         [AssessmentProperty]
         ItemBountyMystery = 57711,
+
+        /// <summary>Item bounties, on the CHARACTER (Bounty Ledger growth, owner 2026-12-04): how many bounty slots the
+        /// character's ledger has grown on top of item_bounty_max_active - one at each step of item_bounty_ledger_growth.
+        /// Never taken away. Unset = 0. 57712, free in EVERY Property enum.</summary>
+        ItemBountyExtraSlots = 57712,
+
+        /// <summary>Item bounties, on the CHARACTER: bounties completed toward the ledger's next slot. Starts again at 0 each
+        /// time the ledger grows ("not cumulative": the next step counts from there). Unset = 0. 57713, free in EVERY
+        /// Property enum.</summary>
+        ItemBountyGrowthProgress = 57713,
     }
 
     public static class PropertyIntExtensions

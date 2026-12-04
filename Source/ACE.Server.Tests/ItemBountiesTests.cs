@@ -86,7 +86,8 @@ namespace ACE.Server.Tests
 
         // -- defaults --
 
-        /// <summary>The settings ship on, with four bounties at once, a one-minute confirmation and the Bounty Ledger 98760483.</summary>
+        /// <summary>The settings ship on, with four bounties at once, a one-minute confirmation, the Bounty Ledger 98760483, and
+        /// the ledger growing at the owner's steps (2026-12-04).</summary>
         [TestMethod]
         public void Defaults()
         {
@@ -94,6 +95,7 @@ namespace ACE.Server.Tests
             Assert.AreEqual(4L, ServerConfig.item_bounty_max_active.Default);
             Assert.AreEqual(60L, ServerConfig.item_bounty_confirm_seconds.Default);
             Assert.AreEqual(98760483L, ServerConfig.item_bounty_ledger_wcid.Default);
+            Assert.AreEqual("100,500,1500,4000,10000,25000", ServerConfig.item_bounty_ledger_growth.Default);
         }
 
         // -- slot names --
@@ -108,9 +110,12 @@ namespace ACE.Server.Tests
             Assert.AreEqual("3", ItemBounties.ParseSlotKey("Slot #3"));
             Assert.AreEqual("4", ItemBounties.ParseSlotKey("bounty4"));
             Assert.AreEqual("8", ItemBounties.ParseSlotKey(" 8 "));
+            Assert.AreEqual("9", ItemBounties.ParseSlotKey("9"), "the ledger grows to 10 slots (2026-12-04)");
+            Assert.AreEqual("10", ItemBounties.ParseSlotKey("#10"));
+            Assert.AreEqual("10", ItemBounties.ParseSlotKey("slot 10"));
 
             Assert.IsNull(ItemBounties.ParseSlotKey("0"));
-            Assert.IsNull(ItemBounties.ParseSlotKey("9"), "above MaxSlots");
+            Assert.IsNull(ItemBounties.ParseSlotKey("11"), "above MaxSlots");
             Assert.IsNull(ItemBounties.ParseSlotKey("12"));
             Assert.IsNull(ItemBounties.ParseSlotKey("#"));
             Assert.IsNull(ItemBounties.ParseSlotKey("r3"));
@@ -196,6 +201,158 @@ namespace ACE.Server.Tests
             Assert.AreEqual(ItemBounties.MaxSlots, ItemBounties.MaxActive(100));
             Assert.AreEqual(4, ItemBounties.MaxActiveNow, "the shipped cap");
             Assert.AreEqual(ItemBounties.MaxSlots, ItemBounties.SlotKeys.Count);
+        }
+
+        // -- the ledger grows (owner 2026-12-04) --
+
+        /// <summary>
+        /// The owner's steps (2026-12-04): 100 completed bounties, then 500 more, then three in between weighted for the slots a
+        /// player holds while earning each (every kill counts in each bounty going) and rounded up, then 25,000 more for the
+        /// 10th slot.
+        /// </summary>
+        private static readonly int[] OwnerSteps = { 100, 500, 1500, 4000, 10000, 25000 };
+
+        /// <summary>item_bounty_ledger_growth ships as the owner's steps and reads as them, live too.</summary>
+        [TestMethod]
+        public void Growth_ShippedSteps()
+        {
+            CollectionAssert.AreEqual(OwnerSteps, ItemBounties.ParseGrowth(ServerConfig.item_bounty_ledger_growth.Default, out var valid).ToArray());
+            Assert.IsTrue(valid);
+            CollectionAssert.AreEqual(OwnerSteps, ItemBounties.GrowthSteps.ToArray(), "the live steps, the setting at its default");
+            Assert.AreEqual(10, ItemBounties.MaxSlots);
+            Assert.AreEqual(ItemBounties.MaxSlots, ItemBounties.MaxActive(4, OwnerSteps.Length), "4 slots plus a slot per step: 10");
+        }
+
+        /// <summary>
+        /// Spaces are fine and empty is no steps; anything else that isn't a whole number above 0 makes the whole setting
+        /// unreadable (no steps, never a guessed one). Past MaxGrowthSteps, read but not used.
+        /// </summary>
+        [TestMethod]
+        public void Growth_ParseIsStrict()
+        {
+            int[] Read(string text, bool expectValid)
+            {
+                var steps = ItemBounties.ParseGrowth(text, out var valid);
+                Assert.AreEqual(expectValid, valid, $"\"{text}\"");
+                return steps.ToArray();
+            }
+
+            CollectionAssert.AreEqual(new[] { 750, 3500 }, Read(" 750 , 3500 ", true));
+            CollectionAssert.AreEqual(Array.Empty<int>(), Read("", true), "empty: the ledger doesn't grow");
+            CollectionAssert.AreEqual(Array.Empty<int>(), Read("   ", true));
+            CollectionAssert.AreEqual(Array.Empty<int>(), Read(null, true));
+            foreach (var bad in new[] { "750,0", "750,-5", "750,abc", "750,,3500", "750,", "750.5", "+750", "750,3500x", "99999999999", "1,2,3,4,5,6,7,8,9,x" })
+                CollectionAssert.AreEqual(Array.Empty<int>(), Read(bad, false), bad);
+            CollectionAssert.AreEqual(new[] { 1, 2, 3, 4, 5, 6, 7, 8, 9 }, Read("1,2,3,4,5,6,7,8,9,10,11", true), "past MaxGrowthSteps (9), ignored");
+            Assert.AreEqual(ItemBounties.MaxSlots - 1, ItemBounties.MaxGrowthSteps);
+        }
+
+        /// <summary>
+        /// The owner's rule: 100 completed bounties grow slot #5, then the count starts again - 500 MORE grow #6, then 1,500,
+        /// 4,000, 10,000 and 25,000 more grow #7 to #10 (41,100 in all) - and then it stops.
+        /// </summary>
+        [TestMethod]
+        public void Growth_CountStartsAgainAtEachSlot()
+        {
+            Assert.AreEqual((0, 99, 0), ItemBounties.Grow(0, 0, 99, OwnerSteps, 4), "one short of the first step");
+            Assert.AreEqual((1, 0, 1), ItemBounties.Grow(0, 99, 1, OwnerSteps, 4), "the 100th grows slot #5 and the count starts again");
+            Assert.AreEqual((1, 499, 0), ItemBounties.Grow(1, 0, 499, OwnerSteps, 4), "not cumulative: 100 + 499 isn't the 6th");
+            Assert.AreEqual((2, 0, 1), ItemBounties.Grow(1, 499, 1, OwnerSteps, 4));
+            Assert.AreEqual((3, 0, 1), ItemBounties.Grow(2, 0, 1500, OwnerSteps, 4));
+            Assert.AreEqual((4, 0, 1), ItemBounties.Grow(3, 0, 4000, OwnerSteps, 4));
+            Assert.AreEqual((5, 0, 1), ItemBounties.Grow(4, 0, 10000, OwnerSteps, 4));
+            Assert.AreEqual((5, 24999, 0), ItemBounties.Grow(5, 0, 24999, OwnerSteps, 4));
+            Assert.AreEqual((6, 0, 1), ItemBounties.Grow(5, 24999, 1, OwnerSteps, 4), "the 10th slot");
+            Assert.AreEqual((6, 0, 0), ItemBounties.Grow(6, 0, 1000, OwnerSteps, 4), "every step grown: nothing more to count");
+
+            Assert.AreEqual((6, 0, 6), ItemBounties.Grow(0, 0, 41100, OwnerSteps, 4), "41,100 in all");
+            Assert.AreEqual((5, 24999, 5), ItemBounties.Grow(0, 0, 41099, OwnerSteps, 4));
+            Assert.AreEqual((1, 1, 1), ItemBounties.Grow(0, 99, 2, OwnerSteps, 4), "a second bounty done on the same kill as the 100th counts toward #6");
+
+            for (var extra = 0; extra <= OwnerSteps.Length; extra++)
+                Assert.AreEqual(4 + extra, ItemBounties.MaxActive(4, extra), "a slot per step on top of item_bounty_max_active");
+        }
+
+        /// <summary>
+        /// Later steps weigh more (owner 2026-12-04, "since players naturally gain more slots"): measured as completions per
+        /// slot held while earning it, every step takes at least twice the one before.
+        /// </summary>
+        [TestMethod]
+        public void Growth_LaterStepsWeighMore()
+        {
+            var hunting = OwnerSteps.Select((step, i) => step / (double)(4 + i)).ToArray();   // 4 slots held while earning #5, ...
+            for (var i = 1; i < hunting.Length; i++)
+            {
+                var ratio = hunting[i] / hunting[i - 1];
+                Assert.IsTrue(ratio >= 2.0, $"slot #{5 + i}: {ratio:0.00}x the step before");
+            }
+        }
+
+        /// <summary>
+        /// A step lowered below a count grows at the next completion (what was counted past it isn't carried over); with no
+        /// steps, or no room left under MaxSlots, nothing is counted and the count is kept; bad stored values read as 0.
+        /// </summary>
+        [TestMethod]
+        public void Growth_Edges()
+        {
+            Assert.AreEqual((2, 0, 1), ItemBounties.Grow(1, 400, 1, new[] { 100, 300, 1500, 4000, 10000, 25000 }, 4), "lowered below the count: the next completion grows it");
+            Assert.AreEqual((1, 200, 0), ItemBounties.Grow(1, 200, 5, Array.Empty<int>(), 4), "no steps (empty or unreadable): not counted, and kept");
+            Assert.AreEqual((0, 10, 0), ItemBounties.Grow(0, 10, 5, OwnerSteps, 10), "item_bounty_max_active already 10: no room to grow");
+            Assert.AreEqual((2, 0, 0), ItemBounties.Grow(2, 0, 5, OwnerSteps, 8), "8 + 2 = 10: full");
+            Assert.AreEqual((2, 0, 1), ItemBounties.Grow(1, 499, 1, OwnerSteps, 8), "8 + 1 = 9 still grows the 10th");
+            Assert.AreEqual((0, 5, 0), ItemBounties.Grow(-3, -7, 5, OwnerSteps, 4), "bad stored values read as 0");
+            Assert.AreEqual((0, 0, 0), ItemBounties.Grow(0, 0, 0, OwnerSteps, 4), "nothing completed: nothing changes");
+            Assert.AreEqual((7, 0, 0), ItemBounties.Grow(7, 0, 5, OwnerSteps, 2), "more slots than steps (steps cut later): kept, nothing counted");
+
+            Assert.AreEqual(ItemBounties.MaxSlots, ItemBounties.MaxActive(4, 99), "never past MaxSlots");
+            Assert.AreEqual(4, ItemBounties.MaxActive(4, -2), "a bad stored value adds nothing");
+            Assert.AreEqual(5, ItemBounties.MaxActive(0, 4), "item_bounty_max_active is held to 1 first");
+            Assert.AreEqual(ItemBounties.MaxSlots, ItemBounties.MaxActive(long.MaxValue, 4), "no overflow");
+        }
+
+        /// <summary>
+        /// What the ledger, /bounty and the growth message say: the next slot's number and count (en-US grouping), nothing
+        /// once the ledger can't grow, and a grown slot on the ledger's page. Plain ASCII, "\n" only.
+        /// </summary>
+        [TestMethod]
+        public void Growth_Texts()
+        {
+            InEnUs(() =>
+            {
+                Assert.AreEqual("Next slot (#5): 12 of 100 bounties completed", ItemBounties.GrowthLine(0, 12, OwnerSteps, 4));
+                Assert.AreEqual("Next slot (#6): 0 of 500 bounties completed", ItemBounties.GrowthLine(1, 0, OwnerSteps, 4));
+                Assert.AreEqual("Next slot (#10): 24,999 of 25,000 bounties completed", ItemBounties.GrowthLine(5, 24999, OwnerSteps, 4));
+                Assert.IsNull(ItemBounties.GrowthLine(6, 0, OwnerSteps, 4), "every step grown");
+                Assert.IsNull(ItemBounties.GrowthLine(0, 0, Array.Empty<int>(), 4), "no steps");
+                Assert.AreEqual("Next slot (#6): 300 of 300 bounties completed", ItemBounties.GrowthLine(1, 400, new[] { 100, 300 }, 4),
+                    "a count past a lowered step shows as the step");
+
+                Assert.AreEqual("Your Bounty Ledger grew slot #5! You can now have 5 bounties going at once. Complete 500 more bounties to grow slot #6.",
+                    ItemBounties.GrewText(1, OwnerSteps, 4));
+                Assert.AreEqual("Your Bounty Ledger grew slot #10! You can now have 10 bounties going at once - it can't grow any further.",
+                    ItemBounties.GrewText(6, OwnerSteps, 4));
+
+                var growth = ItemBounties.GrowthLine(2, 1234, OwnerSteps, 4);
+                var page = ItemBounties.SummaryPage(TwoGoing(), 6, true, growth).Split('\n');
+                Assert.AreEqual("Bounties going: 2 of 6", page[0]);
+                CollectionAssert.Contains(page, "#6  empty", "a grown slot is on the page");
+                CollectionAssert.Contains(page, "Next slot (#7): 1,234 of 1,500 bounties completed");
+                CollectionAssert.Contains(ItemBounties.LedgerDescription(TwoGoing(), 6, true, growth).Split('\n'), "Next slot (#7): 1,234 of 1,500 bounties completed.");
+                StringAssert.EndsWith(ItemBounties.LedgerChatLine(TwoGoing(), 6, growth), "64%. Next slot (#7): 1,234 of 1,500 bounties completed.");
+                StringAssert.EndsWith(ItemBounties.LedgerChatLine(new Dictionary<string, ItemBounties.Slot>(), 6, growth),
+                    "then click the ledger. Next slot (#7): 1,234 of 1,500 bounties completed.");
+                Assert.IsFalse(ItemBounties.SummaryPage(TwoGoing(), 10, true).Contains("Next slot"), "a ledger that can't grow says nothing about it");
+                CollectionAssert.Contains(ItemBounties.SummaryPage(TwoGoing(), 10, true).Split('\n'), "#10  empty", "two-digit slot");
+
+                StringAssert.Contains(ItemBounties.Describe(VodMystery("1"), 6), "You can have up to 6 bounties going at once", "the examiner's own cap");
+                StringAssert.Contains(ItemBounties.Describe(VodMystery("1")), "You can have up to 4 bounties going at once", "no examiner: item_bounty_max_active");
+
+                foreach (var t in new[] { growth, ItemBounties.GrewText(1, OwnerSteps, 4), ItemBounties.GrewText(6, OwnerSteps, 4), string.Join("\n", page) })
+                {
+                    Assert.IsFalse(t.Contains('\r'), "no carriage return: the client draws it as a music note");
+                    Assert.IsTrue(t.All(c => c < 128), $"non-ASCII in: {t}");
+                }
+            });
         }
 
         /// <summary>The slots shown: #1 up to the cap, then any slot above it still holding a bounty; cap 0 = only the filled ones.</summary>
@@ -1001,14 +1158,23 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void TrackerWire_BuildDisplay()
         {
-            // item_bounty_max_active at its default (4): slots #1-#4 exist
+            // item_bounty_max_active at its default (4), a ledger that hasn't grown: slots #1-#4 exist
             var v = ItemBounties.DataVersion;
+            var cap = ItemBounties.MaxActiveNow;
             Assert.AreEqual($"{v}|1,2,3,4;1|empty;2|empty;3|empty;4|empty",
-                ItemBounties.BuildDisplay(new Dictionary<string, ItemBounties.Slot>()));
+                ItemBounties.BuildDisplay(new Dictionary<string, ItemBounties.Slot>(), cap));
+
+            // a ledger grown one slot (item_bounty_ledger_growth): #5 exists too - the same v3, readers take the slots from the header
+            Assert.AreEqual($"{v}|1,2,3,4,5;1|empty;2|empty;3|empty;4|empty;5|empty",
+                ItemBounties.BuildDisplay(new Dictionary<string, ItemBounties.Slot>(), ItemBounties.MaxActive(4, 1)));
+            var ten = ItemBounties.BuildDisplay(new Dictionary<string, ItemBounties.Slot> { ["10"] = VodMystery("10") }, ItemBounties.MaxSlots).Split(';');
+            Assert.AreEqual($"{v}|1,2,3,4,5,6,7,8,9,10", ten[0], "fully grown: #1-#10, in number order");
+            Assert.AreEqual(11, ten.Length);
+            StringAssert.StartsWith(ten[10], "10|0|");
 
             var s = VodMystery("3");
             s.Name = "x;y|z";
-            var parts = ItemBounties.BuildDisplay(new Dictionary<string, ItemBounties.Slot> { ["3"] = s }).Split(';');
+            var parts = ItemBounties.BuildDisplay(new Dictionary<string, ItemBounties.Slot> { ["3"] = s }, cap).Split(';');
             Assert.AreEqual(5, parts.Length, "the header and four slots, whatever the name holds");
             Assert.AreEqual($"{v}|1,2,3,4", parts[0]);
             Assert.AreEqual("1|empty", parts[1]);
@@ -1018,7 +1184,7 @@ namespace ACE.Server.Tests
             Assert.AreEqual("4|empty", parts[4]);
 
             // a bounty in a slot above the cap (the cap was lowered after it started) is still on the wire, after #1-#4
-            var high = ItemBounties.BuildDisplay(new Dictionary<string, ItemBounties.Slot> { ["6"] = VodMystery("6") }).Split(';');
+            var high = ItemBounties.BuildDisplay(new Dictionary<string, ItemBounties.Slot> { ["6"] = VodMystery("6") }, cap).Split(';');
             Assert.AreEqual($"{v}|1,2,3,4,6", high[0]);
             Assert.AreEqual(6, high.Length);
             StringAssert.StartsWith(high[5], "6|0|");
