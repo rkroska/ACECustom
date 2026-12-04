@@ -1,0 +1,389 @@
+using System.Collections.Generic;
+using System.Linq;
+
+using ACE.Entity.Enum;
+using ACE.Entity.Models;
+using ACE.Server.Managers.ZoneControl;
+using ACE.Server.WorldObjects;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace ACE.Server.Tests
+{
+    /// <summary>
+    /// Earned augmentation gems (owner 2026-12-04, '/zonecontrol triune gemloot on'): the seven gems, what one gem and
+    /// /usegems save (the luminance NPC's own price, gem by gem, and the Ancient Statue's coins - "the checks need to be
+    /// absolutely perfect"), how far carried gems reach, what /usegems does with every stack, and the stacks of 1,000.
+    /// Pure rules.
+    /// </summary>
+    [TestClass]
+    public class AugGemsTests
+    {
+        // ---- the seven gems --------------------------------------------------------------------------------------------
+
+        [TestMethod]
+        public void The_Seven_Gems_Line_Up_With_The_Augs_The_School_Gems_And_The_Npc_Gems()
+        {
+            CollectionAssert.AreEqual(new[] { "Creature", "Item", "Life", "War", "Void", "Melee", "Missile" }, AugGems.Kinds.Select(k => k.Name).ToArray());
+            for (var i = 0; i < AugGems.Kinds.Length; i++)
+            {
+                Assert.AreEqual(i, AugGems.Kinds[i].Counter, "Kinds and AugPool.Counters share one order");
+                Assert.AreEqual(AugGems.Kinds[i].Name, AugGems.Kinds[i].Aug.Name);
+                Assert.AreEqual(AugGems.Kinds[i].IsSchool, AugGems.Kinds[i].Aug.IsSchool);
+            }
+
+            // the attack schools keep their gems
+            foreach (var s in SchoolGems.Schools)
+            {
+                var k = AugGems.ForGem(s.GemWcid);
+                Assert.IsNotNull(k, s.Name);
+                Assert.AreEqual(s.Name, k.Name);
+                Assert.AreEqual(s.GemName, k.GemName);
+                Assert.AreEqual(AugGems.CounterOf(s.AugCount), k.Counter);
+            }
+
+            CollectionAssert.AreEqual(new uint[] { 98760550, 98760551, 98760552 }, AugGems.Kinds.Take(3).Select(k => k.GemWcid).ToArray());
+            Assert.AreEqual(7, AugGems.Kinds.Select(k => k.GemWcid).Distinct().Count());
+            // the luminance NPC's 1x gems (EmoteManager, PromptAddAugment: the gem a 1x purchase uses up)
+            CollectionAssert.AreEqual(new uint[] { 300005, 300006, 300007, 300008, 300009, 2003002, 2003003 }, AugGems.Kinds.Select(k => k.PurchaseGemWcid).ToArray());
+            // the Aug Planner's GEM_COINS (the Ancient Statue's price): only a stand-in when the weenies cannot be read
+            CollectionAssert.AreEqual(new long[] { 3, 18, 12, 5, 5, 5, 5 }, AugGems.Kinds.Select(k => k.FallbackCoins).ToArray());
+
+            Assert.IsNull(AugGems.ForGem(777700053), "the old +10 school gem is not an earned gem");
+            Assert.AreEqual(-1, AugGems.IndexOfGem(300005), "the luminance NPC's gem is not an earned gem");
+        }
+
+        // ---- luminance saved: the luminance NPC's own charge, gem by gem -------------------------------------------------
+
+        /// <summary>The NPC's steps, copied from its PromptAddAugment cases (EmoteManager): X4, X8, X16, X24.</summary>
+        private static readonly Dictionary<string, long[]> NpcSteps = new()
+        {
+            ["Creature"] = new long[] { 2750, 4000, 4750, 5250 },
+            ["Item"] = new long[] { 1250, 2000, 3000, 3500 },
+            ["Life"] = new long[] { 1000, 2000, 3000, 3750 },
+            ["War"] = new long[] { 1750, 2500, 3000, 3750 },
+            ["Void"] = new long[] { 1750, 2500, 3000, 3750 },
+            ["Melee"] = new long[] { 1750, 2500, 3000, 3750 },
+            ["Missile"] = new long[] { 1750, 2500, 3000, 3750 },
+        };
+
+        /// <summary>The NPC's numbers today (its gems' emotes; AugPool keeps the same copy), percent as an exact decimal.</summary>
+        private static readonly Dictionary<string, (double Base, double Pct, decimal PctExact)> NpcNumbers = new()
+        {
+            ["Creature"] = (750_000, 0.3, 0.3m),
+            ["Item"] = (1_000_000, 0.65, 0.65m),
+            ["Life"] = (975_000, 0.95, 0.95m),
+            ["War"] = (750_000, 0.4, 0.4m),
+            ["Void"] = (800_000, 0.6, 0.6m),
+            ["Melee"] = (750_000, 0.4, 0.4m),
+            ["Missile"] = (750_000, 0.4, 0.4m),
+        };
+
+        /// <summary>One 1x purchase at the luminance NPC, line for line as its PromptAddAugment case does it (augCount 1).</summary>
+        private static long NpcOneGem(double baseCost, double percentIncrease, long priceFrom, long[] steps)
+        {
+            double totalCost = 0;
+            for (int i = 0; i < 1; i++)
+            {
+                long currentAugCount = priceFrom + i;
+                double augCost = baseCost + (currentAugCount * (baseCost * (1 + percentIncrease)));
+                double multiplier = 1.0;
+                if (currentAugCount >= steps[3])
+                    multiplier = 24;
+                else if (currentAugCount >= steps[2])
+                    multiplier = 16;
+                else if (currentAugCount >= steps[1])
+                    multiplier = 8;
+                else if (currentAugCount >= steps[0])
+                    multiplier = 4;
+                totalCost += augCost * multiplier;
+            }
+            return (long)totalCost;   // SpendLuminance((long)totalCost)
+        }
+
+        /// <summary>The same price in exact decimal arithmetic: no rounding anywhere.</summary>
+        private static decimal Exact(double baseCost, decimal pct, long n, long[] steps)
+        {
+            var mult = n >= steps[3] ? 24m : n >= steps[2] ? 16m : n >= steps[1] ? 8m : n >= steps[0] ? 4m : 1m;
+            var b = (decimal)baseCost;
+            return (b + n * (b * (1m + pct))) * mult;
+        }
+
+        [TestMethod]
+        public void The_Price_Steps_Are_The_Npcs()
+        {
+            foreach (var k in AugGems.Kinds)
+            {
+                var s = NpcSteps[k.Name];
+                CollectionAssert.AreEqual(s, new[] { k.Aug.X4, k.Aug.X8, k.Aug.X16, k.Aug.X24 }, k.Name);
+                Assert.AreEqual(NpcNumbers[k.Name].Base, k.Aug.Base, k.Name);
+                Assert.AreEqual(NpcNumbers[k.Name].Pct, k.Aug.Pct, k.Name);
+            }
+        }
+
+        [TestMethod]
+        public void One_Gem_Saves_Exactly_What_The_Npc_Charges_For_That_Aug()
+        {
+            // every count from 0 to 12,000 (past every step and every tier end to T25), every aug
+            foreach (var k in AugGems.Kinds)
+            {
+                var (b, p, pExact) = NpcNumbers[k.Name];
+                var steps = NpcSteps[k.Name];
+                for (long n = 0; n <= 12_000; n++)
+                {
+                    var saved = AugGems.Luminance(b, p, k.Aug, n, 1);
+                    Assert.AreEqual(NpcOneGem(b, p, n, steps), saved, $"{k.Name} at {n}: the NPC's own charge");
+                    Assert.AreEqual(Exact(b, pExact, n, steps), (decimal)saved, $"{k.Name} at {n}: no rounding anywhere");
+                }
+            }
+        }
+
+        [TestMethod]
+        public void Many_Gems_Save_The_Sum_Of_The_Npcs_Charges()
+        {
+            foreach (var k in AugGems.Kinds)
+            {
+                var (b, p, _) = NpcNumbers[k.Name];
+                var steps = NpcSteps[k.Name];
+                foreach (var (from, count) in new (long From, long Count)[] { (0, 1), (0, 4000), (1240, 25), (2490, 20), (3740, 20), (3990, 20), (4000, 1000), (5240, 30), (6000, 1000) })
+                {
+                    long sum = 0;
+                    for (var n = from; n < from + count; n++)
+                        sum += NpcOneGem(b, p, n, steps);
+                    Assert.AreEqual(sum, AugGems.Luminance(b, p, k.Aug, from, count), $"{k.Name} {from} + {count}");
+                }
+            }
+
+            // worked out by hand (and in a separate exact-fraction check)
+            var c = AugGems.Kinds[0];
+            Assert.AreEqual(750_000L, AugGems.Luminance(750_000, 0.3, c.Aug, 0, 1), "Creature 0: the base");
+            Assert.AreEqual(1_725_000L, AugGems.Luminance(750_000, 0.3, c.Aug, 1, 1), "750,000 + 1 x 975,000");
+            Assert.AreEqual(51_375_000L, AugGems.Luminance(750_000, 0.3, c.Aug, 0, 10), "10 x 750,000 + 45 x 975,000");
+            Assert.AreEqual(10_728_000_000L, AugGems.Luminance(750_000, 0.3, c.Aug, 2750, 1), "(750,000 + 2,750 x 975,000) x 4");
+            Assert.AreEqual(152_106_300_000_000L, AugGems.Luminance(750_000, 0.3, c.Aug, 6000, 1000), "Creature 6,000 -> 7,000 (T16), x24");
+            Assert.AreEqual(10_315_850_000L, AugGems.Luminance(1_000_000, 0.65, AugGems.Kinds[1].Aug, 1249, 2), "Item 1,249 (x1) + 1,250 (x4)");
+            Assert.AreEqual(178_204_200_000_000L, AugGems.Luminance(1_000_000, 0.65, AugGems.Kinds[1].Aug, 4000, 1000), "Item 4,000 -> 5,000");
+            Assert.AreEqual(205_335_585_000_000L, AugGems.Luminance(975_000, 0.95, AugGems.Kinds[2].Aug, 4000, 1000), "Life 4,000 -> 5,000");
+            Assert.AreEqual(113_405_400_000_000L, AugGems.Luminance(750_000, 0.4, AugGems.Kinds[3].Aug, 4000, 1000), "War 4,000 -> 5,000");
+            Assert.AreEqual(138_243_840_000_000L, AugGems.Luminance(800_000, 0.6, AugGems.Kinds[4].Aug, 4000, 1000), "Void 4,000 -> 5,000");
+            Assert.AreEqual(0L, AugGems.Luminance(750_000, 0.3, c.Aug, 6000, 0), "no gems, nothing saved");
+        }
+
+        // ---- coins saved: the Ancient Statue's price of the 1x gems -------------------------------------------------------
+
+        [TestMethod]
+        public void Coins_Saved_Are_The_Statues_Price_Of_The_Same_1x_Gems()
+        {
+            // the statue: SellPrice 1.0, Enlightened Coins; a 1x gem's Value is its price (Vendor.SellCostFor)
+            Assert.AreEqual(360L, AugGems.Coins(120, 1.0, 3, ItemType.Gem), "120 Creature gems x 3");
+            Assert.AreEqual(18L, AugGems.Coins(1, null, 18, ItemType.Gem), "no SellPrice = the vendor's 1.0");
+            Assert.AreEqual(12_000L, AugGems.Coins(1000, 1.0, 12, ItemType.Gem), "1,000 Life gems x 12");
+            Assert.AreEqual(0L, AugGems.Coins(0, 1.0, 5, ItemType.Gem));
+            foreach (var value in new[] { 1, 3, 5, 12, 18, 36, 50, 100 })
+                foreach (var sell in new double?[] { null, 1.0, 1.1, 1.5, 2.0 })
+                    Assert.AreEqual(7 * Vendor.SellCostFor(sell, value, ItemType.Gem), AugGems.Coins(7, sell, value, ItemType.Gem), $"value {value}, sell {sell}");
+
+            Assert.AreEqual(360L, new AugGems.Price(750_000, 0.3, 1.0, 3, ItemType.Gem, 99).CoinsFor(120), "read from the weenies");
+            Assert.AreEqual(35L, new AugGems.Price(750_000, 0.4, null, null, null, 5).CoinsFor(7), "the stand-in only without weenies");
+        }
+
+        // ---- the NPC's price row ------------------------------------------------------------------------------------------
+
+        private static PropertiesEmoteAction Row(string message, int? amount, double? percent, EmoteType type = EmoteType.PromptAddAugment)
+            => new PropertiesEmoteAction { Type = (uint)type, Delay = 0, Extent = 0, Message = message, TestString = "", Amount = amount, Percent = percent };
+
+        private static PropertiesEmote Set(EmoteCategory category, params PropertiesEmoteAction[] rows)
+            => new PropertiesEmote { Category = category, Probability = 1, Quest = "", PropertiesEmoteAction = rows.ToList() };
+
+        [TestMethod]
+        public void The_Price_Row_Is_The_One_The_Npc_Picks()
+        {
+            var gem = new Weenie
+            {
+                WeenieClassId = 300005,
+                ClassName = "test-creature-gem",
+                WeenieType = WeenieType.Gem,
+                PropertiesEmote = new List<PropertiesEmote>
+                {
+                    Set(EmoteCategory.Use, Row("Creature", 500_000, 0.25)),                    // an old duplicate set
+                    Set(EmoteCategory.Use, Row(" creature ", 750_000, 0.3)),                    // trimmed, any case
+                    Set(EmoteCategory.Refuse, Row("Creature", 9_000_000, 9)),                  // not a Use set
+                    Set(EmoteCategory.Use, Row("Item", 8_000_000, 8)),                         // another aug
+                    Set(EmoteCategory.Use, Row("Creature", 7_000_000, 7, EmoteType.Act)),      // not the price emote
+                },
+            };
+            var row = AugGems.PriceRow(gem, "Creature");
+            Assert.AreEqual(750_000, row.Amount, "the highest Amount among the matching rows");
+            Assert.AreEqual(0.3, row.Percent);
+
+            gem.PropertiesEmote.Add(Set(EmoteCategory.Use, Row("Creature", 750_000, 0.35)));
+            Assert.AreEqual(0.35, AugGems.PriceRow(gem, "Creature").Percent, "a tie on Amount: the higher Percent");
+
+            Assert.IsNull(AugGems.PriceRow(gem, "Life"));
+            Assert.IsNull(AugGems.PriceRow(null, "Creature"));
+        }
+
+        // ---- carried gems -------------------------------------------------------------------------------------------------
+
+        [TestMethod]
+        public void Carried_Gems_Reach_Lowest_End_First_Each_Up_To_Its_Own_End()
+        {
+            Assert.AreEqual(4499L, AugGems.Reach(4490, new[] { (4500L, 9L) }));
+            Assert.AreEqual(4500L, AugGems.Reach(4490, new[] { (4500L, 10L) }), "490 + 10: the end");
+            Assert.AreEqual(4500L, AugGems.Reach(4490, new[] { (4500L, 25L) }), "a pile never passes its own end");
+            Assert.AreEqual(4505L, AugGems.Reach(4505, new (long, long)[0]), "no gems: the count");
+            Assert.AreEqual(4990L, AugGems.Reach(4990, new[] { (4500L, 20L) }), "spent lower-tier gems add nothing");
+            Assert.AreEqual(4999L, AugGems.Reach(4990, new[] { (4500L, 20L), (5000L, 9L) }));
+            Assert.AreEqual(4950L, AugGems.Reach(4450, new[] { (5000L, 450L), (4500L, 100L) }), "order in = any; used lowest end first");
+            Assert.AreEqual(5000L, AugGems.Reach(4000, new[] { (5000L, 300L), (4500L, 600L), (5000L, 400L) }), "4,500, then 5,000");
+            Assert.AreEqual(4000L, AugGems.Reach(4000, new[] { (5000L, 0L) }), "an empty pile");
+        }
+
+        // ---- /usegems -------------------------------------------------------------------------------------------------------
+
+        private const uint Me = 0x50000001, Them = 0x50000002;
+
+        private static long[] Power(long creature = 6000, long item = 4000, long life = 4000, long war = 4000, long voidc = 4000, long melee = 4000, long missile = 4000)
+            => new[] { creature, item, life, war, voidc, melee, missile };
+
+        [TestMethod]
+        public void UseGems_Uses_Every_Gem_With_Room_And_Crumbles_What_Can_Never_Add()
+        {
+            var stacks = new List<AugGems.GemStack>
+            {
+                new(0, 1, 120, Me, 16, 7000),     // Creature: room for all
+                new(3, 2, 1000, Me, 16, 5000),    // War: 4,000 -> 5,000 exactly
+                new(3, 3, 5, Me, 16, 5000),       // War: no room left - crumbles
+                new(1, 4, 800, Me, 16, 5000),     // Item: 4,900 + 800 > 5,000 -> 100 used, 700 crumble
+                new(2, 5, 10, Them, 16, 5000),    // someone else's: crumbles
+                new(4, 6, 50, 0, 0, 0),           // an old unstamped gem: left alone
+            };
+            var takes = AugGems.Decide(Me, Power(item: 4900), stacks);
+            Assert.AreEqual(new AugGems.GemTake(120, 0, false), takes[0]);
+            Assert.AreEqual(new AugGems.GemTake(1000, 0, false), takes[1]);
+            Assert.AreEqual(new AugGems.GemTake(0, 5, false), takes[2]);
+            Assert.AreEqual(new AugGems.GemTake(100, 700, false), takes[3]);
+            Assert.AreEqual(new AugGems.GemTake(0, 10, true), takes[4]);
+            Assert.AreEqual(new AugGems.GemTake(0, 0, false), takes[5]);
+        }
+
+        [TestMethod]
+        public void UseGems_Uses_The_Lowest_End_First()
+        {
+            // T15 Creature gems end at 6,500, T16 ones at 7,000: from 6,450 the T15 stack goes first and only 50 of it fit
+            var stacks = new List<AugGems.GemStack>
+            {
+                new(0, 10, 600, Me, 16, 7000),
+                new(0, 11, 200, Me, 15, 6500),
+            };
+            var takes = AugGems.Decide(Me, Power(creature: 6450), stacks);
+            Assert.AreEqual(new AugGems.GemTake(50, 150, false), takes[1], "T15: 50 to 6,500, the rest can never add");
+            Assert.AreEqual(new AugGems.GemTake(500, 100, false), takes[0], "T16: 6,500 -> 7,000");
+
+            // already past an end: that whole stack crumbles, the next one still works
+            takes = AugGems.Decide(Me, Power(creature: 6600), stacks);
+            Assert.AreEqual(new AugGems.GemTake(0, 200, false), takes[1]);
+            Assert.AreEqual(new AugGems.GemTake(400, 200, false), takes[0]);
+        }
+
+        [TestMethod]
+        public void UseGems_Keeps_Each_Aug_To_Its_Own_Count()
+        {
+            var stacks = new List<AugGems.GemStack>
+            {
+                new(3, 20, 10, Me, 16, 5000),
+                new(4, 21, 10, Me, 16, 5000),
+                new(5, 22, 10, Me, 16, 5000),
+            };
+            var takes = AugGems.Decide(Me, Power(war: 4995, voidc: 4000, melee: 5000), stacks);
+            Assert.AreEqual(new AugGems.GemTake(5, 5, false), takes[0]);
+            Assert.AreEqual(new AugGems.GemTake(10, 0, false), takes[1]);
+            Assert.AreEqual(new AugGems.GemTake(0, 10, false), takes[2]);
+            Assert.AreEqual(0, AugGems.Decide(Me, Power(), new List<AugGems.GemStack>()).Length);
+        }
+
+        // ---- stacks of 1,000 ----------------------------------------------------------------------------------------------
+
+        [TestMethod]
+        public void Gems_Only_Share_A_Stack_With_The_Same_Earner_And_Tier()
+        {
+            Assert.IsTrue(AugGems.StampsMatch((Me, 16), (Me, 16)));
+            Assert.IsFalse(AugGems.StampsMatch((Me, 16), (Me, 15)), "another tier has another end");
+            Assert.IsFalse(AugGems.StampsMatch((Me, 16), (Them, 16)), "another earner");
+            Assert.IsFalse(AugGems.StampsMatch((Me, 16), null), "earned and retired never mix");
+            Assert.IsTrue(AugGems.StampsMatch(null, null), "retired gems stack with each other");
+        }
+
+        [TestMethod]
+        public void A_Drop_Is_Made_In_Stacks_Of_At_Most_1000()
+        {
+            CollectionAssert.AreEqual(new[] { 1000, 1000, 345 }, AugGems.StackSizes(2345, AugGems.MaxStack));
+            CollectionAssert.AreEqual(new[] { 1000 }, AugGems.StackSizes(1000, 1000));
+            CollectionAssert.AreEqual(new[] { 1 }, AugGems.StackSizes(1, 1000));
+            CollectionAssert.AreEqual(new int[0], AugGems.StackSizes(0, 1000));
+            CollectionAssert.AreEqual(new[] { 1, 1, 1 }, AugGems.StackSizes(3, 1), "a gem that does not stack: one at a time");
+            Assert.AreEqual(1000, AugGems.MaxStack);
+        }
+
+        [TestMethod]
+        public void A_Kills_Drop_Counts_Gems_Per_Aug()
+        {
+            var drop = new AugGems.Drop(16);
+            Assert.IsFalse(drop.Any);
+            drop.Add(0);
+            drop.Add(3, 2);
+            drop.Add(3);
+            drop.Add(9);       // no such aug: ignored
+            drop.Add(1, 0);    // nothing
+            Assert.IsTrue(drop.Any);
+            CollectionAssert.AreEqual(new long[] { 1, 0, 0, 3, 0, 0, 0 }, drop.Gems);
+            Assert.AreEqual(16, drop.Tier);
+        }
+
+        // ---- where a gem ends -------------------------------------------------------------------------------------------
+
+        [TestMethod]
+        public void A_Gem_Works_Up_To_The_End_Of_The_Tier_It_Dropped_At()
+        {
+            var cfg = TriuneEarning.Defaults();
+            long End(int tier, int kind) => AugGems.Ceiling(cfg, tier, AugGems.Kinds[kind]);
+            Assert.AreEqual(7000L, End(16, 0), "Creature at T16");
+            Assert.AreEqual(5000L, End(16, 1), "Item at T16");
+            Assert.AreEqual(5000L, End(16, 2), "Life at T16");
+            Assert.AreEqual(5000L, End(16, 3), "War at T16");
+            Assert.AreEqual(6500L, End(15, 0));
+            Assert.AreEqual(4500L, End(15, 6), "Missile at T15");
+            Assert.AreEqual(3000L, End(12, 4), "Void at T12 (the Item / Life ladder)");
+            Assert.AreEqual(4500L, End(11, 0), "Creature at T11");
+            // the T15+ attack-skill gains stop at GemCeiling, the kill roll at the tier's end: the same number by default
+            for (var t = 15; t <= 25; t++)
+                Assert.AreEqual(TriuneEarning.GemCeiling(cfg, t), End(t, 3), $"T{t}");
+        }
+
+        // ---- the words ----------------------------------------------------------------------------------------------------
+
+        private static void AssertAscii(string s)
+        {
+            Assert.IsTrue(s.All(ch => ch < 128), s);
+            Assert.IsFalse(s.Contains('\r'), "no carriage returns: the client draws them");
+        }
+
+        [TestMethod]
+        public void The_Yes_No_Says_What_The_Gems_Save_And_Names_UseGems()
+        {
+            var one = AugGems.OneGemText(AugGems.Kinds[0], 152_106_300_000_000, 3);
+            Assert.AreEqual("You are about to use 1 Gem of Creature Augmentation. This will save you 152,106,300,000,000 luminance and 3 Enlightened Coins."
+                + "\n\nYou can use all of your augmentation gems at once with /usegems.", one);
+            AssertAscii(one);
+
+            var all = AugGems.AllGemsText(1234, 51_375_000, 3702, 5, 2);
+            Assert.AreEqual("You are about to use 1,234 gems. This will save you 51,375,000 luminance and 3,702 Enlightened Coins."
+                + "\n5 gems can add nothing more and will crumble.\n2 gems earned by someone else will crumble.", all);
+            AssertAscii(all);
+
+            Assert.AreEqual("You are about to use 1 gem. This will save you 750,000 luminance and 3 Enlightened Coins.", AugGems.AllGemsText(1, 750_000, 3, 0, 0));
+            Assert.AreEqual("None of your gems can add anything more.\n1 gem can add nothing more and will crumble.", AugGems.AllGemsText(0, 0, 0, 1, 0));
+            AssertAscii(AugGems.RetiredGemLine);
+        }
+    }
+}

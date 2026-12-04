@@ -510,6 +510,11 @@ namespace ACE.Server.Command.Handlers
             // one message per line: the client is not relied on to break a line inside one message
             foreach (var line in ACE.Server.Managers.ZoneControl.TriuneEarning.StatusLines(player))
                 Say(line);
+
+            // earned augmentation gems carried (owner 2026-12-04): /usegems uses them all
+            var gemsLine = ACE.Server.Managers.ZoneControl.AugGems.CarriedLine(player);
+            if (gemsLine != null)
+                Say(gemsLine);
         }
 
         [CommandHandler("augs", AccessLevel.Player, CommandHandlerFlag.None, "Shows your augmentations and this week's hunting rewards", "")]

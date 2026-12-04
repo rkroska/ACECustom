@@ -234,7 +234,7 @@ namespace ACE.Server.Managers.ZoneControl
             }
             try
             {
-                SchoolGems.RenameHeldGems(player);
+                AugGems.UpdateHeldGems(player);   // the gem renames, and stacks of 1,000 (PR #624, owner 2026-12-04)
                 TriuneEarning.PushHuntState(player, full: true, send: false);
             }
             catch (Exception ex)

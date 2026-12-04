@@ -213,25 +213,30 @@ namespace ACE.Server.Managers.ZoneControl
 
         // ---- the player (player thread) ---------------------------------------------------------------------------------
 
-        private static long[] PowerCounts(Player player) => Counters.Select(c => c.Power(player)).ToArray();
-
         private static long[] Targets(TriuneEarning.Config cfg, int tier) => Counters.Select(c => Target(cfg, tier, c)).ToArray();
 
-        /// <summary>The value this player still needs to fill all seven to the tier's targets.</summary>
+        /// <summary>The value this player still needs to fill all seven to the tier's targets (with 'gemloot on', counting the
+        /// player's carried gems as used: AugGems.EarnCounts).</summary>
         public static double NeedLeft(Player player, TriuneEarning.Config cfg, int tier)
         {
+            var counts = AugGems.EarnCounts(player, cfg);
             var total = 0.0;
-            foreach (var c in Counters)
+            for (var i = 0; i < Counters.Length; i++)
             {
-                var need = Need(c, c.Power(player), Target(cfg, tier, c)) - (player.GetProperty(c.CarryProperty) ?? 0);
+                var c = Counters[i];
+                var need = Need(c, counts[i], Target(cfg, tier, c)) - (player.GetProperty(c.CarryProperty) ?? 0);
                 if (need > 0)
                     total += need;
             }
             return total;
         }
 
-        /// <summary>True while at least one counter is below this tier's target.</summary>
-        public static bool CanEarn(Player player, TriuneEarning.Config cfg, int tier) => Counters.Any(c => c.Power(player) < Target(cfg, tier, c));
+        /// <summary>True while at least one counter is below this tier's target (carried gems counted while gems drop).</summary>
+        public static bool CanEarn(Player player, TriuneEarning.Config cfg, int tier)
+        {
+            var counts = AugGems.EarnCounts(player, cfg);
+            return Counters.Where((c, i) => counts[i] < Target(cfg, tier, c)).Any();
+        }
 
         /// <summary>Drops every carry (the own tier changed, or a reset).</summary>
         public static void ClearCarries(Player player)
@@ -242,15 +247,17 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>
         /// One own-tier kill on a pool tier: adds its value, writes every gain straight onto the aug (stored count + gain - the
-        /// power count also holds a retired counter, which is never written back) and sends one chat line for the kill.
+        /// power count also holds a retired counter, which is never written back) and sends one chat line for the kill. With
+        /// 'gemloot on' (<paramref name="drop"/> given, owner 2026-12-04) every gain drops as gems instead, priced and capped with
+        /// the player's carried gems counted as used (AugGems.EarnCounts).
         /// </summary>
-        public static void Grant(Player player, TriuneEarning.Config cfg, int tier, TriuneTierRow row, double killsBefore)
+        public static void Grant(Player player, TriuneEarning.Config cfg, int tier, TriuneTierRow row, double killsBefore, AugGems.Drop drop = null)
         {
             var value = KillValue(cfg, row, killsBefore);
             if (!(value > 0))
                 return;
 
-            var counts = PowerCounts(player);
+            var counts = AugGems.EarnCounts(player, cfg, drop);
             var carries = Counters.Select(c => player.GetProperty(c.CarryProperty) ?? 0).ToArray();
             var gained = Spend(value, counts, carries, Targets(cfg, tier), Counters);
 
@@ -265,6 +272,11 @@ namespace ACE.Server.Managers.ZoneControl
 
                 if (gained[i] <= 0)
                     continue;
+                if (drop != null)
+                {
+                    drop.Add(i, gained[i]);   // gems for the corpse instead of the gains
+                    continue;
+                }
                 var stored = (player.GetProperty(c.AugProperty) ?? 0) + gained[i];
                 player.SetProperty(c.AugProperty, stored);
                 SendCount(player, c.AugProperty, stored);

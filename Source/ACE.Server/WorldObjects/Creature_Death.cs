@@ -25,14 +25,13 @@ namespace ACE.Server.WorldObjects
 
         private bool onDeathEntered = false;
 
-        /// <summary>School gems (CodeRabbit #590): the killer's Triune week count BEFORE this kill, taken by TriuneEarning in
-        /// OnDeath ahead of its credit, for SchoolGems.AddToCorpse's roll later on the same death. Not saved; null = not taken.</summary>
-        internal double? TriuneWeekKillsAtDeath;
+        /// <summary>Earned augmentation gems (owner 2026-12-04, 'gemloot on'): the gems the killer's credit made for this death,
+        /// waiting for the corpse (AugGems.Hand fills it, AugGems.AddToCorpse empties it into the corpse). Guarded by AugGems'
+        /// lock. Not saved.</summary>
+        internal List<ACE.Server.Managers.ZoneControl.AugGems.GemSpec> PendingAugGems;
 
-        /// <summary>The Triune settings TriuneEarning read at this death (null = not read): SchoolGems.AddToCorpse uses the same
-        /// ones, so a settings edit between the death and the corpse cannot give a kill both the direct gain and a corpse gem,
-        /// or neither.</summary>
-        internal ACE.Server.Managers.ZoneControl.TriuneEarning.Config TriuneConfigAtDeath;
+        /// <summary>True once the corpse has taken this death's gems: a credit that runs later hands its gems to the player.</summary>
+        internal bool AugGemsClosed;
 
         /// <summary>
         /// Called when a monster or player dies, in conjunction with Die()
@@ -1670,9 +1669,9 @@ namespace ACE.Server.WorldObjects
             // Zone Scaler: inject the custom bonus-currency token (independent of the loot table).
             InjectZoneBonusCurrency(zoneLoot, killer, corpse, droppedItems);
 
-            // School gems past the cap (owner 2026-11-01): the corpse owner's earned +1 school gems, on the corpse only.
-            // TriuneWeekKillsAtDeath (set by TriuneEarning in OnDeath, before its credit) is the killer's week count before this kill.
-            ACE.Server.Managers.ZoneControl.SchoolGems.AddToCorpse(this, corpse);
+            // Earned augmentation gems (owner 2026-12-04, 'gemloot on'): the gems the killer's credit handed over for this death,
+            // into the corpse (no corpse: onto the ground with the loot above)
+            ACE.Server.Managers.ZoneControl.AugGems.AddToCorpse(this, corpse, droppedItems);
 
             return droppedItems;
         }
