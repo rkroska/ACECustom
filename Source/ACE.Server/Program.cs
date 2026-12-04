@@ -434,6 +434,12 @@ namespace ACE.Server
             log.Info("Initializing PowerballManager...");
             PowerballManager.Initialize();
 
+            // after the server settings are loaded: a bonus that was on when the server stopped is put back
+            log.Info("Initializing CommunityGoalManager...");
+            ACE.Server.Managers.CommunityGoals.CommunityGoalManager.Initialize();
+            log.Info("Initializing BonusManager...");
+            ACE.Server.Managers.Bonuses.BonusManager.Initialize();
+
             log.Info("Initializing InboundMessageManager...");
             InboundMessageManager.Initialize();
 

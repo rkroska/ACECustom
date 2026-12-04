@@ -82,7 +82,7 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>The current name of a key (an old renamed name maps to its new one).</summary>
-        private static string CanonicalKey(string key) => key != null && RenamedKeys.TryGetValue(key, out var renamed) ? renamed : key;
+        public static string CanonicalKey(string key) => key != null && RenamedKeys.TryGetValue(key, out var renamed) ? renamed : key;
 
         /// <summary>Retrieve the property info by key (an old renamed key resolves to its current name).</summary>
         private static PropertyInfo? GetPropertyInfo<T>(string key) where T : notnull
@@ -290,6 +290,18 @@ namespace ACE.Server.Managers
                     return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// True when the database holds this key's latest value: not queued, and no save pass is running (a running pass has
+        /// already taken its row off the queue but may not have written it yet). False = not sure yet; never blocks.
+        /// </summary>
+        public static bool IsSavedNow(string key)
+        {
+            if (!System.Threading.Monitor.TryEnter(FlushLock))
+                return false;
+            try { return !IsPendingSave(key); }
+            finally { System.Threading.Monitor.Exit(FlushLock); }
         }
 
         /// <summary>True while a change to this config key is queued and not yet in the database.</summary>
@@ -840,6 +852,8 @@ namespace ACE.Server.Managers
         public static ConfigProperty<bool> forge_hone_enabled { get; private set; } = new(false, "Honing with hone stones (and flux). Needs forge_enabled too. FALSE = a hone stone does nothing, even at a grindstone.");
         public static ConfigProperty<bool> forge_dye_enabled { get; private set; } = new(false, "Dyes at a dye vat. Needs forge_enabled too. FALSE = a dye does nothing.");
         public static ConfigProperty<bool> forge_unbind_enabled { get; private set; } = new(false, "Unbinding oil. Needs forge_enabled too. FALSE = the oil does nothing.");
+        // Community goals (2026-11-29, CommunityGoalManager): server-wide item / quest goals that switch settings on for a while.
+        public static ConfigProperty<bool> community_goals_enabled { get; private set; } = new(true, "COMMUNITY GOALS: if FALSE, nothing counts toward any community goal and goal NPCs take nothing. Bonuses already on still end on time. Change live: /modifybool community_goals_enabled false");
         // Paragon Collector NPC (PropertyBool 56100 ParagonCollector, ParagonCollectorService). Luminance is banked as-is: no quest / enlightenment / enchantment multipliers.
         public static ConfigProperty<bool> paragon_collector_enabled { get; private set; } = new(true, "PARAGON COLLECTOR: if FALSE, every Paragon Collector NPC turns all items away. Change live: /modifybool paragon_collector_enabled false");
         public static ConfigProperty<long> paragon_collector_lum_armor { get; private set; } = new(2_000_000_000_000, "PARAGON COLLECTOR: luminance banked for one finished Paragon armor piece (level 50, ParagonArmorCompleted). 0 = the collector refuses armor. Change live: /modifylong paragon_collector_lum_armor <amount>");

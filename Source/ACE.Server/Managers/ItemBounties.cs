@@ -1006,6 +1006,9 @@ namespace ACE.Server.Managers
                 // a done mystery waiting for its reward table takes no more kills (it is already at its count)
                 var matching = slots.Values.Where(s => !IsWaitingMystery(s) && Matches(s, killTier, killRegion, creatureType)).ToList();
                 var credit = matching.Count == 0 ? 0 : killRegion != null ? 1.0 : TierRewardScale.CreditFor(player, killTier);
+                // bonus engine (Bounty Week): Bounty Ledger kills count for more, the reward stays the same; T11+ kills only
+                if (credit > 0 && killRegion == null)
+                    credit *= Bonuses.BonusEngine.Mult(Bonuses.BonusReward.BountyKills, killTier);
                 if (!(credit > 0))
                     matching.Clear();
                 if (matching.Count == 0 && !slots.Values.Any(IsWaitingMystery))
@@ -1805,7 +1808,7 @@ namespace ACE.Server.Managers
 
             var denom = ZoneStatResolver.OddsToInt(zoneLoot.Get(ZoneScaling.ZoneStat.BountyOdds, 0.0));   // 0 = unset: never
             // the region roll's and the kill credit's gate too: a kill that pays no XP or luminance drops no bounty
-            if (denom < 1 || ThreadSafeRandom.Next(1, denom) != 1 || !BountyManager.PaysBounty(killed))
+            if (denom < 1 || !RollBountyDrop(denom, TierRewardScale.KillTier(killed)) || !BountyManager.PaysBounty(killed))
                 return null;
 
             var tier = TierRewardScale.KillTier(killed);
@@ -1837,6 +1840,15 @@ namespace ACE.Server.Managers
         /// bounty region below T11 (Valley of Death, Thaelaryn Island), pays a bounty (XP, not a critter), and hits the
         /// region's ItemBountyOdds; then one of the region's bounty weenies, by drop weight.
         /// </summary>
+        /// <summary>The 1 in <paramref name="denom"/> drop roll; a live Bounty Hunt Week (bonus engine) multiplies the chance.</summary>
+        private static bool RollBountyDrop(int denom, int tier)
+        {
+            var mult = Bonuses.BonusEngine.Mult(Bonuses.BonusReward.BountyDrops, tier);
+            if (!(mult > 1.0))
+                return ThreadSafeRandom.Next(1, denom) == 1;
+            return ThreadSafeRandom.Next(0.0f, 1.0f) < Math.Min(1.0, mult / denom);
+        }
+
         public static WorldObject TryRollRegionDrop(Creature killed, string killerName)
         {
             if (!ServerConfig.item_bounty_enabled.Value || killed == null || killed is Player)

@@ -4072,6 +4072,15 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
+            // Community goal NPC: the client is told the give failed (the item stays put), then the goal takes as much of the
+            // stack as still counts (CommunityGoalManager.HandleGive) - every item of a stack, not one per hand-in.
+            if (ACE.Server.Managers.CommunityGoals.CommunityGoalManager.TakesGive(target, item))
+            {
+                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
+                ACE.Server.Managers.CommunityGoals.CommunityGoalManager.HandleGive(this, target, item, itemWasEquipped, amount);
+                return;
+            }
+
             var acceptAll = target.AiAcceptEverything && !item.IsStickyAttunedOrContainsStickyAttuned;
 
             if (target.HasGiveOrRefuseEmoteForItem(Session, item, out var emoteResult) || acceptAll)
@@ -4097,7 +4106,7 @@ namespace ACE.Server.WorldObjects
                     var creditWcid = (!itemWasEquipped && item.WeenieClassId != 0 && givenAmount >= turnInStack)
                         ? item.WeenieClassId : 0u;
                     var rewardBatch = EmoteManager.BuildRewardBatch(this, emoteResult, 0,
-                        creditWcid, creditWcid != 0 ? givenAmount : 0);
+                        creditWcid, creditWcid != 0 ? givenAmount : 0, target);
 
                     if (rewardBatch.PlayerExceedsLimits)
                     {
