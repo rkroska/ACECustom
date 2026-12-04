@@ -192,7 +192,7 @@ namespace ACE.Server.Mods
         #region Enable / Disable
         private static void EnableMods(List<ModContainer> containers)
         {
-            foreach (var container in containers.Where(m => m.Meta.Enabled && (m.Status == ModStatus.Inactive || m.Status == ModStatus.Unloaded)))
+            foreach (var container in containers.Where(m => m.Meta.Enabled && !m.IsUnloaded && (m.Status == ModStatus.Inactive || m.Status == ModStatus.Unloaded)))
             {
                 container.Enable();
             }
@@ -261,6 +261,19 @@ namespace ACE.Server.Mods
                 }
 
                 var assembly = container.Unload();
+
+                //No new copy next to one that may still be patched in
+                if (container.BlocksReplacement)
+                {
+                    log.Error($"{container.FolderName} could not be fully unloaded and is not replaced. Run /mod find again, or restart the server if this repeats.");
+                    if (index >= 0)
+                        entries[index] = container;
+                    else
+                        entries.Add(container);
+                    kept.Add(container);
+                    continue;
+                }
+
                 if (assembly is not null)
                     released.Add((container.FolderName, assembly));
             }

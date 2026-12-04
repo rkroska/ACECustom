@@ -52,7 +52,9 @@ namespace ACE.Server.Mods
         private static readonly TimeSpan LOCK_TIMEOUT = TimeSpan.FromSeconds(10);
         private readonly object _lifecycle = new();
         private int _lockDepth;
-        private bool _released;
+        private volatile bool _released;
+        private bool _releasing;
+        private volatile bool _cleanupFailed;
         private WeakReference _releasedAssembly;
         private volatile bool _isUnloaded;
 
@@ -60,6 +62,12 @@ namespace ACE.Server.Mods
         /// True once Unload has run.  A dropped container can never be enabled again
         /// </summary>
         public bool IsUnloaded => _isUnloaded;
+
+        /// <summary>
+        /// True while a dropped mod may still have patches or handlers in place: another thread has yet to release it,
+        /// or its cleanup threw.  Its folder must not get a new container until this is false.
+        /// </summary>
+        public bool BlocksReplacement => IsUnloaded && (!_released || _cleanupFailed);
 
         // HotReload as the loader was created with it
         private bool _loaderHotReload;
@@ -328,7 +336,7 @@ namespace ACE.Server.Mods
         public WeakReference Unload()
         {
             if (IsUnloaded)
-                return null;
+                return _released ? _releasedAssembly : null;
 
             //Set before taking the lock so nothing can enable the mod from here on
             _isUnloaded = true;
@@ -340,10 +348,11 @@ namespace ACE.Server.Mods
 
         private void ReleaseLocked()
         {
-            if (_released)
+            if (_released || _releasing)
                 return;
-            _released = true;
+            _releasing = true;
 
+            var failed = false;
             try
             {
                 DisableLocked();
@@ -352,6 +361,7 @@ namespace ACE.Server.Mods
             }
             catch (Exception ex)
             {
+                failed = true;
                 log.Error($"Error unloading {FolderName}: {ex}");
             }
 
@@ -359,7 +369,7 @@ namespace ACE.Server.Mods
             Instance = null;
             ModType = null;
             ModAssembly = null;
-            Status = ModStatus.Unloaded;
+            Status = failed ? ModStatus.LoadFailure : ModStatus.Unloaded;
 
             try
             {
@@ -371,6 +381,9 @@ namespace ACE.Server.Mods
                 log.Error($"Error disposing loader for {FolderName}: {ex}");
             }
             Loader = null;
+
+            _cleanupFailed = failed;
+            _released = true;
         }
 
         private bool TryLoadModAssembly()
