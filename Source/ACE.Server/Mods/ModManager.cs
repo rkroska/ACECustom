@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 
@@ -74,7 +75,7 @@ namespace ACE.Server.Mods
         }
 
         /// <summary>
-        /// Shuts down existing mods recreates ModContainers
+        /// Drops existing mods and recreates ModContainers
         /// </summary>
         /// <param name="directory"></param>
         private static List<ModContainer> LoadMods(string directory, bool unpatch = true)
@@ -82,7 +83,7 @@ namespace ACE.Server.Mods
             //Todo: decide if this should always be done?
             if (unpatch)
             {
-                DisableAllMods();
+                UnloadAllMods();
             }
 
             var entries = LoadAllMetadata(directory);
@@ -198,6 +199,46 @@ namespace ACE.Server.Mods
             {
                 container?.Disable();
             }
+        }
+
+        /// <summary>
+        /// Drops every container before new ones are created.  Disabling alone leaves the old loader watching its DLL,
+        /// and a second loaded copy of a mod can make Harmony run patch methods from the wrong copy.
+        /// </summary>
+        private static void UnloadAllMods()
+        {
+            var released = DropContainers();
+            if (released.Count == 0)
+                return;
+
+            //Unloading only completes once the GC has collected the load contexts
+            for (var i = 0; i < 10 && released.Any(x => x.Assembly.IsAlive); i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+
+            foreach (var (name, assembly) in released)
+            {
+                if (assembly.IsAlive)
+                    log.Warn($"Old copy of mod {name} is still in memory. Restart the server if its patches misbehave.");
+            }
+        }
+
+        //Not inlined so no local keeps a dropped container alive while UnloadAllMods collects
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static List<(string Name, WeakReference Assembly)> DropContainers()
+        {
+            var released = new List<(string, WeakReference)>();
+            foreach (var container in Mods)
+            {
+                var assembly = container?.Unload();
+                if (assembly is not null)
+                    released.Add((container.FolderName, assembly));
+            }
+            Mods = new();
+
+            return released;
         }
 
         public static void DisableModByPath(string modPath)

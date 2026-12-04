@@ -41,6 +41,14 @@ namespace ACE.Server.Mods
         public PluginLoader Loader { get; private set; }
         private DateTime _lastChange = DateTime.Now;
 
+        // Hot reload runs on a file watcher thread, so it can race a command that drops the container
+        private readonly object _lifecycle = new();
+
+        /// <summary>
+        /// True once Unload has run.  A dropped container can never be enabled again
+        /// </summary>
+        public bool IsUnloaded { get; private set; }
+
         /// <summary>
         /// Sets up mod watchers for a valid mod Meta.json
         /// </summary>
@@ -73,6 +81,17 @@ namespace ACE.Server.Mods
         /// </summary>
         public void Enable()
         {
+            lock (_lifecycle)
+                EnableLocked();
+        }
+
+        private void EnableLocked()
+        {
+            if (IsUnloaded)
+            {
+                log.Info($"Not enabling dropped mod container: {FolderName}");
+                return;
+            }
             if (Status == ModStatus.Active)
             {
                 log.Info($"Mod is already enabled: {Meta.Name}");
@@ -126,11 +145,16 @@ namespace ACE.Server.Mods
                 this.RegisterUncategorizedCommands();
         }
 
-        //Todo: decide about removing the assembly?
         /// <summary>
         /// Disposes a mod and removes its chat commands
         /// </summary>
         public void Disable()
+        {
+            lock (_lifecycle)
+                DisableLocked();
+        }
+
+        private void DisableLocked()
         {
             if (Status != ModStatus.Active)
                 return;
@@ -153,8 +177,58 @@ namespace ACE.Server.Mods
 
         public void Restart()
         {
-            Disable();
-            Enable();
+            lock (_lifecycle)
+            {
+                Disable();
+                Enable();
+            }
+        }
+
+        /// <summary>
+        /// Permanently drops this container: disables the mod, stops watching the DLL and unloads the assembly.
+        /// Returns a weak reference to the assembly (null if none was loaded) so the caller can check it was released.
+        /// </summary>
+        public WeakReference Unload()
+        {
+            lock (_lifecycle)
+            {
+                if (IsUnloaded)
+                    return null;
+                IsUnloaded = true;
+
+                if (Loader is not null)
+                    Loader.Reloaded -= Reload;
+
+                try
+                {
+                    Disable();
+                    //A mod whose Initialize threw is not Active but may be partly patched
+                    Instance?.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"Error unloading {FolderName}: {ex}");
+                }
+
+                var released = ModAssembly is null ? null : new WeakReference(ModAssembly);
+                Instance = null;
+                ModType = null;
+                ModAssembly = null;
+                Status = ModStatus.Unloaded;
+
+                try
+                {
+                    //Disposes the DLL watcher and unloads the load context
+                    Loader?.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"Error disposing loader for {FolderName}: {ex}");
+                }
+                Loader = null;
+
+                return released;
+            }
         }
 
         private bool TryLoadModAssembly()
@@ -223,6 +297,10 @@ namespace ACE.Server.Mods
         //If Loader has hot reload enabled this triggers after the assembly is loaded again (after GC)
         private void Reload(object sender, PluginReloadedEventArgs eventArgs)
         {
+            //A reload already in flight can arrive after the handler was removed
+            if (IsUnloaded)
+                return;
+
             var lapsed = DateTime.Now - _lastChange;
             if (lapsed < RELOAD_TIMEOUT)
             {
