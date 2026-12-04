@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useParams } from 'react-router-dom'
 import { Activity, ExternalLink, LogIn, Puzzle, RefreshCw } from 'lucide-react'
 import { retryModPages, useModPages } from '../../modPages'
@@ -21,16 +22,24 @@ const ModPageFrame: React.FC = () => {
   const loginPending = useAuthStore(s => s.isLoading)
   const page = pages.find(p => p.mod === mod && p.key === key)
 
-  // Leaving the page any way at all (Back, a link) drops the sign-in return path and a stale login error.
+  // Another mod page in the same frame (Back from one to the other) closes a sign-in opened for the old one.
+  const route = `${mod}/${key}`
+  const [seenRoute, setSeenRoute] = useState(route)
+  if (route !== seenRoute) {
+    setSeenRoute(route)
+    setSigningIn(false)
+  }
+
+  // Leaving the page any way at all (Back, a link, another mod page) drops the sign-in return path and a stale login error.
   useEffect(() => () => {
     setLoginReturn(null)
     useAuthStore.getState().clearError()
-  }, [])
+  }, [mod, key])
 
   if (signingIn && !isAuthenticated) {
     // Sign in over the page; the sign-in lands back here (setLoginReturn), where the list is fetched for the new login.
     return (
-      <div className="fixed inset-0 z-50 overflow-y-auto">
+      <SignInOverlay>
         <LoginPage />
         <button
           onClick={() => { setLoginReturn(null); useAuthStore.getState().clearError(); setSigningIn(false) }}
@@ -40,7 +49,7 @@ const ModPageFrame: React.FC = () => {
         >
           Back to the page
         </button>
-      </div>
+      </SignInOverlay>
     )
   }
 
@@ -117,6 +126,30 @@ const ModPageFrame: React.FC = () => {
         style={{ colorScheme: 'dark' }}
       />
     </div>
+  )
+}
+
+/**
+ * The sign-in form over the page, as a modal: drawn outside the app root, which goes inert while it is open (so Tab can't
+ * reach the menu behind it), with focus moved to the form and given back to what had it when it closes.
+ */
+const SignInOverlay: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null
+    const root = document.getElementById('root')
+    root?.setAttribute('inert', '')
+    ref.current?.querySelector<HTMLElement>('input, button')?.focus()
+    return () => {
+      root?.removeAttribute('inert')
+      if (opener?.isConnected) opener.focus()
+    }
+  }, [])
+  return createPortal(
+    <div ref={ref} role="dialog" aria-modal="true" aria-label="Sign in" className="fixed inset-0 z-50 overflow-y-auto">
+      {children}
+    </div>,
+    document.body,
   )
 }
 

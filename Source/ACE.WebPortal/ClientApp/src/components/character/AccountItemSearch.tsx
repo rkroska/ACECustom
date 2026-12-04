@@ -56,7 +56,6 @@ export default function AccountItemSearch() {
     setSeenItem(urlItem)
     setQuery(urlItem)
     if (urlItem.length < 2) {
-      requestId.current++
       setIsLoading(false)
       setResult(null)
       setSearchedFor('')
@@ -65,6 +64,9 @@ export default function AccountItemSearch() {
   }
   useEffect(() => {
     if (urlItem.length >= 2) void search(urlItem)
+    // a search still on its way is dropped only once the emptied URL has committed (a ref write in render would stick
+    // even if React threw that render away, and strand the search with the button disabled)
+    else requestId.current++
   }, [urlItem, search])
 
   const runSearch = (e: FormEvent) => {
