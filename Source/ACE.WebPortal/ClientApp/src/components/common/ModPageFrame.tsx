@@ -144,8 +144,20 @@ const SignInOverlay: React.FC<{ children: React.ReactNode }> = ({ children }) =>
       if (opener?.isConnected) opener.focus()
     }
   }, [])
+  // Tab past the last control comes back to the first, and Shift+Tab before the first goes to the last, instead of
+  // leaving for the browser's own toolbar.
+  const wrapTab = (e: React.KeyboardEvent) => {
+    if (e.key !== 'Tab' || !ref.current) return
+    const items = Array.from(ref.current.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ))
+    if (items.length === 0) return
+    const first = items[0], last = items[items.length - 1]
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+  }
   return createPortal(
-    <div ref={ref} role="dialog" aria-modal="true" aria-label="Sign in" className="fixed inset-0 z-50 overflow-y-auto">
+    <div ref={ref} role="dialog" aria-modal="true" aria-label="Sign in" onKeyDown={wrapTab} className="fixed inset-0 z-50 overflow-y-auto">
       {children}
     </div>,
     document.body,
