@@ -90,9 +90,9 @@ namespace ACE.Server.Web
     /// <summary>
     /// The tools admins added and their changes to the built-in and mod tools (ace_auth.portal_player_tool), read once and
     /// kept in memory; a save applies at once. Uploaded pages are read when first opened and kept until changed. When the
-    /// rows cannot be read, the page lists the built-in and mod tools as they come, saving is refused (it could overwrite
-    /// rows that were not seen) and reading is tried again later. One server process owns the rows, like the Menu
-    /// Layout store.
+    /// rows cannot be read (or read back after a failed save), the tools are not Available: the portal's list and tool
+    /// pages ask to try again, saving is refused (it could overwrite rows that were not seen) and reading is tried again
+    /// later. One server process owns the rows, like the Menu Layout store.
     /// </summary>
     public sealed class PlayerToolStore
     {
@@ -180,7 +180,13 @@ namespace ACE.Server.Web
             // The row moved on between the check and the read: the page may not match the access that was checked.
             if (read.Html == null || read.Revision != revision)
                 return null;
-            Cache(current.Id, revision, read.Html);
+            // Cached only while it is still the tool's page, so a read that finishes late cannot replace a newer page's
+            // entry. Held through Cache: the lock order is gate, then cacheGate, as in a save.
+            lock (gate)
+            {
+                if (records != null && !unsure && records.TryGetValue(current.Id, out var latest) && latest.Revision == revision)
+                    Cache(current.Id, revision, read.Html);
+            }
             return read.Html;
         }
 
@@ -503,7 +509,7 @@ namespace ACE.Server.Web
             catch (Exception ex)
             {
                 failedAt = now();
-                log.Error("[PLAYER TOOLS] Reading the saved tools failed; the page lists the built-in and mod tools only", ex);
+                log.Error("[PLAYER TOOLS] Reading the saved tools failed; Player Tools asks to try again until they can be read", ex);
             }
         }
 

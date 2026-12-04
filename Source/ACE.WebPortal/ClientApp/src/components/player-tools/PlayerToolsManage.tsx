@@ -184,6 +184,8 @@ export default function PlayerToolsManage() {
   /** Goes up when the editor opens on a tool, and with every file picked, so a slow read lands only where it began. */
   const editorToken = useRef(0)
   const fileToken = useRef(0)
+  /** True while a call is under way, at once (the busy state only changes with the next render). */
+  const busyRef = useRef(false)
 
   const load = useCallback(async () => {
     const mine = ++latest.current
@@ -228,6 +230,7 @@ export default function PlayerToolsManage() {
   /** Runs a call that answers with the new list, and shows how it went (in the editor when it saves the editor's tool). */
   const run = async (call: () => Promise<ManageResponse | null>, done: string, after?: () => void, inEditor = false) => {
     const mine = ++latest.current
+    busyRef.current = true
     setBusy(true)
     setError(null)
     setFormError(null)
@@ -243,6 +246,7 @@ export default function PlayerToolsManage() {
       if (inEditor) setFormError(message)
       else setError(message)
     } finally {
+      busyRef.current = false
       setBusy(false)
     }
   }
@@ -295,6 +299,12 @@ export default function PlayerToolsManage() {
 
   const readFile = (file: File | undefined) => {
     if (!file || !data) return
+    // A save under way sends the draft as it was and closes the editor when it is done: a file picked now would be
+    // dropped without a word. (The picker can open just before the save starts.)
+    if (busyRef.current) {
+      edit(d => ({ ...d, fileError: 'Wait until the save is done, then choose the file again.' }))
+      return
+    }
     // Only the newest file picked in this same editor may land in it.
     const token = ++fileToken.current
     const editor = editorToken.current
@@ -501,7 +511,7 @@ export default function PlayerToolsManage() {
                 <div className="md:col-span-2 space-y-3">
                   <span className={labelClass}>Page</span>
                   <div className="flex flex-wrap items-center gap-3">
-                    <button type="button" className={buttonClass} onClick={() => fileRef.current?.click()}>
+                    <button type="button" className={buttonClass} onClick={() => fileRef.current?.click()} disabled={busy}>
                       <FileUp className="w-3.5 h-3.5" /> {draft.savedFile || draft.html !== null ? 'Replace the page' : 'Choose an HTML file'}
                     </button>
                     <input
@@ -509,6 +519,7 @@ export default function PlayerToolsManage() {
                       type="file"
                       accept=".html,.htm,text/html"
                       className="hidden"
+                      disabled={busy}
                       onChange={e => { readFile(e.target.files?.[0]); e.target.value = '' }}
                     />
                     <span className="text-sm text-neutral-400">

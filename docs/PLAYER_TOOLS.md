@@ -85,9 +85,10 @@ Built-in pages are trusted and served at `/player-tools/<id>`.
 Saved tools and changes are rows of `ace_auth.portal_player_tool`, one per tool (an uploaded page in its `html`
 column). Deleting or resetting a tool leaves its row with no changes and no page, so the tool's revision never goes
 back to an old number. The server creates the table the first time it needs it; running
-`Database/Updates/Authentication/2026-12-03-00-Portal-Player-Tools.sql` first is optional. If the rows cannot be read,
-the page lists the built-in and mod tools as they come, uploaded pages answer "try again in a minute", and saving is
-refused until the rows can be read again. One server process owns the rows (like the Menu Layout page's).
+`Database/Updates/Authentication/2026-12-03-00-Portal-Player-Tools.sql` first is optional. If the rows cannot be read
+(or read back after a save that failed), the Player Tools list and every tool's page, built-in ones too, answer "try
+again in a minute", and saving is refused until the rows can be read again: until then, who may see each tool is not
+known. A mod's own files under `/mods/` still open. One server process owns the rows (like the Menu Layout page's).
 
 ## Behind a reverse proxy
 

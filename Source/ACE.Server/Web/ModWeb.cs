@@ -123,8 +123,12 @@ namespace ACE.Server.Web
             if (string.IsNullOrWhiteSpace(title))
                 throw new ArgumentException("A title is required.", nameof(title));
             path = (path ?? "").Replace('\\', '/').TrimStart('/');
-            if (path.Contains("..") || path.Contains("://"))
+            if (path.Contains(".."))
                 throw new ArgumentException("The path must be a file inside the mod's folder.", nameof(path));
+            // What ResolveInside refuses when the link is opened (a colon, which also rules out "https://"): the tool
+            // would only ever open a 404.
+            if (path.Contains(':') || path.Contains('\0'))
+                throw new ArgumentException("The mod's file route cannot open a name with ':' or a NUL in it. Rename the file.", nameof(path));
 
             tools[$"{mod}/{key}"] = new ModWebTool
             {

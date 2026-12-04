@@ -241,7 +241,7 @@ namespace ACE.Server.Web
                 error = "The link has spaces or other characters a link cannot have.";
             else if (url.StartsWith("#/", StringComparison.Ordinal))
                 normalized = url;
-            else if (url.StartsWith("/mods/", StringComparison.OrdinalIgnoreCase) && !url.Contains(".."))
+            else if (url.StartsWith("/mods/", StringComparison.OrdinalIgnoreCase) && !url.Contains("..") && StaysInModFolder(url))
                 normalized = url;
             else if (IsExternal(url) && Uri.TryCreate(url, UriKind.Absolute, out var uri) && !string.IsNullOrEmpty(uri.Host)
                 && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp))
@@ -256,6 +256,25 @@ namespace ACE.Server.Web
                 error = $"The link is longer than {MaxUrlLength} characters once encoded.";
             }
             return normalized != null;
+        }
+
+        /// <summary>
+        /// Whether a /mods/ link opens a file in the folder of the mod it names once a browser resolves it: a mod name, and
+        /// no "." or ".." path segment, written out or percent-encoded (%2e), which would move it to another folder.
+        /// </summary>
+        private static bool StaysInModFolder(string url)
+        {
+            var end = url.IndexOfAny(new[] { '?', '#' });
+            var segments = (end < 0 ? url : url.Substring(0, end)).Substring("/mods/".Length).Split('/');
+            if (segments[0].Length == 0)
+                return false;
+            foreach (var segment in segments)
+            {
+                var plain = segment.Replace("%2e", ".", StringComparison.OrdinalIgnoreCase);
+                if (plain == "." || plain == "..")
+                    return false;
+            }
+            return true;
         }
 
         /// <summary>

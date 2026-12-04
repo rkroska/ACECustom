@@ -105,7 +105,7 @@
   .chart .cross { stroke: var(--muted); stroke-width: 1; }
   .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12.5px; color: var(--muted); margin: 6px 0 4px; list-style: none; padding: 0; }
   .legend li { display: inline-flex; align-items: center; gap: 6px; }
-  .tip { position: absolute; pointer-events: none; z-index: 4; background: var(--tip); border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; min-width: 170px; }
+  .tip { position: absolute; z-index: 4; background: var(--tip); border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; min-width: 170px; }
   .tip .t { font-weight: 600; margin-bottom: 4px; }
   .tip table td { border: 0; padding: 1px 4px; }
   .log { list-style: none; margin: 0; padding: 0; max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
@@ -200,6 +200,7 @@
           <input type="number" min="0" max="7" step="0.1" data-play="weekLeft">
         </label>
       </div>
+      <p class="note hidden" id="weekNote" style="margin-top:10px"></p>
       <p class="note" id="rateNote" style="margin-top:10px"></p>
     </section>
   </div>
@@ -572,9 +573,31 @@ function bandPhase(p, wk) {
   return null;
 }
 
-// where this week stands now: the kills already counted, and the days until it resets (a fresh week if /aug gave none)
-function weekStart(p) {
-  return { wk: Math.max(0, Number(p.weekKills) || 0), end: p.weekLeft > 0 ? Math.min(7, p.weekLeft) : 7 };
+// where this week stands at <now> (ms; the clock when not given): the kills already counted and the days until the
+// reset (0 = it is due now, so the next kill starts a new week). Values read from /aug carry the reset time it gave
+// (resetAt), so a plan opened later counts down from it; once that reset has passed, the old week's kills no longer
+// count and the week starts over at 0 kills (paste /aug again for this week's). Values typed in (no resetAt) are a plan
+// of their own and stay as they are.
+var WEEK_MS = 7 * 864e5;
+function weekNow(p, now) {
+  var wk = Math.max(0, Number(p.weekKills) || 0), left = Number(p.weekLeft);
+  left = isFinite(left) && left >= 0 ? Math.min(7, left) : 7;
+  if (typeof p.resetAt !== 'number' || !isFinite(p.resetAt)) return { wk: wk, end: left, passed: false };
+  var days = (p.resetAt - (now == null ? Date.now() : now)) / 864e5;
+  if (days > 0) return { wk: wk, end: Math.min(7, days), passed: false };
+  // the reset came and went (maybe more than once): this week began at the last one
+  return { wk: 0, end: 7 - (-days) % 7, passed: true };
+}
+function weekStart(p, now) { var w = weekNow(p, now); return { wk: w.wk, end: w.end }; }
+// the next weekly reset after <now>, from any earlier one
+function nextReset(resetAt, now) { return resetAt > now ? resetAt : resetAt + (Math.floor((now - resetAt) / WEEK_MS) + 1) * WEEK_MS; }
+// days as the week fields show them: two decimals, and never 0 while the reset is still ahead
+function shownDays(d) { return d > 0 ? Math.max(0.01, Math.round(d * 100) / 100) : 0; }
+
+// kills, each rolling once at 1 in <odds>, up to and including the first hit (1 in 1: the very next kill)
+function killsToHit(rng, odds) {
+  if (!(odds > 1)) return 1;
+  return Math.floor(Math.log(1 - rng()) / Math.log(1 - 1 / odds)) + 1;
 }
 
 function anySchoolOpen(c, ends, school) {
@@ -681,6 +704,7 @@ function makeSim(st, runs, seed) {
   var p = st.play, bands = rates.mode === 'bands', K = rates.killsPerDay, pN = rates.normal / perDay, rng = mulberry32(seed >>> 0);
   var R = AUGS.map(function (a) { return rules.augs[a]; }), school = R.map(function (r) { return !!r.school; });
   var start = countsOf(st).map(Math.floor), days = [], finals = [0, 0, 0, 0, 0, 0, 0, 0], capped = 0, stopAt = Infinity, done = 0;
+  var ws0 = weekStart(p); // once, so every run starts from the same point of the week
   var MAX_HITS = 300000, MAX_DAYS = 7000;
   var op = [], pr = [], w = [];
   function pick(c) {
@@ -716,15 +740,19 @@ function makeSim(st, runs, seed) {
       }
       t = hits / perDay;
     } else {
-      var ws = weekStart(p), wk = ws.wk, weekEnd = ws.end;
+      var wk = ws0.wk, weekEnd = ws0.end;
       while (!cil() && hits < MAX_HITS && t < MAX_DAYS) {
         if (t >= weekEnd - 1e-9) { wk = 0; weekEnd += 7; continue; }
         var ph = bandPhase(p, wk);
         if (!ph || (!ph.normal && !anySchoolOpen(c, ends, school))) { t = weekEnd; continue; }
-        var room = Math.min(ph.end - wk, (weekEnd - t) * K);
-        // kills to the next hit of a 1 in odds roll on every kill (memoryless, so it starts over at each band's edge)
-        var gap = -Math.log(1 - rng()) * ph.odds;
-        if (gap >= room) { t += room / K; wk += room; continue; }
+        // the whole kills left in this band that finish before the week resets (a kill still going at the reset counts
+        // in the new week)
+        var room = Math.min(ph.end - wk, Math.floor((weekEnd - t) * K + 1e-9));
+        if (!(room >= 1)) { t = weekEnd; continue; }
+        // each kill rolls once: the kills up to and including the next hit (memoryless, so it starts over at each band's
+        // edge); a hit on the band's last kill still counts in the band
+        var gap = killsToHit(rng, ph.odds);
+        if (gap > room) { t += room / K; wk += room; continue; }
         t += gap / K; wk += gap; hits++;
         j = pick(c); if (j < 0) break;
         if (!ph.normal && !school[j]) continue;
@@ -842,9 +870,10 @@ function parseAug(text) {
   if (m) out.weekKills = num(m[1]);
   m = t.match(/Week resets[^\n(]*\(in ([^)]*)\)/i);
   if (m) {
-    var left = 0, part, re = /([0-9]+)\s*(day|hour|minute)/gi;
-    while ((part = re.exec(m[1]))) left += Number(part[1]) / ({ day: 1, hour: 24, minute: 1440 })[part[2].toLowerCase()];
-    if (left > 0) out.weekLeft = Math.min(7, left);
+    var left = 0, units = 0, part, re = /([0-9]+)\s*(day|hour|minute)/gi;
+    while ((part = re.exec(m[1]))) { units++; left += Number(part[1]) / ({ day: 1, hour: 24, minute: 1440 })[part[2].toLowerCase()]; }
+    // "in 0 minutes" is a reset that is due now (0 days), not a missing value
+    if (units) out.weekLeft = Math.min(7, left);
   }
   if (/Each reward adds 1 to Creature, Item or Life/i.test(t)) out.rewards = true;
   return out;
@@ -861,7 +890,7 @@ function defaultState() {
     v: 1, name: 'Example player at T14', tier: 14,
     counts: { Creature: 5738, Item: 3786, Life: 3693, War: 3532, Void: 172, Melee: 3001, Missile: 2251, Summon: 1000 },
     endsMode: 'ladder', ends: null,
-    play: { mode: 'auto', kph: 595, hours: 24, odds: 342, odds2: 0, band1: 33600, band2: 33600, skillsPast: true, weekKills: 0, weekLeft: 7 },
+    play: { mode: 'auto', kph: 595, hours: 24, odds: 342, odds2: 0, band1: 33600, band2: 33600, skillsPast: true, weekKills: 0, weekLeft: 7, resetAt: null },
     plan: { budget: '', goal: 'finish' },
     spent: 0, baseline: null,
     rules: clone(DEFAULT_RULES),
@@ -908,7 +937,9 @@ function sanitizeState(o) {
   st.play.band2 = Math.round(clampNum(p.band2, 0, 1e7, d.play.band2));
   st.play.skillsPast = p.skillsPast !== false;
   st.play.weekKills = Math.round(clampNum(p.weekKills, 0, 1e9, 0));
-  st.play.weekLeft = clampNum(p.weekLeft, 0, 7, 7);
+  st.play.weekLeft = p.weekLeft == null ? 7 : clampNum(p.weekLeft, 0, 7, 7);
+  // the reset time a pasted /aug gave (ms); anything that is not a plausible date counts as values typed in
+  st.play.resetAt = typeof p.resetAt === 'number' && p.resetAt > 1.5e12 && p.resetAt < 4.2e12 ? p.resetAt : null;
   var cm = o.compare && typeof o.compare === 'object' ? o.compare : {}, dc = d.compare;
   var lumText = function (v, def) { return typeof v === 'string' && parseLum(v) >= 0 ? v.trim().slice(0, 20) : def; };
   st.compare.t10 = lumText(cm.t10, dc.t10);
@@ -1192,7 +1223,7 @@ function core(st) { var c = clone(st); delete c.log; return c; }
 function snap() { return JSON.stringify(core(state)); }
 function addLog(text) { state.log.push({ t: new Date().toISOString(), text: text }); if (state.log.length > 2000) state.log.splice(0, state.log.length - 2000); }
 
-var simToken = 0, simRunning = false;
+var simToken = 0, simRunning = false, importToken = 0;
 function changed() {
   simToken++; simRunning = false;
   simResult = null; planResult = null;
@@ -1284,12 +1315,25 @@ function renderAugs() {
 
 function setVal(sel, v) { var e = document.querySelector(sel); if (!e || document.activeElement === e) return; if (e.type === 'checkbox') e.checked = !!v; else e.value = v; }
 
+function fmtWhen(ms) {
+  return new Date(ms).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
 function renderPlay() {
-  var p = state.play;
-  ['kph', 'hours', 'odds', 'mode', 'band1', 'band2', 'odds2', 'weekKills', 'weekLeft'].forEach(function (k) { setVal('[data-play="' + k + '"]', p[k]); });
+  var p = state.play, w = weekNow(p);
+  ['kph', 'hours', 'odds', 'mode', 'band1', 'band2', 'odds2'].forEach(function (k) { setVal('[data-play="' + k + '"]', p[k]); });
+  // the week as the forecasts use it: counted down from a pasted /aug, or as typed in
+  setVal('[data-play="weekKills"]', w.wk);
+  setVal('[data-play="weekLeft"]', shownDays(w.end));
   setVal('[data-play="skillsPast"]', p.skillsPast);
-  var bands = modeFor(state) === 'bands';
+  var bands = modeFor(state) === 'bands', wn = $('weekNote');
   $('bandFields').classList.toggle('hidden', !bands);
+  wn.classList.toggle('hidden', !bands || p.resetAt == null);
+  if (p.resetAt != null) {
+    wn.textContent = w.passed
+      ? 'The weekly reset of ' + fmtWhen(p.resetAt) + ' has passed since you pasted /aug, so its kills no longer count: the forecasts start this week at 0 kills, with ' + shownDays(w.end) + ' days to the next reset. Paste /aug again for this week\'s kills.'
+      : 'Counting down from the /aug you pasted: the week resets ' + fmtWhen(p.resetAt) + '. Type in a value to plan with your own.';
+  }
   var r = hitRates(state), note = $('rateNote'), cap = state.rules.hourCap;
   note.replaceChildren();
   if (!(r.normal + r.skills > 0)) { note.textContent = 'Set your kills an hour, hours a day and the odds to see predictions.'; return; }
@@ -1355,11 +1399,21 @@ function renderPredict() {
 }
 
 // a simulation's summary; runs that hit the limit are "longer than" it, never a finish time
-function simDays(r, d) { return isFinite(d) ? fmtDays(d) : 'over ' + fmtDays(r.limitDays); }
+// (a mark that falls among those runs was not reached, so it is never given as a time)
+function simMarks(r) {
+  if (isFinite(r.p90)) return '8 in 10 finished between ' + fmtDays(r.p10) + ' and ' + fmtDays(r.p90) + ' (middle: ' + fmtDays(r.p50) + ')';
+  if (isFinite(r.p50)) return (isFinite(r.p10) ? '1 in 10 finished by ' + fmtDays(r.p10) + ' and half' : 'half finished') + ' by ' + fmtDays(r.p50) + '; 9 in 10 had not finished by the limit';
+  if (isFinite(r.p10)) return '1 in 10 finished by ' + fmtDays(r.p10) + '; half had not finished by the limit';
+  return 'fewer than 1 in 10 finished, so no finish time can be given';
+}
 function simText(r) {
-  var text = 'In ' + r.runs + ' runs, 8 in 10 finished between ' + simDays(r, r.p10) + ' and ' + simDays(r, r.p90) + ' (middle: ' + simDays(r, r.p50) + ').';
-  if (r.capped) text += ' ' + r.capped + ' of them had not finished after ' + fmtDays(r.limitDays) + ', where the simulation stops.';
-  return text;
+  if (!r.capped) return 'In ' + r.runs + ' runs, ' + simMarks(r) + '.';
+  var marks = simMarks(r);
+  return 'In ' + r.runs + ' runs, ' + (r.runs - r.capped) + ' finished and ' + r.capped + ' had not finished after ' + fmtDays(r.limitDays) +
+    ', where the simulation stops. ' + marks.charAt(0).toUpperCase() + marks.slice(1) + '.';
+}
+function simLog(r) {
+  return r.capped ? (r.runs - r.capped) + ' of ' + r.runs + ' finished within ' + fmtDays(r.limitDays) + '; ' + simMarks(r) : simMarks(r);
 }
 
 function niceStep(span, ticks) {
@@ -1455,7 +1509,11 @@ function drawLines(box, o) {
   }
   hit.addEventListener('pointermove', show);
   hit.addEventListener('pointerdown', show);
-  hit.addEventListener('pointerleave', function () { if (document.activeElement !== svg) hide(); });
+  // the tooltip stays while the pointer is on the plot or on the tooltip itself, so it can be reached and read
+  // (WCAG 1.4.13); leaving both hides it, unless the chart has the keyboard focus
+  function gone(ev) { var to = ev.relatedTarget; return document.activeElement !== svg && !(to && (to === hit || tip.contains(to))); }
+  hit.addEventListener('pointerleave', function (ev) { if (gone(ev)) hide(); });
+  tip.addEventListener('pointerleave', function (ev) { if (gone(ev)) hide(); });
   svg.addEventListener('focus', function () { showAt(cur); });
   svg.addEventListener('blur', hide);
   svg.addEventListener('keydown', function (ev) {
@@ -1661,10 +1719,18 @@ document.addEventListener('change', function (ev) {
     a = t.dataset.end; v = Math.round(clampNum(t.value, 1, 100000, 1));
     commit(a + ' tier end ' + fmtInt(state.ends[a]) + ' -> ' + fmtInt(v), function (st) { st.ends[a] = v; });
   } else if (t.dataset.play) {
-    var k = t.dataset.play, old = state.play[k];
+    var k = t.dataset.play, week = k === 'weekKills' || k === 'weekLeft', wNow = weekNow(state.play);
+    // the week fields show the week as it stands now: typing in one makes both the plan's own (no more counting down)
+    var old = !week ? state.play[k] : k === 'weekKills' ? wNow.wk : shownDays(wNow.end);
     v = k === 'mode' ? t.value : k === 'skillsPast' ? t.checked : clampNum(t.value, k === 'odds' ? 1 : 0, k === 'hours' ? 24 : k === 'weekLeft' ? 7 : 1e7, old);
     if (k === 'odds' || k === 'odds2' || k === 'band1' || k === 'band2' || k === 'weekKills') v = Math.round(v);
-    commit(PLAY_LABEL[k] + ' ' + old + ' -> ' + v, function (st) { st.play[k] = v; });
+    commit(PLAY_LABEL[k] + ' ' + old + ' -> ' + v, function (st) {
+      if (week && st.play.resetAt != null) {
+        var w = weekNow(st.play);
+        st.play.weekKills = Math.round(w.wk); st.play.weekLeft = shownDays(w.end); st.play.resetAt = null;
+      }
+      st.play[k] = v;
+    });
   } else if (t.dataset.cmp) {
     var ck = t.dataset.cmp, cold = state.compare[ck];
     if (ck === 't10' || ck === 'lumKill') {
@@ -1724,8 +1790,11 @@ document.addEventListener('change', function (ev) {
     } catch (e) { flash('pasteMsg', e.message, true); }
   } else if (t.id === 'importFile') {
     var file = t.files && t.files[0]; if (!file) return;
+    // only the file picked last may land: an earlier read that finishes after it is dropped
+    var mine = ++importToken;
     var fr = new FileReader();
     fr.onload = function () {
+      if (mine !== importToken) return;
       try {
         var o = sanitizeState(JSON.parse(String(fr.result)));
         var before = snap(); undoStack.push({ s: before, desc: 'Imported "' + o.name + '"', log: state.log }); redoStack.length = 0;
@@ -1733,7 +1802,7 @@ document.addEventListener('change', function (ev) {
       } catch (e) { alertMsg('Could not import that file: ' + e.message); }
       t.value = '';
     };
-    fr.onerror = function () { alertMsg('Could not read that file. Choose it again.'); t.value = ''; };
+    fr.onerror = function () { if (mine !== importToken) return; alertMsg('Could not read that file. Choose it again.'); t.value = ''; };
     fr.readAsText(file);
   }
 });
@@ -1771,8 +1840,8 @@ document.addEventListener('click', function (ev) {
     case 'btnApplyPlan': applyPlan(); break;
     case 'btnExportLog': download('aug-plan-log-' + slug(state.name) + '.txt', state.log.map(function (e) { return e.t + '  ' + e.text; }).join('\n') + '\n', 'text/plain'); break;
     case 'btnClearLog':
-      if (t.dataset.armed) { state.log = []; addLog('Cleared the log'); changedQuiet(); t.textContent = 'Clear log'; delete t.dataset.armed; }
-      else { t.dataset.armed = '1'; t.textContent = 'Click again to clear'; setTimeout(function () { if (t.dataset.armed) { delete t.dataset.armed; t.textContent = 'Clear log'; } }, 3000); }
+      if (t.dataset.armed) { disarm(t, 'Clear log'); state.log = []; addLog('Cleared the log'); changedQuiet(); }
+      else arm(t, '1', 'Click again to clear', 'Clear log');
       break;
     case 'btnResetRules': commit('Rules reset to the server\'s', function (st) { st.rules = clone(DEFAULT_RULES); }); break;
     case 'btnResetSpent': commit('Lum spent reset (was ' + fmtLum(state.spent) + ')', function (st) { st.spent = 0; }); break;
@@ -1823,8 +1892,16 @@ function readPaste() {
     if (r.band1 != null) st.play.band1 = r.band1;
     if (r.band2 != null) st.play.band2 = r.band2;
     if (r.skillsPast != null) st.play.skillsPast = r.skillsPast;
+    var now = Date.now();
+    if (r.weekLeft != null) {
+      // the reset time itself, so the plan counts down from it when it is opened again later
+      st.play.weekLeft = shownDays(r.weekLeft);
+      st.play.resetAt = now + r.weekLeft * 864e5;
+    } else if (r.weekKills != null && st.play.resetAt != null) {
+      // this week's kills without the reset line: the reset an earlier /aug gave still sets the schedule
+      st.play.resetAt = nextReset(st.play.resetAt, now);
+    }
     if (r.weekKills != null) st.play.weekKills = r.weekKills;
-    if (r.weekLeft != null) st.play.weekLeft = Math.round(r.weekLeft * 100) / 100;
   });
   var msg = 'Read ' + names.length + ' aug count' + (names.length === 1 ? '' : 's') + (r.odds ? ', odds 1 in ' + fmtInt(r.odds) : '') + (tier ? ' and your tier (T' + tier + ')' : '') + '.';
   if (r.rewards) msg += ' Your tier uses weekly rewards, not the kill roll, so the predictions here may not fit it.';
@@ -1835,11 +1912,13 @@ function readPaste() {
 function saveProfile() {
   if (!storageOk) { alertMsg('This browser blocks saving here: use Export'); return; }
   var name = state.name.trim() || 'Untitled plan';
+  var logBefore = state.log.slice();
   addLog('Saved "' + name + '"');
   var copy = clone(state);
   store.draft = state;
   if (!writeStore(function (plans) { plans[name] = copy; })) {
-    state.log.pop();
+    // the whole log as it was (the save line may have pushed the oldest line out), in the same array undo may hold
+    state.log.splice.apply(state.log, [0, state.log.length].concat(logBefore));
     alertMsg('Could not save (storage full?). Use Export to keep this plan.');
     return;
   }
@@ -1854,15 +1933,21 @@ function newPlan() {
   var log = state.log; state = fresh; state.log = log; addLog('Started a new plan'); changed();
 }
 
+// a button that asks for a second click: each prompt gets its own 3 seconds, and arming it again stops the older
+// timer, so that timer cannot end the newer prompt early
+var armTimers = {};
+function arm(btn, key, label, idle) {
+  clearTimeout(armTimers[btn.id]);
+  btn.dataset.armed = key; btn.textContent = label;
+  armTimers[btn.id] = setTimeout(function () { if (btn.dataset.armed === key) { delete btn.dataset.armed; btn.textContent = idle; } }, 3000);
+}
+function disarm(btn, idle) { clearTimeout(armTimers[btn.id]); delete btn.dataset.armed; btn.textContent = idle; }
+
 // the second click must be for the plan the button named: switching plans in between asks again
 function deleteProfile(btn) {
   var name = state.name; if (!store.profiles[name]) return;
-  if (btn.dataset.armed !== name) {
-    btn.dataset.armed = name; btn.textContent = 'Delete "' + name.slice(0, 18) + '"?';
-    setTimeout(function () { if (btn.dataset.armed === name) { delete btn.dataset.armed; btn.textContent = 'Delete'; } }, 3000);
-    return;
-  }
-  delete btn.dataset.armed; btn.textContent = 'Delete';
+  if (btn.dataset.armed !== name) { arm(btn, name, 'Delete "' + name.slice(0, 18) + '"?', 'Delete'); return; }
+  disarm(btn, 'Delete');
   if (!writeStore(function (plans) { delete plans[name]; })) { alertMsg('Could not delete the saved plan. Try again.'); return; }
   addLog('Deleted the saved plan "' + name + '"'); changedQuiet();
 }
@@ -1912,7 +1997,7 @@ function runSim() {
     if (!sim.finished()) { btn.textContent = 'Simulating... ' + sim.count() + ' of 300'; setTimeout(slice, 0); return; }
     simRunning = false;
     simResult = sim.result();
-    addLog('Ran 300 simulations: 8 in 10 between ' + simDays(simResult, simResult.p10) + ' and ' + simDays(simResult, simResult.p90) + (simResult.capped ? ' (' + simResult.capped + ' past the limit)' : ''));
+    addLog('Ran 300 simulations: ' + simLog(simResult));
     renderPredict(); renderLog();
   })();
 }

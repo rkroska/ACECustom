@@ -44,6 +44,8 @@ namespace ACE.Server.Tests
             /// <summary>The write is kept, but the caller is told it failed.</summary>
             public bool LoseWriteReplies;
             public int PageReads;
+            /// <summary>Runs inside a page read, after the page was read and before it is returned.</summary>
+            public Action OnPageRead;
 
             public List<PlayerToolRecord> ReadAll() =>
                 FailReads ? throw new InvalidOperationException("down") : Rows.Values.Select(Copy).ToList();
@@ -53,7 +55,9 @@ namespace ACE.Server.Tests
                 PageReads++;
                 if (FailReads)
                     throw new InvalidOperationException("down");
-                return (Rows.TryGetValue(id, out var row) ? row.Revision : 0, Pages.TryGetValue(id, out var html) ? html : null);
+                (int Revision, string Html) read = (Rows.TryGetValue(id, out var row) ? row.Revision : 0, Pages.TryGetValue(id, out var html) ? html : null);
+                OnPageRead?.Invoke();
+                return read;
             }
 
             public void Write(PlayerToolRecord record, string html)
@@ -139,6 +143,8 @@ namespace ACE.Server.Tests
                 ["#/pets"] = "#/pets",
                 ["  #/pet-breeding  "] = "#/pet-breeding",
                 ["/mods/mymod/index.html"] = "/mods/mymod/index.html",
+                ["/mods/mymod/"] = "/mods/mymod/",
+                ["/mods/mymod/sub/page.html?x=1#top"] = "/mods/mymod/sub/page.html?x=1#top",
                 ["https://example.com/guide?x=1"] = "https://example.com/guide?x=1",
                 ["http://acpedia.org"] = "http://acpedia.org/",
                 ["HTTPS://Example.com/A"] = "https://example.com/A",
@@ -153,6 +159,9 @@ namespace ACE.Server.Tests
             {
                 null, "", "   ", "javascript:alert(1)", "JavaScript://example.com/%0aalert(1)", "data:text/html,<p>x</p>",
                 "//evil.example/x", "/api/player-tools", "mods/x", "/mods/../api/auth", "ftp://example.com/", "https://",
+                // A browser reads %2e as a dot, so these leave the folder of the mod they name (or name none).
+                "/mods/toolmod/%2e%2e/guide.html", "/mods/toolmod/%2E%2e/x.html", "/mods/%2e%2e/api/auth", "/mods/./x.html",
+                "/mods//x.html", "/mods/",
                 "https://exa mple.com/", "#/x\ny", "/mods/x\\..\\y", "vbscript:x", new string('a', 10) + "#/x",
                 "https://example.com/" + new string('a', PlayerTools.MaxUrlLength),
                 // Short as typed, but too long once its letters are percent-encoded for storage.
@@ -480,6 +489,30 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Store_APageReadThatFinishesLate_DoesNotReplaceANewerCachedPage()
+        {
+            var storage = new MemoryStorage();
+            var store = new PlayerToolStore(storage);
+            Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save(null, NewPage("t1", "<p>one</p>"), true, "admin", true, out _));
+
+            // While one request reads revision 1, the page is replaced, and revision 2 is read and kept.
+            storage.OnPageRead = () =>
+            {
+                storage.OnPageRead = null;
+                var upload = NewPage("t1", "<p>two</p>");
+                upload.Id = null;
+                upload.Revision = 1;
+                Assert.AreEqual(PlayerToolSaveResult.Saved, store.Save("t1", upload, false, "admin", true, out var error), error);
+                Assert.AreEqual("<p>two</p>", store.Html("t1", 2));
+            };
+            Assert.AreEqual("<p>one</p>", store.Html("t1", 1), "the request gets the page whose access it checked");
+
+            var reads = storage.PageReads;
+            Assert.AreEqual("<p>two</p>", store.Html("t1", 2));
+            Assert.AreEqual(reads, storage.PageReads, "revision 2 is still kept: the late read did not replace it");
+        }
+
+        [TestMethod]
         public void Store_EditingAnAddedPage_KeepsItsPageUntilANewOneIsUploaded()
         {
             var storage = new MemoryStorage();
@@ -763,6 +796,8 @@ namespace ACE.Server.Tests
         {
             Assert.ThrowsExactly<ArgumentException>(() => ModWeb.RegisterTool("toolmod", "board", "Board", path: "../secret.html"));
             Assert.ThrowsExactly<ArgumentException>(() => ModWeb.RegisterTool("toolmod", "board", "Board", path: "https://evil.example/x"));
+            // The file route refuses a colon, so the tool could only ever open a 404.
+            Assert.ThrowsExactly<ArgumentException>(() => ModWeb.RegisterTool("toolmod", "board", "Board", path: "notes:2026.html"));
             Assert.ThrowsExactly<ArgumentException>(() => ModWeb.RegisterTool("tool mod", "board", "Board"));
             Assert.ThrowsExactly<ArgumentException>(() => ModWeb.RegisterTool("toolmod", "bo.ard", "Board"));
             Assert.ThrowsExactly<ArgumentException>(() => ModWeb.RegisterTool("toolmod", "board", "  "));
@@ -843,7 +878,7 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void Page_AnUploadWaitsWhileItsSavedAccessIsUncertain()
+        public void Page_EveryPageWaitsWhileTheSavedAccessIsUncertain()
         {
             var storage = new MemoryStorage();
             var store = new PlayerToolStore(storage);
@@ -861,9 +896,43 @@ namespace ACE.Server.Tests
             Assert.AreEqual((int?)500, ((ContentResult)result).StatusCode);
             Assert.IsNull(store.Html("upload", 1));
 
+            // A built-in page's access is saved with the rows too: an admin may have hidden it or raised its level.
             var planner = Controller().Page("aug-planner");
-            Assert.IsInstanceOfType<ContentResult>(planner, "built-in pages ship with the server");
-            Assert.IsNull(((ContentResult)planner).StatusCode);
+            Assert.IsInstanceOfType<ContentResult>(planner);
+            Assert.AreEqual((int?)500, ((ContentResult)planner).StatusCode);
+
+            // The list would show the upload as it was before a hide that may have been kept.
+            var list = Controller().List();
+            Assert.IsInstanceOfType<ObjectResult>(list);
+            Assert.AreEqual((int?)500, ((ObjectResult)list).StatusCode);
+        }
+
+        [TestMethod]
+        public void Page_AndList_AskToTryAgainUntilTheSavedToolsCanBeRead()
+        {
+            var time = new DateTime(2026, 12, 3);
+            var storage = new MemoryStorage();
+            Assert.AreEqual(PlayerToolSaveResult.Saved, new PlayerToolStore(storage).Save(null, NewPage("upload", "<p>up</p>"), true, "admin", true, out _));
+
+            // The server starts while the database is down: an upload it cannot see yet is not "not found".
+            storage.FailReads = true;
+            PlayerToolStore.Instance = new PlayerToolStore(storage, () => time);
+            foreach (var id in new[] { "upload", "aug-planner", "no-such-tool" })
+            {
+                var page = Controller().Page(id);
+                Assert.IsInstanceOfType<ContentResult>(page, id);
+                Assert.AreEqual((int?)500, ((ContentResult)page).StatusCode, id);
+            }
+            Assert.AreEqual((int?)500, ((ObjectResult)Controller().List()).StatusCode);
+
+            // Once the rows can be read: the page opens, and an id that is not there is not found.
+            storage.FailReads = false;
+            time = time.AddMinutes(1);
+            var served = Controller().Page("upload");
+            Assert.IsInstanceOfType<ContentResult>(served);
+            Assert.AreEqual("<p>up</p>", ((ContentResult)served).Content);
+            Assert.IsInstanceOfType<NotFoundResult>(Controller().Page("no-such-tool"));
+            CollectionAssert.Contains(Ids(Body(Controller().List())), "upload");
         }
 
         [TestMethod]

@@ -28,13 +28,19 @@ namespace ACE.Server.Web.Controllers
         /// <summary>A page is at most 2 MB of text, which JSON escapes can make larger.</summary>
         private const long MaxRequestBytes = 8 * 1024 * 1024;
 
+        private const string TryAgainMessage = "The tools cannot be listed right now. Try again in a minute.";
+
         /// <summary>The tools this caller may see, in page order, and whether they may manage them.</summary>
         [AllowAnonymous]
         [HttpGet("/api/player-tools")]
         public IActionResult List()
         {
             var caller = Caller();
-            var (tools, _) = PlayerToolStore.Instance.Tools();
+            var (tools, available) = PlayerToolStore.Instance.Tools();
+            // Until the saved rows are read (again) the list could miss the added tools, or show tools as they were before
+            // a save that may have been kept: say so rather than pass it off as current.
+            if (!available)
+                return StatusCode(500, new { message = TryAgainMessage }); // not 503: the portal reads that as "portal off"
             var visible = PlayerTools.VisibleTo(tools, caller);
             return Ok(new
             {
@@ -52,11 +58,12 @@ namespace ACE.Server.Web.Controllers
             var caller = Caller();
             var manager = CanManage();
             var (tools, available) = PlayerToolStore.Instance.Tools();
-            var tool = tools.FirstOrDefault(t => t.Kind == PlayerToolKind.Page && string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
-            // An uploaded page's access (who, hidden, trusted) is saved with it: while the saved rows are not known to be
-            // the stored ones, it could be out of date, so the page waits. Built-in pages ship with the server.
-            if (tool != null && tool.Source != PlayerToolSource.BuiltIn && !available)
+            // Who may open a page (its level, hidden, trusted) is saved with the rows, a built-in page's too. While they are
+            // not known to be the stored ones, that could be out of date and an uploaded page could be missing from the
+            // list (so a missing id proves nothing): every page waits.
+            if (!available)
                 return new ContentResult { StatusCode = 500, ContentType = "text/plain; charset=utf-8", Content = "This tool cannot be shown right now. Try again in a minute." };
+            var tool = tools.FirstOrDefault(t => t.Kind == PlayerToolKind.Page && string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
             // A hidden tool is gone for players; the people who manage tools can still open it to check it.
             if (tool == null || (tool.Hidden && !manager))
                 return NotFound();
