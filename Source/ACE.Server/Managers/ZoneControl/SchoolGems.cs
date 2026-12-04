@@ -375,7 +375,7 @@ namespace ACE.Server.Managers.ZoneControl
             AugPool.SendCount(player, school.AugCount, newCount);
             player.SendMessage($"Your {school.Name} augmentations grow to {newCount:N0}.", ChatMessageType.Broadcast);
             // the rest of the Augs card follows the new count at once (the pool's need, the kill roll's school share), not at the next kill
-            TriuneEarning.PushHuntState(player, false);
+            TriuneEarning.OnAugCountsChanged(player);
             return true;
         }
 

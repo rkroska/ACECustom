@@ -29,8 +29,8 @@ namespace ACE.Server.Managers.ZoneControl
     {
         // ---- the client copy of the eight aug counts (owner 2026-11-25: the Augmentations card; Summon since 2026-12-03) ----
         // The counts are [SendOnLogin]; after that every change goes out once: a grant sends its own, a luminance buy or an
-        // earned school gem sends a hunting update at once (TriuneEarning.PushHuntState), and each kill's hunting update sends
-        // any count that moved some other way (a staff edit).
+        // earned school gem sends the count and a hunting update at once, at every tier (TriuneEarning.OnAugCountsChanged),
+        // and each kill's hunting update sends any count that moved some other way (a staff edit).
         private static readonly ConditionalWeakTable<Player, long[]> SentCounts = new();
 
         private static long[] Sent(Player player) => SentCounts.GetValue(player, _ => Enumerable.Repeat(-1L, Counters.Length).ToArray());

@@ -1097,6 +1097,19 @@ namespace ACE.Server.Managers.ZoneControl
             AugPool.SyncCounts(player, full, send);
         }
 
+        /// <summary>
+        /// An aug count changed outside a kill (a luminance buy, an earned school gem): the Augs card gets any count that moved
+        /// at once, at every tier (below T11 PushHuntState writes nothing for a character with no hunting numbers), then the
+        /// numbers that follow the counts - the pool's need and the kill roll's school share - through PushHuntState.
+        /// </summary>
+        public static void OnAugCountsChanged(Player player)
+        {
+            if (player == null)
+                return;
+            AugPool.SyncCounts(player, false, true);
+            PushHuntState(player, false);
+        }
+
         // ---- text -------------------------------------------------------------------------------------------------------
 
         /// <summary>
