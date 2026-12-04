@@ -664,6 +664,10 @@ namespace ACE.Server.Managers.ZoneControl
         /// </summary>
         public static bool RewardsFitOneKill(TriuneTierRow r) => r != null && Math.Max(Rate1(r), Rate2(r)) * DripSchools.Length <= MaxRewardsPerKill;
 
+        /// <summary>Do this row's Creature / Item / Life rewards (GrantRewards) read its slow / fast weeks? A T15+ band tier, or a
+        /// T15+ kill-roll tier with CilBands. (T11-T14 weeks pace the aug pool's value instead.) Pure, tested.</summary>
+        public static bool CilRewardsReadWeeks(TriuneTierRow r) => r != null && !IsDripTier(r.Tier) && (!AugRoll.IsOn(r) || CilOnBands(r));
+
         /// <summary>Weeks in a month (365.25 / 12 / 7), for the months shown beside a pace.</summary>
         public const double WeeksPerMonth = 365.25 / 12 / 7;
 

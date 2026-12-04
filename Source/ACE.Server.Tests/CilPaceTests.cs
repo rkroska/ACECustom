@@ -83,6 +83,17 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void The_Weeks_Pace_Creature_Item_Life_On_Band_Tiers_And_Own_Pace_Rows_Only()
+        {
+            // the rows the pace limit is checked on (ZoneControlCommands.RefuseTooQuick)
+            Assert.IsTrue(TriuneEarning.CilRewardsReadWeeks(new TriuneTierRow { Tier = 15 }), "a T15+ band tier");
+            Assert.IsTrue(TriuneEarning.CilRewardsReadWeeks(PacedT16()), "a kill-roll tier with its own Creature / Item / Life pace");
+            Assert.IsFalse(TriuneEarning.CilRewardsReadWeeks(LiveT16()), "the plain kill roll: Creature / Item / Life ride the roll");
+            Assert.IsFalse(TriuneEarning.CilRewardsReadWeeks(new TriuneTierRow { Tier = 12 }), "T11-T14: the weeks pace the aug pool");
+            Assert.IsFalse(TriuneEarning.CilRewardsReadWeeks(null));
+        }
+
+        [TestMethod]
         public void Own_Pace_Only_Beside_A_T15_Plus_Kill_Roll()
         {
             Assert.IsTrue(TriuneEarning.CilOnBands(PacedT16()));

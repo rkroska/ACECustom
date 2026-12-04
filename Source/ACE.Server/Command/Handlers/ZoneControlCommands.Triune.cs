@@ -49,7 +49,7 @@ namespace ACE.Server.Command.Handlers
             catch (InvalidOperationException ex)
             {
                 // the store could not be read (TriuneEarning refuses to save over it), or an edit refused itself inside
-                // TriuneEarning.Mutate ('cilpace' too quick for a tier's bands) - nothing changed
+                // TriuneEarning.Mutate (RefuseTooQuick: a pace one kill could not grant) - nothing changed
                 Msg("Hunting rewards: " + ex.Message);
             }
         }
@@ -301,6 +301,9 @@ namespace ACE.Server.Command.Handlers
                                 if (applies(r)) edit(r);
                                 else skipped.Add(r.Tier);
                             }
+                        // the same limit as 'cilpace' (owner 2026-12-04): floor / ceiling / slow / fast / points / odds can all move
+                        // what one kill of a Creature / Item / Life reward row is worth
+                        RefuseTooQuick(c, tiers);
                     });
                     foreach (var r in cfg.Tiers.Where(r => tiers.Contains(r.Tier)))
                         Msg(DescribeTriuneTier(cfg, r));
@@ -397,23 +400,13 @@ namespace ACE.Server.Command.Handlers
                 }
                 saved = TriuneEarning.Mutate(c =>
                 {
-                    var rows = c.Tiers.Where(r => tiers.Contains(r.Tier)).ToList();
-                    // a pace far too quick for a tier's bands would make one kill worth more rewards than a kill can grant (CodeRabbit
-                    // #660): checked here, on the very rows being saved, and refused whole - the throw leaves the store as it was and
-                    // HandleTriune shows the message
-                    var tooQuick = rows.Where(r => !TriuneEarning.RewardsFitOneKill(new TriuneTierRow
-                    {
-                        Tier = r.Tier, FloorKph = r.FloorKph, CeilingKph = r.CeilingKph, Points = r.Points, SlowWeeks = slow, FastWeeks = fast,
-                    })).Select(r => "T" + r.Tier).ToList();
-                    if (tooQuick.Count > 0)
-                        throw new InvalidOperationException(FormattableString.Invariant(
-                            $"{string.Join(", ", tooQuick)}: at {fast:0.##} / {slow:0.##} weeks one kill would be worth more than {TriuneEarning.MaxRewardsPerKill} rewards (the most a kill grants) on those bands - give it more weeks. Nothing was changed."));
-                    foreach (var r in rows)
+                    foreach (var r in c.Tiers.Where(r => tiers.Contains(r.Tier)))
                     {
                         r.CilBands = true;
                         r.SlowWeeks = slow;
                         r.FastWeeks = fast;
                     }
+                    RefuseTooQuick(c, tiers);
                 });
             }
             foreach (var r in saved.Tiers.Where(r => tiers.Contains(r.Tier)))
@@ -423,6 +416,23 @@ namespace ACE.Server.Command.Handlers
             if (off && noRoll.Count > 0)
                 Msg($"  {string.Join(", ", noRoll)}: no kill roll there, so 'off' changes nothing - Creature / Item / Life earn on the tier's slow / fast weeks ('cilpace <tier> <fast> [slow]' sets them).");
             Msg("  The attack skills' pace is unchanged (gemslow / gemfast, the bands and the roll's odds are not touched).");
+        }
+
+        /// <summary>
+        /// The rows an edit touched, as they will be saved, may not pay Creature / Item / Life faster than one kill can grant
+        /// (TriuneEarning.RewardsFitOneKill; GrantRewards drops whole rewards past the limit - CodeRabbit #660). Called inside
+        /// TriuneEarning.Mutate: it throws InvalidOperationException naming the tiers, so the whole edit is refused, the store
+        /// stays as it was and HandleTriune shows the message. Only rows whose rewards read the slow / fast weeks count
+        /// (TriuneEarning.CilRewardsReadWeeks).
+        /// </summary>
+        private static void RefuseTooQuick(TriuneEarning.Config c, List<int> tiers)
+        {
+            TriuneEarning.Normalize(c);   // the numbers as they will be saved (Mutate normalizes again; the same result)
+            var tooQuick = c.Tiers.Where(r => tiers.Contains(r.Tier) && TriuneEarning.CilRewardsReadWeeks(r) && !TriuneEarning.RewardsFitOneKill(r))
+                .Select(r => "T" + r.Tier).ToList();
+            if (tooQuick.Count > 0)
+                throw new InvalidOperationException($"{string.Join(", ", tooQuick)}: one kill would be worth more than {TriuneEarning.MaxRewardsPerKill} Creature / Item / Life rewards"
+                    + " (the most a kill grants) at that pace on those bands - give it more weeks or wider bands. Nothing was changed.");
         }
 
         /// <summary>
