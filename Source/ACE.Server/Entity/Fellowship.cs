@@ -607,6 +607,9 @@ namespace ACE.Server.Entity
         internal static void ShareXpAmong(List<(Player Member, double Scalar)> eligibleMembers, ulong amount, XpType xpType, ShareType shareType, Player player, int monsterTier, int killTier = 0)
         {
             var totalAmount = (ulong)Math.Round(amount * GetMemberSharePercent(eligibleMembers.Count));
+            // T10 dip (off unless zc_t10_dip_enabled): a sub-T11 member's share of a below-T11 kill takes the killer's cut; the
+            // killer's tier is read here, on the killer's thread
+            var killerTier = xpType == XpType.Kill ? ACE.Server.Managers.ZoneControl.TierRewardScale.KillerTierForShares(player, killTier) : ACE.Server.Managers.ZoneControl.TierRewardScale.NoKiller;
 
             foreach (var (member, scalar) in eligibleMembers)
             {
@@ -630,13 +633,14 @@ namespace ACE.Server.Entity
                 var killMember = member;
                 // tier dip (off unless zc_tier_dip_xp_enabled): each member's own credit, read on the member's own thread
                 var dipTier = xpType == XpType.Kill ? killTier : 0;
+                var dipKiller = member == player ? ACE.Server.Managers.ZoneControl.TierRewardScale.NoKiller : killerTier;
                 // weapon traits (2026-11-28): a fellow's share of a KILL takes that fellow's own Scholar / Impoverished here (it
                 // arrives as XpType.Fellowship, which GrantXP does not scale); the earner's own share is still kill XP and is
                 // scaled inside GrantXP - never both
                 var traitShare = xpType == XpType.Kill && fellowXpType != XpType.Kill;
                 GrantOnMemberThread(member, () =>
                 {
-                    var share = ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(killShare, killMember, dipTier);
+                    var share = ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(killShare, killMember, dipTier, dipKiller);
                     if (traitShare)
                         share = WeaponTraits.ScaleKillXp(share, killMember);
                     killMember.GrantXP(share, fellowXpType, shareType);
@@ -693,6 +697,9 @@ namespace ACE.Server.Entity
         internal static void ShareLuminanceAmong(List<(Player Member, double Scalar)> eligibleMembers, ulong amount, XpType xpType, ShareType shareType, Player player, int monsterTier, int killTier = 0)
         {
             var totalAmount = amount * GetMemberSharePercent(eligibleMembers.Count);
+            // T10 dip (off unless zc_t10_dip_enabled): a sub-T11 member's share of a below-T11 kill takes the killer's cut; the
+            // killer's tier is read here, on the killer's thread
+            var killerTier = xpType == XpType.Kill ? ACE.Server.Managers.ZoneControl.TierRewardScale.KillerTierForShares(player, killTier) : ACE.Server.Managers.ZoneControl.TierRewardScale.NoKiller;
 
             // Iterate fellowship members directly without .ToList() allocation
             foreach (var (member, scalar) in eligibleMembers)
@@ -718,7 +725,8 @@ namespace ACE.Server.Entity
                 var lumMember = member;
                 // tier dip (off unless zc_tier_dip_xp_enabled): each member's own credit, read on the member's own thread
                 var dipTier = xpType == XpType.Kill ? killTier : 0;
-                GrantOnMemberThread(member, () => lumMember.GrantLuminance(ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(lumShare, lumMember, dipTier), fellowXpType, shareType));
+                var dipKiller = member == player ? ACE.Server.Managers.ZoneControl.TierRewardScale.NoKiller : killerTier;
+                GrantOnMemberThread(member, () => lumMember.GrantLuminance(ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(lumShare, lumMember, dipTier, dipKiller), fellowXpType, shareType));
             }
         }
 

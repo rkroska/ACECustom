@@ -47,7 +47,22 @@ namespace ACE.Server.Command.Handlers
             var inZone = here >= TierRewardScale.MinTier && here <= ZoneRare.MaxTier && ZoneControlManager.ResolveZoneDefaultForPlayer(player) != null;
             if (!inZone)
             {
-                Msg("You are not in a T11+ zone: kills here give their normal rewards.");
+                var t10Here = ServerConfig.zc_t10_dip_enabled.Value && TierRewardScale.IsT10Location(player.Location);
+                var t10 = t10Here
+                    ? TierRewardScale.BelowZoneCredit(ownTier, ServerConfig.zc_t10_dip_step.Value, ServerConfig.zc_t10_dip_max_tier.Value)
+                    : 1.0;
+                // is the cut doing anything at all (a step of 0 or a max tier below 11 leaves every tier at full credit)
+                var t10Active = TierRewardScale.BelowZoneCredit((int)Math.Clamp(ServerConfig.zc_t10_dip_max_tier.Value, 0, int.MaxValue),
+                    ServerConfig.zc_t10_dip_step.Value, ServerConfig.zc_t10_dip_max_tier.Value) < 1.0;
+                if (!t10Here || !t10Active)
+                    Msg("You are not in a T11+ zone: kills here give their normal rewards.");
+                else if (ownTier < TierRewardScale.MinTier)
+                    Msg("You are in T10 content: your own kills here give full XP and luminance, but a fellowship share of a T11+ member's kill is cut by that member's tier.");
+                else
+                {
+                    var keep = (t10 * 100).ToString("0.#", CultureInfo.InvariantCulture);
+                    Msg($"You are in T10 content: as a {TierText(ownTier)} player you keep {keep} pct of the XP and luminance from kills here, fellowship shares included.");
+                }
                 return;
             }
 
