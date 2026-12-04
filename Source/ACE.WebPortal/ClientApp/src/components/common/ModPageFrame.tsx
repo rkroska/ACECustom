@@ -38,11 +38,13 @@ const ModPageFrame: React.FC = () => {
 
   // Sign in over the page; the sign-in lands back here (setLoginReturn), where the list is fetched for the new login. The
   // page stays mounted underneath, so the button that opened the form is still there to take focus back when it closes.
+  // It stays up, whatever the page list does meanwhile, until it is dismissed or the sign-in succeeds.
+  const dismissSignIn = () => { setLoginReturn(null); useAuthStore.getState().clearError(); setSigningIn(false) }
   const overlay = signingIn && !isAuthenticated && (
-    <SignInOverlay>
+    <SignInOverlay onDismiss={loginPending ? undefined : dismissSignIn}>
       <LoginPage />
       <button
-        onClick={() => { setLoginReturn(null); useAuthStore.getState().clearError(); setSigningIn(false) }}
+        onClick={dismissSignIn}
         // leaving while a sign-in is on its way would drop the return path and land it on the character list
         disabled={loginPending}
         className="fixed top-4 right-4 px-3 py-1.5 rounded-lg text-xs font-bold text-neutral-400 hover:text-white bg-neutral-900 border border-neutral-800 cursor-pointer disabled:opacity-50 disabled:cursor-default"
@@ -103,28 +105,32 @@ const ModPageFrame: React.FC = () => {
     return <><div className="flex-1 flex items-center justify-center p-8 text-center">{body}</div>{overlay}</>
   }
 
+  // Same shape as the return above (content, then overlay), so a page turning up mid sign-in keeps the form as it is.
   return (
-    <div className="flex-1 flex flex-col min-h-0">
-      <div className="flex items-center justify-between gap-4 px-6 py-3 border-b border-neutral-800 bg-neutral-950/60">
-        <h1 className="text-sm font-bold text-white tracking-tight truncate">{page.title}</h1>
-        <a
-          href={page.url}
-          target="_blank"
-          rel="noreferrer"
-          className="flex items-center gap-1.5 text-xs text-neutral-500 hover:text-neutral-300 whitespace-nowrap"
-        >
-          Open on its own <ExternalLink className="w-3.5 h-3.5" />
-        </a>
+    <>
+      <div className="flex-1 flex flex-col min-h-0">
+        <div className="flex items-center justify-between gap-4 px-6 py-3 border-b border-neutral-800 bg-neutral-950/60">
+          <h1 className="text-sm font-bold text-white tracking-tight truncate">{page.title}</h1>
+          <a
+            href={page.url}
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center gap-1.5 text-xs text-neutral-500 hover:text-neutral-300 whitespace-nowrap"
+          >
+            Open on its own <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        </div>
+        <iframe
+          key={page.url}
+          src={page.url}
+          title={page.title}
+          className="flex-1 w-full border-0 bg-neutral-900"
+          // The portal is dark: framed pages that follow prefers-color-scheme render dark too.
+          style={{ colorScheme: 'dark' }}
+        />
       </div>
-      <iframe
-        key={page.url}
-        src={page.url}
-        title={page.title}
-        className="flex-1 w-full border-0 bg-neutral-900"
-        // The portal is dark: framed pages that follow prefers-color-scheme render dark too.
-        style={{ colorScheme: 'dark' }}
-      />
-    </div>
+      {overlay}
+    </>
   )
 }
 
@@ -132,7 +138,7 @@ const ModPageFrame: React.FC = () => {
  * The sign-in form over the page, as a modal: drawn outside the app root, which goes inert while it is open (so Tab can't
  * reach the menu behind it), with focus moved to the form and given back to what had it when it closes.
  */
-const SignInOverlay: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+const SignInOverlay: React.FC<{ children: React.ReactNode; onDismiss?: () => void }> = ({ children, onDismiss }) => {
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null
@@ -146,7 +152,9 @@ const SignInOverlay: React.FC<{ children: React.ReactNode }> = ({ children }) =>
   }, [])
   // Tab past the last control comes back to the first, and Shift+Tab before the first goes to the last, instead of
   // leaving for the browser's own toolbar.
+  // Escape closes it like "Back to the page" does, except while a sign-in is on its way (onDismiss is unset then).
   const wrapTab = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape' && onDismiss) { e.preventDefault(); onDismiss(); return }
     if (e.key !== 'Tab' || !ref.current) return
     const items = Array.from(ref.current.querySelectorAll<HTMLElement>(
       'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',

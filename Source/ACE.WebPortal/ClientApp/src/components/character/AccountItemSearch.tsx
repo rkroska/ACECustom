@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, FormEvent } from 'react'
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, FormEvent } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Search, Activity, Package } from 'lucide-react'
 import { api } from '../../services/api'
@@ -62,11 +62,14 @@ export default function AccountItemSearch() {
       setError(urlItem ? 'Enter at least 2 characters.' : null)
     }
   }
+  // A search still on its way is dropped once the emptied URL commits: in a layout effect, which runs inside the commit,
+  // so no late answer can land between the cleared render and the drop (a ref write in render would stick even if React
+  // threw that render away, and strand the search with the button disabled).
+  useLayoutEffect(() => {
+    if (urlItem.length < 2) requestId.current++
+  }, [urlItem])
   useEffect(() => {
     if (urlItem.length >= 2) void search(urlItem)
-    // a search still on its way is dropped only once the emptied URL has committed (a ref write in render would stick
-    // even if React threw that render away, and strand the search with the button disabled)
-    else requestId.current++
   }, [urlItem, search])
 
   const runSearch = (e: FormEvent) => {
