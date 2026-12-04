@@ -330,8 +330,9 @@ namespace ACE.Server.WorldObjects
 
             // Tier rewards (owner 2026-10-24): monsterTier above is the retired prestige tier, always 0 at v11-v25 (it counts from a
             // 1000 offset). A T11+ Zone Control kill passes its real tier separately, down to the per-recipient XP / luminance slots,
-            // which only act on it when zc_tier_dip_xp_enabled is on (TierRewardScale.ScaleXp). Any other monster kill passes
-            // BelowZoneTier (10) for the T10 dip (zc_t10_dip_enabled, owner 2026-12-03); a player victim passes 0.
+            // which only act on it when zc_tier_dip_xp_enabled is on (TierRewardScale.ScaleXp). A kill in a T10 landblock (Thaelaryn
+            // Island + zc_t10_dip_extra_landblocks) passes BelowZoneTier (10) for the T10 dip (zc_t10_dip_enabled, owner 2026-12-03);
+            // any other kill, and a player victim, passes 0.
             var zcKillTier = ACE.Server.Managers.ZoneControl.TierRewardScale.XpKillTier(this);
 
             var baseXp = WeenieKillXp;
