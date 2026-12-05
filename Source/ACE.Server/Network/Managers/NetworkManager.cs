@@ -81,6 +81,7 @@ namespace ACE.Server.Network.Managers
                     if (session != null)
                     {
                         session.State = SessionState.AuthConnected;
+                        session.HandshakeCompleted = true;
                         session.Network.sendResync = true;
                         AuthenticationHandler.HandleConnectResponse(session);
                     }
@@ -425,6 +426,20 @@ namespace ACE.Server.Network.Managers
         /// the stuck-character scenario where two sessions share the same AccountId
         /// (one zombie/stuck, one newly connected). Safe to call with any account.
         /// </summary>
+        /// <summary>All active sessions from one IP address (any port). Read-only snapshot.</summary>
+        public static List<Session> FindAllByAddress(IPAddress address)
+        {
+            sessionLock.EnterReadLock();
+            try
+            {
+                return sessionMap.Where(s => s != null && s.EndPoint != null && s.EndPoint.Address.Equals(address)).ToList();
+            }
+            finally
+            {
+                sessionLock.ExitReadLock();
+            }
+        }
+
         public static List<Session> FindAllByAccount(uint accountId)
         {
             sessionLock.EnterReadLock();

@@ -229,6 +229,7 @@ namespace ACE.Server.Managers
 
             // write the queued "Server shutting down" session ends before the process exits
             ConnectionHistory.Shutdown();
+            ACE.Server.Network.StunResponder.Stop();
 
             // everything is saved: tell Discord this was planned before the process goes away
             ServerStatusAnnouncer.AnnounceOfflinePlanned();

@@ -1365,6 +1365,8 @@ namespace ACE.Server.Managers
 
         // Connection History (portal page): why each connection ended, in plain words, for the player to look up
         public static ConfigProperty<bool> connection_history_enabled { get; private set; } = new(true, "Record why each connection ended (and stuck-loading rescues and server starts) in the shard table connection_event, shown to players on the portal's Connection History page. Read at startup. Use /modifybool connection_history_enabled <true|false>.");
+        public static ConfigProperty<bool> connection_test_stun_enabled { get; private set; } = new(false, "Connection History troubleshooter: answer STUN binding requests on connection_test_stun_port so the portal's browser check can tell whether game-style (UDP) traffic gets out of a player's network. Answer-only, rate-limited, no sessions. The port must be open in the host firewall. Read at startup.");
+        public static ConfigProperty<long> connection_test_stun_port { get; private set; } = new(9050, "Connection History troubleshooter: UDP port for the STUN responder (connection_test_stun_enabled). Read at startup.");
         public static ConfigProperty<long> connection_history_retention_days { get; private set; } = new(14, "Connection History: days of connection_event rows kept; older rows are pruned once a day. Use /modifylong connection_history_retention_days <days>.");
         public static ConfigProperty<long> discord_audit_level { get; private set; } = new(1, "Controls Admin Audit logs. 0=None, 1=Info (Bans/Kicks), 2=Verbose (All commands).");
         public static ConfigProperty<long> discord_broadcast_level { get; private set; } = new(1, "Controls World Broadcasts. 0=None, 1=Info (@broadcast/@event), 2=Verbose.");

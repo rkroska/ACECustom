@@ -1,0 +1,340 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ACE.Server.Managers;
+using ACE.Server.Network;
+
+using static ACE.Server.Managers.ConnectionDiagnosis;
+
+namespace ACE.Server.Tests
+{
+    [TestClass]
+    public class ConnectionDiagnosisTests
+    {
+        private static readonly DateTime Now = new DateTime(2026, 12, 5, 15, 12, 0, DateTimeKind.Utc);
+
+        private static Attempt Fail(double minutesAgo, int port, bool own = true) =>
+            new Attempt { Utc = Now.AddMinutes(-minutesAgo), Kind = KindBadHandshake, Port = port, Connected = false, Own = own };
+
+        private static Attempt Ended(double minutesAgo, string kind, int port, bool connected = true, bool hasCharacter = true, int? othersDropped = null) =>
+            new Attempt { Utc = Now.AddMinutes(-minutesAgo), Kind = kind, Port = port, Connected = connected, Own = true, HasCharacter = hasCharacter, OthersDropped = othersDropped };
+
+        /// <summary>Once a minute on one port, like a client retrying.</summary>
+        private static IEnumerable<Attempt> Retrying(int count, double startMinutesAgo, int port, bool own = true) =>
+            Enumerable.Range(0, count).Select(i => Fail(startMinutesAgo - i * 1.0, port, own));
+
+        private static Result Run(IEnumerable<Attempt> attempts, IEnumerable<LiveSession> live = null, int otherIps = 0, IEnumerable<DateTime> starts = null) =>
+            Diagnose(new Input
+            {
+                NowUtc = Now,
+                Attempts = attempts.ToList(),
+                Live = (live ?? Enumerable.Empty<LiveSession>()).ToList(),
+                ServerStarts = (starts ?? Enumerable.Empty<DateTime>()).ToList(),
+                OtherIpsWithHandshakeFailures = otherIps,
+            });
+
+        private static string[] Codes(Result r) => r.Findings.Select(f => f.Code).ToArray();
+
+        // ---------------------------------------------------------------- the MPB case (2026-12-05)
+
+        [TestMethod]
+        public void Mpb_OnePortFailing_WhileOtherWindowPlays_IsStaleRouterPort()
+        {
+            // mpb2 retrying on 10551 while mpb1 plays on 10807 (live, same address, other account)
+            var attempts = Retrying(30, 40, 10551, own: true);
+            var live = new[] { new LiveSession { Own = false, Port = 10807, Connected = true, InWorld = true } };
+
+            var r = Run(attempts, live);
+
+            CollectionAssert.AreEqual(new[] { "StaleRouterPort" }, Codes(r));
+            var f = r.Findings[0];
+            Assert.IsTrue(f.StillHappening);
+            Assert.AreEqual(ConnectionHistory.Side.YourConnection, f.Side);
+            Assert.IsTrue(f.Evidence.Any(e => e.Contains("port 10551")));
+            Assert.IsTrue(f.Evidence.Any(e => e.Contains("port 10807")));
+            Assert.IsTrue(f.Steps.Any(s => s.Contains("modem and router")));
+        }
+
+        [TestMethod]
+        public void Mpb_AfterTheWorkingWindowLoggedOut_StillStaleRouterPort()
+        {
+            // failures on 10551 from 46 min ago; the 10807 session ended (connected) 28 min ago; mpb1 now fails on 10551 too
+            var attempts = Retrying(20, 46, 10551, own: false)
+                .Append(Ended(28, "PacketHeaderDisconnect", 10807, connected: true, hasCharacter: false))
+                .Concat(Retrying(5, 5, 10551, own: true));
+
+            var r = Run(attempts);
+
+            CollectionAssert.AreEqual(new[] { "StaleRouterPort" }, Codes(r));
+        }
+
+        // ---------------------------------------------------------------- handshake variants
+
+        [TestMethod]
+        public void NothingGetsThrough_IsHandshakeBlocked()
+        {
+            var attempts = Retrying(8, 20, 10551).Concat(Retrying(8, 10, 23001));
+            var r = Run(attempts);
+            CollectionAssert.AreEqual(new[] { "HandshakeBlocked" }, Codes(r));
+            Assert.IsTrue(r.Findings[0].Evidence.Any(e => e.Contains("No other address")));
+        }
+
+        [TestMethod]
+        public void ManyOtherAddressesFailing_IsTheServer_NeverThePlayer()
+        {
+            var live = new[] { new LiveSession { Own = false, Port = 10807, Connected = true } };
+            var r = Run(Retrying(15, 15, 10551), live, otherIps: ServerCrowdThreshold);
+            CollectionAssert.AreEqual(new[] { "ServerHandshake" }, Codes(r));
+            Assert.AreEqual(ConnectionHistory.Side.Server, r.Findings[0].Side);
+        }
+
+        [TestMethod]
+        public void NearMiss_TooFewFailures_IsUnclear()
+        {
+            var r = Run(Retrying(MinHandshakeFailures - 1, 10, 10551));
+            CollectionAssert.AreEqual(new[] { "Unclear" }, Codes(r));
+            Assert.AreEqual(0, Run(Retrying(MinUnclear - 1, 10, 10551)).Findings.Count, "one-off problems stay quiet");
+        }
+
+        [TestMethod]
+        public void NearMiss_FailuresSpreadOut_NoHandshakeFinding()
+        {
+            // 5 failures, 40 minutes apart: never 5 inside 30 minutes
+            var attempts = Enumerable.Range(0, 5).Select(i => Fail(10 + i * 40, 10551));
+            var r = Run(attempts);
+            CollectionAssert.AreEqual(new[] { "Unclear" }, Codes(r));
+        }
+
+        [TestMethod]
+        public void NearMiss_SamePortLaterConnected_FixedItself()
+        {
+            var attempts = Retrying(10, 30, 10551).Append(Ended(5, "NetworkTimeout", 10551, connected: true));
+            var r = Run(attempts);
+            Assert.IsFalse(Codes(r).Any(c => c.Contains("Handshake") || c == "StaleRouterPort"));
+        }
+
+        [TestMethod]
+        public void NearMiss_FailuresSplitAcrossPorts_WithSuccesses_NotOnePort()
+        {
+            var attempts = Retrying(5, 30, 10551).Concat(Retrying(5, 20, 10807))
+                .Append(Ended(10, "NetworkTimeout", 23000, connected: true));
+            var r = Run(attempts);
+            Assert.IsFalse(Codes(r).Contains("StaleRouterPort"));
+            Assert.IsFalse(Codes(r).Contains("HandshakeBlocked"));
+        }
+
+        [TestMethod]
+        public void OlderRowsWithoutPort_NeverClaimOnePort()
+        {
+            var attempts = Enumerable.Range(0, 10).Select(i => new Attempt { Utc = Now.AddMinutes(-20 + i), Kind = KindBadHandshake, Own = true });
+            var live = new[] { new LiveSession { Own = false, Port = 10807, Connected = true } };
+            var r = Run(attempts, live);
+            Assert.IsFalse(Codes(r).Contains("StaleRouterPort"));
+        }
+
+        // ---------------------------------------------------------------- drops, restarts, game, account
+
+        [TestMethod]
+        public void DropsAlone_IsUnstableConnection()
+        {
+            var attempts = new[] { 100.0, 60, 20 }.Select(m => Ended(m, "NetworkTimeout", 5000, othersDropped: 0));
+            CollectionAssert.AreEqual(new[] { "UnstableConnection" }, Codes(Run(attempts)));
+        }
+
+        [TestMethod]
+        public void DropsShared_IsTheServer_NotUnstable()
+        {
+            var attempts = new[] { 100.0, 60, 20 }.Select(m => Ended(m, "NetworkTimeout", 5000, othersDropped: 12));
+            var r = Run(attempts);
+            CollectionAssert.AreEqual(new[] { "SharedDrops" }, Codes(r));
+            Assert.AreEqual(ConnectionHistory.Side.Server, r.Findings[0].Side);
+        }
+
+        [TestMethod]
+        public void NearMiss_TwoDrops_NoDropFinding()
+        {
+            var attempts = new[] { 60.0, 20 }.Select(m => Ended(m, "NetworkTimeout", 5000, othersDropped: 0));
+            Assert.AreEqual(0, Run(attempts).Findings.Count);
+        }
+
+        [TestMethod]
+        public void DropsAroundARestart_AreTheRestart()
+        {
+            var start = Now.AddMinutes(-30);
+            var attempts = new[] { 33.0, 31, 29 }.Select(m => Ended(m, "NetworkTimeout", 5000, othersDropped: 0));
+            var r = Run(attempts, starts: new[] { start });
+            CollectionAssert.AreEqual(new[] { "ServerRestart" }, Codes(r));
+        }
+
+        [TestMethod]
+        public void HandshakeFailuresRightAfterARestart_AreTheRestart()
+        {
+            var start = Now.AddMinutes(-20);
+            var r = Run(Retrying(8, 20, 10551), starts: new[] { start });
+            CollectionAssert.AreEqual(new[] { "ServerRestart" }, Codes(r));
+        }
+
+        [TestMethod]
+        public void QuickClosesAtCharacterSelect_IsGameClosing()
+        {
+            var attempts = new[] { 20.0, 15, 10 }.Select(m => Ended(m, KindPacketHeaderDisconnect, 10551, connected: true, hasCharacter: false));
+            CollectionAssert.AreEqual(new[] { "GameClosing" }, Codes(Run(attempts)));
+        }
+
+        [TestMethod]
+        public void NormalQuitsFromTheWorld_AreNotProblems()
+        {
+            var attempts = new[] { 100.0, 50, 10 }.Select(m => Ended(m, KindPacketHeaderDisconnect, 10551, connected: true, hasCharacter: true));
+            var r = Run(attempts);
+            Assert.AreEqual(0, r.Findings.Count);
+            Assert.AreEqual(0, r.ProblemCount);
+        }
+
+        [TestMethod]
+        public void WrongPasswords_ThreeOrMore()
+        {
+            var attempts = Enumerable.Range(0, 3).Select(i => Ended(20 - i, KindPasswordMismatch, 5000, connected: false, hasCharacter: false));
+            CollectionAssert.AreEqual(new[] { "WrongPassword" }, Codes(Run(attempts)));
+            Assert.AreEqual(0, Run(attempts.Take(2)).Findings.Count);
+        }
+
+        [TestMethod]
+        public void Reconnects_ReplacingTheOwnOldConnection_AreNotProblems()
+        {
+            var attempts = new[] { 30.0, 20, 10, 5 }.Select(m => Ended(m, "AccountLoggedIn", 5000, connected: true, hasCharacter: true))
+                .Append(Ended(4, "AccountInUse", 5000, connected: false, hasCharacter: false));
+            var r = Run(attempts);
+            Assert.AreEqual(0, r.Findings.Count);
+            Assert.AreEqual(0, r.ProblemCount);
+        }
+
+        [TestMethod]
+        public void OldRowsOutsideTheWindow_AreIgnored()
+        {
+            var attempts = Retrying(30, Window.TotalMinutes + 30, 10551);
+            var r = Run(attempts);
+            Assert.AreEqual(0, r.Findings.Count);
+        }
+
+        // ---------------------------------------------------------------- status and text
+
+        [TestMethod]
+        public void Status_SaysNothingIsStuck_WhenNotConnected()
+        {
+            var r = Run(Enumerable.Empty<Attempt>());
+            Assert.AreEqual(0, r.Findings.Count);
+            Assert.IsTrue(r.Status[0].Contains("nothing is stuck"));
+        }
+
+        [TestMethod]
+        public void Status_NamesOnlyTheOwnCharacter()
+        {
+            var live = new[]
+            {
+                new LiveSession { Own = true, Port = 1, Connected = true, InWorld = true, Character = "Most Precious Blood" },
+                new LiveSession { Own = false, Port = 2, Connected = true, InWorld = true, Character = "Should Not Show" },
+            };
+            var r = Run(Enumerable.Empty<Attempt>(), live);
+            Assert.IsTrue(r.Status[0].Contains("Most Precious Blood"));
+            Assert.IsTrue(r.Status[1].StartsWith("1 other connection"));
+            Assert.IsFalse(string.Join(" ", r.Status).Contains("Should Not Show"));
+        }
+
+        [TestMethod]
+        public void EveryFindingAndStatus_IsPlainAscii_WithEvidenceAndSteps()
+        {
+            var scenarios = new List<Result>
+            {
+                Run(Retrying(30, 40, 10551), new[] { new LiveSession { Own = false, Port = 10807, Connected = true } }),
+                Run(Retrying(8, 20, 10551)),
+                Run(Retrying(15, 15, 10551), otherIps: 9),
+                Run(Retrying(3, 10, 10551)),
+                Run(new[] { 100.0, 60, 20 }.Select(m => Ended(m, "NetworkTimeout", 5000, othersDropped: 0))),
+                Run(new[] { 100.0, 60, 20 }.Select(m => Ended(m, "NetworkTimeout", 5000, othersDropped: 12))),
+                Run(new[] { 33.0, 31, 29 }.Select(m => Ended(m, "NetworkTimeout", 5000)), starts: new[] { Now.AddMinutes(-30) }),
+                Run(new[] { 20.0, 15, 10 }.Select(m => Ended(m, KindPacketHeaderDisconnect, 1, true, false))),
+                Run(Enumerable.Range(0, 3).Select(i => Ended(10 + i, KindPasswordMismatch, 1, false, false))),
+                Run(Enumerable.Empty<Attempt>(), new[] { new LiveSession { Own = true, Connected = true }, new LiveSession { Own = true } }),
+            };
+            var seen = new HashSet<string>();
+            foreach (var r in scenarios)
+            {
+                foreach (var s in r.Status)
+                    AssertAscii(s);
+                foreach (var f in r.Findings)
+                {
+                    seen.Add(f.Code);
+                    Assert.IsTrue(f.Evidence.Count > 0, f.Code + " has no evidence");
+                    Assert.IsTrue(f.Steps.Count > 0, f.Code + " has no steps");
+                    foreach (var s in new[] { f.Title, f.Explanation }.Concat(f.Steps).Concat(f.Evidence))
+                        AssertAscii(s);
+                }
+            }
+            foreach (var code in new[] { "StaleRouterPort", "HandshakeBlocked", "ServerHandshake", "Unclear", "UnstableConnection", "SharedDrops", "ServerRestart", "GameClosing", "WrongPassword" })
+                Assert.IsTrue(seen.Contains(code), code + " was never produced");
+        }
+
+        private static void AssertAscii(string s)
+        {
+            Assert.IsFalse(string.IsNullOrWhiteSpace(s));
+            Assert.IsTrue(s.All(c => c < 128 && c != '\r' && c != '\n'), s);
+        }
+
+        // ---------------------------------------------------------------- helpers
+
+        [TestMethod]
+        public void BestBurst_CountsTheDensestWindow()
+        {
+            var t = new List<DateTime> { Now, Now.AddMinutes(1), Now.AddMinutes(2), Now.AddMinutes(40), Now.AddMinutes(41) };
+            Assert.AreEqual(3, BestBurst(t, TimeSpan.FromMinutes(30)));
+            Assert.AreEqual(0, BestBurst(new List<DateTime>(), TimeSpan.FromMinutes(30)));
+        }
+
+        // ---------------------------------------------------------------- STUN responder
+
+        private static byte[] BindingRequest(byte[] txId)
+        {
+            var req = new byte[20];
+            req[0] = 0x00; req[1] = 0x01;
+            req[4] = 0x21; req[5] = 0x12; req[6] = 0xA4; req[7] = 0x42;
+            Buffer.BlockCopy(txId, 0, req, 8, 12);
+            return req;
+        }
+
+        [TestMethod]
+        public void Stun_ReplyCarriesTheXoredAddress()
+        {
+            var tx = Enumerable.Range(1, 12).Select(i => (byte)i).ToArray();
+            var reply = StunResponder.BuildReply(BindingRequest(tx), new IPEndPoint(IPAddress.Parse("97.120.140.236"), 10551));
+            Assert.IsNotNull(reply);
+            Assert.AreEqual(0x01, reply[0]); Assert.AreEqual(0x01, reply[1]);
+            CollectionAssert.AreEqual(tx, reply.Skip(8).Take(12).ToArray());
+            Assert.AreEqual(0x00, reply[20]); Assert.AreEqual(0x20, reply[21]);
+            var port = ((reply[26] << 8) | reply[27]) ^ 0x2112;
+            Assert.AreEqual(10551, port);
+            var cookie = new byte[] { 0x21, 0x12, 0xA4, 0x42 };
+            var addr = Enumerable.Range(0, 4).Select(i => (byte)(reply[28 + i] ^ cookie[i])).ToArray();
+            Assert.AreEqual("97.120.140.236", new IPAddress(addr).ToString());
+        }
+
+        [TestMethod]
+        public void Stun_IgnoresAnythingElse()
+        {
+            var tx = new byte[12];
+            var ok = BindingRequest(tx);
+            var badType = (byte[])ok.Clone(); badType[1] = 0x02;
+            var badCookie = (byte[])ok.Clone(); badCookie[4] = 0x00;
+            var badLength = (byte[])ok.Clone(); badLength[3] = 0x04;
+            var ep = new IPEndPoint(IPAddress.Loopback, 1);
+            Assert.IsNull(StunResponder.BuildReply(badType, ep));
+            Assert.IsNull(StunResponder.BuildReply(badCookie, ep));
+            Assert.IsNull(StunResponder.BuildReply(badLength, ep));
+            Assert.IsNull(StunResponder.BuildReply(new byte[5], ep));
+            Assert.IsNull(StunResponder.BuildReply(null, ep));
+        }
+    }
+}

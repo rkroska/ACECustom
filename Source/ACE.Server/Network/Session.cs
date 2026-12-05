@@ -35,6 +35,12 @@ namespace ACE.Server.Network
 
         public SessionState State { get; set; }
 
+        /// <summary>
+        /// True once the client answered the server's connect request (the three-way handshake finished). Connection History
+        /// uses it to tell "this port can connect" from "logins on this port never finish".
+        /// </summary>
+        public bool HandshakeCompleted { get; set; }
+
         public uint AccountId { get; private set; }
 
         public string Account { get; private set; }
@@ -365,7 +371,7 @@ namespace ACE.Server.Network
 
                 // why it ended, in plain words, for the player's Connection History page on the portal
                 ConnectionHistory.RecordSessionEnd(AccountId, Account, Player?.Name ?? LastCharacterName, EndPoint?.Address?.ToString(),
-                    reason.ToString(), PendingTermination.ExtraReason);
+                    reason.ToString(), PendingTermination.ExtraReason, EndPoint?.Port, HandshakeCompleted);
             }
 
             if (Player != null)

@@ -98,6 +98,139 @@ namespace ACE.Server.Controllers
             }
         }
 
+        /// <summary>
+        /// The "What's going on" card: a diagnosis over the last few hours (see ConnectionDiagnosis for the rules and the
+        /// guardrails), the account's live connection status, and where the browser check should send its UDP test.
+        /// Read-only: nothing here changes a session, an account or the server.
+        /// </summary>
+        [HttpGet("diagnosis")]
+        public IActionResult Diagnosis()
+        {
+            if (!HasPortalAccess(PortalPages.ConnectionHistory))
+                return Forbid();
+
+            var stun = new
+            {
+                enabled = Network.StunResponder.Running,
+                host = Request.Host.Host,
+                port = Network.StunResponder.Port,
+            };
+
+            if (!ServerConfig.connection_history_enabled.Value)
+                return Ok(new { enabled = false, findings = Array.Empty<object>(), status = Array.Empty<string>(), stun });
+
+            var accountId = CurrentAccountId;
+            if (accountId == null)
+                return Unauthorized();
+
+            try
+            {
+                var now = DateTime.UtcNow;
+                var since = now - ConnectionDiagnosis.Window;
+                var hours = (int)Math.Ceiling(ConnectionDiagnosis.Window.TotalHours);
+
+                var rows = ConnectionHistory.ForAccount(accountId.Value, null, 1, 1000).Where(r => r.Utc >= since).ToList();
+                var ownRows = rows.Where(r => r.AccountId == accountId).ToList();
+
+                System.Collections.Generic.Dictionary<long, int> crowd = null;
+                try { crowd = ConnectionHistory.OthersDroppedNear(accountId.Value, 1); }
+                catch (Exception ex) { Log.Error($"[CONNECTION HISTORY] Nearby-drop count failed: {ex.Message}"); }
+
+                // live connections: this account's, and (without names) others from the same addresses
+                var ownLive = Network.Managers.NetworkManager.FindAllByAccount(accountId.Value);
+                var ips = ownRows.Where(r => !string.IsNullOrEmpty(r.Ip)).Select(r => r.Ip)
+                    .Concat(ownLive.Where(s => s.EndPoint != null).Select(s => NormalizeIp(s.EndPoint.Address)))
+                    .Distinct().Take(5).ToList();
+
+                var otherRows = ConnectionHistory.OtherAccountsAtIps(accountId.Value, ips, since);
+                var live = new System.Collections.Generic.List<ConnectionDiagnosis.LiveSession>();
+                foreach (var s in ownLive)
+                    live.Add(ToLive(s, true));
+                foreach (var ip in ips)
+                {
+                    if (!System.Net.IPAddress.TryParse(ip, out var address))
+                        continue;
+                    foreach (var s in Network.Managers.NetworkManager.FindAllByAddress(address))
+                        if (s.AccountId != accountId.Value && !ownLive.Contains(s))
+                            live.Add(ToLive(s, false));
+                }
+
+                var attempts = ownRows.Where(r => r.Kind != ConnectionHistory.KindServerStart).Select(r => new ConnectionDiagnosis.Attempt
+                {
+                    Utc = r.Utc,
+                    Kind = r.Kind,
+                    Port = r.Port,
+                    Connected = r.Connected,
+                    Own = true,
+                    HasCharacter = !string.IsNullOrEmpty(r.CharacterName),
+                    OthersDropped = crowd != null && ConnectionHistory.ConnectionDropKinds.Contains(r.Kind) ? (crowd.TryGetValue(r.Id, out var n) ? n : 0) : null,
+                }).Concat(otherRows.Select(r => new ConnectionDiagnosis.Attempt
+                {
+                    Utc = r.Utc,
+                    Kind = r.Kind,
+                    Port = r.Port,
+                    Connected = r.Connected,
+                    Own = false,
+                })).ToList();
+
+                // other addresses failing the handshake while this player's did: the server-or-route check
+                var otherIps = 0;
+                var failures = attempts.Where(a => a.Kind == ConnectionDiagnosis.KindBadHandshake).ToList();
+                if (failures.Count >= ConnectionDiagnosis.MinHandshakeFailures)
+                {
+                    try { otherIps = ConnectionHistory.OtherIpsWithKind(ConnectionDiagnosis.KindBadHandshake, failures.Min(f => f.Utc), failures.Max(f => f.Utc), ips); }
+                    catch (Exception ex) { Log.Error($"[CONNECTION HISTORY] Handshake crowd count failed: {ex.Message}"); }
+                }
+
+                var result = ConnectionDiagnosis.Diagnose(new ConnectionDiagnosis.Input
+                {
+                    NowUtc = now,
+                    Attempts = attempts,
+                    Live = live,
+                    ServerStarts = rows.Where(r => r.Kind == ConnectionHistory.KindServerStart).Select(r => r.Utc).ToList(),
+                    OtherIpsWithHandshakeFailures = otherIps,
+                });
+
+                return Ok(new
+                {
+                    enabled = true,
+                    hours,
+                    yourIp = NormalizeIp(HttpContext.Connection.RemoteIpAddress),
+                    gameIps = ips,
+                    status = result.Status,
+                    problemCount = result.ProblemCount,
+                    findings = result.Findings.Select(f => new
+                    {
+                        code = f.Code,
+                        title = f.Title,
+                        explanation = f.Explanation,
+                        side = SideName(f.Side),
+                        steps = f.Steps,
+                        evidence = f.Evidence,
+                        lastSeen = f.LastSeenUtc,
+                        stillHappening = f.StillHappening,
+                    }),
+                    stun,
+                });
+            }
+            catch (Exception ex)
+            {
+                Log.Error($"[CONNECTION HISTORY] Diagnosis failed: {ex.Message}");
+                return StatusCode(500, new { message = "Could not check your connection." });
+            }
+        }
+
+        private static ConnectionDiagnosis.LiveSession ToLive(Network.Session s, bool own) => new ConnectionDiagnosis.LiveSession
+        {
+            Own = own,
+            Port = s.EndPoint?.Port ?? 0,
+            Connected = s.HandshakeCompleted,
+            InWorld = s.Player != null,
+            Character = own ? s.Player?.Name : null,
+        };
+
+        private static string NormalizeIp(System.Net.IPAddress ip) => ip == null ? null : (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
+
         private static string SideName(ConnectionHistory.Side side) => side switch
         {
             ConnectionHistory.Side.YourConnection => "connection",

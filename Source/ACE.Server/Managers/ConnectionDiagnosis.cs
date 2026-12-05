@@ -1,0 +1,472 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace ACE.Server.Managers
+{
+    /// <summary>
+    /// The "What's going on" card on the portal's Connection History page: looks across a player's recent connection rows
+    /// (and, without names, the other accounts on the same home address) for a known pattern, and says what it most likely
+    /// is and what to try.
+    ///
+    /// Guardrails (owner, 2026-12-05):
+    /// - A cause is named only when its evidence clearly matches (the thresholds below). Anything else gets "no clear cause
+    ///   yet" and the plain list, never a guess.
+    /// - Every finding lists the evidence it rests on, so a player or staff member can check it.
+    /// - Steps are only simple, undoable things on the player's own side (close the game, restart the router, VPN off,
+    ///   plugins off, repair game files). Never router/Windows settings, never deleting files, never passwords.
+    /// - Never blame the player when the server-side evidence says many players were hit at once.
+    /// - Pure and read-only: no database, no sessions, no admin actions. All text is plain ASCII.
+    /// </summary>
+    public static class ConnectionDiagnosis
+    {
+        /// <summary>How far back the card looks.</summary>
+        public static readonly TimeSpan Window = TimeSpan.FromHours(3);
+
+        /// <summary>A finding whose last evidence is newer than this is "still happening".</summary>
+        public static readonly TimeSpan StillHappeningWindow = TimeSpan.FromMinutes(30);
+
+        /// <summary>Failed handshakes must cluster: at least MinHandshakeFailures inside any BurstWindow.</summary>
+        public static readonly TimeSpan BurstWindow = TimeSpan.FromMinutes(30);
+        public const int MinHandshakeFailures = 5;
+
+        /// <summary>Share of the failed handshakes that must come from one port to call it "one port".</summary>
+        public const double OnePortShare = 0.8;
+
+        /// <summary>From this many OTHER addresses failing the handshake in the same period, it is the server or the route.</summary>
+        public const int ServerCrowdThreshold = ConnectionHistory.CrowdSharedThreshold;
+
+        public const int MinDrops = 3;
+        public const int MinGameCloses = 3;
+        public const int MinWrongPasswords = 3;
+
+        /// <summary>Below this many problems with no pattern, the card stays quiet: one-off drops are normal.</summary>
+        public const int MinUnclear = 3;
+
+        /// <summary>Drops this close to a server start are the restart.</summary>
+        public static readonly TimeSpan RestartNear = TimeSpan.FromMinutes(10);
+
+        public const string KindBadHandshake = "BadHandshake";
+        public const string KindPacketHeaderDisconnect = "PacketHeaderDisconnect";
+        public const string KindPasswordMismatch = "NotAuthorizedPasswordMismatch";
+        public static readonly string[] AccountInUseKinds = { "AccountInUse", "AccountLoggedIn", "AccountBooted" };
+
+        // ---------------------------------------------------------------- input / output
+
+        public sealed class Attempt
+        {
+            public DateTime Utc { get; set; }
+            public string Kind { get; set; }
+            public int? Port { get; set; }
+            /// <summary>Got past the handshake (session ends only; null on older rows).</summary>
+            public bool? Connected { get; set; }
+            /// <summary>The player's own account (false: another account on the same address, no names).</summary>
+            public bool Own { get; set; }
+            /// <summary>A character was in the world when it ended.</summary>
+            public bool HasCharacter { get; set; }
+            /// <summary>Own connection drops: other accounts that dropped within 30 seconds.</summary>
+            public int? OthersDropped { get; set; }
+        }
+
+        public sealed class LiveSession
+        {
+            public bool Own { get; set; }
+            public int Port { get; set; }
+            public bool Connected { get; set; }
+            public bool InWorld { get; set; }
+            /// <summary>Own sessions only.</summary>
+            public string Character { get; set; }
+        }
+
+        public sealed class Input
+        {
+            public DateTime NowUtc { get; set; }
+            public List<Attempt> Attempts { get; set; } = new List<Attempt>();
+            public List<LiveSession> Live { get; set; } = new List<LiveSession>();
+            public List<DateTime> ServerStarts { get; set; } = new List<DateTime>();
+            /// <summary>Other addresses with a failed handshake during this player's failures.</summary>
+            public int OtherIpsWithHandshakeFailures { get; set; }
+        }
+
+        public sealed class Finding
+        {
+            public string Code { get; set; }
+            public string Title { get; set; }
+            public string Explanation { get; set; }
+            public ConnectionHistory.Side Side { get; set; }
+            public List<string> Steps { get; set; } = new List<string>();
+            public List<string> Evidence { get; set; } = new List<string>();
+            public DateTime? LastSeenUtc { get; set; }
+            public bool StillHappening { get; set; }
+        }
+
+        public sealed class Result
+        {
+            public List<Finding> Findings { get; set; } = new List<Finding>();
+            public List<string> Status { get; set; } = new List<string>();
+            /// <summary>Own problems in the window (0 = nothing to explain).</summary>
+            public int ProblemCount { get; set; }
+        }
+
+        // ---------------------------------------------------------------- rules
+
+        public static Result Diagnose(Input input)
+        {
+            var now = input.NowUtc;
+            var since = now - Window;
+            var attempts = (input.Attempts ?? new List<Attempt>()).Where(a => a.Utc >= since && a.Utc <= now.AddMinutes(1)).OrderBy(a => a.Utc).ToList();
+            var live = input.Live ?? new List<LiveSession>();
+            var starts = (input.ServerStarts ?? new List<DateTime>()).Where(s => s >= since).ToList();
+            var result = new Result();
+
+            result.Status.AddRange(StatusLines(live));
+
+            var own = attempts.Where(a => a.Own).ToList();
+            result.ProblemCount = own.Count(IsProblem);
+
+            var findings = new List<Finding>();
+
+            // restarts first: drops around a restart are the server's, whatever else is going on
+            foreach (var start in starts)
+            {
+                var near = own.Count(a => IsProblem(a) && a.Utc >= start - RestartNear && a.Utc <= start + RestartNear);
+                if (near == 0)
+                    continue;
+                findings.Add(new Finding
+                {
+                    Code = "ServerRestart",
+                    Title = "The server restarted",
+                    Explanation = "The server restarted while you were playing or logging in. Disconnects and failed logins around that time were the restart, not your connection.",
+                    Side = ConnectionHistory.Side.Server,
+                    Steps = { "Nothing to do on your side. Log back in once the server is up." },
+                    Evidence = { $"The server started {Ago(now, start)}.", $"{Plural(near, "problem")} on your account happened within 10 minutes of it." },
+                    LastSeenUtc = start,
+                    StillHappening = false,
+                });
+            }
+
+            var handshake = HandshakeFinding(attempts, live, input.OtherIpsWithHandshakeFailures, now, starts);
+            if (handshake != null)
+                findings.Add(handshake);
+
+            var drops = DropsFinding(own, starts, now);
+            if (drops != null)
+                findings.Add(drops);
+
+            var closes = GameClosingFinding(own, now);
+            if (closes != null)
+                findings.Add(closes);
+
+            var wrong = own.Where(a => a.Kind == KindPasswordMismatch).ToList();
+            if (wrong.Count >= MinWrongPasswords)
+            {
+                findings.Add(new Finding
+                {
+                    Code = "WrongPassword",
+                    Title = "Wrong password several times",
+                    Explanation = "Logins to this account were refused because the password didn't match.",
+                    Side = ConnectionHistory.Side.YourAccount,
+                    Steps =
+                    {
+                        "Check the password saved in your launcher.",
+                        "If you didn't try to log in at these times, change your password.",
+                    },
+                    Evidence = { $"{Plural(wrong.Count, "wrong password")} in the last 3 hours, most recently {Ago(now, wrong.Last().Utc)}." },
+                    LastSeenUtc = wrong.Last().Utc,
+                    StillHappening = now - wrong.Last().Utc <= StillHappeningWindow,
+                });
+            }
+
+            // server-side findings first, so the card never opens by blaming the player for a shared problem
+            result.Findings = findings
+                .OrderBy(f => f.Side == ConnectionHistory.Side.Server ? 0 : 1)
+                .ThenByDescending(f => f.StillHappening)
+                .ThenByDescending(f => f.LastSeenUtc ?? DateTime.MinValue)
+                .ToList();
+
+            if (result.Findings.Count == 0 && result.ProblemCount >= MinUnclear)
+            {
+                var last = own.Where(IsProblem).Last();
+                result.Findings.Add(new Finding
+                {
+                    Code = "Unclear",
+                    Title = "No clear cause yet",
+                    Explanation = "We saw connection problems in the last 3 hours, but not enough of a pattern to say what is causing them. Each one is listed below with what it means.",
+                    Side = ConnectionHistory.Side.Unknown,
+                    Steps = { "If it keeps happening, tell staff the times shown below." },
+                    Evidence = { $"{Plural(result.ProblemCount, "problem")} in the last 3 hours, most recently {Ago(now, last.Utc)}." },
+                    LastSeenUtc = last.Utc,
+                    StillHappening = now - last.Utc <= StillHappeningWindow,
+                });
+            }
+
+            return result;
+        }
+
+        private static Finding HandshakeFinding(List<Attempt> attempts, List<LiveSession> live, int otherIps, DateTime now, List<DateTime> starts)
+        {
+            // only rows that carry the handshake flag: older rows can't say whether other logins got through, and
+            // "nothing got through" must never rest on missing data
+            var failures = attempts.Where(a => a.Kind == KindBadHandshake && a.Connected.HasValue).ToList();
+            // failures right around a restart belong to the restart finding
+            failures = failures.Where(f => !starts.Any(s => f.Utc >= s - RestartNear && f.Utc <= s + RestartNear)).ToList();
+            var burst = BestBurst(failures.Select(f => f.Utc).ToList(), BurstWindow);
+            if (burst < MinHandshakeFailures)
+                return null;
+
+            var first = failures.First().Utc;
+            var last = failures.Last().Utc;
+            var minutes = Math.Max(1, (int)Math.Round((last - first).TotalMinutes));
+            var still = now - last <= StillHappeningWindow;
+
+            if (otherIps >= ServerCrowdThreshold)
+            {
+                return new Finding
+                {
+                    Code = "ServerHandshake",
+                    Title = "Many players couldn't finish connecting",
+                    Explanation = "Your logins didn't finish connecting, and players at many other addresses had the same problem at the same time. That points at the server or the internet route to it, not your home connection.",
+                    Side = ConnectionHistory.Side.Server,
+                    Steps =
+                    {
+                        "Nothing to do on your side. Wait a few minutes and try again.",
+                        "If it lasts more than 15 minutes, tell staff the time it started.",
+                    },
+                    Evidence =
+                    {
+                        $"{Plural(failures.Count, "login")} from your address didn't finish connecting over {Plural(minutes, "minute")}.",
+                        $"{Plural(otherIps, "other address", "other addresses")} had the same failure in that period.",
+                    },
+                    LastSeenUtc = last,
+                    StillHappening = still,
+                };
+            }
+
+            // a login that got through on the same port after the failures: it fixed itself, nothing to say
+            var withPort = failures.Where(f => f.Port.HasValue).ToList();
+            var topGroup = withPort.GroupBy(f => f.Port.Value).OrderByDescending(g => g.Count()).FirstOrDefault();
+            var recoveredOnSamePort = topGroup != null &&
+                (attempts.Any(a => a.Connected == true && a.Port == topGroup.Key && a.Utc > last) || live.Any(s => s.Connected && s.Port == topGroup.Key));
+            if (recoveredOnSamePort)
+                return null;
+
+            var anyConnectedSince = attempts.Any(a => a.Connected == true && a.Utc >= first) || live.Any(s => s.Connected);
+
+            if (topGroup != null && topGroup.Count() >= MinHandshakeFailures && (double)topGroup.Count() / failures.Count >= OnePortShare)
+            {
+                var port = topGroup.Key;
+                // another port of the same address worked while this one failed: an ended session that was still up when the
+                // failures began, or one that is connected right now
+                var otherPortWorked = attempts.Any(a => a.Connected == true && a.Port.HasValue && a.Port != port && a.Utc >= first)
+                    || live.Any(s => s.Connected && s.Port != port);
+                if (otherPortWorked)
+                {
+                    var otherPort = live.Where(s => s.Connected && s.Port != port).Select(s => (int?)s.Port).FirstOrDefault()
+                        ?? attempts.Where(a => a.Connected == true && a.Port.HasValue && a.Port != port && a.Utc >= first).Select(a => a.Port).LastOrDefault();
+                    return new Finding
+                    {
+                        Code = "StaleRouterPort",
+                        Title = "Your router is stuck on one connection",
+                        Explanation = "Logins that come in on one port of your internet connection never finish connecting, while another game window on the same connection works. The server accepts each login and answers, but the answer never reaches the game. This usually means your router is holding on to an old connection for that port.",
+                        Side = ConnectionHistory.Side.YourConnection,
+                        Steps =
+                        {
+                            "Close every game window and the launcher.",
+                            "Unplug your modem and router for 30 seconds, then plug them back in.",
+                            "Start one game window and log in, then start the next one.",
+                        },
+                        Evidence =
+                        {
+                            $"{Plural(topGroup.Count(), "login")} on port {port} didn't finish connecting over {Plural(minutes, "minute")}, most recently {Ago(now, last)}.",
+                            $"A connection on port {otherPort} worked during that time.",
+                            "The account and password were accepted every time, so this is not an account problem.",
+                        },
+                        LastSeenUtc = last,
+                        StillHappening = still,
+                    };
+                }
+            }
+
+            if (!anyConnectedSince)
+            {
+                return new Finding
+                {
+                    Code = "HandshakeBlocked",
+                    Title = "The server's answer isn't reaching your game",
+                    Explanation = "Your game logs in and the server accepts it and answers, but your game never answers back, so the login can't finish. Something between the server and your game is dropping that answer.",
+                    Side = ConnectionHistory.Side.YourConnection,
+                    Steps =
+                    {
+                        "Close every game window and the launcher, then start again.",
+                        "Unplug your modem and router for 30 seconds, then plug them back in.",
+                        "If you use a VPN, turn it off and try again.",
+                        "If you have a firewall or security program besides Windows' own, check that it isn't blocking acclient.exe.",
+                    },
+                    Evidence =
+                    {
+                        $"{Plural(failures.Count, "login")} from your address didn't finish connecting over {Plural(minutes, "minute")}, most recently {Ago(now, last)}.",
+                        "None got through in that time.",
+                        "The account and password were accepted every time, so this is not an account problem.",
+                        otherIps == 0
+                            ? "No other address had this problem at the same time."
+                            : $"Only {Plural(otherIps, "other address", "other addresses")} had this problem at the same time, which is normal background.",
+                    },
+                    LastSeenUtc = last,
+                    StillHappening = still,
+                };
+            }
+
+            // some logins failed, others got through on the same ports: not a clear enough pattern to name
+            return null;
+        }
+
+        private static Finding DropsFinding(List<Attempt> own, List<DateTime> starts, DateTime now)
+        {
+            // drops right around a restart belong to the restart finding
+            var drops = own.Where(a => ConnectionHistory.ConnectionDropKinds.Contains(a.Kind)
+                && !starts.Any(s => a.Utc >= s - RestartNear && a.Utc <= s + RestartNear)).ToList();
+            if (drops.Count < MinDrops)
+                return null;
+
+            var shared = drops.Count(d => (d.OthersDropped ?? 0) >= ConnectionHistory.CrowdSharedThreshold);
+            var alone = drops.Count - shared;
+            var last = drops.Last().Utc;
+            var still = now - last <= StillHappeningWindow;
+
+            if (shared * 2 >= drops.Count)
+            {
+                return new Finding
+                {
+                    Code = "SharedDrops",
+                    Title = "Many players dropped at the same times as you",
+                    Explanation = "Most of your disconnects happened while many other players disconnected too. That points at the server or the internet route to it, not your home connection.",
+                    Side = ConnectionHistory.Side.Server,
+                    Steps =
+                    {
+                        "Nothing to do on your side.",
+                        "If it keeps happening, tell staff the times shown below.",
+                    },
+                    Evidence = { $"{shared} of your {drops.Count} disconnects in the last 3 hours happened while 5 or more other players dropped within 30 seconds." },
+                    LastSeenUtc = last,
+                    StillHappening = still,
+                };
+            }
+
+            if (alone < MinDrops)
+                return null;
+
+            return new Finding
+            {
+                Code = "UnstableConnection",
+                Title = "Your connection keeps dropping",
+                Explanation = "Your game lost its connection several times while other players stayed connected. That points at the connection between your computer and the internet: Wi-Fi, a VPN, or something else using your internet at the same time.",
+                Side = ConnectionHistory.Side.YourConnection,
+                Steps =
+                {
+                    "Use a wired connection instead of Wi-Fi if you can.",
+                    "If you use a VPN, turn it off and try again.",
+                    "Pause downloads, streams and updates while you play.",
+                    "If it keeps happening, unplug your modem and router for 30 seconds, then plug them back in.",
+                },
+                Evidence =
+                {
+                    $"{Plural(drops.Count, "disconnect")} in the last 3 hours, most recently {Ago(now, last)}.",
+                    $"{Plural(alone, "of them", "of them")} happened while almost no one else dropped.",
+                },
+                LastSeenUtc = last,
+                StillHappening = still,
+            };
+        }
+
+        private static Finding GameClosingFinding(List<Attempt> own, DateTime now)
+        {
+            // the game itself said goodbye right after logging in, before any character entered the world
+            var closes = own.Where(a => a.Kind == KindPacketHeaderDisconnect && a.Connected == true && !a.HasCharacter).ToList();
+            var burst = BestBurst(closes.Select(c => c.Utc).ToList(), BurstWindow);
+            if (burst < MinGameCloses)
+                return null;
+
+            var last = closes.Last().Utc;
+            return new Finding
+            {
+                Code = "GameClosing",
+                Title = "Your game closed at character select several times",
+                Explanation = "Your game logged in and then closed the connection itself before any character entered the world. If you didn't close it yourself, the usual causes are a plugin or damaged game files.",
+                Side = ConnectionHistory.Side.YourGame,
+                Steps =
+                {
+                    "Nothing to do if you closed the game yourself.",
+                    "Otherwise, try once with all plugins turned off (untick them in Decal), then turn them back on one at a time.",
+                    "If it still happens with plugins off, repair or update your game files.",
+                },
+                Evidence = { $"{Plural(closes.Count, "time")} in the last 3 hours ({burst} within 30 minutes), most recently {Ago(now, last)}." },
+                LastSeenUtc = last,
+                StillHappening = now - last <= StillHappeningWindow,
+            };
+        }
+
+        private static IEnumerable<string> StatusLines(List<LiveSession> live)
+        {
+            var mine = live.Where(s => s.Own).ToList();
+            if (mine.Count == 0)
+                yield return "Your account is not connected to the server right now, so nothing is stuck on our side.";
+            else if (mine.Count > 1)
+                yield return $"Your account has {mine.Count} connections open right now. If one is from a game window you already closed, the server drops it by itself once it stops hearing from it.";
+            else if (mine[0].InWorld)
+                yield return string.IsNullOrEmpty(mine[0].Character) ? "Your account is in the game right now." : $"Your account is in the game right now as {mine[0].Character}.";
+            else if (mine[0].Connected)
+                yield return "Your account is at character select right now.";
+            else
+                yield return "Your account is in the middle of logging in right now.";
+
+            var others = live.Count(s => !s.Own);
+            if (others > 0)
+                yield return $"{Plural(others, "other connection")} from your address {(others == 1 ? "is" : "are")} open right now.";
+        }
+
+        // ---------------------------------------------------------------- helpers
+
+        /// <summary>The kinds that count as a problem worth explaining (normal quits and server starts are not).</summary>
+        public static bool IsProblem(Attempt a)
+        {
+            if (a.Kind == ConnectionHistory.KindServerStart)
+                return false;
+            // a new login replacing the player's own lingering connection is the normal reconnect flow (2026-12-05 prod
+            // rows: hundreds a day, the new-login side carries no account), and a staff boot explains itself: no finding
+            if (AccountInUseKinds.Contains(a.Kind))
+                return false;
+            if (a.Kind == KindPacketHeaderDisconnect)
+                return a.Connected == true && !a.HasCharacter;   // only the quick closes at character select are odd
+            var (_, _, side) = ConnectionHistory.Explain(a.Kind);
+            return side != ConnectionHistory.Side.Server || a.Kind == "CharacterSaveFailed" || a.Kind == "BiotaSaveFailed" || a.Kind == "AccountSelectCallbackException";
+        }
+
+        /// <summary>The most timestamps that fit inside any one window of the given length.</summary>
+        public static int BestBurst(List<DateTime> times, TimeSpan window)
+        {
+            times = times.OrderBy(t => t).ToList();
+            var best = 0;
+            var start = 0;
+            for (var end = 0; end < times.Count; end++)
+            {
+                while (times[end] - times[start] > window)
+                    start++;
+                best = Math.Max(best, end - start + 1);
+            }
+            return best;
+        }
+
+        public static string Ago(DateTime now, DateTime then)
+        {
+            var m = (int)Math.Round((now - then).TotalMinutes);
+            if (m < 1)
+                return "just now";
+            if (m < 90)
+                return $"{Plural(m, "minute")} ago";
+            var h = (int)Math.Round((now - then).TotalHours);
+            return $"{Plural(h, "hour")} ago";
+        }
+
+        public static string Plural(int n, string one, string many = null) => $"{n} {(n == 1 ? one : many ?? one + "s")}";
+    }
+}
