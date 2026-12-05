@@ -31,6 +31,7 @@ import {
   Wifi,
   MessageCircle,
   Wrench,
+  FlaskConical,
 } from 'lucide-react'
 import { headingKey } from './modPages'
 
@@ -52,6 +53,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'pet-guide', path: '/pets', label: 'Pet Guide', section: 'Player', icon: PawPrint },
   { key: 'player-tools', path: '/tools', label: 'Player Tools', section: 'Player', icon: Wrench },
   { key: 'dressing-room', path: '/dressing-room', label: 'Dressing Room', section: 'Player', icon: Shirt },
+  { key: 'recipes', path: '/recipes', label: 'Recipes', section: 'Player', icon: FlaskConical },
   { key: 'active-bonuses', path: '/active-bonuses', label: 'Active Bonuses', section: 'Player', icon: Sparkles },
   { key: 'patch-notes', path: '/patch-notes', label: 'Patch Notes', section: 'Player', icon: FileText },
   { key: 'players', path: '/players', label: 'Player List', section: 'Monitoring', icon: Users },
@@ -83,7 +85,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
 ]
 
 /** Entries the menu lists at the top, outside Admin Tools. */
-export const TOP_LEVEL_ROUTE_KEYS = ['characters', 'leaderboards', 'pet-guide', 'player-tools', 'dressing-room', 'beyond-retail']
+export const TOP_LEVEL_ROUTE_KEYS = ['characters', 'leaderboards', 'pet-guide', 'player-tools', 'dressing-room', 'recipes', 'beyond-retail']
 
 /** The portal's own Admin Tools headings, in menu order. Mod pages can be placed under them. */
 export const ADMIN_HEADINGS = Array.from(
