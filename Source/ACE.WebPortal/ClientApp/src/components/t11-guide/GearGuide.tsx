@@ -42,7 +42,7 @@ function range(lo: string, hi: string): string {
 function chanceText(c: number | null | undefined): string {
   if (!c || c <= 0) return 'never'
   if (c >= 1) return 'always'
-  return pct(c)
+  return c < 0.0001 ? 'under 0.01%' : pct(c)
 }
 
 /** An armour line's band in its own format ("+{0}", "{0}% HP per hit"). */
@@ -61,10 +61,15 @@ export default function GearGuide({ firstTier }: { firstTier: number }) {
   const { data, error } = useGearGuide()
   const [tab, setTab] = useState<Tab>('weapons')
   const [tier, setTier] = useState<number>(() => {
-    const saved = Number(localStorage.getItem('t11guide.gearTier'))
-    return Number.isFinite(saved) && saved > 0 ? saved : firstTier
+    try {
+      const saved = Number(localStorage.getItem('t11guide.gearTier'))
+      return Number.isFinite(saved) && saved > 0 ? saved : firstTier
+    } catch { return firstTier }
   })
-  const pick = (t: number) => { setTier(t); localStorage.setItem('t11guide.gearTier', String(t)) }
+  const pick = (t: number) => {
+    setTier(t)
+    try { localStorage.setItem('t11guide.gearTier', String(t)) } catch { /* storage denied */ }
+  }
 
   return (
     <div className="space-y-4">
@@ -204,7 +209,7 @@ function Armor({ data, tier }: { data: GearData; tier: number }) {
   const floor = a.floor[i]
   const row = (l: ArmorLine) => [
     <b className="text-white whitespace-nowrap">{l.name}</b>,
-    <span className="text-neutral-400">{l.slots}</span>,
+    <span className="text-neutral-400">{l.slots[i]}</span>,
     chanceText(l.chance[i]),
     <span className="whitespace-nowrap">{range(lineValue(l.format, l.min[i]), lineValue(l.format, l.max[i]))}</span>,
   ]
@@ -233,11 +238,11 @@ function Armor({ data, tier }: { data: GearData; tier: number }) {
 function Salvage({ data, tier }: { data: GearData; tier: number }) {
   const all = data.salvage.tiers
   const at = all.find(x => x.tier === tier)
-  if (!at || at.oneIn == null || at.bags.length === 0)
+  if (!at || at.oneIn == null || at.tables.length === 0)
     return <p className="text-sm text-neutral-400">Salvage bags don't drop in T{tier} right now.</p>
   const good = at.traits.filter(t => !t.bane)
   const banes = at.traits.filter(t => t.bane)
-  const dropping = all.filter(x => x.oneIn != null && x.bags.length > 0)
+  const dropping = all.filter(x => x.oneIn != null && x.tables.length > 0)
 
   return (
     <div className="space-y-4 text-[14px] text-neutral-300 leading-relaxed">
@@ -250,8 +255,13 @@ function Salvage({ data, tier }: { data: GearData; tier: number }) {
         bag, and a locked property is skipped.
       </p>
 
-      <Rows head={['Bag', 'Share of drops', 'What it does']}
-        rows={at.bags.map(b => [<b className="text-white whitespace-nowrap">{b.name}</b>, pct(b.share), <span className="text-neutral-400">{b.what}</span>])} />
+      {at.tables.map(table => (
+        <div key={table.ranks.join()} className="space-y-2">
+          {at.tables.length > 1 && <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">{table.ranks.join(' and ')}</h3>}
+          <Rows head={['Bag', 'Share of drops', 'What it does']}
+            rows={table.bags.map(b => [<b className="text-white whitespace-nowrap">{b.name}</b>, pct(b.share), <span className="text-neutral-400">{b.what}</span>])} />
+        </div>
+      ))}
 
       {(good.length > 0 || banes.length > 0) && (
         <>
@@ -296,8 +306,8 @@ function Charms({ data, tier }: { data: GearData; tier: number }) {
         Levelled charms work in T{c.minTier}+ zones only, from level 1 to {c.maxLevel}. Raise a charm by putting Prestige Coins into it with
         Charm Infusion Gems: use a gem on the charm.{' '}
         {cap != null && cap < c.maxLevel
-          ? <>At <b>T{tier}</b> a charm works at <b>level {cap} at most</b>, whatever its own level.</>
-          : <>At T{tier} charms work at their full level.</>}
+          ? <>At <b>T{tier}</b> a charm works at <b>level {cap} at most</b> by default, whatever its own level. A single zone can set its own limit.</>
+          : <>At T{tier} charms work at their full level by default. A single zone can set its own limit.</>}
       </p>
 
       <div className="flex flex-wrap items-center gap-1.5">
@@ -328,7 +338,7 @@ function Charms({ data, tier }: { data: GearData; tier: number }) {
       </div>
 
       <Rows head={['Tier', ...c.levelCaps.map(x => `T${x.tier}`)]}
-        rows={[['Highest level that works', ...c.levelCaps.map(x => x.cap == null || x.cap >= c.maxLevel ? 'full' : num(x.cap))]]} />
+        rows={[['Highest level that works (tier default)', ...c.levelCaps.map(x => x.cap == null || x.cap >= c.maxLevel ? 'full' : num(x.cap))]]} />
 
       {gems.length > 0 && (
         <>
@@ -356,10 +366,11 @@ function Bounties({ data, tier }: { data: GearData; tier: number }) {
   if (b.list.length === 0) return <p className="text-sm text-neutral-400">No bounty items are set up to drop right now.</p>
   const here = b.list.filter(x => x.tiers.includes(tier))
   const regional = b.list.filter(x => x.regions.length > 0)
-  const tableFor = (name: string) => b.tables.find(t => t.name === `${name}.t${tier}`) ?? b.tables.find(t => t.name === name)
+  // a mystery pays from the place's own table first ("mystery.t15", "mystery.vod"), else the base one
+  const tableFor = (name: string, key: string) => b.tables.find(t => t.name === `${name}.${key}`) ?? b.tables.find(t => t.name === name)
 
-  const row = (x: Bounty, where: string, place: string) => {
-    const table = x.rewardTable ? tableFor(x.rewardTable) : undefined
+  const row = (x: Bounty, where: string, place: string, key: string) => {
+    const table = x.rewardTable ? tableFor(x.rewardTable, key) : undefined
     return [
       <b className="text-white">{x.name}</b>,
       <span>{bountyTask(x, where)}</span>,
@@ -379,12 +390,12 @@ function Bounties({ data, tier }: { data: GearData; tier: number }) {
       <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">Bounties that drop in T{tier}</h3>
       {here.length === 0 ? <p className="text-neutral-400">None drop in T{tier} right now.</p> : (
         <Rows head={['Bounty', 'Task', 'Reward', 'Drops in']}
-          rows={here.map(x => row(x, x.tierOfDrop ? `T${tier}` : `T${x.tiers[0]}`, tierSpan(x.tiers)))} />
+          rows={here.map(x => row(x, x.tierOfDrop ? `T${tier}` : `T${x.tiers[0]}`, tierSpan(x.tiers), `t${x.tierOfDrop ? tier : x.tiers[0]}`))} />
       )}
       {regional.length > 0 && (
         <>
           <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">Region bounties</h3>
-          <Rows head={['Bounty', 'Task', 'Reward', 'Drops in']} rows={regional.map(x => row(x, x.regions.join(', '), x.regions.join(', ')))} />
+          <Rows head={['Bounty', 'Task', 'Reward', 'Drops in']} rows={regional.map(x => row(x, x.regions.join(', '), x.regions.join(', '), x.regionKey ?? ''))} />
         </>
       )}
     </div>

@@ -158,14 +158,19 @@ function TierChecker({ data }: { data: TierGuideData }) {
   const filled = ['creature', 'item', 'life'].some(k => (form[k] ?? '') !== '')
 
   useEffect(() => {
-    if (!filled) { setResult(null); return }
+    // saved even when cleared, so an emptied form stays empty
     try { localStorage.setItem('t11guide.check', JSON.stringify(form)) } catch { /* private mode */ }
+    setResult(null)
+    if (!filled) return
+    let cancelled = false
     const clean = (k: string) => String(Math.max(0, Math.floor(Number((form[k] ?? '').replace(/[^0-9]/g, '')) || 0)))
     const qs = new URLSearchParams({ creature: clean('creature'), item: clean('item'), life: clean('life'), enlightenment: clean('enlightenment') })
     const t = setTimeout(() => {
-      fetch(`/api/t11-guide/check?${qs}`).then(r => (r.ok ? r.json() : null)).then(j => setResult(j)).catch(() => setResult(null))
+      fetch(`/api/t11-guide/check?${qs}`).then(r => (r.ok ? r.json() : null))
+        .then(j => { if (!cancelled) setResult(j) })
+        .catch(() => { if (!cancelled) setResult(null) })
     }, 250)
-    return () => clearTimeout(t)
+    return () => { cancelled = true; clearTimeout(t) }
   }, [form, filled])
 
   const field = (key: string, label: string) => (
@@ -209,7 +214,7 @@ function TierChecker({ data }: { data: TierGuideData }) {
       {r && (
         <div className="space-y-2 text-[15px]">
           {r.hitTier === 0 ? (
-            <p className="text-white"><b>Not T{data.firstTier} yet.</b> {r.nextHit && <>For T{r.nextHit.tier} you still need {shortList(r.nextHit, false)}.</>}</p>
+            <p className="text-white"><b>Not T{data.firstTier} yet.</b> {r.nextHit && <>To fight T{r.nextHit.tier} you still need {shortList(r.nextHit, false)}.</>}</p>
           ) : (
             <>
               <p className="text-white">You can fight up to <b className="text-violet-300">T{r.hitTier}</b>.</p>
@@ -221,7 +226,7 @@ function TierChecker({ data }: { data: TierGuideData }) {
                 <p className="text-amber-200 text-sm">Your Enlightenment is holding you back: to be paid as T{r.nextReward.tier} you need {shortList(r.nextReward, true)}.</p>
               )}
               {r.nextHit && (
-                <p className="text-neutral-300 text-sm">Next tier, T{r.nextHit.tier}: you still need {shortList(r.nextHit, true)}.</p>
+                <p className="text-neutral-300 text-sm">Next tier, T{r.nextHit.tier}: to fight it you still need {shortList(r.nextHit, false)}.{r.nextHit.enlightenment > 0 && <> To be paid as it you also need {num(r.nextHit.enlightenment)} Enlightenment.</>}</p>
               )}
               {!r.nextHit && <p className="text-neutral-300 text-sm">That is the top tier.</p>}
             </>
@@ -235,14 +240,29 @@ function TierChecker({ data }: { data: TierGuideData }) {
   )
 }
 
+/** At most six falloff bands, always keeping the last one (where coins stop). */
+function shortBands(bands: { upTo: number | null; share: number }[]) {
+  const all = bands.map((b, i) => ({ b, i }))
+  return all.length <= 6 ? all : [...all.slice(0, 5), all[all.length - 1]]
+}
+
+/** The other things a kill can drop, leaving out whatever is at zero. */
+function extraDrops(data: TierGuideData): string[] {
+  const out: string[] = []
+  if (data.loot.essenceChance > 0) out.push(`essences (${pct(data.loot.essenceChance)})`)
+  if (data.loot.mundaneChance > 0) out.push(`mundane items (${pct(data.loot.mundaneChance)})`)
+  if (data.loot.aetheria) out.push('Aetheria')
+  return out
+}
+
 // ---- how it works -----------------------------------------------------------------------------
 
 function HowItWorks({ data }: { data: TierGuideData }) {
   const firstEnl = data.tiers.find(t => t.enlightenment > 0)
   const steps: { icon: ReactNode; title: string; text: ReactNode }[] = [
-    { icon: <Swords className="w-5 h-5" />, title: 'Augs let you fight', text: <>Creature, Item and Life augs decide which tiers you can hit. Below a tier's numbers, every attack misses.</> },
+    { icon: <Swords className="w-5 h-5" />, title: 'Augs let you fight', text: <>Creature, Item and Life augs decide which tiers you can hit.{data.features.hitGate ? " Below a tier's numbers, every attack misses." : ''}</> },
     { icon: <Trophy className="w-5 h-5" />, title: 'Enlightenment sets your pay', text: <>You're paid as the highest tier where you also have its Enlightenment{firstEnl ? <> ({num(firstEnl.enlightenment)} from T{firstEnl.tier})</> : null}.</> },
-    { icon: <Mountain className="w-5 h-5" />, title: 'Hunt your own tier', text: <>Lower tiers pay less{data.features.tierDip ? <> ({pct(data.tierDip.step)} less per tier)</> : null}, and only your own tier gives hunting augs.</> },
+    { icon: <Mountain className="w-5 h-5" />, title: 'Hunt your own tier', text: <>{data.features.tierDip ? <>Lower tiers pay less ({pct(data.tierDip.step)} less per tier), and only</> : <>Only</>} your own tier gives hunting augs.</> },
     { icon: <Gem className="w-5 h-5" />, title: 'Earn your way up', text: <>Kills pay Prestige Coins and grow your augs until you reach the next tier.</> },
   ]
   return (
@@ -309,8 +329,8 @@ function Guide({ data }: { data: TierGuideData }) {
               <Table head={['Zone tier', 'Coins']} rows={data.tiers.map(t => [`T${t.tier}`, coinRate(t.coinsPerKill)])} />
               {f.on && (
                 <Table head={['Kills in your coin hour', 'Pay']}
-                  rows={f.bands.slice(0, 6).map((b, i, all) => {
-                    const from = i === 0 ? 1 : (all[i - 1].upTo ?? 0) + 1
+                  rows={shortBands(f.bands).map(({ b, i }) => {
+                    const from = i === 0 ? 1 : (f.bands[i - 1].upTo ?? 0) + 1
                     return [b.upTo == null ? `${num(from)}+` : `${num(from)} - ${num(b.upTo)}`, pct(b.share)]
                   })} />
               )}
@@ -318,7 +338,7 @@ function Guide({ data }: { data: TierGuideData }) {
           }>
           <p>Every T11+ zone kill pays the top damager (a pet's kill pays its owner). T{data.firstTier} pays {coinRate(pc.baseAtFirstTier)}, and each tier up pays {pct(pc.tierStep - 1)} more.</p>
           {f.on ? (
-            <p>Coins slow down after <b>{num(f.start)} kills</b> in an hour: the hour starts at your first coin kill and lasts {num(pc.coinHourMinutes)} minutes. After that the pay halves{f.interval > 0 ? ` every ${num(f.interval)} kills` : ''}{f.reduction !== 0.5 ? ` (each step keeps ${pct(1 - f.reduction)})` : ''}. Only coins slow down; XP, loot, kill tasks and bounties don't. Some zones have their own limit: <Cmd>/tierdip</Cmd> shows yours.</p>
+            <p>Coins slow down after <b>{num(f.start)} kills</b> in an hour: the hour starts at your first coin kill and lasts {num(pc.coinHourMinutes)} minutes. After that the pay {f.reduction === 0.5 ? 'halves' : `drops to ${pct(1 - f.reduction)} of what it was`}{f.interval > 0 ? ` every ${num(f.interval)} kills` : ''}.{f.max > 0 ? ` Coins stop after ${num(f.max)} kills in the hour.` : ''} Only coins slow down; XP, loot, kill tasks and bounties don't. Some zones have their own limit: <Cmd>/tierdip</Cmd> shows yours.</p>
           ) : (
             <p>There is no hourly coin limit right now.</p>
           )}
@@ -349,7 +369,8 @@ function Guide({ data }: { data: TierGuideData }) {
 
         <Question q="What drops at T11+?">
           <p>Every weapon property, armour line, charm and bounty, tier by tier, is in <b>What drops, charms and bounties</b> below.</p>
-          <p>Dropped armour is a set piece {pct(data.loot.setPieceChance)} of the time. Kills can also drop essences ({pct(data.loot.essenceChance)}), mundane items ({pct(data.loot.mundaneChance)}){data.loot.aetheria ? ' and Aetheria' : ''}.</p>
+          {data.loot.setPieceChance > 0 && <p>Dropped armour is a set piece {pct(data.loot.setPieceChance)} of the time.</p>}
+          {extraDrops(data).length > 0 && <p>Kills can also drop {extraDrops(data).join(', ')}.</p>}
           {data.features.rares ? (
             <p><b>Rares:</b> a kill can turn one item into a rare.{data.loot.rares.pristine && ' Pristine has the best rolls for its tier.'}{data.loot.rares.ascendant && ` Ascendant, rarer still, has the best rolls for ${data.loot.rares.ascendantTierBonus === 1 ? 'the tier above' : `${data.loot.rares.ascendantTierBonus} tiers up`}.`} Your best chance is at your own tier; it drops to {pct(data.loot.rares.oneTierBelowShare)} one tier below, {pct(data.loot.rares.twoTiersBelowShare)} two below, and none further down.</p>
           ) : (

@@ -24,7 +24,8 @@ export interface ArmorLine {
   key: number
   name: string
   format: string | null
-  slots: string
+  /** per tier, matching armor.tiers */
+  slots: string[]
   always: boolean
   chance: (number | null)[]
   min: number[]
@@ -46,6 +47,7 @@ export interface Bounty {
   name: string
   tiers: number[]
   regions: string[]
+  regionKey: string | null
   tierOfDrop: boolean
   target: string | null
   kills: number | null
@@ -61,7 +63,8 @@ export interface SalvageTier {
   oneIn: number | null
   /** the drop odds per monster rank; ranks that drop no bags are left out */
   byRank: { rank: string; oneIn: number }[]
-  bags: { name: string; share: number; what: string }[]
+  /** one entry per distinct bag list; ranks that share the same weights are grouped */
+  tables: { ranks: string[]; bags: { name: string; share: number; what: string }[] }[]
   baneChance: number
   traits: { name: string; bane: boolean; effect: string }[]
 }

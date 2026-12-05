@@ -58,6 +58,21 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void AugMode_LeftoverRollOddsWithRewardsOff_StillShowsGems()
+        {
+            var row = new TriuneTierRow { Tier = 17, RollOdds = 80 };
+            Assert.AreEqual("gems", TierGuideController.AugMode(Cfg(true, false, true, row), row, 17));
+            Assert.AreEqual("off", TierGuideController.AugMode(Cfg(true, false, false, row), row, 17));
+        }
+
+        [TestMethod]
+        public void AugMode_ZeroPoints_IsOff()
+        {
+            var row = new TriuneTierRow { Tier = 17, Points = 0, RollOdds = 80 };
+            Assert.AreEqual("off", TierGuideController.AugMode(Cfg(true, true, true, row), row, 17));
+        }
+
+        [TestMethod]
         public void AugMode_NoRow_IsOff()
         {
             Assert.AreEqual("off", TierGuideController.AugMode(Cfg(true, true, true), null, 18));

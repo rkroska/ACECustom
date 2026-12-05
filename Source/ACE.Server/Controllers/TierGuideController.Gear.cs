@@ -73,7 +73,8 @@ namespace ACE.Server.Controllers
         /// <summary>A card's chance at each tier, 0 where it is off or unauthored (the drop code's CouldWinT test).</summary>
         private static List<double?> ChanceRow(List<(int Tier, EvaluatedProfile P)> tiers, string chanceStat)
             => tiers.Select(x => ZoneLootMutator.CouldWinT(x.P, chanceStat, x.Tier)
-                ? Round(Math.Clamp(x.P.GetT(chanceStat, 0.0, x.Tier), 0.0, 1.0)) : 0.0).ToList();
+                // not rounded: a tiny chase chance must not read as never
+                ? (double?)Math.Clamp(x.P.GetT(chanceStat, 0.0, x.Tier), 0.0, 1.0) : 0.0).ToList();
 
         private static object Card(List<(int Tier, EvaluatedProfile P)> tiers, string key, string name, string on, string unit,
             string chanceStat, Func<EvaluatedProfile, int, (double Lo, double Hi)> band, string what)
@@ -124,7 +125,7 @@ namespace ACE.Server.Controllers
                 Card(tiers, "shieldCleave", "Shield Cleave", "melee+missile", "pct", ZoneStat.WeaponShieldCleaveChance, Spec(ZoneStatResolver.SpecShieldCleave),
                     "Ignores this share of a monster's shield."),
                 Card(tiers, "cleave", "Cleave", "melee", "count", ZoneStat.WeaponCleaveChance, Range(ZoneStat.WeaponCleaveMin, ZoneStat.WeaponCleaveMax),
-                    "Each swing also hits this many extra monsters."),
+                    "Each swing also hits this many extra monsters. A weapon that already cleaves always gets at least one more than it had."),
                 Card(tiers, "split", "Split Arrows", "missile", "count", ZoneStat.WeaponSplitChance, Range(ZoneStat.WeaponSplitMin, ZoneStat.WeaponSplitMax),
                     "Each shot splits to hit this many extra monsters."),
                 // the proc's base damage is a token 1-2 (ZoneModifiers.WeaponProcArcDamage): its real damage is the wielder's
@@ -178,7 +179,6 @@ namespace ACE.Server.Controllers
         private static object ArmorBlock()
         {
             var tiers = TierProfiles();
-            var first = tiers.Count > 0 ? tiers[0].P : null;
             var lines = ZoneModifiers.AllDefs
                 .Where(d => d != null && d.Class != ZoneModifiers.ModifierClass.None && !d.SlotSpecial)
                 .Select(d =>
@@ -192,7 +192,8 @@ namespace ACE.Server.Controllers
                         key = d.Key,
                         name = d.Name,
                         format = d.ValFmt,
-                        slots = SlotName(ZoneModifiers.EffectiveSlotMask(d, first?.ModifierSlots)),
+                        // per tier: a tier Default can move a line to other slots
+                        slots = tiers.Select(x => SlotName(ZoneModifiers.EffectiveSlotMask(d, x.P.ModifierSlots))).ToList(),
                         // Always lines roll on their own, outside the line count; the others share the count below
                         always = d.Class == ZoneModifiers.ModifierClass.Always,
                         chance,
@@ -325,25 +326,6 @@ namespace ACE.Server.Controllers
             {
                 var p = x.P;
                 var t = x.Tier;
-                // the per-kill bag roll: 1 in bag_odds, unset or below 1 = bags never drop (GearEssences.TryRollDrop). It is read
-                // from the killed monster's rank row (ILT sets it on Regular and Leader only), so each rank is listed on its own and a
-                // rank that drops no bags is left out.
-                var byRank = new List<(string Rank, int OneIn)>();
-                EvaluatedProfile weightsFrom = null;
-                foreach (var rank in RankOrder)
-                {
-                    var rp = rank == ZcRank.None ? p : ZoneControlManager.EvaluateDefaultForDisplay(t, rank);
-                    var ro = rp == null ? 0 : ZoneStatResolver.OddsToInt(rp.Get(ZoneStat.BagOdds, 0.0));
-                    if (ro <= 0) continue;
-                    byRank.Add((RankLabel(rank), ro));
-                    weightsFrom ??= rp;
-                }
-                var odds = byRank.Count > 0 ? byRank.Min(r => r.OneIn) : 0;
-                // a bag whose item is missing from the world database can never be made (the drop is logged and lost), so it is not listed
-                var weights = GearEssences.BagWeights(weightsFrom ?? p, true)
-                    .Where(b => DatabaseManager.World.GetCachedWeenie(b.Wcid) != null)
-                    .Select(b => (b.Wcid, W: double.IsFinite(b.Weight) ? Math.Max(0.0, b.Weight) : 0.0)).ToList();
-                var total = weights.Sum(b => b.W);
                 var (up, down, topIndex) = GearEssences.TemperingSettings(p, t);
                 var mad = GearEssences.MadnessSettingsFrom(p, t);
                 var madTotal = mad.Nothing + mad.OverMax + mad.Shift + mad.Remove;
@@ -353,12 +335,35 @@ namespace ACE.Server.Controllers
                     .Replace("{nothing}", P(mad.Nothing / madTotal)).Replace("{over}", P(mad.OverMax / madTotal))
                     .Replace("{shift}", P(mad.Shift / madTotal)).Replace("{remove}", P(mad.Remove / madTotal));
 
-                var bags = odds <= 0 || total <= 0 ? new List<object>() : weights.Where(b => b.W > 0).Select(b => (object)new
+                // the per-kill bag roll: 1 in bag_odds, unset or below 1 = bags never drop (GearEssences.TryRollDrop). Both the odds
+                // and the bag weights are read from the killed monster's rank row, so each rank is worked out on its own; ranks with
+                // the same bags share one table, and a rank that drops none is left out.
+                var byRank = new List<(string Rank, int OneIn)>();
+                var tables = new List<(List<string> Ranks, string Key, List<object> Bags)>();
+                foreach (var rank in RankOrder)
                 {
-                    name = RoomAssignManager.ItemName(b.Wcid),
-                    share = Round(b.W / total),
-                    what = BagText.TryGetValue(b.Wcid, out var text) ? Fill(text) : "",
-                }).ToList();
+                    var rp = rank == ZcRank.None ? p : ZoneControlManager.EvaluateDefaultForDisplay(t, rank);
+                    var ro = rp == null ? 0 : ZoneStatResolver.OddsToInt(rp.Get(ZoneStat.BagOdds, 0.0));
+                    if (ro <= 0) continue;
+                    var all = GearEssences.BagWeights(rp, true)
+                        .Select(b => (b.Wcid, W: double.IsFinite(b.Weight) ? Math.Max(0.0, b.Weight) : 0.0))
+                        .Where(b => b.W > 0).ToList();
+                    // a bag whose item is missing from the world database can never be made: it is not listed, and the rolls that
+                    // pick it drop nothing, which makes the real odds longer
+                    var made = all.Where(b => DatabaseManager.World.GetCachedWeenie(b.Wcid) != null).ToList();
+                    var total = made.Sum(b => b.W);
+                    if (total <= 0) continue;
+                    byRank.Add((RankLabel(rank), (int)Math.Min(int.MaxValue, Math.Round(ro * all.Sum(b => b.W) / total))));
+                    var key = string.Join(",", made.Select(b => $"{b.Wcid}:{b.W / total:R}"));
+                    var same = tables.FindIndex(x => x.Key == key);
+                    if (same >= 0) { tables[same].Ranks.Add(RankLabel(rank)); continue; }
+                    tables.Add((new List<string> { RankLabel(rank) }, key, made.Select(b => (object)new
+                    {
+                        name = RoomAssignManager.ItemName(b.Wcid),
+                        share = b.W / total,
+                        what = BagText.TryGetValue(b.Wcid, out var text) ? Fill(text) : "",
+                    }).ToList()));
+                }
 
                 // what an adding bag can put on a weapon: the bag-only traits (by their pick weight) and the banes (by the bane chance)
                 var settings = WeaponTraits.SettingsFrom(p, t);
@@ -375,9 +380,9 @@ namespace ACE.Server.Controllers
                 return new
                 {
                     tier = t,
-                    oneIn = odds > 0 && total > 0 ? odds : (int?)null,
-                    byRank = total > 0 ? byRank.Select(r => new { rank = r.Rank, oneIn = r.OneIn }).ToList() : new(),
-                    bags,
+                    oneIn = byRank.Count > 0 ? byRank.Min(r => r.OneIn) : (int?)null,
+                    byRank = byRank.Select(r => new { rank = r.Rank, oneIn = r.OneIn }).ToList(),
+                    tables = tables.Select(x => new { ranks = x.Ranks, bags = x.Bags }).ToList(),
                     baneChance = Round(baneChance),
                     traits,
                 };
@@ -421,6 +426,8 @@ namespace ACE.Server.Controllers
                     name = e.Name,
                     tiers = tiersAt,
                     regions = places.Where(p => !ItemBounties.TryPlaceTier(p, out _)).Select(ItemBounties.PlaceLabel).ToList(),
+                    // the region's key, which names its own reward table ("mystery.vod")
+                    regionKey = places.FirstOrDefault(p => !ItemBounties.TryPlaceTier(p, out _)),
                     // a bounty with no tier of its own takes the tier it dropped in
                     tierOfDrop = !e.FixedTier && string.IsNullOrEmpty(e.Region),
                     target = kind == ItemBounties.KindSpecies

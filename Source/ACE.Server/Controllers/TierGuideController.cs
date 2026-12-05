@@ -227,13 +227,15 @@ namespace ACE.Server.Controllers
             {
                 long cre, itm, lif;
                 int enl;
-                var online = PlayerManager.GetOnlinePlayer(c.Id);
+                // one lookup: a character logging in between two separate ones would be missed by both
+                var found = PlayerManager.FindByGuid(c.Id, out var isOnline);
+                var online = isOnline ? found as Player : null;
                 if (online != null)
                 {
                     (cre, itm, lif) = (online.EffectiveCreatureAugCount, online.EffectiveItemAugCount, online.EffectiveLifeAugCount);
                     enl = online.Enlightenment;
                 }
-                else if (PlayerManager.FindByGuid(c.Id) is OfflinePlayer off)
+                else if (found is OfflinePlayer off)
                 {
                     (cre, itm, lif) = Creature.EffectiveCilCounts(off.GetProperty);
                     enl = off.GetProperty(PropertyInt.Enlightenment) ?? 0;
@@ -335,15 +337,17 @@ namespace ACE.Server.Controllers
         /// <summary>The mode of <see cref="AugTier"/> for one tier row (null row = off). Pure, for tests.</summary>
         internal static string AugMode(TriuneEarning.Config cfg, TriuneTierRow row, int tier)
         {
-            if (cfg == null || row == null)
+            // a tier with no points earns nothing (TriuneEarning.OnCreatureKilled)
+            if (cfg == null || row == null || row.Points <= 0)
                 return "off";
             var pool = TriuneEarning.IsDripTier(tier);
             var roll = AugRoll.IsOn(row);
             // T15+ kills still count while only the school gems are on (TriuneEarning.OnCreatureKilled: Enabled || GemsEnabled).
-            var gemsOnly = !pool && !roll && !cfg.Enabled && cfg.GemsEnabled;
-            if (!TriuneEarning.RewardsOn(cfg, tier) && !gemsOnly)
-                return "off";
-            return roll ? "roll" : pool ? "pool" : gemsOnly ? "gems" : "bands";
+            // (a roll value left on the row does nothing while the rewards are off)
+            var gemsOnly = !pool && !cfg.Enabled && cfg.GemsEnabled;
+            if (!TriuneEarning.RewardsOn(cfg, tier))
+                return gemsOnly ? "gems" : "off";
+            return roll ? "roll" : pool ? "pool" : "bands";
         }
 
         /// <summary>"100,500,1500" -> [100, 500, 1500]; anything not a positive whole number is skipped.</summary>
