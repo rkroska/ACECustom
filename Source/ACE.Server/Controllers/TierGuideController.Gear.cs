@@ -1,0 +1,344 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+using ACE.Database;
+using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
+using ACE.Entity.Models;
+using ACE.Server.Managers;
+using ACE.Server.Managers.ZoneControl;
+using ACE.Server.Managers.ZoneScaling;
+using ACE.Server.WorldObjects;
+
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace ACE.Server.Controllers
+{
+    /// <summary>
+    /// The guide's gear half (#/t11 "What drops", "Charms", "Bounties"): what can roll on a T11+ weapon and armour piece at each
+    /// tier, the levelled charms and where to buy them, and the bounties that can drop. All read live: the tier Default rows
+    /// through ZoneControlManager.EvaluateDefaultForDisplay and the same band functions the drop code calls
+    /// (ZoneStatResolver.WeaponDropBand, ZoneModifiers.CatalogBandAt, ZoneLootMutator.RangeBandAt / BoundAt / CouldWinT), the
+    /// charm settings (CharmSettingsManager.LeveledBlocks) and the world DB (vendors, bounty weenies, reward tables).
+    ///
+    /// Shown: what can roll, how often per drop, how big. Not shown: bounty drop weights and the per-kill bounty drop chance,
+    /// reward-table weights, rare odds - the same staff-only line as the rest of the guide.
+    /// </summary>
+    public partial class TierGuideController
+    {
+        private static readonly object GearLock = new object();
+        private static object gearCache;
+        private static DateTime gearCachedAt = DateTime.MinValue;
+
+        /// <summary>A world-DB read per call (vendors, bounty weenies), so the answer is kept for a minute.</summary>
+        private static readonly TimeSpan GearCacheFor = TimeSpan.FromMinutes(1);
+
+        [HttpGet("gear")]
+        [AllowAnonymous]
+        public IActionResult Gear()
+        {
+            lock (GearLock)
+            {
+                if (gearCache == null || DateTime.UtcNow - gearCachedAt > GearCacheFor)
+                {
+                    ZoneControlManager.EnsureLoaded();
+                    gearCache = new { weapons = WeaponBlock(), armor = ArmorBlock(), charms = CharmBlock(), bounties = BountyBlock() };
+                    gearCachedAt = DateTime.UtcNow;
+                }
+                return Ok(gearCache);
+            }
+        }
+
+        // ---- weapons and armour ------------------------------------------------------------------------------------------
+
+        /// <summary>The tiers with a Default row, and each one's evaluated profile (what a drop at that tier reads).</summary>
+        private static List<(int Tier, EvaluatedProfile P)> TierProfiles()
+        {
+            var list = new List<(int, EvaluatedProfile)>();
+            for (var t = TierHitGate.MinGatedVariation; t <= ZoneRare.MaxTier; t++)
+            {
+                var p = ZoneControlManager.EvaluateDefaultForDisplay(t, ZcRank.None);
+                if (p != null)
+                    list.Add((t, p));
+            }
+            return list;
+        }
+
+        private static double? Round(double v, int digits = 3) => double.IsFinite(v) ? Math.Round(v, digits) : null;
+
+        /// <summary>A card's chance at each tier, 0 where it is off or unauthored (the drop code's CouldWinT test).</summary>
+        private static List<double?> ChanceRow(List<(int Tier, EvaluatedProfile P)> tiers, string chanceStat)
+            => tiers.Select(x => ZoneLootMutator.CouldWinT(x.P, chanceStat, x.Tier)
+                ? Round(Math.Clamp(x.P.GetT(chanceStat, 0.0, x.Tier), 0.0, 1.0)) : 0.0).ToList();
+
+        private static object Card(List<(int Tier, EvaluatedProfile P)> tiers, string key, string name, string on, string unit,
+            string chanceStat, Func<EvaluatedProfile, int, (double Lo, double Hi)> band, string what)
+        {
+            var bands = tiers.Select(x => band(x.P, x.Tier)).ToList();
+            return new
+            {
+                key,
+                name,
+                on,      // which weapons can roll it: "all", "melee", "missile", "melee+missile", "caster"
+                unit,    // how the page shows the value: pct (0..1 as %), x (multiplier), vuln (1 + v as x damage taken), count, num
+                what,
+                chance = ChanceRow(tiers, chanceStat),
+                min = bands.Select(b => Round(b.Lo)).ToList(),
+                max = bands.Select(b => Round(b.Hi)).ToList(),
+            };
+        }
+
+        private static object WeaponBlock()
+        {
+            var tiers = TierProfiles();
+            Func<EvaluatedProfile, int, (double, double)> Spec(ZoneStatResolver.WeaponSpecial ws) => (p, t) => ZoneStatResolver.WeaponDropBand(p, ws, t);
+            Func<EvaluatedProfile, int, (double, double)> Range(string minStat, string maxStat) => (p, t) =>
+            {
+                var (lo, hi) = ZoneLootMutator.CleaveSplitBandAt(t);
+                return ZoneLootMutator.RangeBandAt(p, minStat, maxStat, lo, hi, 1, 10, t);
+            };
+
+            var cards = new List<object>
+            {
+                Card(tiers, "rend", "Rending (element)", "all", "vuln", ZoneStat.WeaponImbueChance, Spec(ZoneStatResolver.SpecRendPower),
+                    "Monsters take more damage from the weapon's element."),
+                Card(tiers, "slayer", "Slayer", "all", "x", ZoneStat.WeaponSlayerChance, Spec(ZoneStatResolver.SpecSlayer),
+                    "Extra damage against the kind of creature that dropped it."),
+                Card(tiers, "armorRend", "Armor Rend", "melee+missile", "pct", ZoneStat.WeaponArmorRendChance, Spec(ZoneStatResolver.SpecArmorRend),
+                    "Ignores this share of the monster's armour."),
+                Card(tiers, "spellArmorRend", "Spell Armor Rend", "caster", "pct", ZoneStat.WeaponSpellArmorRendChance, Spec(ZoneStatResolver.SpecSpellArmorRend),
+                    "Your spells ignore this share of the monster's Spell Armor."),
+                Card(tiers, "bite", "Biting Strike", "all", "pct", ZoneStat.WeaponBiteChance, Spec(ZoneStatResolver.SpecBite),
+                    "Critical hit chance."),
+                Card(tiers, "crush", "Crushing Blow", "all", "x", ZoneStat.WeaponCrushChance, Spec(ZoneStatResolver.SpecCrush),
+                    "Critical hit damage multiplier."),
+                Card(tiers, "shieldCleave", "Shield Cleave", "melee+missile", "pct", ZoneStat.WeaponShieldCleaveChance, Spec(ZoneStatResolver.SpecShieldCleave),
+                    "Ignores this share of a monster's shield."),
+                Card(tiers, "cleave", "Cleave", "melee", "count", ZoneStat.WeaponCleaveChance, Range(ZoneStat.WeaponCleaveMin, ZoneStat.WeaponCleaveMax),
+                    "Each swing also hits this many extra monsters."),
+                Card(tiers, "split", "Split Arrows", "missile", "count", ZoneStat.WeaponSplitChance, Range(ZoneStat.WeaponSplitMin, ZoneStat.WeaponSplitMax),
+                    "Each shot splits to hit this many extra monsters."),
+                Card(tiers, "procArc", "Cast on Strike (arc)", "all", "num", ZoneStat.WeaponProcArcChance, Spec(ZoneStatResolver.SpecProcArcDamage),
+                    "Sometimes casts an arc of the weapon's element on hit; the number is the spell's base damage."),
+                Card(tiers, "procRing", "Cast on Strike (ring)", "all", "num", ZoneStat.WeaponProcRingChance, Spec(ZoneStatResolver.SpecProcRingDamage),
+                    "Sometimes casts a ring of the weapon's element on hit; the number is the spell's base damage."),
+            };
+
+            List<int?> Bound(string stat) => tiers.Select(x => ZoneLootMutator.BoundAt(x.P, stat, x.Tier)).ToList();
+
+            // weapon groups: the same reads Creature_Death makes for the budget drop (unset = the default weight)
+            var groups = tiers.Select(x =>
+            {
+                var g = new Factories.LootGenerationFactory.WeaponGroupWeights(
+                    x.P.Get(ZoneStat.LootWeightMelee1H, Factories.LootGenerationFactory.ZoneLootWeaponGroupWeightDefault),
+                    x.P.Get(ZoneStat.LootWeightMelee2H, Factories.LootGenerationFactory.ZoneLootWeaponGroupWeightDefault),
+                    x.P.Get(ZoneStat.LootWeightMissile, Factories.LootGenerationFactory.ZoneLootWeaponGroupWeightDefault),
+                    x.P.Get(ZoneStat.LootWeightWar, Factories.LootGenerationFactory.ZoneLootWeaponGroupWeightDefault),
+                    x.P.Get(ZoneStat.LootWeightVoid, Factories.LootGenerationFactory.ZoneLootVoidWeightDefault));
+                var total = g.Total;
+                double? Share(double w) => total > 0 ? Round(w / total) : 0.0;
+                return new { melee1H = Share(g.Melee1H), melee2H = Share(g.Melee2H), missile = Share(g.Missile), war = Share(g.War), @void = Share(g.Void) };
+            }).ToList();
+
+            return new
+            {
+                tiers = tiers.Select(x => x.Tier).ToList(),
+                cards,
+                cap = Bound(ZoneStat.WeaponModifierCap),
+                floor = Bound(ZoneStat.WeaponModifierMin),
+                groups,
+                attuned = tiers.Select(x => x.P.Get(ZoneStat.WeaponAttuned) != 0).ToList(),
+                bonded = tiers.Select(x => x.P.Get(ZoneStat.WeaponBonded) != 0).ToList(),
+            };
+        }
+
+        private static string SlotName(ZoneModifiers.SlotMask m)
+        {
+            if (m == ZoneModifiers.SlotMask.Any) return "any";
+            var parts = new List<string>();
+            if (m.HasFlag(ZoneModifiers.SlotMask.Armor)) parts.Add("armour");
+            if (m.HasFlag(ZoneModifiers.SlotMask.Shield)) parts.Add("shield");
+            if (m.HasFlag(ZoneModifiers.SlotMask.Jewelry)) parts.Add("jewellery");
+            if (m.HasFlag(ZoneModifiers.SlotMask.Clothing)) parts.Add("clothing");
+            if (m.HasFlag(ZoneModifiers.SlotMask.Cloak)) parts.Add("cloak");
+            return string.Join(", ", parts);
+        }
+
+        private static object ArmorBlock()
+        {
+            var tiers = TierProfiles();
+            var first = tiers.Count > 0 ? tiers[0].P : null;
+            var lines = ZoneModifiers.AllDefs
+                .Where(d => d != null && d.Class != ZoneModifiers.ModifierClass.None && !d.SlotSpecial)
+                .Select(d =>
+                {
+                    var chanceStat = ZoneModifiers.LineChanceStat(d.Key);
+                    var chance = ChanceRow(tiers, chanceStat);
+                    var bands = tiers.Select(x => x.P.ModifierBands != null && x.P.ModifierBands.TryGetValue(d.Key, out var b)
+                        ? (b.Min, b.Max) : ZoneModifiers.CatalogBandAt(d, x.Tier)).ToList();
+                    return new
+                    {
+                        key = d.Key,
+                        name = d.Name,
+                        format = d.ValFmt,
+                        slots = SlotName(ZoneModifiers.EffectiveSlotMask(d, first?.ModifierSlots)),
+                        // Always lines roll on their own, outside the line count; the others share the count below
+                        always = d.Class == ZoneModifiers.ModifierClass.Always,
+                        chance,
+                        min = bands.Select(b => Math.Min(b.Item1, b.Item2)).ToList(),
+                        max = bands.Select(b => Math.Max(b.Item1, b.Item2)).ToList(),
+                    };
+                })
+                .Where(l => l.chance.Any(c => c > 0))
+                .OrderBy(l => l.always ? 0 : 1).ThenBy(l => l.name, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            return new
+            {
+                tiers = tiers.Select(x => x.Tier).ToList(),
+                lines,
+                cap = tiers.Select(x => ZoneLootMutator.BoundAt(x.P, ZoneStat.ArmorModifierCap, x.Tier)).ToList(),
+                floor = tiers.Select(x => ZoneLootMutator.BoundAt(x.P, ZoneStat.ArmorModifierMin, x.Tier)).ToList(),
+            };
+        }
+
+        // ---- charms ------------------------------------------------------------------------------------------------------
+
+        private static readonly int[] CharmLevelsShown = { 1, 10, 25, 50, 75, 100 };
+
+        private static object CharmBlock()
+        {
+            var charms = CharmSettingsManager.LeveledBlocks.Values.Select(b =>
+            {
+                var wcids = CharmAbilityRegistry.WcidsFor(CharmSettingsManager.LeveledAbilityId(b.Name)).ToList();
+                return new
+                {
+                    name = b.DisplayName,
+                    summary = b.Summary,
+                    enabled = b.Enabled,
+                    levels = CharmLevelsShown.Select(l => new { level = l, text = b.PlayerText(l), coins = b.CoinsToReach(l) }).ToList(),
+                    maxCoins = b.MaxCoins,
+                    soldBy = SellersOf(wcids),
+                };
+            }).ToList();
+
+            // Charm Infusion Gems: every item whose CharmInfusionCoins is set, smallest first
+            List<(uint Wcid, long Coins)> gemIds;
+            using (var ctx = new ACE.Database.Models.World.WorldDbContext())
+                gemIds = ctx.WeeniePropertiesInt.Where(p => p.Type == (ushort)PropertyInt.CharmInfusionCoins && p.Value > 0)
+                    .Select(p => new { p.ObjectId, p.Value }).ToList()
+                    .Select(x => (x.ObjectId, (long)x.Value)).OrderBy(x => x.Item2).ToList();
+            var gems = gemIds.Select(g => new { name = RoomAssignManager.ItemName(g.Wcid), coins = g.Coins, soldBy = SellersOf(new[] { g.Wcid }) }).ToList();
+
+            return new
+            {
+                minTier = CharmAbilityRegistry.MinCharmTier,
+                maxLevel = CharmSettingsManager.LeveledCharmBlock.MaxLevel,
+                levelCaps = Enumerable.Range(CharmAbilityRegistry.MinCharmTier, ZoneRare.MaxTier - CharmAbilityRegistry.MinCharmTier + 1)
+                    .Select(t => new { tier = t, cap = CharmAbilityRegistry.TierCharmLevelCap(t) }).ToList(),
+                charms,
+                gems,
+            };
+        }
+
+        /// <summary>The vendors that stock any of these items, with the price and currency, as Vendor.SellCostFor charges it.</summary>
+        private static List<object> SellersOf(IEnumerable<uint> itemWcids)
+        {
+            var ids = itemWcids.Distinct().ToList();
+            if (ids.Count == 0)
+                return new List<object>();
+            List<(uint Vendor, uint Item)> rows;
+            using (var ctx = new ACE.Database.Models.World.WorldDbContext())
+                rows = ctx.WeeniePropertiesCreateList
+                    .Where(c => ids.Contains(c.WeenieClassId) && c.DestinationType == (sbyte)DestinationType.Shop)
+                    .Select(c => new { c.ObjectId, c.WeenieClassId }).ToList()
+                    .Select(c => (c.ObjectId, c.WeenieClassId)).Distinct().ToList();
+
+            var result = new List<object>();
+            foreach (var (vendorWcid, itemWcid) in rows)
+            {
+                var vendor = DatabaseManager.World.GetCachedWeenie(vendorWcid);
+                var item = DatabaseManager.World.GetCachedWeenie(itemWcid);
+                if (vendor == null || item == null)
+                    continue;
+                var currencyWcid = vendor.GetProperty(PropertyDataId.AlternateCurrency);
+                result.Add(new
+                {
+                    vendor = vendor.GetProperty(PropertyString.Name),
+                    price = Vendor.SellCostFor(vendor.GetProperty(PropertyFloat.SellPrice), item.GetValue(), item.GetItemType()),
+                    currency = currencyWcid.HasValue && currencyWcid.Value != 0 ? RoomAssignManager.ItemName(currencyWcid.Value) : "Pyreals",
+                });
+            }
+            return result;
+        }
+
+        // ---- bounties ----------------------------------------------------------------------------------------------------
+
+        private static object BountyBlock()
+        {
+            var table = ItemBounties.DropTable();
+            var sets = ZoneControlManager.BountyPlaceWeightSnapshot();
+            var bounties = new List<object>();
+            foreach (var e in table)
+            {
+                sets.TryGetValue(e.Wcid, out var set);
+                if (set?.Off == true)
+                    continue;
+                // where it can drop right now: a place it can work in with a weight above zero there (the drop pool's rule)
+                var places = ItemBounties.AllPlaces.Where(p => ItemBounties.CanDropAt(e, p) && ItemBounties.WeightAt(e, p, set) > 0).ToList();
+                if (places.Count == 0)
+                    continue;
+                var w = DatabaseManager.World.GetCachedWeenie(e.Wcid);
+                if (w == null)
+                    continue;
+
+                var kind = w.GetProperty(PropertyInt.ItemBountyKind) ?? ItemBounties.KindSweep;
+                var target = w.GetProperty(PropertyInt.ItemBountyTarget) ?? 0;
+                var mystery = w.GetProperty(PropertyInt.ItemBountyMystery) ?? 0;
+                var kills = w.GetProperty(PropertyInt.ItemBountyKills) ?? 0;
+                var killsHidden = kills <= 0 || (mystery & ItemBounties.MysteryKills) != 0;
+                var rewardHidden = (mystery & ItemBounties.MysteryReward) != 0;
+                var rewardWcid = (uint)Math.Max(0, w.GetProperty(PropertyInt.ItemBountyRewardWcid) ?? 0);
+                var rewardAmount = Math.Max(1, w.GetProperty(PropertyInt.ItemBountyRewardAmount) ?? 1);
+
+                var tiersAt = places.Select(p => ItemBounties.TryPlaceTier(p, out var t) ? t : 0).Where(t => t > 0).OrderBy(t => t).ToList();
+                bounties.Add(new
+                {
+                    name = e.Name,
+                    tiers = tiersAt,
+                    regions = places.Where(p => !ItemBounties.TryPlaceTier(p, out _)).Select(ItemBounties.PlaceLabel).ToList(),
+                    // a bounty with no tier of its own takes the tier it dropped in
+                    tierOfDrop = !e.FixedTier && string.IsNullOrEmpty(e.Region),
+                    target = kind == ItemBounties.KindSpecies
+                        ? (w.GetProperty(PropertyString.ItemBountyTargetName) ?? Entity.GearEssences.SpeciesName((CreatureType)target))
+                        : null,
+                    kills = killsHidden ? (int?)null : kills,
+                    killsMin = killsHidden ? w.GetProperty(PropertyInt.ItemBountyKillsMin) : null,
+                    killsMax = killsHidden ? w.GetProperty(PropertyInt.ItemBountyKillsMax) : null,
+                    reward = rewardHidden || rewardWcid == 0 ? null : (rewardAmount > 1 ? $"{rewardAmount:N0} {RoomAssignManager.ItemName(rewardWcid)}" : RoomAssignManager.ItemName(rewardWcid)),
+                    rewardTable = rewardHidden ? (w.GetProperty(PropertyString.ItemBountyRewardTable) ?? "").Trim().ToLowerInvariant() : null,
+                });
+            }
+
+            // the mystery reward lists: what each can pay, never the weights
+            var tables = ZoneControlManager.ListBountyRewardTables().Select(t => new
+            {
+                name = t.Name,
+                items = t.Table.Valid
+                    .GroupBy(x => (x.Wcid, x.Amount))
+                    .Select(g => g.Key.Amount > 1 ? $"{g.Key.Amount:N0} {RoomAssignManager.ItemName(g.Key.Wcid)}" : RoomAssignManager.ItemName(g.Key.Wcid))
+                    .OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList(),
+            }).Where(t => t.items.Count > 0).ToList();
+
+            return new
+            {
+                enabled = ServerConfig.item_bounty_enabled.Value,
+                ledger = ItemBounties.LedgersOn,
+                list = bounties,
+                tables,
+            };
+        }
+    }
+}

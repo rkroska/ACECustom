@@ -24,12 +24,13 @@ namespace ACE.Server.Controllers
     /// (TierHitGate.MinEnlightenment, TierRewardScale.Credit / ZoneValue / FalloffBands). A change made in game
     /// (@modify*, /zonecontrol, /weaponscale) shows on the next page load.
     ///
-    /// Only what a player needs to plan is exposed. Monster stat scaling, bounty drop/reward tables and kill-rate data stay
-    /// staff-only. Rare odds are given as on/off plus the tier rule, not as the raw 1-in-N number.
+    /// Only what a player needs to plan is exposed. Monster stat scaling, bounty drop weights, reward-table weights and
+    /// kill-rate data stay staff-only. Rare odds are given as on/off plus the tier rule, not as the raw 1-in-N number. The
+    /// gear half (weapon and armour rolls, charms, bounties) is in TierGuideController.Gear.cs.
     /// </summary>
     [ApiController]
     [Route("api/t11-guide")]
-    public class TierGuideController : BaseController
+    public partial class TierGuideController : BaseController
     {
         /// <summary>How many tiers below your own the dip table lists (it stops early once the floor is reached).</summary>
         private const int DipTableTiers = 8;

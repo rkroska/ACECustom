@@ -5,6 +5,7 @@ import { api } from '../../services/api'
 import { useAuthStore } from '../../store/useAuthStore'
 import { num, pct } from '../pet-guide/format'
 import { useTierGuide, type AugTier, type TierGuideData, type TierRow } from './tierGuideApi'
+import GearGuide from './GearGuide'
 
 /**
  * Public player guide to T11 and above (#/t11). Every number comes from /api/t11-guide; the tier checker asks
@@ -342,6 +343,7 @@ function Guide({ data }: { data: TierGuideData }) {
         </Question>
 
         <Question q="What drops at T11+?">
+          <p>Every weapon property, armour line, charm and bounty, tier by tier, is in <b>What drops, charms and bounties</b> below.</p>
           <p>Dropped armour is a set piece {pct(data.loot.setPieceChance)} of the time. Kills can also drop essences ({pct(data.loot.essenceChance)}), mundane items ({pct(data.loot.mundaneChance)}){data.loot.aetheria ? ' and Aetheria' : ''}.</p>
           {data.features.rares ? (
             <p><b>Rares:</b> a kill can turn one item into a rare.{data.loot.rares.pristine && ' Pristine has the best rolls for its tier.'}{data.loot.rares.ascendant && ` Ascendant, rarer still, has the best rolls for ${data.loot.rares.ascendantTierBonus === 1 ? 'the tier above' : `${data.loot.rares.ascendantTierBonus} tiers up`}.`} Your best chance is at your own tier; it drops to {pct(data.loot.rares.oneTierBelowShare)} one tier below, {pct(data.loot.rares.twoTiersBelowShare)} two below, and none further down.</p>
@@ -363,6 +365,8 @@ function Guide({ data }: { data: TierGuideData }) {
           </ul>
         </Question>
       </div>
+
+      <GearGuide firstTier={data.firstTier} />
 
       <p className="text-[11px] text-neutral-600">Numbers are live from the server, as of {new Date(data.generatedUtc).toLocaleString()}.</p>
     </>
