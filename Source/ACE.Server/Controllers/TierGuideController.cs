@@ -1,0 +1,258 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+
+using ACE.Server.Managers;
+using ACE.Server.Managers.WeaponScaling;
+using ACE.Server.Managers.ZoneControl;
+using ACE.Server.Web.Controllers;
+
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+
+namespace ACE.Server.Controllers
+{
+    /// <summary>
+    /// Public data for the T11+ player guide (#/t11). The page hardcodes no numbers: every value comes from the live server.
+    /// That means ServerConfig (effective values, so shard overrides apply), the Zone Control tier table
+    /// (WeaponScalingManager), the hunting-aug pace store (TriuneEarning), and the same rule functions the game code calls
+    /// (TierHitGate.MinEnlightenment, TierRewardScale.Credit / ZoneValue / FalloffBands). A change made in game
+    /// (@modify*, /zonecontrol, /weaponscale) shows on the next page load.
+    ///
+    /// Only what a player needs to plan is exposed. Monster stat scaling, bounty drop/reward tables and kill-rate data stay
+    /// staff-only. Rare odds are given as on/off plus the tier rule, not as the raw 1-in-N number.
+    /// </summary>
+    [ApiController]
+    [Route("api/t11-guide")]
+    public class TierGuideController : BaseController
+    {
+        /// <summary>How many tiers below your own the dip table lists (it stops early once the floor is reached).</summary>
+        private const int DipTableTiers = 8;
+
+        [HttpGet]
+        [AllowAnonymous]
+        public IActionResult Get()
+        {
+            ZoneControlManager.EnsureLoaded();
+            var triune = TriuneEarning.Current;
+            var scaleRows = WeaponScalingManager.Current?.Tiers ?? new List<WeaponScalingTier>();
+            var zoneTiers = new HashSet<int>(ZoneControlManager.EnabledZoneTiers ?? Array.Empty<int>());
+
+            var dipOn = ServerConfig.zc_tier_dip_enabled.Value;
+            var dipStep = ServerConfig.zc_tier_dip_step.Value;
+            var dipFloor = ServerConfig.zc_tier_dip_floor.Value;
+
+            // The tier ladder exactly as TierHitGate.HighestTier climbs it: T11 upward, stopping at the first gap.
+            var tiers = new List<object>();
+            var expected = TierHitGate.MinGatedVariation;
+            foreach (var row in scaleRows.Where(r => r != null && r.Tier >= TierHitGate.MinGatedVariation && r.Tier <= ZoneRare.MaxTier).OrderBy(r => r.Tier))
+            {
+                if (row.Tier != expected)
+                    break;
+                expected++;
+
+                var coins = TierRewardScale.ZoneValue(row.Tier);
+                tiers.Add(new
+                {
+                    tier = row.Tier,
+                    creature = row.MinWieldCreature,
+                    item = row.MinWieldAugs,
+                    life = row.MinWieldLife,
+                    enlightenment = TierHitGate.MinEnlightenment(row.Tier),
+                    hasZone = zoneTiers.Contains(row.Tier),
+                    coinsPerKill = coins,
+                    augs = AugTier(triune, row.Tier),
+                });
+            }
+
+            // Credit for a kill 0..N tiers below your own tier. Credit() only looks at the gap, so any own tier gives the same row.
+            var dip = new List<object>();
+            for (var below = 0; below <= DipTableTiers; below++)
+            {
+                var own = ZoneRare.MaxTier;
+                var credit = dipOn ? TierRewardScale.Credit(own, own - below, dipStep, dipFloor) : 1.0;
+                dip.Add(new { tiersBelow = below, credit });
+                if (below > 0 && credit <= Math.Max(0, dipFloor))
+                    break;
+            }
+
+            var falloff = TierRewardScale.ServerFalloff();
+            var bands = TierRewardScale.FalloffBands(falloff)
+                .Select(b => new { upTo = double.IsPositiveInfinity(b.UpTo) ? (double?)null : b.UpTo, share = b.Rate })
+                .ToList();
+
+            var resetZone = TriuneEarning.ResetZone(triune);
+
+            return Ok(new
+            {
+                generatedUtc = DateTime.UtcNow,
+                features = new
+                {
+                    hitGate = ServerConfig.zc_tier_hit_gate_enabled.Value,
+                    tierDip = dipOn,
+                    tierDipXp = dipOn && ServerConfig.zc_tier_dip_xp_enabled.Value,
+                    killTaskDecimals = ServerConfig.zc_kt_decimal_credit_enabled.Value,
+                    enlightenmentGateFee = ServerConfig.enl_gate_fee_enabled.Value,
+                    itemBounties = ServerConfig.item_bounty_enabled.Value,
+                    rares = ServerConfig.zc_rare_pristine_odds.Value > 0 || ServerConfig.zc_rare_ascendant_odds.Value > 0,
+                    weaponZoneLock = ServerConfig.zc_weapon_zone_lock.Value,
+                    armorZoneLock = ServerConfig.zc_armor_zone_lock.Value,
+                    t10Dip = ServerConfig.zc_t10_dip_enabled.Value,
+                },
+                firstTier = TierHitGate.MinGatedVariation,
+                maxTier = ZoneRare.MaxTier,
+                tiers,
+                tierDip = new
+                {
+                    step = dipStep,
+                    floor = dipFloor,
+                    table = dip,
+                },
+                prestigeCoins = new
+                {
+                    baseAtFirstTier = ServerConfig.zc_pcoin_kill_base.Value,
+                    tierStep = ServerConfig.zc_pcoin_kill_tier_step.Value,
+                    coinHourMinutes = TierRewardScale.CoinHourSeconds / 60.0,
+                    falloff = new
+                    {
+                        on = falloff.On,
+                        start = falloff.Start,
+                        interval = falloff.Interval,
+                        reduction = falloff.Reduction,
+                        max = falloff.Max,
+                        bands,
+                    },
+                },
+                augs = new
+                {
+                    poolOn = triune.DripEnabled,
+                    huntingOn = triune.Enabled,
+                    schoolGemsOn = triune.GemsEnabled,
+                    gemsAsLoot = triune.GemsAsLoot,
+                    attackShare = triune.RollAttackShare,
+                    rollMaxPerHour = triune.RollMaxPerHour,
+                    skillsStopWeekly = triune.SkillsStopWeekly,
+                    poolFirstTier = TriuneEarning.DripMinTier,
+                    poolLastTier = TriuneEarning.DripMaxTier,
+                    weekReset = new
+                    {
+                        day = ((DayOfWeek)triune.ResetDay).ToString(),
+                        hour = triune.ResetHour,
+                        timeZone = resetZone.StandardName,
+                        nextUtc = TriuneEarning.NextWeekStartUtc(triune, DateTime.UtcNow),
+                    },
+                },
+                enlightenmentGates = new[]
+                {
+                    new
+                    {
+                        enlightenment = 150,
+                        skippedBy = "50th Paragon",
+                        pyreals = ServerConfig.enl_gate_150_pyreals.Value,
+                        enlightenedCoins = ServerConfig.enl_gate_150_enlightened_coins.Value,
+                        prestigeCoins = ServerConfig.enl_gate_150_prestige_coins.Value,
+                    },
+                    new
+                    {
+                        enlightenment = 300,
+                        skippedBy = "50th Armor Paragon",
+                        pyreals = ServerConfig.enl_gate_300_pyreals.Value,
+                        enlightenedCoins = ServerConfig.enl_gate_300_enlightened_coins.Value,
+                        prestigeCoins = ServerConfig.enl_gate_300_prestige_coins.Value,
+                    },
+                },
+                bounties = new
+                {
+                    startingSlots = ServerConfig.item_bounty_max_active.Value,
+                    ledgerGrowth = ParseSteps(ServerConfig.item_bounty_ledger_growth.Value),
+                    confirmSeconds = ServerConfig.item_bounty_confirm_seconds.Value,
+                },
+                loot = new
+                {
+                    setPieceChance = ServerConfig.zc_set_piece_chance.Value,
+                    essenceChance = ServerConfig.zc_kill_extra_essence_chance.Value,
+                    mundaneChance = ServerConfig.zc_kill_extra_mundane_chance.Value,
+                    aetheria = ServerConfig.zc_kill_extra_aetheria_enabled.Value,
+                    rares = new
+                    {
+                        pristine = ServerConfig.zc_rare_pristine_odds.Value > 0,
+                        ascendant = ServerConfig.zc_rare_ascendant_odds.Value > 0,
+                        ascendantTierBonus = ServerConfig.zc_rare_ascendant_tier_bonus.Value,
+                        oneTierBelowShare = ServerConfig.zc_rare_odds_one_tier_below.Value,
+                        twoTiersBelowShare = ServerConfig.zc_rare_odds_two_tiers_below.Value,
+                    },
+                },
+                t10Dip = new
+                {
+                    step = ServerConfig.zc_t10_dip_step.Value,
+                    maxTier = ServerConfig.zc_t10_dip_max_tier.Value,
+                    // Share of T10 kill XP / luminance kept per own tier, from the same function the kill code calls.
+                    table = Enumerable.Range(TierHitGate.MinGatedVariation, ZoneRare.MaxTier - TierHitGate.MinGatedVariation + 1)
+                        .Select(t => new { tier = t, keep = TierRewardScale.BelowZoneCredit(t, ServerConfig.zc_t10_dip_step.Value, ServerConfig.zc_t10_dip_max_tier.Value) })
+                        .ToList(),
+                },
+            });
+        }
+
+        /// <summary>
+        /// How one tier grows the augs while hunting it, read the way TriuneEarning / AugRoll / AugPool read it. Modes:
+        /// "off" (rewards off on that tier), "roll" (each own-tier kill rolls 1 in rollOdds for +1 to one aug; T15+ inside the
+        /// two weekly bands), "pool" (T11-T14 weekly-band aug pool), "bands" (T15+ weekly Creature / Item / Life rewards, plus
+        /// school gems when they are on), "gems" (T15+ school gems only).
+        /// </summary>
+        internal static object AugTier(TriuneEarning.Config cfg, int tier)
+        {
+            var row = cfg?.Tiers?.FirstOrDefault(r => r != null && r.Tier == tier);
+            var pool = TriuneEarning.IsDripTier(tier);
+            var mode = AugMode(cfg, row, tier);
+            if (mode == "off")
+                return new { mode, pool };
+
+            var roll = mode == "roll";
+            return new
+            {
+                mode,
+                pool,
+                rollOdds = roll ? row.RollOdds : 0,
+                // T11-T14 rolls have no weekly bands; T15+ rolls switch to the second odds past band 1.
+                rollOdds2 = roll && !pool && row.RollOdds2 >= 1 ? row.RollOdds2 : 0,
+                weeklyBands = !(roll && pool),
+                band1Kills = TriuneEarning.Band1Kills(row),
+                band2Kills = TriuneEarning.Band2Kills(row),
+                floorKph = row.FloorKph,
+                ceilingKph = row.CeilingKph,
+                slowWeeks = row.SlowWeeks,
+                fastWeeks = row.FastWeeks,
+                // T15+ Creature / Item / Life on a weekly pace of their own beside the roll (cilpace).
+                cilOwnPace = TriuneEarning.CilOnBands(row),
+                killsPerReward1 = TriuneEarning.KillsPerReward(TriuneEarning.Rate1(row)),
+                killsPerReward2 = TriuneEarning.KillsPerReward(TriuneEarning.Rate2(row)),
+            };
+        }
+
+        /// <summary>The mode of <see cref="AugTier"/> for one tier row (null row = off). Pure, for tests.</summary>
+        internal static string AugMode(TriuneEarning.Config cfg, TriuneTierRow row, int tier)
+        {
+            if (cfg == null || row == null)
+                return "off";
+            var pool = TriuneEarning.IsDripTier(tier);
+            var roll = AugRoll.IsOn(row);
+            // T15+ kills still count while only the school gems are on (TriuneEarning.OnCreatureKilled: Enabled || GemsEnabled).
+            var gemsOnly = !pool && !roll && !cfg.Enabled && cfg.GemsEnabled;
+            if (!TriuneEarning.RewardsOn(cfg, tier) && !gemsOnly)
+                return "off";
+            return roll ? "roll" : pool ? "pool" : gemsOnly ? "gems" : "bands";
+        }
+
+        /// <summary>"100,500,1500" -> [100, 500, 1500]; anything not a positive whole number is skipped.</summary>
+        internal static List<long> ParseSteps(string csv)
+        {
+            var steps = new List<long>();
+            foreach (var part in (csv ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                if (long.TryParse(part, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) && v > 0)
+                    steps.Add(v);
+            return steps;
+        }
+    }
+}

@@ -35,6 +35,7 @@ import CombatCalculator from './components/CombatCalculator'
 import PetBreedingCalculator from './components/PetBreedingCalculator'
 import PetGuide from './components/pet-guide/PetGuide'
 import DressingRoomGuide from './components/dressing-room/DressingRoomGuide'
+import TierGuide from './components/t11-guide/TierGuide'
 import Bonuses from './components/Bonuses'
 import BonusesPublic from './components/BonusesPublic'
 import BeyondRetail from './components/beyond-retail/BeyondRetail'
@@ -158,7 +159,7 @@ function App() {
   // Pages from server mods: guests see the public ones (the server only lists what this login may see).
   const isModPagePath = normalizedPath.startsWith('/mod/');
 
-  if (!isAuthenticated && (isModPagePath || normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || normalizedPath === '/active-bonuses' || isPetGuidePath || isPlayerToolsPath)) {
+  if (!isAuthenticated && (isModPagePath || normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || normalizedPath === '/t11' || normalizedPath === '/active-bonuses' || isPetGuidePath || isPlayerToolsPath)) {
     return (
       <MainLayout>
         <Routes>
@@ -170,6 +171,7 @@ function App() {
           <Route path="/tools" element={<PlayerTools />} />
           <Route path="/tools/:id" element={<PlayerToolView />} />
           <Route path="/dressing-room" element={<DressingRoomGuide />} />
+          <Route path="/t11" element={<TierGuide />} />
           <Route path="/active-bonuses" element={<BonusesPublic />} />
           <Route path="/mod/:mod/:key" element={<ModPageFrame />} />
           <Route path="*" element={<Navigate to="/map" replace />} />
@@ -462,6 +464,8 @@ function App() {
         } />
 
         <Route path="/beyond-retail" element={<BeyondRetail />} />
+
+        <Route path="/t11" element={<TierGuide />} />
 
         <Route path="/dressing-room" element={
           <ProtectedRoute pageKey="dressing-room">
