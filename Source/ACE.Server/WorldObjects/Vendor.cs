@@ -176,7 +176,8 @@ namespace ACE.Server.WorldObjects
             // add to existing stack?
             if (existing.Count > 0)
             {
-                var stackLeft = existing.FirstOrDefault(i => (i.StackSize ?? 1) < (i.MaxStackSize ?? 1));
+                // an item bounty only joins a stack with the same terms (stacks since 2026-12-04, ItemBounties.StacksMatch)
+                var stackLeft = existing.FirstOrDefault(i => (i.StackSize ?? 1) < (i.MaxStackSize ?? 1) && ItemBounties.StacksMatch(item, i));
                 if (stackLeft != null)
                 {
                     stackLeft.SetStackSize((stackLeft.StackSize ?? 1) + 1);

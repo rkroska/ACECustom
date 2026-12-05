@@ -1227,6 +1227,14 @@ namespace ACE.Server.WorldObjects
                             return;
                         }
 
+                        // the pack aimed at is checked again as the item lands: a trade may have handed it over, or offered it,
+                        // during the walk (CodeRabbit #663)
+                        if (containerRootOwner == this && !PickupPackStillOurs(container, itemGuid))
+                        {
+                            EnqueuePickupDone(pickupMotion);
+                            return;
+                        }
+
                         // Checking to see if item to pick is an container itself and IsOpen
                         if (!VerifyContainerOpenStatus(itemAsContainer, item))
                         {
@@ -2807,6 +2815,14 @@ namespace ACE.Server.WorldObjects
                             return;
                         }
 
+                        // the pack aimed at is checked again as the stack lands: a trade may have handed it over, or offered it,
+                        // during the walk (CodeRabbit #663)
+                        if (containerRootOwner == this && !PickupPackStillOurs(container, stackId))
+                        {
+                            EnqueuePickupDone(pickupMotion);
+                            return;
+                        }
+
                         // Earned augmentation gems (AugGems): part of a corpse stack checks the pickup room as the whole stack does -
                         // the player's own earned gems with no room left crumble here (CodeRabbit #662)
                         if (stackRootOwner is Corpse && ACE.Server.Managers.ZoneControl.AugGems.CrumbleOnPickup(this, stack, stackRootOwner))
@@ -2831,6 +2847,8 @@ namespace ACE.Server.WorldObjects
 
                         // an earned augmentation gem keeps its stamp when split (stacks of 1,000, AugGems): the weenie knows none of it
                         ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, newStack);
+                        // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
+                        ItemBounties.CopyTerms(stack, newStack);
 
                         newStack.SetStackSize(amount);
 
@@ -2867,6 +2885,8 @@ namespace ACE.Server.WorldObjects
 
                 // an earned augmentation gem keeps its stamp when split (stacks of 1,000, AugGems): the weenie knows none of it
                 ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, newStack);
+                // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
+                ItemBounties.CopyTerms(stack, newStack);
 
                 newStack.SetStackSize(amount);
 
@@ -3093,6 +3113,8 @@ namespace ACE.Server.WorldObjects
 
                 // an earned augmentation gem keeps its stamp when split (stacks of 1,000, AugGems): the weenie knows none of it
                 ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, newStack);
+                // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
+                ItemBounties.CopyTerms(stack, newStack);
 
                 newStack.SetStackSize(amount);
 
@@ -3304,6 +3326,8 @@ namespace ACE.Server.WorldObjects
 
                         // an earned augmentation gem keeps its stamp when split (stacks of 1,000, AugGems): the weenie knows none of it
                         ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, newStack);
+                        // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
+                        ItemBounties.CopyTerms(stack, newStack);
 
                         newStack.SetStackSize(amount);
 
@@ -3367,6 +3391,8 @@ namespace ACE.Server.WorldObjects
 
                 // an earned augmentation gem keeps its stamp when split (stacks of 1,000, AugGems): the weenie knows none of it
                 ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, newStack);
+                // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
+                ItemBounties.CopyTerms(stack, newStack);
 
                 newStack.SetStackSize(amount);
 
@@ -3529,6 +3555,39 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
+            // Item bounties stack to 1,000 (owner 2026-12-04) with ONE set of terms per stack: a merge keeps the target's kill
+            // count and tier, so a bounty only joins the same terms (ItemBounties.StacksMatch). The client aims a loot or ground
+            // pickup at a stack by wcid alone: one that stack can't take goes to a carried stack that can, else into a pack with
+            // a free slot as a stack of its own. Any other merge of different terms is refused, with the reason. A vendor's goods
+            // and a bad amount are left to the checks below
+            if (!(sourceStackRootOwner is Vendor) && amount > 0 && amount <= sourceStack.StackSize
+                && (ItemBounties.IsBountyItem(sourceStack) || ItemBounties.IsBountyItem(targetStack))
+                && (!ItemBounties.StacksMatch(sourceStack, targetStack) || (targetStack.StackSize ?? 1) + amount > (targetStack.MaxStackSize ?? 1)))
+            {
+                if (sourceStackRootOwner != this && targetStackRootOwner == this)
+                {
+                    var matchingStack = ItemBounties.FindStackFor(this, sourceStack, amount);
+                    if (matchingStack != null)
+                        targetStack = matchingStack;
+                    else
+                    {
+                        var intoPack = PackForLootedBounty(targetStack);
+                        if (amount >= sourceStack.StackSize)
+                            HandleActionPutItemInContainer(mergeFromGuid, intoPack.Guid.Full);
+                        else
+                            HandleActionStackableSplitToContainer(mergeFromGuid, intoPack.Guid.Full, 0, amount);
+                        return;
+                    }
+                }
+                else if (!ItemBounties.StacksMatch(sourceStack, targetStack))
+                {
+                    Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, "Those bounties have different terms, such as the kill count or tier, so they can't share a stack."));
+                    Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, mergeFromGuid, WeenieError.YouCannotMergeDifferentStacks));
+                    return;
+                }
+                // the same terms with no room left: refused below, as for any full stack
+            }
+
             if (targetStack.StackSize == null || targetStack.StackSize == 0 || targetStack.StackSize == targetStack.MaxStackSize)
             {
                 log.WarnFormat("Player 0x{0:X8}:{1} tried to merge invalid target item 0x{2:X8}:{3}.", Guid.Full, Name, targetStack.Guid.Full, targetStack.Name);
@@ -3624,6 +3683,18 @@ namespace ACE.Server.WorldObjects
                         {
                             log.DebugFormat("Player 0x{0}:{1} tried to merge an item that's no longer valid 0x{2:X8}:{3}.", Guid.Full, Name, sourceStack.Guid.Full, sourceStack.Name);
                             Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, "Merge Failed!")); // Custom error message
+                            Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, mergeFromGuid, WeenieError.ActionCancelled));
+                            EnqueuePickupDone(pickupMotion);
+                            return;
+                        }
+
+                        // the carried stack aimed at is checked again as the merge lands: one offered in a trade during the walk, or
+                        // in a pack offered, would go to the trade partner (CodeRabbit #663). One a trade handed over fails in the
+                        // merge itself, which looks the stack up again in the inventory
+                        if (targetStackRootOwner == this && IsTrading && (ItemsInTradeWindow.Contains(targetStack.Guid)
+                            || (targetStack.Container != null && ItemsInTradeWindow.Contains(targetStack.Container.Guid))))
+                        {
+                            Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, $"The {targetStack.Name} is in a trade, so the pickup was cancelled."));
                             Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, mergeFromGuid, WeenieError.ActionCancelled));
                             EnqueuePickupDone(pickupMotion);
                             return;
@@ -3736,6 +3807,42 @@ namespace ACE.Server.WorldObjects
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Item bounties (stacks since 2026-12-04): the pack a looted bounty goes into as a stack of its own when no carried stack
+        /// can take it - the pack holding the stack the client aimed at, else the first with a free slot (the main pack, then the
+        /// side packs in order), else the main pack, where the pickup fails as any pickup into a full pack does. Never a side
+        /// pack offered in a trade: the trade partner would receive the bounty. The pickup checks the pack again as the bounty
+        /// lands (PickupPackStillOurs), since the walk to it leaves the player free to trade.
+        /// </summary>
+        private Container PackForLootedBounty(WorldObject aimedAt)
+        {
+            bool HasRoom(Container pack) => pack.GetFreeInventorySlots(false) > 0 && !(IsTrading && ItemsInTradeWindow.Contains(pack.Guid));
+
+            var aimedPack = aimedAt?.Container as Container ?? this;
+            if (HasRoom(aimedPack))
+                return aimedPack;
+            if (HasRoom(this))
+                return this;
+            return GetCachedSideContainers().FirstOrDefault(HasRoom) ?? this;
+        }
+
+        /// <summary>
+        /// The pack a pickup goes into, checked again as the item lands (CodeRabbit #663): the main pack, or a side pack still in
+        /// it and not offered in a trade. The walk to the item leaves the player free to trade - only the pickup itself makes them
+        /// busy - so a trade can hand the pack over, or offer it, before the item arrives, and the trade partner would receive
+        /// what lands in it. Says why and fails the pickup when the pack can't take it. A merge into a carried stack checks that
+        /// stack the same way as it lands (HandleActionStackableMerge).
+        /// </summary>
+        private bool PickupPackStillOurs(Container pack, uint itemGuid)
+        {
+            if (pack == this || (pack != null && pack.Container == this && !(IsTrading && ItemsInTradeWindow.Contains(pack.Guid))))
+                return true;
+
+            Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, $"The {pack?.Name ?? "pack"} is in a trade or no longer in your inventory, so the pickup was cancelled."));
+            Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, itemGuid, WeenieError.ActionCancelled));
+            return false;
         }
 
         private bool DoHandleActionStackableMerge(WorldObject sourceStack, WorldObject targetStack, int amount)
@@ -4385,6 +4492,8 @@ namespace ACE.Server.WorldObjects
 
                 // an earned augmentation gem keeps its stamp when split (stacks of 1,000, AugGems): the weenie knows none of it
                 ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(item, newStack);
+                // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
+                ItemBounties.CopyTerms(item, newStack);
 
                 newStack.SetStackSize(amount);
 
@@ -4671,7 +4780,9 @@ namespace ACE.Server.WorldObjects
         /// - a stack in an open trade, or inside a side pack offered in one: the trade partner would receive the reward;
         /// - a stack whose name differs from its weenie's (renamed by the player);
         /// - a stack whose palette or shade differs from its weenie's (a tinted reward given earlier);
-        /// - an item type with a Unique carry limit: new stacks are checked against it (CheckUniques), top-ups would not be.
+        /// - an item type with a Unique carry limit: new stacks are checked against it (CheckUniques), top-ups would not be;
+        /// - an item bounty (stacks since 2026-12-04): a new bounty has terms of its own, a rolled kill count, and a stack holds
+        ///   one set of terms (ItemBounties.StacksMatch).
         /// </summary>
         public List<WorldObject> GetCarriedStacksWithRoom(uint weenieClassId)
         {
@@ -4680,7 +4791,8 @@ namespace ACE.Server.WorldObjects
                 return new List<WorldObject>();
 
             var weenie = DatabaseManager.World.GetCachedWeenie(weenieClassId);
-            if (weenie == null || weenie.GetProperty(PropertyInt.Lifespan) != null || weenie.GetProperty(PropertyInt.Unique) != null)
+            if (weenie == null || weenie.GetProperty(PropertyInt.Lifespan) != null || weenie.GetProperty(PropertyInt.Unique) != null
+                || ItemBounties.IsBountyWeenie(weenie))
                 return new List<WorldObject>();
 
             var weenieName = weenie.GetName();

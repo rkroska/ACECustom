@@ -24,6 +24,9 @@ namespace ACE.Server.Managers
     /// the CHARACTER (PropertyString.ItemBountySlots); the cap and the choice are the point: a player holds as many bounty
     /// items as they like and picks which ones are going.
     ///
+    /// STACKS (owner 2026-12-04): bounty items stack to 1,000 in a pack, one set of terms per stack - bounties with another
+    /// kill count or tier keep a stack of their own ("Stacks of 1,000" below).
+    ///
     /// REWORK 2026-11-12 (players found the jewelry confusing, and wanted no commands to remember): a bounty used to be used
     /// ON a ring or bracelet to fill an R1, R2, B1 or B2 slot, but the jewelry was only a stand-in - which ring, whether it
     /// was worn, ring vs bracelet never mattered, yet players took the bounty to live on that ring. Now:
@@ -646,6 +649,191 @@ namespace ACE.Server.Managers
         public static bool IsBountyItem(WorldObject wo)
             => wo != null && ((wo.GetProperty(PropertyInt.ItemBountyKills) ?? 0) > 0
                 || (wo.GetProperty(PropertyInt.ItemBountyKillsMin) ?? 0) > 0 || (wo.GetProperty(PropertyInt.ItemBountyKillsMax) ?? 0) > 0);
+
+        // -- Stacks of 1,000 (owner 2026-12-04) --------------------------------
+        //
+        // Every bounty item stacks to MaxStack in a pack. A bounty's terms live on the item - a kill count rolled when it was
+        // made, the tier of the kill it dropped from - so a stack holds bounties with ONE set of terms:
+        //   - made as a Stackable (WorldObjectFactory, StacksAsBounty): bounties are authored as plain Generic items, which ACE
+        //     can't split or merge, so the factory makes them as Stackable with MaxStackSize at least MaxStack (MakeStackable) -
+        //     new ones and the ones loaded from the database (packs, corpses, chests). No world SQL to import. A bounty with a
+        //     Unique carry limit keeps its weenie's stack size (StacksToMax), since a merge skips the carry-limit check;
+        //   - a merge only joins the same terms (StacksMatch), since it keeps the target's: a hard bounty merged into an easy
+        //     stack would become easy. A loot or ground pickup the client aims at a stack by wcid alone goes to a carried
+        //     stack that matches (FindStackFor), else into a pack with a free slot as a stack of its own; two stacks with
+        //     different terms are never merged, and neither MergeAllStackables nor a vendor's display stacks fold them;
+        //   - a split copies the terms (CopyTerms): it makes the new stack from the weenie, which rolls its own kill count and
+        //     knows no tier, so without it a split would re-roll the bounty. Every split: the six in Player_Inventory, the
+        //     death drop off a stack, the house rent split;
+        //   - a reward never tops up a carried bounty stack (Player.GetCarriedStacksWithRoom): a new bounty has terms of its
+        //     own. A give or sale of several makes one stack with one set of terms, as a vendor sale already did
+        //     (CopyRolledTerms); the pack-room checks count a bounty as stacking to MaxStack (ItemsToReceive);
+        //   - starting a bounty takes one off the stack (Commit consumes 1), and the rest of the stack stays in the pack.
+
+        /// <summary>The stack limit a bounty gets (owner 2026-12-04); a weenie that already allows more keeps its own (MakeStackable).</summary>
+        public const int MaxStack = 1000;
+
+        /// <summary>
+        /// The terms a bounty ITEM carries: two bounties share a stack only when every one of these is the same (StacksMatch),
+        /// and a split copies them all (CopyTerms). Not the description (LongDesc), which appraisal writes from the terms
+        /// (DescribeItem), nor the drop tuning (ItemBountyDropWeight, DropTierMin / Max), which only the weenie's drop table reads.
+        /// </summary>
+        private static readonly PropertyInt[] TermInts =
+        {
+            PropertyInt.ItemBountyTier, PropertyInt.ItemBountyKind, PropertyInt.ItemBountyTarget, PropertyInt.ItemBountyKills,
+            PropertyInt.ItemBountyRewardWcid, PropertyInt.ItemBountyRewardAmount, PropertyInt.ItemBountyKillsMin,
+            PropertyInt.ItemBountyKillsMax, PropertyInt.ItemBountyMystery,
+        };
+
+        /// <summary>The text half of <see cref="TermInts"/>, the name included: a stack shows one.</summary>
+        private static readonly PropertyString[] TermStrings =
+        {
+            PropertyString.Name, PropertyString.ItemBountyTargetName, PropertyString.ItemBountyRegion, PropertyString.ItemBountyRewardTable,
+        };
+
+        /// <summary>
+        /// True for a weenie - or a biota loaded from the database - that makes a bounty item: a kill count, or a kill range to
+        /// roll, read as <see cref="IsBountyItem"/> reads an item. Lock-free, on the weenie's own dictionary (or the biota's,
+        /// before the object it becomes is shared).
+        /// </summary>
+        public static bool IsBountyWeenie(ACE.Entity.Models.IWeenie weenie)
+        {
+            var ints = weenie?.PropertiesInt;
+            return ints != null && ((ints.TryGetValue(PropertyInt.ItemBountyKills, out var kills) && kills > 0)
+                || (ints.TryGetValue(PropertyInt.ItemBountyKillsMin, out var min) && min > 0)
+                || (ints.TryGetValue(PropertyInt.ItemBountyKillsMax, out var max) && max > 0));
+        }
+
+        /// <summary>
+        /// True when WorldObjectFactory makes this weenie or biota as a Stackable bounty: a bounty that is a plain item - Generic,
+        /// as bounties are authored, or Stackable. A bounty of any other weenie type keeps its own class and doesn't stack.
+        /// </summary>
+        public static bool StacksAsBounty(ACE.Entity.Models.IWeenie weenie)
+            => weenie != null && (weenie.WeenieType == WeenieType.Generic || weenie.WeenieType == WeenieType.Stackable) && IsBountyWeenie(weenie);
+
+        /// <summary>
+        /// True when bounties made from this weenie stack to at least MaxStack (MakeStackable): one made as a Stackable
+        /// (StacksAsBounty) with no Unique carry limit. A bounty with a carry limit keeps its weenie's stack size, so every one
+        /// picked up still meets the carry-limit check (Player.CheckUniques), which a merge into a carried stack would skip.
+        /// ItemsToReceive counts pack room by the same rule.
+        /// </summary>
+        public static bool StacksToMax(ACE.Entity.Models.IWeenie weenie)
+            => StacksAsBounty(weenie) && !weenie.PropertiesInt.ContainsKey(PropertyInt.Unique);
+
+        /// <summary>
+        /// Raises a Stackable bounty's stack limit to MaxStack. A weenie that already allows more keeps its own limit, so every
+        /// stack of that weenie shares one limit and a split never makes a stack above its own limit (a stack over its limit
+        /// can't be used one at a time). A bounty with a Unique carry limit keeps its weenie's (StacksToMax); anything else is
+        /// left as it is. Returns <paramref name="wo"/>.
+        /// </summary>
+        public static WorldObject MakeStackable(WorldObject wo)
+        {
+            if (wo is Stackable && (wo.MaxStackSize ?? 1) < MaxStack && wo.Unique == null && IsBountyItem(wo))
+                wo.MaxStackSize = (ushort)MaxStack;
+            return wo;
+        }
+
+        /// <summary>
+        /// May <paramref name="source"/> join <paramref name="target"/>'s stack? Anything that isn't a bounty is not this rule's
+        /// business (true); nothing joins a missing stack (false). A bounty only joins a bounty of the same weenie with the very
+        /// same terms (TermInts, TermStrings): a merge keeps the target's terms, so anything else would change a bounty. Pure,
+        /// tested.
+        /// </summary>
+        public static bool StacksMatch(WorldObject source, WorldObject target)
+        {
+            if (source == null || target == null)
+                return false;
+            var sourceIsBounty = IsBountyItem(source);
+            var targetIsBounty = IsBountyItem(target);
+            if (!sourceIsBounty && !targetIsBounty)
+                return true;
+            if (!sourceIsBounty || !targetIsBounty || source.WeenieClassId != target.WeenieClassId)
+                return false;
+            foreach (var p in TermInts)
+                if (source.GetProperty(p) != target.GetProperty(p))
+                    return false;
+            foreach (var p in TermStrings)
+                if (!string.Equals(source.GetProperty(p), target.GetProperty(p), StringComparison.Ordinal))
+                    return false;
+            return true;
+        }
+
+        /// <summary>
+        /// Gives a stack split off a bounty that bounty's terms, its description and the stack limit. A split makes the new
+        /// stack from the weenie, which rolls its own kill count and knows no tier: without this, splitting would re-roll a
+        /// bounty. A term (or description) the source doesn't carry is taken off the new stack, so a mystery count stays
+        /// unrolled and no description of the new stack's own roll is left behind. Nothing happens for anything that isn't a
+        /// bounty, or between two weenies.
+        /// </summary>
+        public static void CopyTerms(WorldObject from, WorldObject to)
+        {
+            if (from == null || to == null || ReferenceEquals(from, to) || from.WeenieClassId != to.WeenieClassId || !IsBountyItem(from))
+                return;
+
+            foreach (var p in TermInts)
+            {
+                var value = from.GetProperty(p);
+                if (value.HasValue)
+                    to.SetProperty(p, value.Value);
+                else
+                    to.RemoveProperty(p);
+            }
+            foreach (var p in TermStrings)
+            {
+                var value = from.GetProperty(p);
+                if (value != null)
+                    to.SetProperty(p, value);
+                else
+                    to.RemoveProperty(p);
+            }
+
+            var desc = from.GetProperty(PropertyString.LongDesc);
+            if (desc != null)
+                to.SetProperty(PropertyString.LongDesc, desc);
+            else
+                to.RemoveProperty(PropertyString.LongDesc);
+
+            MakeStackable(to);
+        }
+
+        /// <summary>
+        /// A stack of bounties <paramref name="player"/> carries that can take <paramref name="amount"/> more of
+        /// <paramref name="bounty"/> (<see cref="PickStackFor"/>), leaving out a stack offered in a trade, on its own or in a
+        /// side pack that is. Null when there is none.
+        /// </summary>
+        public static WorldObject FindStackFor(Player player, WorldObject bounty, int amount)
+        {
+            if (player == null || !IsBountyItem(bounty))
+                return null;
+
+            return PickStackFor(player.GetInventoryItemsOfWCID(bounty.WeenieClassId), bounty, amount,
+                stack => player.IsTrading && (player.ItemsInTradeWindow.Contains(stack.Guid)
+                    || (stack.Container != null && player.ItemsInTradeWindow.Contains(stack.Container.Guid))));
+        }
+
+        /// <summary>
+        /// The first of <paramref name="carried"/> that can take <paramref name="amount"/> more of <paramref name="bounty"/>: a
+        /// Stackable with the same terms (StacksMatch) and room for all of them, not the bounty itself, not destroyed, and not
+        /// <paramref name="offered"/> in a trade. Null when none can, for an amount below 1, and for a bounty with a Unique carry
+        /// limit, which goes into the pack by the pickup that checks that limit. Pure, tested.
+        /// </summary>
+        internal static WorldObject PickStackFor(IEnumerable<WorldObject> carried, WorldObject bounty, int amount, Func<WorldObject, bool> offered)
+        {
+            if (carried == null || amount < 1 || !IsBountyItem(bounty) || bounty.Unique != null)
+                return null;
+
+            foreach (var stack in carried)
+            {
+                if (stack == null || ReferenceEquals(stack, bounty) || stack.IsDestroyed || !(stack is Stackable) || !StacksMatch(bounty, stack))
+                    continue;
+                if ((stack.StackSize ?? 1) + amount > (stack.MaxStackSize ?? 1))
+                    continue;
+                if (offered != null && offered(stack))
+                    continue;
+                return stack;
+            }
+            return null;
+        }
 
         /// <summary>"640 of 1,000 kills" / "100 of 300 Banderlings".</summary>
         internal static string ProgressText(Slot s)

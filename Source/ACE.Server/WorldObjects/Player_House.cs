@@ -401,6 +401,8 @@ namespace ACE.Server.WorldObjects
             var newItem = WorldObjectFactory.CreateNewWorldObject(item.WeenieClassId);
             // an earned augmentation gem keeps its stamp when split (stacks of 1,000, AugGems)
             ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(item, newItem);
+            // an item bounty keeps its terms when split (stacks since 2026-12-04)
+            ItemBounties.CopyTerms(item, newItem);
             newItem.SetStackSize(amount);
 
             // verify it can be added to slumlord's inventory

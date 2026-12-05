@@ -28,6 +28,11 @@ namespace ACE.Server.Factories
             if (weenie == null)
                 return null;
 
+            // item bounties stack to 1,000 (owner 2026-12-04): authored as plain Generic items, which can't stack, they are
+            // made as Stackable (ItemBounties.StacksAsBounty / MakeStackable)
+            if (ItemBounties.StacksAsBounty(weenie))
+                return ItemBounties.MakeStackable(new Stackable(weenie, guid));
+
             var objWeenieType = weenie.WeenieType;
 
             switch (objWeenieType)
@@ -148,6 +153,11 @@ namespace ACE.Server.Factories
         /// </summary>
         public static WorldObject CreateWorldObject(ACE.Entity.Models.Biota biota)
         {
+            // item bounties stack to 1,000 (owner 2026-12-04): one saved as a plain Generic item before then loads as Stackable
+            // too, so the bounties already in packs, corpses and chests stack (ItemBounties.StacksAsBounty / MakeStackable)
+            if (ItemBounties.StacksAsBounty(biota))
+                return ItemBounties.MakeStackable(new Stackable(biota));
+
             switch (biota.WeenieType)
             {
                 case WeenieType.Undef:
