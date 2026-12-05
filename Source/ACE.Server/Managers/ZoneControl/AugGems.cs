@@ -31,14 +31,18 @@ namespace ACE.Server.Managers.ZoneControl
     ///     (Gem of War / Void / Melee / Missile Augmentation, SchoolGems);
     ///   - a gem is stamped with its earner and the tier it dropped at. It adds +1 for its earner while that aug is under the
     ///     end of the gem's own tier (Ceiling); one that can never add anything again crumbles, and so does anyone else's;
-    ///   - while gems drop, the rewards decide with each aug's count PLUS the earner's own carried gems of it (EarnCounts): an
-    ///     aug whose gems already fill the tier is full, exactly as if they had been used;
+    ///   - an earned gem is bound to its earner (owner 2026-12-05, Protect): sticky attuned, bonded and not sellable. It cannot
+    ///     be dropped, given, traded, stored, sold or handed to any NPC, the Town Crier included - only used;
+    ///   - while gems drop, the rewards decide with each aug's count PLUS the earner's own gems of it, carried or held by the
+    ///     server (EarnCounts): an aug whose gems already fill the tier is full, exactly as if they had been used;
     ///   - held gems count as used for pay too (owner 2026-12-05): the tier the dip and the rare odds pay a player as
     ///     (TierHitGate.PayTier, HeldCounts), and a luminance buy of an aug waits until its gems are used (UseGemsFirstLine);
     ///   - gems the corpse never gets - no corpse, a full one, one placed nowhere, a creature gone before its corpse is made -
-    ///     go to their earner instead: the pack, or the earner's feet when it is full (Hand, AddToCorpse, RescueFromCorpse,
-    ///     OnVictimGone). Gems that cannot reach their earner at all - offline, or no room and no ground - the server holds
-    ///     on the character and gives at its next login (PropertyString.AugGemsOwed, PayOwedSoon): none is thrown away;
+    ///     go to their earner instead (Hand, AddToCorpse, RescueFromCorpse, OnVictimGone), and so do the gems still in a
+    ///     monster corpse when it rots or its landblock unloads (Corpse.Destroy) and anyone else's gems taken off a corpse
+    ///     (SendHomeOnPickup). Gems that cannot reach their earner's pack - offline, or no room - the server holds on the
+    ///     character and gives at its next login (PropertyString.AugGemsOwed, PayOwedSoon): none is thrown away, and none is
+    ///     put on the ground;
     ///   - gems stack to 1,000 with one earner and tier per stack (the stacking of PR #624);
     ///   - using a gem, or every gem with /usegems, asks Yes / No first and says what the gems save: the luminance the luminance
     ///     NPC would charge for the same augs bought one 1x gem at a time from the player's count (its own price rule, read from
@@ -130,17 +134,98 @@ namespace ACE.Server.Managers.ZoneControl
             return k.IsSchool && !TriuneEarning.IsDripTier(tier) ? Math.Max(end, TriuneEarning.GemCeiling(cfg, tier)) : end;
         }
 
+        // ---- bound to the earner (owner 2026-12-05: sticky attuned, bonded, never sold, trashed, given to the Town Crier or
+        // destroyed) ------------------------------------------------------------------------------------------------------------
+        //
+        // An earned gem leaves its earner only by being used. On the gem itself (Protect, on every gem made or met):
+        //   - sticky attuned: no drop, no split onto the ground, no give or trade, no chest, house storage or any container that
+        //     is not the player's own (Player_Inventory's attuned checks), and no accept-everything NPC such as the Town Crier;
+        //   - bonded: kept on death, so never left in the player's corpse;
+        //   - not sellable.
+        // And around it: no NPC takes one at all - a collector, a community goal, a forge smith, a Give emote - nor a pack holding
+        // one, whose contents would go with it (Player.GiveObjectToNPC); no vendor buys one (Player.VerifySellItems); the server
+        // holds new gems a full pack cannot take instead of dropping them at the feet (GiveToPlayer); a monster corpse that rots
+        // or unloads gives the gems still in it to their earners (Corpse.Destroy, RescueFromCorpse); someone else's gem taken off
+        // a corpse goes to its earner (SendHomeOnPickup). Old unstamped (retired) gems keep their weenie's rules, so they can
+        // still be cleared out. A gem crumbles only when it can never add anything again (its earner uses or loots it) or when
+        // someone else uses it - one that reached another pack before gems were bound.
+
+        /// <summary>An earned (stamped) augmentation gem: one with an earner and a tier.</summary>
+        public static bool IsEarnedGem(WorldObject wo) => IsAugGem(wo) && Stamp(wo) != null;
+
+        /// <summary>An earned gem, or a pack holding one: what no NPC and no vendor takes.</summary>
+        public static bool HoldsEarnedGem(WorldObject wo)
+            => IsEarnedGem(wo) || (wo is Container pack && pack.Inventory.Values.Any(HoldsEarnedGem));
+
+        /// <summary>
+        /// Binds an earned gem to its earner: sticky attuned, bonded (a Sticky bond is kept) and not sellable. On every gem the
+        /// server makes or meets (MakeStackable, MakeGems, CopyStamp); idempotent. An unstamped (retired) gem is left as its
+        /// weenie made it. True when anything changed. Tested.
+        /// </summary>
+        public static bool Protect(WorldObject gem)
+        {
+            if (!IsEarnedGem(gem))
+                return false;
+            var changed = false;
+            if ((gem.Attuned ?? AttunedStatus.Normal) < AttunedStatus.Sticky)
+            {
+                gem.Attuned = AttunedStatus.Sticky;
+                changed = true;
+            }
+            if ((gem.Bonded ?? BondedStatus.Normal) < BondedStatus.Bonded)
+            {
+                gem.Bonded = BondedStatus.Bonded;
+                changed = true;
+            }
+            if (gem.IsSellable)
+            {
+                gem.IsSellable = false;
+                changed = true;
+            }
+            return changed;
+        }
+
+        /// <summary>What a player is told when an NPC is offered an earned gem, or a pack holding one (ASCII; tested).</summary>
+        public static string NoGiveLine(string packName)
+            => packName == null
+                ? "Augmentation gems are bound to the one who earned them. Use them with /usegems."
+                : $"Take the augmentation gems out of the {AsciiOnly(packName)} first - they are bound to you.";
+
+        /// <summary>What a looter is told when someone else's earned gem they took off a corpse goes to its earner instead (ASCII;
+        /// tested). <paramref name="earner"/> null: the name could not be read.</summary>
+        public static string SentHomeLine(long count, string earner)
+        {
+            var who = string.IsNullOrWhiteSpace(earner) ? "someone else" : AsciiOnly(earner);
+            return count == 1
+                ? $"That augmentation gem was earned by {who}, so it went to them."
+                : $"Those {Num(count)} augmentation gems were earned by {who}, so they went to them.";
+        }
+
+        /// <summary>The earner's name from a gem's "Earned by X." line (MakeGems), or null. Pure, tested.</summary>
+        public static string EarnerNameFrom(string earnedBy)
+        {
+            const string prefix = "Earned by ";
+            if (earnedBy == null || !earnedBy.StartsWith(prefix, StringComparison.Ordinal))
+                return null;
+            var name = earnedBy.Substring(prefix.Length).Trim();
+            if (name.EndsWith(".", StringComparison.Ordinal))
+                name = name.Substring(0, name.Length - 1).TrimEnd();
+            return name.Length > 0 ? name : null;
+        }
+
         // ---- stacks of 1,000 (PR #624's stacking, every gem) -------------------------------------------------------------
 
         /// <summary>The most gems one stack holds.</summary>
         public const int MaxStack = 1000;
 
-        /// <summary>Lets a gem stack to MaxStack. Set on every gem the server makes or meets - the drop, a split, a merge, the
-        /// login pass over the packs - so gems made before the world SQL raised the weenies stack too.</summary>
+        /// <summary>Lets a gem stack to MaxStack, and binds an earned one to its earner (Protect). Set on every gem the server
+        /// makes or meets - the drop, a split, a merge, the login pass over the packs - so gems made before the world SQL raised
+        /// the weenies stack too, and gems made before 2026-12-05 are bound as well.</summary>
         public static void MakeStackable(WorldObject gem)
         {
             if (gem is Stackable && IsAugGem(gem) && (gem.MaxStackSize ?? 1) < MaxStack)
                 gem.MaxStackSize = (ushort)MaxStack;
+            Protect(gem);
         }
 
         /// <summary>Can gems with these two stamps share a stack? Only the same earner and the same tier: a merge keeps the
@@ -178,8 +263,8 @@ namespace ACE.Server.Managers.ZoneControl
             return null;
         }
 
-        /// <summary>Copies a gem's stamp (earner, tier, the "Earned by" line, its name) and its stack limit onto a stack split
-        /// off it: a split makes the new stack from the weenie, which knows none of them.</summary>
+        /// <summary>Copies a gem's stamp (earner, tier, the "Earned by" line, its name), its stack limit and its binding onto a
+        /// stack split off it: a split makes the new stack from the weenie, which knows none of them.</summary>
         public static void CopyStamp(WorldObject from, WorldObject to)
         {
             if (from == null || to == null || !IsAugGem(from) || to.WeenieClassId != from.WeenieClassId)
@@ -195,6 +280,7 @@ namespace ACE.Server.Managers.ZoneControl
                 to.SetProperty(PropertyString.LongDesc, AsciiOnly(earnedBy));
             if (to.Name != from.Name)
                 to.Name = from.Name;
+            Protect(to);   // stamped only now: bound like the stack it came off
         }
 
         /// <summary>The stack sizes <paramref name="count"/> gems are made in: full stacks of <paramref name="perStack"/>, then
@@ -223,7 +309,9 @@ namespace ACE.Server.Managers.ZoneControl
             return reach;
         }
 
-        /// <summary>The player's own earned gems by aug (Kinds order): one (end, how many) pile per stack, every gem counted.</summary>
+        /// <summary>The player's own earned gems by aug (Kinds order): one (end, how many) pile per stack they carry, every gem
+        /// counted, and one per pile the server holds for them (AugGemsOwed, owner 2026-12-05): a full pack makes the server hold
+        /// new gems instead of dropping them at the feet, and a held gem is as sure to arrive as a carried one.</summary>
         private static List<(long Ceiling, long Count)>[] CarriedPiles(Player player, TriuneEarning.Config cfg, WorldObject except = null)
         {
             var piles = new List<(long Ceiling, long Count)>[Kinds.Length];
@@ -242,14 +330,21 @@ namespace ACE.Server.Managers.ZoneControl
                     continue;
                 piles[i].Add((Ceiling(cfg, stamp.Value.Tier, Kinds[i]), item.StackSize ?? 1));
             }
+
+            foreach (var o in ParseOwed(player.GetProperty(PropertyString.AugGemsOwed), out _))
+            {
+                var i = IndexOfGem(o.Wcid);
+                if (i >= 0 && o.Tier > 0 && o.Count > 0)
+                    piles[i].Add((Ceiling(cfg, o.Tier, Kinds[i]), o.Count));
+            }
             return piles;
         }
 
         /// <summary>
         /// The counts the hunting rewards decide with (AugPool.Counters order). Without gem drops: each aug's count as power
-        /// reads it. With 'gemloot on': that count plus how far the player's own carried gems of that aug reach, plus the gems
-        /// this kill has dropped so far (<paramref name="drop"/>) - so an aug is full once its gems fill it, as if used.
-        /// Gems still lying in a corpse do not count.
+        /// reads it. With 'gemloot on': that count plus how far the player's own gems of that aug reach - carried, or held by the
+        /// server (CarriedPiles) - plus the gems this kill has dropped so far (<paramref name="drop"/>), so an aug is full once
+        /// its gems fill it, as if used. Gems still lying in a corpse do not count.
         /// </summary>
         public static long[] EarnCounts(Player player, TriuneEarning.Config cfg, Drop drop = null)
         {
@@ -531,11 +626,13 @@ namespace ACE.Server.Managers.ZoneControl
         }
 
         /// <summary>
-        /// A monster corpse that could enter the world neither at the death spot nor at the killer's feet (Creature.CreateCorpse,
-        /// the victim's thread): its earned gems come back out and go to their earners, not onto a corpse nobody can reach
-        /// (CodeRabbit #662). A corpse that entered the world keeps them.
+        /// The earned gems still in a monster corpse come back out and go to their earners (their pack, or held for the next
+        /// login): a corpse that could enter the world neither at the death spot nor at the killer's feet (Creature.CreateCorpse,
+        /// the victim's thread; CodeRabbit #662), and one that leaves the world with gems nobody looted - it rotted, its landblock
+        /// unloaded, or it was deleted (Corpse.Destroy, owner 2026-12-05: no gem goes away with its corpse;
+        /// <paramref name="leftInCorpse"/>: the earner is told LeftInCorpseLine).
         /// </summary>
-        public static void RescueFromCorpse(Corpse corpse)
+        public static void RescueFromCorpse(Corpse corpse, bool leftInCorpse = false)
         {
             if (corpse == null)
                 return;
@@ -543,7 +640,7 @@ namespace ACE.Server.Managers.ZoneControl
             List<WorldObject> gems;
             try
             {
-                gems = corpse.Inventory.Values.Where(w => IsAugGem(w) && Stamp(w) != null).ToList();
+                gems = corpse.Inventory.Values.Where(IsEarnedGem).ToList();
                 gems.RemoveAll(g => !corpse.TryRemoveFromInventory(g.Guid));
             }
             catch (Exception ex)
@@ -553,7 +650,17 @@ namespace ACE.Server.Managers.ZoneControl
             }
 
             foreach (var earner in gems.GroupBy(g => Stamp(g).Value.Earner))
-                Deliver(earner.Key, corpse.Name, null, earner.ToList());
+            {
+                try
+                {
+                    Deliver(earner.Key, corpse.Name, null, earner.ToList(), leftInCorpse ? LeftInCorpseLine : null);
+                }
+                catch (Exception ex)
+                {
+                    // never stops the corpse leaving the world (Corpse.Destroy): the piles are in the log, to be given by hand
+                    log.Error($"[AugGems] RescueFromCorpse for {corpse.Name}: {OwedText(earner.Select(OwedOf))} for 0x{earner.Key:X8} not delivered: {ex}");
+                }
+            }
         }
 
         /// <summary>Closes a victim's gem list (a credit after this hands its gems to the player) and takes what waits in it.</summary>
@@ -574,9 +681,9 @@ namespace ACE.Server.Managers.ZoneControl
         /// Gems for their earner - still to be made (<paramref name="specs"/>) or already made (<paramref name="made"/>) - given
         /// on the earner's own thread (now when the calling thread owns them, else the world queue), then the hunting card sent
         /// again: carried gems count toward it. An earner who is not online gets them held by the server until the next login
-        /// (HoldOffline).
+        /// (HoldOffline). <paramref name="line"/> is what the earner is told when they arrive (KillGemsLine when null).
         /// </summary>
-        private static void Deliver(uint earner, string from, List<GemSpec> specs, List<WorldObject> made)
+        private static void Deliver(uint earner, string from, List<GemSpec> specs, List<WorldObject> made, string line = null)
         {
             var player = PlayerManager.GetOnlinePlayer(earner);
             if (player == null)
@@ -597,7 +704,7 @@ namespace ACE.Server.Managers.ZoneControl
                         HoldOffline(earner, $"offline when the gems from {from} came", TakeBack(specs, made));
                         return;
                     }
-                    GiveToPlayer(now, made ?? specs.SelectMany(MakeGems), _ => KillGemsLine);
+                    GiveToPlayer(now, made ?? specs.SelectMany(MakeGems), _ => line ?? KillGemsLine);
                     TriuneEarning.PushHuntState(now, full: false);
                 }
                 catch (Exception ex)
@@ -607,12 +714,19 @@ namespace ACE.Server.Managers.ZoneControl
             });
         }
 
-        /// <summary>What a kill's gems say when they reach the player's pack (or feet) instead of a corpse.</summary>
+        /// <summary>What a kill's gems say when they reach the player's pack instead of a corpse.</summary>
         public const string KillGemsLine = "Your augmentation gems from that kill came straight to you.";
 
+        /// <summary>What gems say that reach their earner from a monster corpse that rotted or unloaded with them still inside
+        /// (Corpse.Destroy, RescueFromCorpse).</summary>
+        public const string LeftInCorpseLine = "Your augmentation gems left in a corpse came to you.";
+
+        /// <summary>What gems say that reach their earner after someone else took them off a corpse (SendHomeOnPickup).</summary>
+        public const string TakenForYouLine = "Someone else took your augmentation gems off a corpse - they came to you.";
+
         /// <summary>
-        /// Gems for an online player, on their own thread: into the pack; a full pack drops them at their feet; any that can go
-        /// neither place (not in the world, or the ground refused them) the server holds for the next login (HoldOn). A
+        /// Gems for an online player, on their own thread: into the pack; any the pack cannot take the server holds for the next
+        /// login (HoldOn) - never the ground, where a gem would rot or be picked up by someone else (owner 2026-12-05). A
         /// character object that is no longer the online one (a kill credit that ran after its logout), or one that is leaving,
         /// gets them held instead (Owe).
         /// <paramref name="line"/> makes the line said for the gems that arrived, from how many did (CodeRabbit #662: never the
@@ -636,15 +750,6 @@ namespace ACE.Server.Managers.ZoneControl
                     arrived += size;
                     continue;
                 }
-                if (player.Location != null && player.CurrentLandblock != null)
-                {
-                    gem.Location = new Position(player.Location);
-                    if (LandblockManager.AddObject(gem))
-                    {
-                        arrived += size;
-                        continue;
-                    }
-                }
                 (owed ??= new List<OwedGems>()).Add(OwedOf(gem));
                 gem.Destroy();   // never placed, never saved: the server holds what it stood for
             }
@@ -652,15 +757,16 @@ namespace ACE.Server.Managers.ZoneControl
             if (arrived > 0 && line != null)
                 player.SendMessage(line(arrived), ChatMessageType.Broadcast);
             if (owed != null)
-                HoldOn(player, "your pack was full and there was nowhere to drop them", owed);
+                HoldOn(player, "your pack had no room for them", owed);
         }
 
         // ---- gems the server holds ----------------------------------------------------------------------------------------
         //
-        // Earned gems that cannot be handed over - their earner offline when a delayed hand-off runs, a pack with no room and no
-        // ground to drop them on, a gem the world database cannot make - are never thrown away: the server holds them on the
-        // character (PropertyString.AugGemsOwed, saved at once) and gives them at its next login (PayOwedSoon). Held gems do
-        // not count toward the earner's counts until they arrive, as gems still lying in a corpse do not.
+        // Earned gems that cannot be handed over - their earner offline when a delayed hand-off runs, a pack with no room, a
+        // gem the world database cannot make - are never thrown away: the server holds them on the character
+        // (PropertyString.AugGemsOwed, saved at once) and gives them at its next login (PayOwedSoon). Held gems count as
+        // carried ones do (CarriedPiles, HeldCounts: owner 2026-12-05) - they are as sure to arrive - but gems still lying in a
+        // corpse do not count until they are looted.
 
         /// <summary>A pile the server holds for a character: Count of the gem Wcid, earned at Tier.</summary>
         public readonly record struct OwedGems(uint Wcid, int Tier, long Count);
@@ -992,7 +1098,7 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>
         /// After the save of the record without this payout (world queue). Not saved: nothing was given, so the piles go back on
-        /// the record and the payout tries again. Saved: the gems are made and given (GiveToPlayer: the pack, the feet, or held
+        /// the record and the payout tries again. Saved: the gems are made and given (GiveToPlayer: the pack, or held
         /// again); a character that went offline or is leaving in the meantime gets them held again instead (Owe).
         /// </summary>
         private static void PayOwedSaved(Player player, List<OwedGems> pay, bool saved, int tries)
@@ -1061,6 +1167,7 @@ namespace ACE.Server.Managers.ZoneControl
                 gem.SetProperty(PropertyString.LongDesc, $"Earned by {AsciiOnly(spec.EarnerName)}.");
                 if (gem.Name != kind.GemName)
                     gem.Name = kind.GemName;
+                Protect(gem);   // stamped only now: bound to its earner from the start
                 if (size > 1)
                     gem.SetStackSize(size);
                 gems.Add(gem);
@@ -1581,8 +1688,8 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>
         /// Called when a player takes an item off a corpse. True = the gem crumbled (it was destroyed and the player told):
-        /// their own earned gem that could add nothing, because the aug plus the earned gems of it they already carry with an
-        /// end no higher than this gem's fill this gem's end.
+        /// their own earned gem that could add nothing, because the aug plus the earned gems of it they already carry or the
+        /// server holds for them, with an end no higher than this gem's, fill this gem's end. Someone else's gem: SendHomeOnPickup.
         /// </summary>
         public static bool CrumbleOnPickup(Player player, WorldObject item, Container itemRootOwner)
         {
@@ -1625,6 +1732,61 @@ namespace ACE.Server.Managers.ZoneControl
                 log.Error($"[AugGems] CrumbleOnPickup for {player?.Name}: {ex}");
                 return false;
             }
+        }
+
+        /// <summary>
+        /// Called when a player takes an item off a corpse, after CrumbleOnPickup. True = someone else's earned gem (a shared
+        /// corpse, or one open to all at half rot): it comes off the corpse and goes to its earner - their pack, or held for their
+        /// next login (Deliver) - instead of into this pack, where nobody could hand it back and it could only crumble (owner
+        /// 2026-12-05: no gem is thrown away). The looter is told.
+        /// </summary>
+        public static bool SendHomeOnPickup(Player player, WorldObject item, Container itemRootOwner)
+        {
+            uint earner;
+            try
+            {
+                if (player == null || !IsAugGem(item))
+                    return false;
+                var stamp = Stamp(item);
+                if (stamp == null || stamp.Value.Earner == player.Guid.Full)
+                    return false;
+                earner = stamp.Value.Earner;
+
+                // the gem may have left the corpse during the pickup animation (its earner took it, the corpse rotted) - then the
+                // normal pickup path reports its usual failure
+                if (itemRootOwner == null || !itemRootOwner.TryRemoveFromInventory(item.Guid))
+                    return false;
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[AugGems] SendHomeOnPickup for {player?.Name}: {ex}");
+                return false;
+            }
+
+            // off the corpse now: this pickup is over whatever happens next (true), and the gem goes to its earner
+            var size = item.StackSize ?? 1;
+            var earnerName = EarnerNameFrom(item.GetProperty(PropertyString.LongDesc));
+            try
+            {
+                // told as CrumbleOnPickup tells it, before the gem moves on: the pending pickup is released and the gem leaves
+                // the open corpse window
+                player.Session?.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(player.Session, item.Guid.Full));
+                player.Session?.Network.EnqueueSend(new GameMessageDeleteObject(item));
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[AugGems] SendHomeOnPickup for {player.Name}: telling the client failed: {ex}");
+            }
+            try
+            {
+                Deliver(earner, itemRootOwner.Name, null, new List<WorldObject> { item }, TakenForYouLine);
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[AugGems] SendHomeOnPickup for {player.Name}: {OwedText(new[] { OwedOf(item) })} for 0x{earner:X8} not delivered: {ex}");
+            }
+            player.SendMessage(SentHomeLine(size, earnerName), ChatMessageType.Broadcast);
+            return true;
         }
 
         /// <summary>
@@ -1680,8 +1842,9 @@ namespace ACE.Server.Managers.ZoneControl
         // ---- login ------------------------------------------------------------------------------------------------------------
 
         /// <summary>Brings the gems this player carries up to date. Every login, before the client first sees the pack; cheap
-        /// when nothing to do. Every gem stacks to MaxStack, and earned copies take the gem names (2026-11-22 for the attack
-        /// schools), so copies made before read the same as new ones.</summary>
+        /// when nothing to do. Every gem stacks to MaxStack, earned copies are bound to their earner (MakeStackable: Protect,
+        /// 2026-12-05) and take the gem names (2026-11-22 for the attack schools), so copies made before read the same as new
+        /// ones.</summary>
         public static void UpdateHeldGems(Player player)
         {
             if (player == null)

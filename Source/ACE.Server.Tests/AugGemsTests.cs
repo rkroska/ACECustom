@@ -475,8 +475,8 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void Held_Gem_Lines_Say_What_Happened()
         {
-            Assert.AreEqual("3 augmentation gems could not reach you (your pack was full and there was nowhere to drop them). The server is holding them for you; held gems are given a few seconds after you log in.",
-                AugGems.OwedHeldLine(3, "your pack was full and there was nowhere to drop them"));
+            Assert.AreEqual("3 augmentation gems could not reach you (your pack had no room for them). The server is holding them for you; held gems are given a few seconds after you log in.",
+                AugGems.OwedHeldLine(3, "your pack had no room for them"));
             Assert.AreEqual("1 augmentation gem could not reach you (the gem could not be made). The server is holding it for you; held gems are given a few seconds after you log in.",
                 AugGems.OwedHeldLine(1, "the gem could not be made"));
             Assert.AreEqual("The server gave you the 1,250 augmentation gems it held for you.", AugGems.OwedPaidLine(1250));
@@ -556,6 +556,159 @@ namespace ACE.Server.Tests
             Assert.IsNull(AugGems.PayTierLine(15, 15), "no lift: nothing to say");
             Assert.IsNull(AugGems.PayTierLine(0, 0));
             AssertAscii(AugGems.PayTierLine(11, 12));
+        }
+
+        // ---- bound to the earner (owner 2026-12-05: sticky attuned, bonded, never sold, trashed, given or destroyed) -----------
+
+        private static uint nextGuid = 0xF0006600;
+
+        private const uint Earner = 0x50000001;
+
+        /// <summary>A gem as the factory makes it from its weenie (no DB): attuned and bonded as the gem SQL authors them unless
+        /// told otherwise, and stamped as MakeGems stamps it when <paramref name="earner"/> is given.</summary>
+        private static WorldObject MakeGem(uint wcid, uint earner = 0, int tier = 15, int? attuned = 1, int? bonded = 1)
+        {
+            var w = new Weenie
+            {
+                WeenieClassId = wcid, ClassName = "testgem" + wcid, WeenieType = WeenieType.Gem,
+                PropertiesInt = new Dictionary<PropertyInt, int>(),
+                PropertiesString = new Dictionary<PropertyString, string> { [PropertyString.Name] = "Test Gem" },
+            };
+            if (attuned.HasValue)
+                w.PropertiesInt[PropertyInt.Attuned] = attuned.Value;
+            if (bonded.HasValue)
+                w.PropertiesInt[PropertyInt.Bonded] = bonded.Value;
+            var gem = ACE.Server.Factories.WorldObjectFactory.CreateWorldObject(w, new ACE.Entity.ObjectGuid(nextGuid++));
+            if (earner != 0)
+            {
+                gem.AllowedActivator = earner;
+                gem.SetProperty(PropertyInt.EarnedGemTier, tier);
+                gem.SetProperty(PropertyString.LongDesc, "Earned by Aerin Vale.");
+            }
+            return gem;
+        }
+
+        private static Container MakePack()
+        {
+            var w = new Weenie
+            {
+                WeenieClassId = 136, ClassName = "testpack", WeenieType = WeenieType.Container,
+                PropertiesInt = new Dictionary<PropertyInt, int>(),
+                PropertiesString = new Dictionary<PropertyString, string> { [PropertyString.Name] = "Pack" },
+            };
+            return new Container(w, new ACE.Entity.ObjectGuid(nextGuid++));
+        }
+
+        [TestMethod]
+        public void An_Earned_Gem_Is_Bound_To_Its_Earner_And_A_Retired_One_Is_Not()
+        {
+            var gem = MakeGem(AugGems.CreatureGemWcid, Earner);
+            Assert.IsInstanceOfType<Gem>(gem);
+            Assert.IsTrue(AugGems.IsEarnedGem(gem));
+            Assert.IsTrue(AugGems.Protect(gem));
+            Assert.AreEqual(AttunedStatus.Sticky, gem.Attuned);
+            Assert.AreEqual(BondedStatus.Bonded, gem.Bonded);
+            Assert.IsFalse(gem.IsSellable);
+            Assert.IsTrue(gem.IsAttunedOrContainsAttuned, "no drop, ground split, give, trade, chest or house storage");
+            Assert.IsTrue(gem.IsStickyAttunedOrContainsStickyAttuned, "no Town Crier or other accept-everything NPC");
+            Assert.IsFalse(AugGems.Protect(gem), "a second pass changes nothing");
+
+            // every bond that could lose it on death is raised; a Sticky bond is kept
+            var slippery = MakeGem(777700052, Earner, 16, attuned: null, bonded: -1);
+            Assert.IsTrue(AugGems.Protect(slippery));
+            Assert.AreEqual(AttunedStatus.Sticky, slippery.Attuned);
+            Assert.AreEqual(BondedStatus.Bonded, slippery.Bonded);
+            var stickyBond = MakeGem(777700057, Earner, 16, attuned: 2, bonded: 2);
+            Assert.IsTrue(AugGems.Protect(stickyBond), "only not-sellable was missing");
+            Assert.AreEqual(BondedStatus.Sticky, stickyBond.Bonded);
+            Assert.IsFalse(stickyBond.IsSellable);
+
+            // a retired (unstamped) gem keeps its weenie's rules, so it can still be cleared out
+            var retired = MakeGem(AugGems.CreatureGemWcid);
+            Assert.IsFalse(AugGems.IsEarnedGem(retired));
+            Assert.IsFalse(AugGems.Protect(retired));
+            Assert.AreEqual(AttunedStatus.Attuned, retired.Attuned);
+            Assert.IsTrue(retired.IsSellable);
+
+            // the luminance NPC's 1x gem is not an earned gem, whatever it carries
+            var npcGem = MakeGem(300005, Earner);
+            Assert.IsFalse(AugGems.IsEarnedGem(npcGem));
+            Assert.IsFalse(AugGems.Protect(npcGem));
+            Assert.IsTrue(npcGem.IsSellable);
+        }
+
+        [TestMethod]
+        public void Every_Gem_The_Server_Makes_Or_Meets_Is_Bound()
+        {
+            // met: the login pass, a merge, a stack found for a pickup (MakeStackable)
+            var met = MakeGem(AugGems.LifeGemWcid, Earner, attuned: 0, bonded: 0);
+            AugGems.MakeStackable(met);
+            Assert.AreEqual((ushort)AugGems.MaxStack, met.MaxStackSize);
+            Assert.AreEqual(AttunedStatus.Sticky, met.Attuned);
+            Assert.AreEqual(BondedStatus.Bonded, met.Bonded);
+            Assert.IsFalse(met.IsSellable);
+
+            // a split: the new stack comes from the weenie and is stamped only after MakeStackable ran - bound all the same
+            var split = MakeGem(AugGems.LifeGemWcid, attuned: 0, bonded: 0);
+            AugGems.CopyStamp(met, split);
+            Assert.AreEqual(AugGems.Stamp(met), AugGems.Stamp(split));
+            Assert.AreEqual("Earned by Aerin Vale.", split.GetProperty(PropertyString.LongDesc));
+            Assert.AreEqual(AttunedStatus.Sticky, split.Attuned);
+            Assert.AreEqual(BondedStatus.Bonded, split.Bonded);
+            Assert.IsFalse(split.IsSellable);
+
+            // a retired gem splits into one just like it: not bound
+            var retired = MakeGem(AugGems.LifeGemWcid, attuned: 0, bonded: 0);
+            var retiredSplit = MakeGem(AugGems.LifeGemWcid, attuned: 0, bonded: 0);
+            AugGems.CopyStamp(retired, retiredSplit);
+            Assert.IsNull(AugGems.Stamp(retiredSplit));
+            Assert.AreEqual(AttunedStatus.Normal, retiredSplit.Attuned);
+            Assert.IsTrue(retiredSplit.IsSellable);
+        }
+
+        [TestMethod]
+        public void No_Npc_Or_Vendor_Takes_An_Earned_Gem_Or_A_Pack_Holding_One()
+        {
+            var gem = MakeGem(AugGems.ItemGemWcid, Earner);
+            Assert.IsTrue(AugGems.HoldsEarnedGem(gem));
+            Assert.IsFalse(AugGems.HoldsEarnedGem(MakeGem(AugGems.ItemGemWcid)), "a retired gem");
+            Assert.IsFalse(AugGems.HoldsEarnedGem(null));
+
+            var pack = MakePack();
+            Assert.IsFalse(AugGems.HoldsEarnedGem(pack), "an empty pack");
+            var retired = MakeGem(AugGems.ItemGemWcid);
+            pack.Inventory.Add(retired.Guid, retired);
+            Assert.IsFalse(AugGems.HoldsEarnedGem(pack), "only a retired gem inside");
+            pack.Inventory.Add(gem.Guid, gem);
+            Assert.IsTrue(AugGems.HoldsEarnedGem(pack), "the pack's contents would go with it");
+
+            Assert.AreEqual("Augmentation gems are bound to the one who earned them. Use them with /usegems.", AugGems.NoGiveLine(null));
+            Assert.AreEqual("Take the augmentation gems out of the Pack first - they are bound to you.", AugGems.NoGiveLine("Pack"));
+            AssertAscii(AugGems.NoGiveLine(null));
+            AssertAscii(AugGems.NoGiveLine("Pack\u2014of\u00e9"));
+        }
+
+        [TestMethod]
+        public void Someone_Elses_Gem_Taken_Off_A_Corpse_Goes_To_Its_Earner_And_Says_So()
+        {
+            Assert.AreEqual("Aerin Vale", AugGems.EarnerNameFrom("Earned by Aerin Vale."));
+            Assert.AreEqual("Brannoc", AugGems.EarnerNameFrom("Earned by Brannoc"));
+            Assert.IsNull(AugGems.EarnerNameFrom(null));
+            Assert.IsNull(AugGems.EarnerNameFrom("Killed by a drudge."));
+            Assert.IsNull(AugGems.EarnerNameFrom("Earned by ."));
+
+            ItemBountiesTests.InCulture("de-DE", () =>
+            {
+                Assert.AreEqual("That augmentation gem was earned by Brannoc, so it went to them.", AugGems.SentHomeLine(1, "Brannoc"));
+                Assert.AreEqual("Those 1,250 augmentation gems were earned by Brannoc, so they went to them.", AugGems.SentHomeLine(1250, "Brannoc"));
+                Assert.AreEqual("Those 2 augmentation gems were earned by someone else, so they went to them.", AugGems.SentHomeLine(2, null));
+            });
+            AssertAscii(AugGems.SentHomeLine(1, "Br\u00e4nnoc\r"));
+
+            // what the earner is told when such gems, or gems nobody looted before the corpse went, reach them
+            AssertAscii(AugGems.TakenForYouLine);
+            AssertAscii(AugGems.LeftInCorpseLine);
+            Assert.AreNotEqual(AugGems.KillGemsLine, AugGems.LeftInCorpseLine);
         }
     }
 }
