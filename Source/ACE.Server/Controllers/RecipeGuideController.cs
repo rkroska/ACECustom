@@ -580,6 +580,11 @@ namespace ACE.Server.Controllers
                     .Select(a => new ActionRow { EmoteId = a.EmoteId, Order = a.Order, Type = a.Type, Message = a.Message, WeenieClassId = a.WeenieClassId, StackSize = a.StackSize })
                     .ToList()
                     .GroupBy(a => a.EmoteId).ToDictionary(g => g.Key, g => g.OrderBy(a => a.Order).ToList());
+                // Quests some script takes back. A solve limit on one of these is a step flag that gets reset, not a
+                // limit on the reward, so it is not shown unless the quest also has a wait.
+                var eraseTypes = new HashSet<uint> { (uint)EmoteType.EraseQuest, (uint)EmoteType.EraseMyQuest, (uint)EmoteType.DecrementQuest, (uint)EmoteType.DecrementMyQuest };
+                var erased = actions.Values.SelectMany(l => l).Where(a => eraseTypes.Contains(a.Type) && !string.IsNullOrEmpty(a.Message))
+                    .Select(a => QuestManager.GetQuestName(a.Message)).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 // Branch emotes of each object by name, and how many emotes answer each branch (more than one = random pick).
                 var branches = emotes.Where(e => BranchCategories.Contains(e.Category) && e.Quest != null)
                     .GroupBy(e => e.ObjectId).ToDictionary(g => g.Key, g => g.ToLookup(e => e.Quest));
@@ -603,7 +608,7 @@ namespace ACE.Server.Controllers
                     if (walk.Gives.Count == 0)
                         continue;
 
-                    var t = new TurnIn { NpcName = npcName, Conditional = walk.Conditional, Timer = TimerFor(walk, quests) };
+                    var t = new TurnIn { NpcName = npcName, Conditional = walk.Conditional, Timer = TimerFor(walk, quests, erased) };
                     t.NpcWcids.Add(start.ObjectId);
 
                     if (cat == EmoteCategory.Give || cat == EmoteCategory.Refuse)
@@ -695,12 +700,12 @@ namespace ACE.Server.Controllers
             /// solve limit). A stamp on the NPC itself (StampMyQuest) is one timer for everyone; a quest the script
             /// also checks across the account or IP address is shared by those characters.
             /// </summary>
-            private static RewardTimer TimerFor(WalkResult walk, Dictionary<string, (uint MinDelta, int MaxSolves)> quests)
+            private static RewardTimer TimerFor(WalkResult walk, Dictionary<string, (uint MinDelta, int MaxSolves)> quests, HashSet<string> erased)
             {
                 RewardTimer best = null;
                 foreach (var (name, npcWide) in walk.Stamped)
                 {
-                    if (!quests.TryGetValue(name, out var q) || (q.MinDelta == 0 && q.MaxSolves <= 0))
+                    if (!quests.TryGetValue(name, out var q) || (q.MinDelta == 0 && (q.MaxSolves <= 0 || erased.Contains(name))))
                         continue;
                     int? maxSolves = q.MaxSolves > 0 ? q.MaxSolves : null;
                     if (best != null && (q.MinDelta < best.Seconds || (q.MinDelta == best.Seconds && (maxSolves ?? int.MaxValue) >= (best.MaxSolves ?? int.MaxValue))))
