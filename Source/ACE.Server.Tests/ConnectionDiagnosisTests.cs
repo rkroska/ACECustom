@@ -523,6 +523,33 @@ namespace ACE.Server.Tests
             Assert.IsNotNull(StunResponder.BuildReply(good, new IPEndPoint(IPAddress.Loopback, 1)));
         }
 
+        [TestMethod]
+        public void OnlyListedKinds_AreBlamedOnARestart()
+        {
+            var start = Now.AddMinutes(-60);
+            // the game closing itself before entering the world, and kinds we don't know, are never the restart's
+            var close = Ended(58, KindPacketHeaderDisconnect, 5000, connected: true, enteredWorld: false);
+            var unknown = Ended(58, "SomethingNew", 5000);
+            Assert.IsFalse(RestartCompatible(close));
+            Assert.IsFalse(RestartCompatible(unknown));
+            Assert.IsFalse(Codes(Run(new[] { close, unknown }, starts: new[] { start })).Contains("ServerRestart"));
+
+            Assert.IsTrue(RestartCompatible(Ended(58, "NetworkTimeout", 5000)));
+            Assert.IsTrue(RestartCompatible(Fail(58, 5000)));
+        }
+
+        [TestMethod]
+        public void UnstableConnection_MostRecentlyNamesTheIsolatedDrop()
+        {
+            var attempts = new[] { 150.0, 140, 130 }.Select(m => Ended(m, "NetworkTimeout", 5000, othersDropped: 0))
+                .Append(Ended(5, "NetworkTimeout", 5000, othersDropped: 12));
+
+            var f = Run(attempts).Findings.Single(x => x.Code == "UnstableConnection");
+
+            Assert.IsFalse(f.Evidence[0].Contains("most recently"));
+            StringAssert.Contains(f.Evidence[1], "most recently 2 hours ago");
+        }
+
         // ---------------------------------------------------------------- STUN responder
 
         private static byte[] BindingRequest(byte[] txId)

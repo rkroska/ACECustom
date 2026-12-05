@@ -435,8 +435,8 @@ namespace ACE.Server.Managers
                 },
                 Evidence =
                 {
-                    $"{Plural(drops.Count, "disconnect")} in the last 3 hours, most recently {Ago(now, last)}.",
-                    $"{Plural(alone, "of them", "of them")} happened while almost no one else dropped.",
+                    $"{Plural(drops.Count, "disconnect")} in the last 3 hours.",
+                    $"{Plural(alone, "of them", "of them")} happened while almost no one else dropped, most recently {Ago(now, last)}.",
                 },
                 LastSeenUtc = last,
                 StillHappening = now - last <= StillHappeningWindow,
@@ -511,20 +511,17 @@ namespace ACE.Server.Managers
         /// <summary>Server errors that name their own cause: being near a restart doesn't make the restart the cause.</summary>
         public static readonly string[] OwnServerErrorKinds = { "CharacterSaveFailed", "BiotaSaveFailed", "AccountSelectCallbackException" };
 
-        /// <summary>Game-file mismatches: a restart doesn't cause these.</summary>
-        public static readonly string[] GameFilesKinds = { "ClientVersionIncorrect", "DATsPatchingDisabled", "DATsNewerThanServer" };
+        /// <summary>The only kinds a restart can explain: connection drops, logins that never finished, stuck loading.</summary>
+        public static readonly HashSet<string> RestartKinds = new HashSet<string>(ConnectionHistory.ConnectionDropKinds)
+        {
+            KindBadHandshake, ConnectionHistory.KindStuckLoading,
+        };
 
         /// <summary>
-        /// A problem a server restart can explain (drops, failed handshakes, stuck loading). Account refusals (wrong password,
-        /// ban) and game-file mismatches have their own cause, whenever they happen.
+        /// A problem a server restart can explain. An explicit list: account refusals, game-file mismatches, server errors
+        /// that name their own cause, the game closing itself and unknown kinds are never put down to a nearby restart.
         /// </summary>
-        public static bool RestartCompatible(Attempt a)
-        {
-            if (!IsProblem(a) || GameFilesKinds.Contains(a.Kind) || OwnServerErrorKinds.Contains(a.Kind))
-                return false;
-            var (_, _, side) = ConnectionHistory.Explain(a.Kind);
-            return side != ConnectionHistory.Side.YourAccount;
-        }
+        public static bool RestartCompatible(Attempt a) => IsProblem(a) && RestartKinds.Contains(a.Kind);
 
         /// <summary>The most timestamps that fit inside any one window of the given length.</summary>
         public static int BestBurst(List<DateTime> times, TimeSpan window)

@@ -211,7 +211,7 @@ namespace ACE.Server.Controllers
                     enabled = true,
                     hours,
                     yourIp = NormalizeIp(HttpContext.Connection.RemoteIpAddress),
-                    gameIps = ips,
+                    gameIps = allIps,
                     status = result.Status,
                     problemCount = result.ProblemCount,
                     findings = result.Findings.Select(f => new
