@@ -25,7 +25,9 @@ namespace ACE.Server.Managers
     /// items as they like and picks which ones are going.
     ///
     /// STACKS (owner 2026-12-04): bounty items stack to 1,000 in a pack, one set of terms per stack - bounties with another
-    /// kill count or tier keep a stack of their own ("Stacks of 1,000" below).
+    /// kill count or tier keep a stack of their own ("Stacks of 1,000" below). Every bounty weenie on live is a CraftTool
+    /// (found 2026-12-05, when only Generic ones stacked), so a bounty keeps the class of a weenie type that already is a
+    /// Stackable; and the bounties a player carries are folded into stacks at login (RestackHeldBounties).
     ///
     /// REWORK 2026-11-12 (players found the jewelry confusing, and wanted no commands to remember): a bounty used to be used
     /// ON a ring or bracelet to fill an R1, R2, B1 or B2 slot, but the jewelry was only a stand-in - which ring, whether it
@@ -654,10 +656,14 @@ namespace ACE.Server.Managers
         //
         // Every bounty item stacks to MaxStack in a pack. A bounty's terms live on the item - a kill count rolled when it was
         // made, the tier of the kill it dropped from - so a stack holds bounties with ONE set of terms:
-        //   - made as a Stackable (WorldObjectFactory, StacksAsBounty): bounties are authored as plain Generic items, which ACE
-        //     can't split or merge, so the factory makes them as Stackable with MaxStackSize at least MaxStack (MakeStackable) -
-        //     new ones and the ones loaded from the database (packs, corpses, chests). No world SQL to import. A bounty with a
-        //     Unique carry limit keeps its weenie's stack size (StacksToMax), since a merge skips the carry-limit check;
+        //   - made as a stack (WorldObjectFactory, StacksAsBounty, NewStack) with MaxStackSize at least MaxStack (MakeStackable)
+        //     - new ones and the ones loaded from the database (packs, corpses, chests). A bounty authored as a plain Generic
+        //     item, which ACE can't split or merge, is made as a Stackable; one whose weenie type already is a Stackable keeps
+        //     its class: CraftTool - every bounty weenie on live, found 2026-12-05 after the first version covered only
+        //     Generic and they all stayed stacks of 1 - Gem or Stackable. No world SQL to import. A bounty with a Unique carry
+        //     limit keeps its weenie's stack size (StacksToMax), since a merge skips the carry-limit check;
+        //   - at login, the bounties a player carries with the same terms are folded into stacks (RestackHeldBounties,
+        //     item_bounty_restack_at_login): the ones carried from before they stacked were each a stack of 1;
         //   - a merge only joins the same terms (StacksMatch), since it keeps the target's: a hard bounty merged into an easy
         //     stack would become easy. A loot or ground pickup the client aims at a stack by wcid alone goes to a carried
         //     stack that matches (FindStackFor), else into a pack with a free slot as a stack of its own; two stacks with
@@ -705,11 +711,13 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
-        /// True when WorldObjectFactory makes this weenie or biota as a Stackable bounty: a bounty that is a plain item - Generic,
-        /// as bounties are authored, or Stackable. A bounty of any other weenie type keeps its own class and doesn't stack.
+        /// True when WorldObjectFactory makes this weenie or biota as a bounty stack (NewStack): a bounty that is a plain item -
+        /// Generic, which is made as a Stackable, or a weenie type whose class already is one: CraftTool (every bounty weenie on
+        /// live, found 2026-12-05), Gem or Stackable. A bounty of any other weenie type keeps its own class and doesn't stack.
         /// </summary>
         public static bool StacksAsBounty(ACE.Entity.Models.IWeenie weenie)
-            => weenie != null && (weenie.WeenieType == WeenieType.Generic || weenie.WeenieType == WeenieType.Stackable) && IsBountyWeenie(weenie);
+            => weenie != null && (weenie.WeenieType is WeenieType.Generic or WeenieType.Stackable or WeenieType.CraftTool or WeenieType.Gem)
+                && IsBountyWeenie(weenie);
 
         /// <summary>
         /// True when bounties made from this weenie stack to at least MaxStack (MakeStackable): one made as a Stackable
@@ -731,6 +739,35 @@ namespace ACE.Server.Managers
             if (wo is Stackable && (wo.MaxStackSize ?? 1) < MaxStack && wo.Unique == null && IsBountyItem(wo))
                 wo.MaxStackSize = (ushort)MaxStack;
             return wo;
+        }
+
+        /// <summary>
+        /// The bounty stack WorldObjectFactory makes for a weenie that StacksAsBounty: an object of its own class when that
+        /// class already is a Stackable (CraftTool, Gem, Stackable), else a Stackable (Generic, which ACE can't split or
+        /// merge), with the bounty stack limit (MakeStackable). Keeping the class changes nothing else for a bounty: every use
+        /// of one goes to HandleUse before any type's own use (Player_Use).
+        /// </summary>
+        public static WorldObject NewStack(ACE.Entity.Models.Weenie weenie, ACE.Entity.ObjectGuid guid)
+        {
+            Stackable stack = weenie.WeenieType switch
+            {
+                WeenieType.CraftTool => new CraftTool(weenie, guid),
+                WeenieType.Gem => new Gem(weenie, guid),
+                _ => new Stackable(weenie, guid),
+            };
+            return MakeStackable(stack);
+        }
+
+        /// <summary>NewStack for a bounty loaded from the database: its biota keeps the weenie type it was made with.</summary>
+        public static WorldObject NewStack(ACE.Entity.Models.Biota biota)
+        {
+            Stackable stack = biota.WeenieType switch
+            {
+                WeenieType.CraftTool => new CraftTool(biota),
+                WeenieType.Gem => new Gem(biota),
+                _ => new Stackable(biota),
+            };
+            return MakeStackable(stack);
         }
 
         /// <summary>
@@ -3178,13 +3215,15 @@ namespace ACE.Server.Managers
 
         /// <summary>
         /// Login (Player.PlayerEnterWorld), BEFORE SendSelf sends the character and its pack to the client: the bounties a
-        /// player carries are given the ItemUseable of the current mode (NormalizeHeldBounties), the Bounty Tracker's stored
-        /// display is brought to the current format (RefreshStoredDisplay), and a player with bounties - going, or in the pack -
-        /// but no Bounty Ledger is given one (GiveLedgerAtLogin).
+        /// player carries are given the ItemUseable of the current mode (NormalizeHeldBounties) and those with the same terms
+        /// are folded into stacks (RestackHeldBounties), the Bounty Tracker's stored display is brought to the current format
+        /// (RefreshStoredDisplay), and a player with bounties - going, or in the pack - but no Bounty Ledger is given one
+        /// (GiveLedgerAtLogin).
         /// </summary>
         public static void OnLogin(Player player)
         {
             var held = NormalizeHeldBounties(player);
+            RestackHeldBounties(player);
             RefreshStoredDisplay(player);
             GiveLedgerAtLogin(player, held);
         }
@@ -3267,6 +3306,170 @@ namespace ACE.Server.Managers
                 log.Error($"[ItemBounty] NormalizeHeldBounties: {ex}");
             }
             return held;
+        }
+
+        /// <summary>
+        /// Login (OnLogin, BEFORE the pack is sent to the client): the bounties a player carries with the very same terms
+        /// (StacksMatch) are folded into stacks (PlanRestack, then ApplyRestack). The bounties carried from before they
+        /// stacked were each a stack of 1 - every CraftTool bounty until 2026-12-05 - and are folded at the first login after
+        /// that; any that came in apart since (a trade, a give) join them at the next. Without networking: the pack goes out
+        /// after this. Off with item_bounty_restack_at_login. Returns how many stacks were folded into others.
+        /// </summary>
+        public static int RestackHeldBounties(Player player)
+        {
+            try
+            {
+                if (player == null || !ServerConfig.item_bounty_restack_at_login.Value)
+                    return 0;
+
+                var plan = PlanRestack(PackOrder(player));
+                if (plan.Count == 0)
+                    return 0;
+
+                var folded = ApplyRestack(player, plan, stack => stack.SaveBiotaToDatabase(), stack => stack.Destroy(), out var grown);
+                if (folded > 0)
+                {
+                    log.Info($"[ItemBounty] login {player.Name}: {folded + grown} bounty stacks with the same terms folded into {grown}");
+                    Tell(player, $"Your bounties with the same terms now share stacks: {folded + grown:N0} stacks became {grown:N0}.");
+                }
+                return folded;
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[ItemBounty] RestackHeldBounties: {ex}");
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// What <paramref name="root"/> carries in its packs, in the order the client shows it: the main pack's items by slot,
+        /// then each side pack's items by slot, the packs in the order they sit. Not what is wielded.
+        /// </summary>
+        internal static List<WorldObject> PackOrder(Container root)
+        {
+            var order = new List<WorldObject>();
+            if (root == null)
+                return order;
+
+            order.AddRange(root.Inventory.Values.Where(i => !i.UseBackpackSlot).OrderBy(i => i.PlacementPosition ?? 0));
+            foreach (var pack in root.Inventory.Values.OfType<Container>().OrderBy(p => p.PlacementPosition ?? 0))
+                order.AddRange(pack.Inventory.Values.OrderBy(i => i.PlacementPosition ?? 0));
+            return order;
+        }
+
+        /// <summary>
+        /// Which carried stacks fold into which (RestackHeldBounties): going through <paramref name="carried"/> in order, a
+        /// bounty stack joins the first stack before it with the very same terms (StacksMatch) and room for all of it - a stack
+        /// that doesn't fit whole is left as it is - else later ones may join it. Only bounties that can stack: a Stackable with
+        /// a limit above 1 and no Unique carry limit (a merge skips the carry-limit check), not destroyed. Returns the
+        /// (source, target) pairs in the order they apply. Pure, tested.
+        /// </summary>
+        internal static List<(WorldObject Source, WorldObject Target)> PlanRestack(IEnumerable<WorldObject> carried)
+        {
+            var plan = new List<(WorldObject Source, WorldObject Target)>();
+            if (carried == null)
+                return plan;
+
+            // the stacks later ones may join, by weenie (StacksMatch never joins two weenies), so a login with hundreds of
+            // bounties compares each only with its own kind
+            var targets = new Dictionary<uint, List<WorldObject>>();
+            var sizes = new Dictionary<WorldObject, int>(ReferenceEqualityComparer.Instance);   // each target's size once its sources join
+            var seen = new HashSet<WorldObject>(ReferenceEqualityComparer.Instance);
+            foreach (var item in carried)
+            {
+                if (item == null || !seen.Add(item) || item.IsDestroyed || !(item is Stackable) || !IsBountyItem(item)
+                    || item.Unique != null || (item.MaxStackSize ?? 1) <= 1)
+                    continue;
+
+                var size = Math.Max(1, item.StackSize ?? 1);
+                if (!targets.TryGetValue(item.WeenieClassId, out var kind))
+                    targets[item.WeenieClassId] = kind = new List<WorldObject>();
+                var target = kind.FirstOrDefault(t => StacksMatch(item, t) && sizes[t] + size <= (t.MaxStackSize ?? 1));
+                if (target != null)
+                {
+                    plan.Add((item, target));
+                    sizes[target] += size;
+                }
+                else
+                {
+                    kind.Add(item);
+                    sizes[item] = size;
+                }
+            }
+            return plan;
+        }
+
+        /// <summary>
+        /// Folds the stacks <paramref name="plan"/> names into their targets, inside <paramref name="root"/>'s packs: each
+        /// source is taken out of its pack (Container.TryRemoveFromInventory: that pack's and the root's burden and value),
+        /// the target grows by as many as were taken out (GrowStack, as a merge grows one), and the target is
+        /// <paramref name="save"/>d before its sources are <paramref name="destroy"/>ed - one save queue runs both in order,
+        /// so a crash in between can leave a bounty twice but never lose one. A target that no longer has room for all its
+        /// sources is left alone, with them. Returns how many stacks were folded, and into how many (<paramref name="grown"/>).
+        /// </summary>
+        internal static int ApplyRestack(Container root, IReadOnlyList<(WorldObject Source, WorldObject Target)> plan,
+            Action<WorldObject> save, Action<WorldObject> destroy, out int grown)
+        {
+            grown = 0;
+            var folded = 0;
+            if (root == null || plan == null)
+                return 0;
+
+            var targets = new List<WorldObject>();
+            var sourcesOf = new Dictionary<WorldObject, List<WorldObject>>(ReferenceEqualityComparer.Instance);
+            foreach (var (source, target) in plan)
+            {
+                if (source == null || target == null || ReferenceEquals(source, target))
+                    continue;
+                if (!sourcesOf.TryGetValue(target, out var list))
+                {
+                    sourcesOf[target] = list = new List<WorldObject>();
+                    targets.Add(target);
+                }
+                list.Add(source);
+            }
+
+            foreach (var target in targets)
+            {
+                var sources = sourcesOf[target];
+                if (target.IsDestroyed || (target.StackSize ?? 1) + sources.Sum(s => Math.Max(1, s.StackSize ?? 1)) > (target.MaxStackSize ?? 1))
+                    continue;
+
+                var taken = new List<WorldObject>();
+                foreach (var source in sources)
+                    if (root.TryRemoveFromInventory(source.Guid, out var item) && item != null)
+                        taken.Add(item);
+                if (taken.Count == 0)
+                    continue;
+
+                GrowStack(root, target, taken.Sum(i => Math.Max(1, i.StackSize ?? 1)));
+                save(target);
+                foreach (var item in taken)
+                    destroy(item);
+                folded += taken.Count;
+                grown++;
+            }
+            return folded;
+        }
+
+        /// <summary>
+        /// Adds <paramref name="amount"/> to a carried stack, with its own pack's and the root's burden and value, as
+        /// Player.AdjustStack does for a merge.
+        /// </summary>
+        private static void GrowStack(Container root, WorldObject stack, int amount)
+        {
+            stack.SetStackSize((stack.StackSize ?? 1) + amount);   // and its own burden and value
+
+            var burden = (stack.StackUnitEncumbrance ?? 0) * amount;
+            var value = (stack.StackUnitValue ?? 0) * amount;
+            var pack = stack.Container;
+            if (pack != null && !ReferenceEquals(pack, root))
+            {
+                pack.EncumbranceVal += burden;
+                pack.Value += value;
+            }
+            root.EncumbranceVal += burden;
+            root.Value += value;
         }
 
         // ── Storage ──────────────────────────────────────────────────────────
