@@ -39,6 +39,18 @@ namespace ACE.Server.Tests
 
         private static string[] Codes(Result r) => r.Findings.Select(f => f.Code).ToArray();
 
+        [TestMethod]
+        public void BadHandshakes_WhoseReplyArrivedLate_AreNotFailures()
+        {
+            // seen locally 2026-12-05: the game retried, then its reply arrived before the session closed, so the row says
+            // Connected = true. The reply got through, so this is no handshake problem.
+            var attempts = Enumerable.Range(0, 10).Select(i => new Attempt { Utc = Now.AddMinutes(-20 + i), Kind = KindBadHandshake, Port = 13000 + i * 256, Connected = true, Own = true });
+
+            var r = Run(attempts);
+
+            Assert.IsFalse(Codes(r).Any(c => c == "StaleRouterPort" || c == "HandshakeBlocked" || c == "ServerHandshake"));
+        }
+
         // ---------------------------------------------------------------- the MPB case (2026-12-05)
 
         [TestMethod]

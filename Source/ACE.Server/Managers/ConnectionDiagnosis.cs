@@ -207,7 +207,9 @@ namespace ACE.Server.Managers
         {
             // only rows that carry the handshake flag: older rows can't say whether other logins got through, and
             // "nothing got through" must never rest on missing data
-            var failures = attempts.Where(a => a.Kind == KindBadHandshake && a.Connected.HasValue).ToList();
+            // ACE also ends a session as BadHandshake when the game's reply arrives just after a retry (Connected = true):
+            // that reply did get through, so only Connected == false counts as a failure
+            var failures = attempts.Where(a => a.Kind == KindBadHandshake && a.Connected == false).ToList();
             // failures right around a restart belong to the restart finding
             failures = failures.Where(f => !starts.Any(s => f.Utc >= s - RestartNear && f.Utc <= s + RestartNear)).ToList();
             var burst = BestBurst(failures.Select(f => f.Utc).ToList(), BurstWindow);

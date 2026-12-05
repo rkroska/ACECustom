@@ -109,6 +109,7 @@ namespace ACE.Server.Controllers
             if (!HasPortalAccess(PortalPages.ConnectionHistory))
                 return Forbid();
 
+            Network.StunResponder.Sync();
             var stun = new
             {
                 enabled = Network.StunResponder.Running,

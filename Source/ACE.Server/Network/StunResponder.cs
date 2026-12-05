@@ -64,6 +64,25 @@ namespace ACE.Server.Network
             }
         }
 
+        /// <summary>
+        /// Brings the responder in line with connection_test_stun_enabled / _port, so @modifybool takes effect without a
+        /// restart. Called when the portal asks for a diagnosis.
+        /// </summary>
+        public static void Sync()
+        {
+            lock (syncLock)
+            {
+                var want = ServerConfig.connection_test_stun_enabled.Value;
+                var port = (int)ServerConfig.connection_test_stun_port.Value;
+                if (Running && (!want || port != Port))
+                    Stop();
+                if (want && !Running)
+                    Start();
+            }
+        }
+
+        private static readonly object syncLock = new object();
+
         public static void Stop()
         {
             try
