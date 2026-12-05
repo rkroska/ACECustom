@@ -26,6 +26,7 @@ import {
   Landmark,
   SlidersHorizontal,
   Sparkles,
+  Mountain,
   Gauge,
   LayoutList,
   Wifi,
@@ -49,6 +50,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'beyond-retail', path: '/beyond-retail', label: 'Beyond Retail', section: 'Player', icon: Sparkles },
   { key: 'leaderboards', path: '/leaderboards', label: 'Leaderboards', section: 'Player', icon: Trophy },
   { key: 'connection-history', path: '/connection-history', label: 'Connection History', section: 'Player', icon: Wifi },
+  { key: 't11-guide', path: '/t11', label: 'T11+ Guide', section: 'Player', icon: Mountain },
   { key: 'pet-guide', path: '/pets', label: 'Pet Guide', section: 'Player', icon: PawPrint },
   { key: 'player-tools', path: '/tools', label: 'Player Tools', section: 'Player', icon: Wrench },
   { key: 'dressing-room', path: '/dressing-room', label: 'Dressing Room', section: 'Player', icon: Shirt },
@@ -83,7 +85,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
 ]
 
 /** Entries the menu lists at the top, outside Admin Tools. */
-export const TOP_LEVEL_ROUTE_KEYS = ['characters', 'leaderboards', 'pet-guide', 'player-tools', 'dressing-room', 'beyond-retail']
+export const TOP_LEVEL_ROUTE_KEYS = ['characters', 'leaderboards', 'pet-guide', 'player-tools', 'dressing-room', 'beyond-retail', 't11-guide']
 
 /** The portal's own Admin Tools headings, in menu order. Mod pages can be placed under them. */
 export const ADMIN_HEADINGS = Array.from(
