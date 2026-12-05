@@ -205,47 +205,6 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void Gem_Pickup_Room_Counts_Carried_Gems()
-        {
-            Assert.AreEqual(1, SchoolGems.PickupRoom(4500, 4490, new[] { (15, 4500L, 9) }));
-            Assert.AreEqual(0, SchoolGems.PickupRoom(4500, 4490, new[] { (15, 4500L, 10) }), "490 + 10 carried = the 11th crumbles");
-            Assert.AreEqual(-5, SchoolGems.PickupRoom(4500, 4505, Array.Empty<(int, long, int)>()));
-        }
-
-        [TestMethod]
-        public void Gem_Pickup_Spent_Lower_Tier_Gems_Take_No_Room()
-        {
-            // T15 ceiling 4500, T16 ceiling 5000
-            Assert.AreEqual(10, SchoolGems.PickupRoom(5000, 4990, new[] { (15, 4500L, 20) }), "spent T15 gems must not make a fresh T16 gem crumble");
-            Assert.AreEqual(1, SchoolGems.PickupRoom(5000, 4990, new[] { (15, 4500L, 20), (16, 5000L, 9) }));
-            Assert.AreEqual(0, SchoolGems.PickupRoom(5000, 4990, new[] { (16, 5000L, 10) }));
-            // round 2 (2026-11-02): only the part of a T15 pile below its ceiling counts - 4,450 + 50 usable T15 = 4,500, then
-            // 450 T16 = 4,950: room 50, not 5000 - 4450 - 100 - 450 = 0
-            Assert.AreEqual(50, SchoolGems.PickupRoom(5000, 4450, new[] { (16, 5000L, 450), (15, 4500L, 100) }), "order in = any; used lowest tier first");
-        }
-
-        [TestMethod]
-        public void Gem_Pickup_Carried_Gems_Below_Their_Floor_Take_No_Room()
-        {
-            // CodeRabbit #620: at 4,450 a T15 gem (ceiling 5,000 here) is usable; 50 carried T14 gems whose floor was raised to
-            // 4,600 cannot be used (the use refuses below the floor), so they must not make the T15 gem crumble
-            Assert.AreEqual(550, SchoolGems.PickupRoom(5000, 4450, new[] { (14, 4600L, 5100L, 50) }));
-            Assert.AreEqual(500, SchoolGems.PickupRoom(5000, 4450, new[] { (14, 4400L, 5100L, 50) }), "a usable pile still takes its room");
-            // a lower pile can lift the count to a higher pile's floor: lowest tier first
-            Assert.AreEqual(0, SchoolGems.PickupRoom(5000, 4450, new[] { (15, 4500L, 5000L, 500), (14, 4000L, 4500L, 50) }));
-        }
-
-        [TestMethod]
-        public void Gem_Pickup_Revisits_A_Pile_Another_Pile_Unlocks()
-        {
-            // CodeRabbit #620 round 2: GemBaseCap 3,000 puts T15 (floor 3,000, ceiling 3,500) BELOW the drip T14 (floor 3,500,
-            // ceiling 4,000). At 3,499: one T15 gem -> 3,500, then the 500 T14 gems -> 4,000 = a T16 gem (ceiling 4,000) crumbles
-            Assert.AreEqual(0, SchoolGems.PickupRoom(4000, 3499, new[] { (14, 3500L, 4000L, 500), (15, 3000L, 3500L, 1) }));
-            Assert.AreEqual(501, SchoolGems.PickupRoom(4000, 3498, new[] { (14, 3500L, 4000L, 500), (15, 3000L, 3500L, 1) }), "one short of the T14 floor: T14 stays locked");
-            Assert.AreEqual(0, SchoolGems.PickupRoom(4000, 3498, new[] { (14, 3500L, 4000L, 500), (15, 3000L, 3500L, 2) }));
-        }
-
-        [TestMethod]
         public void Gem_Schools_Map_To_The_Four_Plus_One_Gems()
         {
             CollectionAssert.AreEqual(new uint[] { 777700052, 777700057, 777700062, 777700067 }, SchoolGems.Schools.Select(s => s.GemWcid).ToArray());

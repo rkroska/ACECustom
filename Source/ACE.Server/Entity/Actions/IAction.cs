@@ -500,6 +500,10 @@ namespace ACE.Server.Entity.Actions
         TriuneEarning_PushSettings,         // Triune earning: a settings edit / reload sends an online character's card numbers on their own thread
         CommunityGoal_Reward,               // community goals: a contributor reward banked on the contributor's own thread
         ItemBounty_Silas,                   // item bounties: the Projection of Silas speaks, bows and leaves, or a stale one left behind is removed on its own thread
+        AugGems_Prompt,                     // augmentation gems: the Yes / No for a gem use or /usegems, on the world queue once the luminance NPC's gems are re-read
+        AugGems_Deliver,                    // augmentation gems: a kill's gems for a corpse that never came (or could not be placed), on their earner's thread
+        AugGems_Refresh,                    // augmentation gems: the hunting card sent again once a picked-up gem is in the pack
+        AugGems_Owed,                       // augmentation gems: gems the server holds for a character written on its thread, or given at its login
     }
     public static class ActionTypeConverter
     {

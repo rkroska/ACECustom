@@ -248,7 +248,7 @@ namespace ACE.Server.WorldObjects.Managers
 
         /// <summary>
         /// The four attack school gem emote prefixes (War / Void / Melee / Missile). Since 2026-11-22 (Triune retire) only an
-        /// EARNED +1 gem does anything (SchoolGems.TryUse); the school charms are keepsakes and nothing reads them here.
+        /// EARNED +1 gem does anything (AugGems.TryUse); the school charms are keepsakes and nothing reads them here.
         /// </summary>
         private static readonly HashSet<string> SchoolGemPrefixes = new HashSet<string> { "Wrath", "Nether", "Steel", "TrueShot" };
 
@@ -3901,10 +3901,11 @@ namespace ACE.Server.WorldObjects.Managers
                                     if (!SchoolGemPrefixes.Contains(prefix))
                                         break;
 
-                                    // An EARNED +1 gem (owner 2026-11-01) adds +1 straight onto the school's augmentations (one stat,
-                                    // 2026-11-22) - SchoolGems.TryUse. Every other gem of these schools (unstamped, the 10 / 50 / 100
-                                    // packs) is RETIRED 2026-11-22: it does nothing and is kept - never consumed, never deleted.
-                                    if (augCount == 1 && ACE.Server.Managers.ZoneControl.SchoolGems.TryUse(player, WorldObject))
+                                    // An EARNED +1 gem (owner 2026-11-01) is AugGems' (2026-12-04: a Yes / No first, then +1 straight
+                                    // onto the school's augmentations); Gem.RunsUseEmote keeps a normal use from getting here. Every other
+                                    // gem of these schools (unstamped, the 10 / 50 / 100 packs) is RETIRED 2026-11-22: it does nothing and
+                                    // is kept - never consumed, never deleted.
+                                    if (augCount == 1 && ACE.Server.Managers.ZoneControl.AugGems.TryUse(player, WorldObject))
                                         break;
 
                                     player.Session.Network.EnqueueSend(new GameMessageSystemChat(RetiredGemLine, ChatMessageType.Broadcast));
