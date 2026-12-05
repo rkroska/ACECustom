@@ -77,7 +77,7 @@ namespace ACE.Server.Controllers
                 ? (double?)Math.Clamp(x.P.GetT(chanceStat, 0.0, x.Tier), 0.0, 1.0) : 0.0).ToList();
 
         private static object Card(List<(int Tier, EvaluatedProfile P)> tiers, string key, string name, string on, string unit,
-            string chanceStat, Func<EvaluatedProfile, int, (double Lo, double Hi)> band, string what)
+            string chanceStat, Func<EvaluatedProfile, int, (double Lo, double Hi)> band, string what, List<string> whatByTier = null)
         {
             var bands = tiers.Select(x => band(x.P, x.Tier)).ToList();
             return new
@@ -87,11 +87,16 @@ namespace ACE.Server.Controllers
                 on,      // which weapons can roll it: "all", "melee", "missile", "melee+missile", "caster"
                 unit,    // how the page shows the value: pct (0..1 as %), x (multiplier), vuln (1 + v as x damage taken), count, num
                 what,
+                whatByTier, // matching tiers, when the description differs between them
                 chance = ChanceRow(tiers, chanceStat),
                 min = bands.Select(b => Round(b.Lo)).ToList(),
                 max = bands.Select(b => Round(b.Hi)).ToList(),
             };
         }
+
+        private static string SlayerText(bool usesPool) => usesPool
+            ? "Extra damage against the kind of creature that dropped it, or sometimes another kind from the same zone (rares always keep the one that dropped them)."
+            : "Extra damage against the kind of creature that dropped it.";
 
         private static object WeaponBlock()
         {
@@ -114,9 +119,7 @@ namespace ACE.Server.Controllers
                 Card(tiers, "rend", "Rending (element)", "all", "vuln", ZoneStat.WeaponImbueChance, Spec(ZoneStatResolver.SpecRendPower),
                     "Monsters take more damage from the weapon's element."),
                 Card(tiers, "slayer", "Slayer", "all", "x", ZoneStat.WeaponSlayerChance, Spec(ZoneStatResolver.SpecSlayer),
-                    tiers.Any(x => x.P.GetT(ZoneStat.SlayerPoolShare, 0.0, x.Tier) > 0)
-                        ? "Extra damage against the kind of creature that dropped it, or sometimes another kind from the same zone (rares always keep the one that dropped them)."
-                        : "Extra damage against the kind of creature that dropped it."),
+                    SlayerText(false), tiers.Select(x => SlayerText(x.P.GetT(ZoneStat.SlayerPoolShare, 0.0, x.Tier) > 0)).ToList()),
                 Card(tiers, "armorRend", "Armor Rend", "melee+missile", "pct", ZoneStat.WeaponArmorRendChance, Spec(ZoneStatResolver.SpecArmorRend),
                     "Ignores this share of the monster's armour."),
                 Card(tiers, "spellArmorRend", "Spell Armor Rend", "caster", "pct", ZoneStat.WeaponSpellArmorRendChance, Spec(ZoneStatResolver.SpecSpellArmorRend),

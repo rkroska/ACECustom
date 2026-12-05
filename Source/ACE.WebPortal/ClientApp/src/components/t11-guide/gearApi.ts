@@ -13,6 +13,8 @@ export interface WeaponCard {
   on: 'all' | 'melee' | 'missile' | 'melee+missile' | 'caster'
   unit: CardUnit
   what: string
+  /** per tier, matching weapons.tiers, when the description differs between them */
+  whatByTier?: string[] | null
   chance: (number | null)[]
   min: (number | null)[]
   max: (number | null)[]

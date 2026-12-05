@@ -174,7 +174,7 @@ function Weapons({ data, tier }: { data: GearData; tier: number }) {
             <span className="whitespace-nowrap text-neutral-400">{ON_LABEL[c.on]}</span>,
             chanceText(c.chance[i]),
             <span className="whitespace-nowrap">{c.min[i] != null && c.max[i] != null ? range(cardValue(c.unit, c.min[i]!), cardValue(c.unit, c.max[i]!)) : '-'}</span>,
-            <span className="text-neutral-400">{c.what}</span>,
+            <span className="text-neutral-400">{c.whatByTier?.[i] ?? c.what}</span>,
           ])} />
       )}
 
