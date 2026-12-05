@@ -441,11 +441,13 @@ namespace ACE.Server.Controllers
                 });
             }
 
-            // the mystery reward lists: what each can pay, never the weights
+            // the mystery reward lists: what each can pay, never the weights. Only items the game would hand over, so a
+            // place list with none drops out and the page falls back to the base list, as the roll does
             var tables = ZoneControlManager.ListBountyRewardTables().Select(t => new
             {
                 name = t.Name,
                 items = t.Table.Valid
+                    .Where(x => BountyManager.IsGivableItem(x.Wcid))
                     .GroupBy(x => (x.Wcid, x.Amount))
                     .Select(g => g.Key.Amount > 1 ? $"{g.Key.Amount:N0} {RoomAssignManager.ItemName(g.Key.Wcid)}" : RoomAssignManager.ItemName(g.Key.Wcid))
                     .OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList(),

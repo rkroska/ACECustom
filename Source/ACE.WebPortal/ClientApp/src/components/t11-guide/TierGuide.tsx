@@ -184,6 +184,7 @@ function TierChecker({ data }: { data: TierGuideData }) {
 
   const first = data.tiers[0]
   const r = result
+  const reach = data.features.hitGate ? 'fight' : 'reach'
   return (
     <div className="bg-gradient-to-br from-violet-950/60 to-neutral-900/80 border border-violet-500/30 rounded-2xl p-5 md:p-6 space-y-4 shadow-xl">
       <div>
@@ -214,10 +215,10 @@ function TierChecker({ data }: { data: TierGuideData }) {
       {r && (
         <div className="space-y-2 text-[15px]">
           {r.hitTier === 0 ? (
-            <p className="text-white"><b>Not T{data.firstTier} yet.</b> {r.nextHit && <>To fight T{r.nextHit.tier} you still need {shortList(r.nextHit, false)}.</>}</p>
+            <p className="text-white"><b>Not T{data.firstTier} yet.</b> {r.nextHit && <>To {reach} T{r.nextHit.tier} you still need {shortList(r.nextHit, false)}.</>}</p>
           ) : (
             <>
-              <p className="text-white">You can fight up to <b className="text-violet-300">T{r.hitTier}</b>.</p>
+              <p className="text-white">{data.features.hitGate ? 'You can fight up to' : 'Your augs reach'} <b className="text-violet-300">T{r.hitTier}</b>.</p>
               <p className="text-white">
                 You are paid as <b className="text-amber-300">T{r.rewardTier || '-'}</b>
                 {r.ownTier > 0 && <>, so hunt <b className="text-emerald-300">T{r.ownTier}</b> for full rewards and hunting augs</>}.
@@ -226,7 +227,7 @@ function TierChecker({ data }: { data: TierGuideData }) {
                 <p className="text-amber-200 text-sm">Your Enlightenment is holding you back: to be paid as T{r.nextReward.tier} you need {shortList(r.nextReward, true)}.</p>
               )}
               {r.nextHit && (
-                <p className="text-neutral-300 text-sm">Next tier, T{r.nextHit.tier}: to fight it you still need {shortList(r.nextHit, false)}.{r.nextHit.enlightenment > 0 && <> To be paid as it you also need {num(r.nextHit.enlightenment)} Enlightenment.</>}</p>
+                <p className="text-neutral-300 text-sm">Next tier, T{r.nextHit.tier}: to {reach} it you still need {shortList(r.nextHit, false)}.{r.nextHit.enlightenment > 0 && <> To be paid as it you also need {num(r.nextHit.enlightenment)} Enlightenment.</>}</p>
               )}
               {!r.nextHit && <p className="text-neutral-300 text-sm">That is the top tier.</p>}
             </>
@@ -260,7 +261,7 @@ function extraDrops(data: TierGuideData): string[] {
 function HowItWorks({ data }: { data: TierGuideData }) {
   const firstEnl = data.tiers.find(t => t.enlightenment > 0)
   const steps: { icon: ReactNode; title: string; text: ReactNode }[] = [
-    { icon: <Swords className="w-5 h-5" />, title: 'Augs let you fight', text: <>Creature, Item and Life augs decide which tiers you can hit.{data.features.hitGate ? " Below a tier's numbers, every attack misses." : ''}</> },
+    { icon: <Swords className="w-5 h-5" />, title: data.features.hitGate ? 'Augs let you fight' : 'Augs set your tier', text: data.features.hitGate ? "Creature, Item and Life augs decide which tiers you can hit. Below a tier's numbers, every attack misses." : "Creature, Item and Life augs set which tier you've reached. They aren't needed to hit monsters right now." },
     { icon: <Trophy className="w-5 h-5" />, title: 'Enlightenment sets your pay', text: <>You're paid as the highest tier where you also have its Enlightenment{firstEnl ? <> ({num(firstEnl.enlightenment)} from T{firstEnl.tier})</> : null}.</> },
     { icon: <Mountain className="w-5 h-5" />, title: 'Hunt your own tier', text: <>{data.features.tierDip ? <>Lower tiers pay less ({pct(data.tierDip.step)} less per tier), and only</> : <>Only</>} your own tier gives hunting augs.</> },
     { icon: <Gem className="w-5 h-5" />, title: 'Earn your way up', text: <>Kills pay Prestige Coins and grow your augs until you reach the next tier.</> },
@@ -303,9 +304,9 @@ function Guide({ data }: { data: TierGuideData }) {
           <p>You have to meet every tier on the way up; you can't skip one.</p>
         </Question>
 
-        <Question q="Why am I paid as a lower tier than I can fight?">
+        <Question q="Why am I paid as a lower tier than my augs?">
           <p>Your pay tier also needs that tier's Enlightenment{firstEnl ? <>, starting at {num(firstEnl.enlightenment)} for T{firstEnl.tier}</> : null}. Prestige Coins, kill tasks, bounties, hunting augs and rares all use your pay tier.</p>
-          {firstEnl && <p>For example, with T{firstEnl.tier} augs but less than {num(firstEnl.enlightenment)} Enlightenment you can fight T{firstEnl.tier}, but you're paid as T{firstEnl.tier - 1}. Enlighten to fix it. The checker above shows how much you need.</p>}
+          {firstEnl && <p>For example, with T{firstEnl.tier} augs but less than {num(firstEnl.enlightenment)} Enlightenment you {data.features.hitGate ? 'can fight' : 'have the augs for'} T{firstEnl.tier}, but you're paid as T{firstEnl.tier - 1}. Enlighten to fix it. The checker above shows how much you need.</p>}
         </Question>
 
         <Question q="Is it worth hunting a lower tier?"
