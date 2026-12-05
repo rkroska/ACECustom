@@ -196,6 +196,53 @@ namespace ACE.Server.Controllers
         }
 
         /// <summary>
+        /// The guide's tier checker: given a character's Creature / Item / Life augs and Enlightenment (as typed from /aug),
+        /// the tiers the game would give them, through the same functions the game uses (TierHitGate.HighestTier,
+        /// ZoneRare.OwnTier), and what is still short for the next tier.
+        /// </summary>
+        [HttpGet("check")]
+        [AllowAnonymous]
+        public IActionResult Check(long creature = 0, long item = 0, long life = 0, int enlightenment = 0)
+        {
+            ZoneControlManager.EnsureLoaded();
+            var rows = WeaponScalingManager.Current?.Tiers ?? new List<WeaponScalingTier>();
+            creature = Math.Max(0, creature);
+            item = Math.Max(0, item);
+            life = Math.Max(0, life);
+            enlightenment = Math.Max(0, enlightenment);
+
+            var hit = TierHitGate.HighestTier(creature, item, life, rows);
+            var reward = TierHitGate.HighestTier(creature, item, life, rows, enlightenment);
+            var own = ZoneRare.OwnTier(reward, ZoneControlManager.EnabledZoneTiers ?? Array.Empty<int>());
+
+            object Short(int tier)
+            {
+                var row = rows.FirstOrDefault(r => r != null && r.Tier == tier);
+                if (row == null)
+                    return null;
+                return new
+                {
+                    tier,
+                    creature = Math.Max(0, row.MinWieldCreature - creature),
+                    item = Math.Max(0, row.MinWieldAugs - item),
+                    life = Math.Max(0, row.MinWieldLife - life),
+                    enlightenment = Math.Max(0, TierHitGate.MinEnlightenment(tier) - enlightenment),
+                };
+            }
+
+            return Ok(new
+            {
+                hitTier = hit,
+                rewardTier = reward,
+                ownTier = own,
+                // What the next tier up still asks (augs for the hit tier, plus Enlightenment for the reward tier).
+                nextHit = hit < ZoneRare.MaxTier ? Short(Math.Max(hit, TierHitGate.MinGatedVariation - 1) + 1) : null,
+                // When Enlightenment holds the reward tier below the hit tier: what the next reward tier asks.
+                nextReward = reward < hit ? Short(Math.Max(reward, TierHitGate.MinGatedVariation - 1) + 1) : null,
+            });
+        }
+
+        /// <summary>
         /// How one tier grows the augs while hunting it, read the way TriuneEarning / AugRoll / AugPool read it. Modes:
         /// "off" (rewards off on that tier), "roll" (each own-tier kill rolls 1 in rollOdds for +1 to one aug; T15+ inside the
         /// two weekly bands), "pool" (T11-T14 weekly-band aug pool), "bands" (T15+ weekly Creature / Item / Life rewards, plus

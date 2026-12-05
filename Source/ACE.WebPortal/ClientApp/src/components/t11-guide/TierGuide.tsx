@@ -1,10 +1,13 @@
-import type { ReactNode } from 'react'
-import { Activity, AlertTriangle, Coins, Crosshair, Gem, Layers, Mountain, Package, ScrollText, Sparkles, Terminal, TrendingDown, Trophy } from 'lucide-react'
-import { Card, Cmd, Disabled, Section, Stat, Steps, Tip } from '../pet-guide/ui'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Activity, AlertTriangle, ChevronDown, Crosshair, Gem, HelpCircle, Mountain, Swords, Trophy } from 'lucide-react'
+import { Cmd, Disabled } from '../pet-guide/ui'
 import { num, pct } from '../pet-guide/format'
 import { useTierGuide, type AugTier, type TierGuideData, type TierRow } from './tierGuideApi'
 
-/** Public player guide to T11 and above (#/t11). Every number comes from /api/t11-guide. */
+/**
+ * Public player guide to T11 and above (#/t11). Every number comes from /api/t11-guide; the tier checker asks
+ * /api/t11-guide/check, which runs the game's own tier rules.
+ */
 export default function TierGuide() {
   const { data, error } = useTierGuide()
 
@@ -13,14 +16,14 @@ export default function TierGuide() {
       <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full bg-violet-500/10 blur-[120px] pointer-events-none" />
       <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full bg-amber-500/10 blur-[120px] pointer-events-none" />
 
-      <div className="max-w-6xl mx-auto space-y-10 relative z-10">
+      <div className="max-w-4xl mx-auto space-y-8 relative z-10">
         <div className="flex items-center gap-4 border-b border-neutral-800/80 pb-5">
           <div className="w-12 h-12 rounded-xl bg-gradient-to-tr from-violet-600 to-amber-500 flex items-center justify-center shadow-lg shadow-violet-500/20">
             <Mountain className="w-6 h-6 text-white" />
           </div>
           <div>
             <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-white">T11+ Guide</h1>
-            <p className="text-xs md:text-sm text-neutral-400 font-medium">How the tiers past T10 work, and what you need for the next one. Numbers are live from the server.</p>
+            <p className="text-xs md:text-sm text-neutral-400 font-medium">Where you stand, where to hunt, and what you need next.</p>
           </div>
         </div>
 
@@ -44,30 +47,16 @@ export default function TierGuide() {
   )
 }
 
-// ---- helpers ----------------------------------------------------------------------------------
+// ---- small helpers ----------------------------------------------------------------------------
 
-const NAV: { id: string; label: string }[] = [
-  { id: 'start', label: 'Start here' },
-  { id: 'tiers', label: 'Tier table' },
-  { id: 'your-tier', label: 'Your tier' },
-  { id: 'dip', label: 'Hunting below' },
-  { id: 'coins', label: 'Prestige Coins' },
-  { id: 'augs', label: 'Augs' },
-  { id: 'enlightenment', label: 'Enlightenment' },
-  { id: 'bounties', label: 'Bounties' },
-  { id: 'loot', label: 'Loot' },
-  { id: 'commands', label: 'Commands' },
-]
-
-/** 0.05 -> "1 per 20 kills"; 0.6 -> "0.6 per kill". */
+/** 0.05 -> "1 coin per 20 kills"; 1.5 -> "1.5 coins per kill". */
 function coinRate(perKill: number): string {
   if (!(perKill > 0)) return 'none'
-  if (perKill >= 1) return `${+perKill.toFixed(2)} per kill`
-  return `1 per ${num(Math.round(1 / perKill))} kills`
+  if (perKill >= 1) return `${+perKill.toFixed(2)} coins per kill`
+  return `1 coin per ${num(Math.round(1 / perKill))} kills`
 }
-
 const odds = (n: number | undefined) => (n && n >= 1 ? `1 in ${num(Math.round(n))}` : '-')
-const weeks = (w: number | undefined) => (w && w > 0 ? `${+w.toFixed(1)} wk` : '-')
+const weeks = (w: number | undefined) => (w && w > 0 ? `${+w.toFixed(1)} weeks` : '-')
 
 function Table({ head, rows }: { head: ReactNode[]; rows: ReactNode[][] }) {
   return (
@@ -88,272 +77,321 @@ function Table({ head, rows }: { head: ReactNode[]; rows: ReactNode[][] }) {
   )
 }
 
+/** A question that folds open. Answer first, numbers behind "Show the numbers". */
+function Question({ q, children, numbers }: { q: string; children: ReactNode; numbers?: ReactNode }) {
+  const [showNumbers, setShowNumbers] = useState(false)
+  return (
+    <details className="group bg-neutral-900/70 border border-neutral-800 rounded-2xl open:border-violet-500/40">
+      <summary className="flex items-center justify-between gap-3 cursor-pointer list-none px-5 py-4">
+        <span className="font-bold text-white">{q}</span>
+        <ChevronDown className="w-4 h-4 text-neutral-500 transition-transform group-open:rotate-180 shrink-0" />
+      </summary>
+      <div className="px-5 pb-5 space-y-3 text-[14px] text-neutral-300 leading-relaxed">
+        {children}
+        {numbers && (
+          <>
+            <button type="button" onClick={() => setShowNumbers(s => !s)}
+              className="text-[11px] font-bold uppercase tracking-wider text-violet-300 hover:text-violet-200">
+              {showNumbers ? 'Hide the numbers' : 'Show the numbers'}
+            </button>
+            {showNumbers && <div className="space-y-3">{numbers}</div>}
+          </>
+        )}
+      </div>
+    </details>
+  )
+}
+
+// ---- tier checker -----------------------------------------------------------------------------
+
+interface Shortfall { tier: number; creature: number; item: number; life: number; enlightenment: number }
+interface CheckResult { hitTier: number; rewardTier: number; ownTier: number; nextHit: Shortfall | null; nextReward: Shortfall | null }
+
+function shortList(s: Shortfall, withEnl: boolean): string {
+  const parts: string[] = []
+  if (s.creature > 0) parts.push(`${num(s.creature)} Creature`)
+  if (s.item > 0) parts.push(`${num(s.item)} Item`)
+  if (s.life > 0) parts.push(`${num(s.life)} Life`)
+  if (withEnl && s.enlightenment > 0) parts.push(`${num(s.enlightenment)} Enlightenment`)
+  return parts.length ? parts.join(', ') : 'nothing more'
+}
+
+function TierChecker({ data }: { data: TierGuideData }) {
+  const [form, setForm] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('t11guide.check') ?? '') as Record<string, string> } catch { return { creature: '', item: '', life: '', enlightenment: '' } }
+  })
+  const [result, setResult] = useState<CheckResult | null>(null)
+  const filled = ['creature', 'item', 'life'].some(k => (form[k] ?? '') !== '')
+
+  useEffect(() => {
+    if (!filled) { setResult(null); return }
+    try { localStorage.setItem('t11guide.check', JSON.stringify(form)) } catch { /* private mode */ }
+    const clean = (k: string) => String(Math.max(0, Math.floor(Number((form[k] ?? '').replace(/[^0-9]/g, '')) || 0)))
+    const qs = new URLSearchParams({ creature: clean('creature'), item: clean('item'), life: clean('life'), enlightenment: clean('enlightenment') })
+    const t = setTimeout(() => {
+      fetch(`/api/t11-guide/check?${qs}`).then(r => (r.ok ? r.json() : null)).then(j => setResult(j)).catch(() => setResult(null))
+    }, 250)
+    return () => clearTimeout(t)
+  }, [form, filled])
+
+  const field = (key: string, label: string) => (
+    <label className="flex flex-col gap-1">
+      <span className="text-[10px] font-bold uppercase tracking-widest text-neutral-500">{label}</span>
+      <input inputMode="numeric" value={form[key] ?? ''} placeholder="0"
+        onChange={e => setForm(f => ({ ...f, [key]: e.target.value }))}
+        className="bg-neutral-950 border border-neutral-700 focus:border-violet-500 outline-none rounded-lg px-3 py-2 text-white font-bold w-full" />
+    </label>
+  )
+
+  const first = data.tiers[0]
+  const r = result
+  return (
+    <div className="bg-gradient-to-br from-violet-950/60 to-neutral-900/80 border border-violet-500/30 rounded-2xl p-5 md:p-6 space-y-4 shadow-xl">
+      <div>
+        <h2 className="text-lg font-black text-white flex items-center gap-2"><Crosshair className="w-5 h-5 text-violet-300" /> Check your tier</h2>
+        <p className="text-sm text-neutral-400">Type <Cmd>/aug</Cmd> in game and copy your numbers here.</p>
+      </div>
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        {field('creature', 'Creature augs')}
+        {field('item', 'Item augs')}
+        {field('life', 'Life augs')}
+        {field('enlightenment', 'Enlightenment')}
+      </div>
+
+      {r && (
+        <div className="space-y-2 text-[15px]">
+          {r.hitTier === 0 ? (
+            <p className="text-white"><b>Not T{data.firstTier} yet.</b> {r.nextHit && <>For T{r.nextHit.tier} you still need {shortList(r.nextHit, false)}.</>}</p>
+          ) : (
+            <>
+              <p className="text-white">You can fight up to <b className="text-violet-300">T{r.hitTier}</b>.</p>
+              <p className="text-white">
+                You are paid as <b className="text-amber-300">T{r.rewardTier || '-'}</b>
+                {r.ownTier > 0 && <>, so hunt <b className="text-emerald-300">T{r.ownTier}</b> for full rewards and hunting augs</>}.
+              </p>
+              {r.nextReward && (
+                <p className="text-amber-200 text-sm">Your Enlightenment is holding you back: to be paid as T{r.nextReward.tier} you need {shortList(r.nextReward, true)}.</p>
+              )}
+              {r.nextHit && (
+                <p className="text-neutral-300 text-sm">Next tier, T{r.nextHit.tier}: you still need {shortList(r.nextHit, true)}.</p>
+              )}
+              {!r.nextHit && <p className="text-neutral-300 text-sm">That is the top tier.</p>}
+            </>
+          )}
+        </div>
+      )}
+      {!r && first && (
+        <p className="text-sm text-neutral-500">T{first.tier} starts at {num(first.creature)} Creature, {num(first.item)} Item and {num(first.life)} Life augs.</p>
+      )}
+    </div>
+  )
+}
+
+// ---- how it works -----------------------------------------------------------------------------
+
+function HowItWorks({ data }: { data: TierGuideData }) {
+  const firstEnl = data.tiers.find(t => t.enlightenment > 0)
+  const steps: { icon: ReactNode; title: string; text: ReactNode }[] = [
+    { icon: <Swords className="w-5 h-5" />, title: 'Augs let you fight', text: <>Creature, Item and Life augs decide which tiers you can hit. Below a tier's numbers, every attack misses.</> },
+    { icon: <Trophy className="w-5 h-5" />, title: 'Enlightenment sets your pay', text: <>You're paid as the highest tier where you also have its Enlightenment{firstEnl ? <> ({num(firstEnl.enlightenment)} from T{firstEnl.tier})</> : null}.</> },
+    { icon: <Mountain className="w-5 h-5" />, title: 'Hunt your own tier', text: <>Lower tiers pay less{data.features.tierDip ? <> ({pct(data.tierDip.step)} less per tier)</> : null}, and only your own tier gives hunting augs.</> },
+    { icon: <Gem className="w-5 h-5" />, title: 'Earn your way up', text: <>Kills pay Prestige Coins and grow your augs until you reach the next tier.</> },
+  ]
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
+      {steps.map((s, i) => (
+        <div key={i} className="bg-neutral-900/70 border border-neutral-800 rounded-2xl p-4 space-y-2">
+          <div className="flex items-center gap-2 text-violet-300">
+            <span className="w-6 h-6 rounded-full bg-violet-500/20 border border-violet-500/40 text-[11px] font-black flex items-center justify-center">{i + 1}</span>
+            {s.icon}
+          </div>
+          <div className="font-black text-white text-sm">{s.title}</div>
+          <div className="text-[13px] text-neutral-400 leading-snug">{s.text}</div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 // ---- the guide --------------------------------------------------------------------------------
 
 function Guide({ data }: { data: TierGuideData }) {
-  const first = data.tiers[0]
-  const top = data.tiers[data.tiers.length - 1]
-  const firstEnlTier = data.tiers.find(t => t.enlightenment > 0)
+  const firstEnl = data.tiers.find(t => t.enlightenment > 0)
+  const pc = data.prestigeCoins
+  const f = pc.falloff
 
   return (
     <>
-      <nav className="flex flex-wrap gap-2">
-        {NAV.map(n => (
-          <a key={n.id} href={`#/t11`} onClick={e => { e.preventDefault(); document.getElementById(n.id)?.scrollIntoView({ behavior: 'smooth' }) }}
-            className="text-[11px] font-bold uppercase tracking-wider text-neutral-300 bg-neutral-900/70 border border-neutral-800 hover:border-violet-500/50 rounded-lg px-2.5 py-1">
-            {n.label}
-          </a>
-        ))}
-      </nav>
+      <TierChecker data={data} />
+      <HowItWorks data={data} />
 
-      <Section id="start" title="Start here" icon={<Sparkles className="w-5 h-5" />}
-        lead={<>T11 to T{data.maxTier} are endgame hunting zones. Each tier asks for more augmentations, and you earn most of what moves you forward by hunting at your own tier.</>}>
-        <Card accent="violet">
-          <Steps steps={[
-            <>To <b>hit</b> a tier's monsters you need its Creature, Item and Life augmentation counts. Your attack skills are not checked.{first && <> T{first.tier} asks {num(first.creature)} / {num(first.item)} / {num(first.life)}.</>}</>,
-            <>Your <b>reward tier</b> also needs that tier's Enlightenment{firstEnlTier && <> (from T{firstEnlTier.tier}: {num(firstEnlTier.enlightenment)})</>}. Coins, kill tasks, bounties and hunting augs pay by your reward tier.</>,
-            <>Hunt <b>at</b> your own tier. Kills below it pay less{data.features.tierDip && <> ({pct(data.tierDip.step)} less per tier)</>}, and hunting augs only come from your own tier.</>,
-            <>Augs past T10 come from hunting your own tier, a little each week. See <a className="text-violet-300 underline" href="#/t11" onClick={e => { e.preventDefault(); document.getElementById('augs')?.scrollIntoView({ behavior: 'smooth' }) }}>Augs</a>.</>,
-            <>In game, <Cmd>/tierdip</Cmd> tells you your tiers and what you earn where you stand, and <Cmd>/aug</Cmd> shows your augs and this week's hunting progress.</>,
-          ]} />
-        </Card>
-      </Section>
+      <div className="space-y-3">
+        <h2 className="text-lg font-black text-white flex items-center gap-2"><HelpCircle className="w-5 h-5 text-violet-300" /> Common questions</h2>
 
-      <Section id="tiers" title="Tier table" icon={<Layers className="w-5 h-5" />}
-        lead="What each tier asks. You must meet every tier below a tier to count as that tier; you can't skip one.">
-        <Disabled when={!data.features.hitGate} what="The tier hit gate" />
-        <Table
-          head={['Tier', 'Creature augs', 'Item augs', 'Life augs', 'Enlightenment (reward tier)', 'Zone open', 'Prestige Coins']}
-          rows={data.tiers.map((t: TierRow) => [
-            <b key="t">T{t.tier}</b>,
-            num(t.creature),
-            num(t.item),
-            num(t.life),
-            t.enlightenment > 0 ? num(t.enlightenment) : 'none',
-            t.hasZone ? 'yes' : <span key="z" className="text-neutral-500">not yet</span>,
-            coinRate(t.coinsPerKill),
-          ])}
-        />
-        <Tip>Your augmentation counts above a tier's numbers carry on into the next tier: the numbers for T{first ? first.tier + 1 : ''} are the goal while you hunt T{first?.tier}.</Tip>
-      </Section>
+        <Question q="Why do my attacks keep missing?"
+          numbers={<TierTable data={data} />}>
+          <Disabled when={!data.features.hitGate} what="The tier hit gate" />
+          <p>Your Creature, Item or Life augs are below that tier's numbers. Melee, missile and spells all miss until you have all three, and the game tells you which one is short. Your attack skills don't matter for this.</p>
+          <p>You have to meet every tier on the way up; you can't skip one.</p>
+        </Question>
 
-      <Section id="your-tier" title="Your tier: hit tier and reward tier" icon={<Crosshair className="w-5 h-5" />}
-        lead="Two different numbers, and most of the confusion comes from mixing them up.">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <Card title="Hit tier" accent="blue">
-            <p>The highest tier whose monsters you can land hits on: Creature, Item and Life only. Melee, missile and spells all miss a monster above your hit tier, and the game tells you which count is short on every miss.</p>
-          </Card>
-          <Card title="Reward tier" accent="amber">
-            <p>The highest tier where you meet the augs <b>and</b> that tier's Enlightenment. It is never above your hit tier. Prestige Coins, kill tasks, bounties, hunting augs and rares all count you at this tier.</p>
-            <p>If only some tiers have open zones, your <b>own tier</b> for rewards is the highest open tier at or below your reward tier.</p>
-          </Card>
-        </div>
-        {firstEnlTier && (
-          <Tip>Example: with enough augs for T{firstEnlTier.tier} but under {num(firstEnlTier.enlightenment)} Enlightenment, you can fight T{firstEnlTier.tier} but you are paid as T{firstEnlTier.tier - 1}, so hunting T{firstEnlTier.tier} gives no hunting augs. Enlighten first.</Tip>
-        )}
-      </Section>
+        <Question q="Why am I paid as a lower tier than I can fight?">
+          <p>Your pay tier also needs that tier's Enlightenment{firstEnl ? <>, starting at {num(firstEnl.enlightenment)} for T{firstEnl.tier}</> : null}. Prestige Coins, kill tasks, bounties, hunting augs and rares all use your pay tier.</p>
+          {firstEnl && <p>For example, with T{firstEnl.tier} augs but less than {num(firstEnl.enlightenment)} Enlightenment you can fight T{firstEnl.tier}, but you're paid as T{firstEnl.tier - 1}. Enlighten to fix it. The checker above shows how much you need.</p>}
+        </Question>
 
-      <Section id="dip" title="Hunting below your tier" icon={<TrendingDown className="w-5 h-5" />}
-        lead="Kills in a zone below your own tier still count, but for less.">
-        <Disabled when={!data.features.tierDip} what="The tier dip" />
-        {data.features.tierDip && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <Table
-              head={['Tiers below yours', 'Credit per kill']}
-              rows={data.tierDip.table.map(r => [r.tiersBelow === 0 ? 'Your own tier' : `${r.tiersBelow}`, pct(r.credit)])}
-            />
-            <Card title="What it cuts">
-              <p>Prestige Coins, kill-task credit and bounty kills.{data.features.tierDipXp ? ' XP and luminance from those kills too.' : ' Not XP, luminance or loot.'}</p>
-              <p>Hunting augs are different: they only come from kills at your own tier.</p>
-              {data.features.t10Dip && (
-                <p>Kill XP and luminance on Thaelaryn Island (T10) are also cut for T11+ characters: {data.t10Dip.table.filter(r => r.tier <= Math.max(11, data.t10Dip.maxTier)).map(r => `T${r.tier} keeps ${pct(r.keep)}`).join(', ')}.</p>
-              )}
-            </Card>
-          </div>
-        )}
-      </Section>
-
-      <CoinsSection data={data} />
-      <AugsSection data={data} />
-
-      <Section id="enlightenment" title="Enlightenment gates" icon={<Trophy className="w-5 h-5" />}
-        lead="Two Enlightenment gates ask for a finished Paragon. You can pay a fee to pass the gate instead.">
-        <Disabled when={!data.features.enlightenmentGateFee} what="The gate fee" />
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {data.enlightenmentGates.map(g => (
-            <Card key={g.enlightenment} title={`Past ${g.enlightenment} Enlightenment`} accent="amber">
-              <p>Needs the {g.skippedBy}, or this fee:</p>
-              <div className="grid grid-cols-3 gap-2">
-                <Stat label="Pyreals" value={num(g.pyreals)} />
-                <Stat label="Enlightened Coins" value={num(g.enlightenedCoins)} />
-                <Stat label="Prestige Coins" value={num(g.prestigeCoins)} />
-              </div>
-              <p className="text-neutral-400">You are offered the fee when the gate refuses you. Pyreals come from your pack (coins and trade notes) first, then your bank. Paying does not enlighten you; enlighten again afterwards.</p>
-            </Card>
-          ))}
-        </div>
-      </Section>
-
-      <Section id="bounties" title="Bounties and kill tasks" icon={<ScrollText className="w-5 h-5" />}>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <Card title="Item bounties">
-            <Disabled when={!data.features.itemBounties} what="Item bounties" />
-            <p>Use a bounty item on your Bounty Ledger to start it. Only your own kills in the bounty's tier count{data.features.tierDip ? ', reduced by the tier dip' : ''}, and the reward is paid when it completes.</p>
-            <p>You start with {num(data.bounties.startingSlots)} bounty slots.{data.bounties.ledgerGrowth.length > 0 && <> The Projection of Silas grows your ledger by one slot at a time, up to {num(data.bounties.startingSlots + data.bounties.ledgerGrowth.length)}: {data.bounties.ledgerGrowth.map(n => num(n)).join(', ')} more completed bounties for each slot in turn.</>}</p>
-          </Card>
-          <Card title="Kill tasks">
-            {data.features.killTaskDecimals ? (
-              <p>T11+ zone monsters give decimal kill-task credit: full credit if you damaged it (your pet counts for you), the fellowship share if a fellow or Zone Share member killed it, all times your tier-dip credit.</p>
-            ) : (
-              <p>Kill tasks use the normal rules.</p>
-            )}
-          </Card>
-        </div>
-      </Section>
-
-      <Section id="loot" title="Loot" icon={<Package className="w-5 h-5" />}>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <Card title="On every T11+ kill">
-            <p>Dropped armour has a {pct(data.loot.setPieceChance)} chance to be a set piece.</p>
-            <p>Extras: {pct(data.loot.essenceChance)} chance of an essence, {pct(data.loot.mundaneChance)} chance of a mundane item{data.loot.aetheria ? ', and Aetheria can drop' : ''}.</p>
-          </Card>
-          <Card title="Rares">
-            {data.features.rares ? (
-              <>
-                <p>A kill can upgrade one dropped item to a rare.{data.loot.rares.pristine && ' Pristine: the best rolls for the tier it dropped in.'}{data.loot.rares.ascendant && ` Ascendant (rarer): the best rolls for ${data.loot.rares.ascendantTierBonus} tier${data.loot.rares.ascendantTierBonus === 1 ? '' : 's'} higher, with the wield requirements of the tier it dropped in.`}</p>
-                <p>Odds are full at your own tier, {pct(data.loot.rares.oneTierBelowShare)} of that one tier below, {pct(data.loot.rares.twoTiersBelowShare)} two tiers below, and none further down.</p>
-              </>
-            ) : (
-              <p className="text-neutral-400">T11+ rares are not dropping on this server yet.</p>
-            )}
-          </Card>
-          {(data.features.weaponZoneLock || data.features.armorZoneLock) && (
-            <Card title="Zone-locked gear" accent="rose" className="lg:col-span-2">
-              <p>T11+ {data.features.weaponZoneLock && data.features.armorZoneLock ? 'weapons and armour' : data.features.weaponZoneLock ? 'weapons' : 'armour'} only give their full power inside T11+ zones. Outside, they count as top T10 gear.</p>
-            </Card>
+        <Question q="Is it worth hunting a lower tier?"
+          numbers={data.features.tierDip ? (
+            <Table head={['Tiers below yours', 'You get']}
+              rows={data.tierDip.table.map(r => [r.tiersBelow === 0 ? 'Your own tier' : `${r.tiersBelow} below`, pct(r.credit)])} />
+          ) : undefined}>
+          {data.features.tierDip ? (
+            <p>Usually not. Each tier below your own pays {pct(data.tierDip.step)} less in Prestige Coins, kill-task credit and bounty kills{data.features.tierDipXp ? ', XP and luminance' : ''}{data.tierDip.floor > 0 ? <>, down to {pct(data.tierDip.floor)}</> : null}. Hunting augs only come from your own tier.</p>
+          ) : (
+            <p>Lower tiers pay the same coins right now, but hunting augs still only come from your own tier.</p>
           )}
-        </div>
-      </Section>
+          {data.features.t10Dip && (
+            <p>Thaelaryn Island (T10) also gives T11+ characters less kill XP and luminance: {data.t10Dip.table.filter(r => r.tier <= Math.max(11, data.t10Dip.maxTier)).map(r => `T${r.tier} keeps ${pct(r.keep)}`).join(', ')}.</p>
+          )}
+        </Question>
 
-      <Section id="commands" title="Commands" icon={<Terminal className="w-5 h-5" />}>
-        <Card>
+        <Question q="How do Prestige Coins work, and why did mine slow down?"
+          numbers={
+            <>
+              <Table head={['Zone tier', 'Coins']} rows={data.tiers.map(t => [`T${t.tier}`, coinRate(t.coinsPerKill)])} />
+              {f.on && (
+                <Table head={['Kills in your coin hour', 'Pay']}
+                  rows={f.bands.slice(0, 6).map((b, i, all) => {
+                    const from = i === 0 ? 1 : (all[i - 1].upTo ?? 0) + 1
+                    return [b.upTo == null ? `${num(from)}+` : `${num(from)} - ${num(b.upTo)}`, pct(b.share)]
+                  })} />
+              )}
+            </>
+          }>
+          <p>Every T11+ zone kill pays the top damager (a pet's kill pays its owner). T{data.firstTier} pays {coinRate(pc.baseAtFirstTier)}, and each tier up pays {pct(pc.tierStep - 1)} more.</p>
+          {f.on ? (
+            <p>Coins slow down after <b>{num(f.start)} kills</b> in an hour: the hour starts at your first coin kill and lasts {num(pc.coinHourMinutes)} minutes. After that the pay halves{f.interval > 0 ? ` every ${num(f.interval)} kills` : ''}{f.reduction !== 0.5 ? ` (each step keeps ${pct(1 - f.reduction)})` : ''}. Only coins slow down; XP, loot, kill tasks and bounties don't. Some zones have their own limit: <Cmd>/tierdip</Cmd> shows yours.</p>
+          ) : (
+            <p>There is no hourly coin limit right now.</p>
+          )}
+        </Question>
+
+        <Question q="How do I get augs past T10?" numbers={<AugTable data={data} />}>
+          <AugAnswer data={data} />
+        </Question>
+
+        <Question q="What does it cost to get past Enlightenment 150 and 300?">
+          <Disabled when={!data.features.enlightenmentGateFee} what="The gate fee" />
+          {data.enlightenmentGates.map(g => (
+            <p key={g.enlightenment}><b>{g.enlightenment}:</b> the {g.skippedBy}, or {num(g.pyreals)} pyreals, {num(g.enlightenedCoins)} Enlightened Coins and {num(g.prestigeCoins)} Prestige Coins.</p>
+          ))}
+          <p className="text-neutral-400">You're offered the fee when the gate refuses you. Pyreals come from your pack first, then your bank. Paying doesn't enlighten you, so enlighten again after paying.</p>
+        </Question>
+
+        <Question q="How do bounties and kill tasks count?">
+          {data.features.itemBounties && (
+            <p><b>Bounties:</b> use a bounty item on your Bounty Ledger. Only your own kills in the bounty's tier count. You start with {num(data.bounties.startingSlots)} slots{data.bounties.ledgerGrowth.length > 0 && <>, and the Projection of Silas adds more as you complete bounties, up to {num(data.bounties.startingSlots + data.bounties.ledgerGrowth.length)}</>}.</p>
+          )}
+          {data.features.killTaskDecimals ? (
+            <p><b>Kill tasks:</b> T11+ monsters give part-credit. You get full credit if you hit it, or your fellowship share if a fellow killed it, reduced if it's below your tier.</p>
+          ) : (
+            <p><b>Kill tasks</b> use the normal rules.</p>
+          )}
+        </Question>
+
+        <Question q="What drops at T11+?">
+          <p>Dropped armour is a set piece {pct(data.loot.setPieceChance)} of the time. Kills can also drop essences ({pct(data.loot.essenceChance)}), mundane items ({pct(data.loot.mundaneChance)}){data.loot.aetheria ? ' and Aetheria' : ''}.</p>
+          {data.features.rares ? (
+            <p><b>Rares:</b> a kill can turn one item into a rare.{data.loot.rares.pristine && ' Pristine has the best rolls for its tier.'}{data.loot.rares.ascendant && ` Ascendant, rarer still, has the best rolls for ${data.loot.rares.ascendantTierBonus === 1 ? 'the tier above' : `${data.loot.rares.ascendantTierBonus} tiers up`}.`} Your best chance is at your own tier; it drops to {pct(data.loot.rares.oneTierBelowShare)} one tier below, {pct(data.loot.rares.twoTiersBelowShare)} two below, and none further down.</p>
+          ) : (
+            <p className="text-neutral-400">T11+ rares aren't dropping yet.</p>
+          )}
+          {(data.features.weaponZoneLock || data.features.armorZoneLock) && (
+            <p><b>Zone-locked gear:</b> T11+ {data.features.weaponZoneLock && data.features.armorZoneLock ? 'weapons and armour' : data.features.weaponZoneLock ? 'weapons' : 'armour'} only have full power inside T11+ zones. Outside them, they count as top T10 gear.</p>
+          )}
+        </Question>
+
+        <Question q="Which commands help?">
           <ul className="space-y-1.5">
-            <li><Cmd>/tierdip</Cmd> your hit tier, reward tier, the zone's tier, your credit here and your coin hour.</li>
-            <li><Cmd>/aug</Cmd> your augmentation counts and this week's hunting rewards.</li>
-            {data.augs.gemsAsLoot && <li><Cmd>/usegems</Cmd> use all your augmentation gems at once, after a Yes / No.</li>}
-            <li><Cmd>/bounty</Cmd> the bounties where you stand, and your slots.</li>
+            <li><Cmd>/tierdip</Cmd> your tiers, your pay where you stand, and your coin hour.</li>
+            <li><Cmd>/aug</Cmd> your aug counts and this week's hunting progress.</li>
+            {data.augs.gemsAsLoot && <li><Cmd>/usegems</Cmd> use all your aug gems at once.</li>}
+            <li><Cmd>/bounty</Cmd> your bounties and slots.</li>
             <li><Cmd>/top pcoins</Cmd> and <Cmd>/top augs</Cmd> leaderboards.</li>
           </ul>
-        </Card>
-        {top && <p className="text-[11px] text-neutral-500">Tiers listed: T{first?.tier} to T{top.tier}. Numbers as of {new Date(data.generatedUtc).toLocaleString()}.</p>}
-      </Section>
+        </Question>
+      </div>
+
+      <p className="text-[11px] text-neutral-600">Numbers are live from the server, as of {new Date(data.generatedUtc).toLocaleString()}.</p>
     </>
   )
 }
 
-function CoinsSection({ data }: { data: TierGuideData }) {
-  const pc = data.prestigeCoins
-  const f = pc.falloff
+function TierTable({ data }: { data: TierGuideData }) {
   return (
-    <Section id="coins" title="Prestige Coins" icon={<Coins className="w-5 h-5" />}
-      lead={<>Every T11+ zone kill pays Prestige Coins to the top damager (a pet's kill pays its owner). T{data.firstTier} pays {coinRate(pc.baseAtFirstTier)}, and each tier up pays {pct(pc.tierStep - 1)} more. Fractions carry over between kills.</>}>
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Card title="Coins per kill by tier">
-          <Table head={['Tier', 'At your own tier']} rows={data.tiers.map(t => [`T${t.tier}`, coinRate(t.coinsPerKill)])} />
-        </Card>
-        <Card title="The coin hour" accent="amber">
-          {f.on ? (
-            <>
-              <p>Your coin hour starts at your first coin kill and lasts {num(pc.coinHourMinutes)} minutes. The first {num(f.start)} kills in it pay in full; after that, the pay drops{f.interval > 0 ? ` every ${num(f.interval)} kills` : ''}{f.max > 0 ? `, and stops at ${num(f.max)} kills` : ''}.</p>
-              <Table
-                head={['Kills in the hour', 'Pay']}
-                rows={f.bands.slice(0, 6).map((b, i, all) => {
-                  const from = i === 0 ? 1 : (all[i - 1].upTo ?? 0) + 1
-                  return [b.upTo == null ? `${num(from)}+` : `${num(from)} - ${num(b.upTo)}`, pct(b.share)]
-                })}
-              />
-              <p className="text-neutral-400">Only Prestige Coins slow down. XP, loot, kill tasks and bounties are not affected. Some zones have their own limits; <Cmd>/tierdip</Cmd> shows the one where you stand.</p>
-            </>
-          ) : (
-            <p>There is no hourly coin limit right now.</p>
-          )}
-        </Card>
-      </div>
-    </Section>
+    <Table
+      head={['Tier', 'Creature', 'Item', 'Life', 'Enlightenment to be paid', 'Zone open']}
+      rows={data.tiers.map((t: TierRow) => [
+        <b key="t">T{t.tier}</b>, num(t.creature), num(t.item), num(t.life),
+        t.enlightenment > 0 ? num(t.enlightenment) : 'none',
+        t.hasZone ? 'yes' : <span key="z" className="text-neutral-500">not yet</span>,
+      ])}
+    />
+  )
+}
+
+function AugAnswer({ data }: { data: TierGuideData }) {
+  const a = data.augs
+  const modes = new Set(data.tiers.map(t => t.augs.mode))
+  const attackEach = a.attackShare / 4
+  const cilEach = (1 - a.attackShare) / 3
+  return (
+    <>
+      <p>By hunting <b>your own tier</b>. Luminance purchases still work too, and they shorten the climb right away.</p>
+      {modes.has('roll') && (
+        <p><b>Kill roll:</b> each kill you make at your tier has a small chance to give +1 to one aug, usually an attack skill (War, Void, Melee, Missile {pct(attackEach)} each; Creature, Item, Life {pct(cilEach)} each). Augs that already reach the next tier are skipped.</p>
+      )}
+      {modes.has('pool') && (
+        <p><b>Aug pool:</b> each kill at your tier adds a little to all seven augs, so they all reach the next tier together.</p>
+      )}
+      {(modes.has('bands') || modes.has('gems') || data.tiers.some(t => t.augs.mode === 'roll' && t.augs.weeklyBands)) && (
+        <p><b>Weekly pace:</b> most tiers pay best on your first kills each week, slower after that, then {a.skillsStopWeekly ? 'stop' : 'stop for Creature, Item and Life (the attack skills keep going slowly from T15)'} until the reset on {a.weekReset.day} at {String(a.weekReset.hour).padStart(2, '0')}:00 {a.weekReset.timeZone}.</p>
+      )}
+      {a.gemsAsLoot && (
+        <p><b>Aug gems:</b> your hunting augs drop as gems in the corpse. They only work for you. Use them, or <Cmd>/usegems</Cmd>, and the confirm box shows the luminance it saved you.</p>
+      )}
+    </>
   )
 }
 
 function augModeText(a: AugTier): string {
   switch (a.mode) {
-    case 'roll':
-      return a.weeklyBands
-        ? `Kill roll ${odds(a.rollOdds)}${a.rollOdds2 ? `, then ${odds(a.rollOdds2)}` : ''}`
-        : `Kill roll ${odds(a.rollOdds)}, no weekly limit`
-    case 'pool':
-      return 'Aug pool (weekly)'
-    case 'bands':
-      return 'Weekly rewards'
-    case 'gems':
-      return 'School gems only'
-    default:
-      return 'Off'
+    case 'roll': return a.weeklyBands ? `Kill roll ${odds(a.rollOdds)}${a.rollOdds2 ? `, then ${odds(a.rollOdds2)}` : ''}` : `Kill roll ${odds(a.rollOdds)}`
+    case 'pool': return 'Aug pool'
+    case 'bands': return 'Weekly rewards'
+    case 'gems': return 'School gems only'
+    default: return 'Off'
   }
 }
 
-function AugsSection({ data }: { data: TierGuideData }) {
-  const a = data.augs
-  const reset = a.weekReset
-  const anyRoll = data.tiers.some(t => t.augs.mode === 'roll')
-  const anyPool = data.tiers.some(t => t.augs.mode === 'pool')
-  const anyBands = data.tiers.some(t => t.augs.mode === 'bands' || t.augs.mode === 'gems' || (t.augs.mode === 'roll' && t.augs.weeklyBands))
-  const attackEach = a.attackShare / 4
-  const cilEach = (1 - a.attackShare) / 3
-
+function AugTable({ data }: { data: TierGuideData }) {
   return (
-    <Section id="augs" title="Getting augs past T10" icon={<Gem className="w-5 h-5" />}
-      lead="Past T10, augs mostly come from hunting at your own tier. Luminance purchases still work and shorten the climb straight away.">
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {anyRoll && (
-          <Card title="The kill roll" accent="violet">
-            <p>Each kill at your own tier (you as top damager) has a chance to give +1 to one of your seven augs. The pick favours the attack skills: War, Void, Melee and Missile each get {pct(attackEach)}, Creature, Item and Life each get {pct(cilEach)}.</p>
-            <p>An aug that has reached the end of your tier (the next tier's number) is skipped and the roll picks another. When all seven are there, your tier is done.</p>
-          </Card>
-        )}
-        {anyPool && (
-          <Card title="The aug pool" accent="violet">
-            <p>Each kill at your own tier adds value to all seven augs at once, split so they all reach the next tier's numbers on the same day.</p>
-          </Card>
-        )}
-        {anyBands && (
-          <Card title="Weekly pace">
-            <p>Most tiers pay at a weekly pace: the first band of kills each week pays at the normal rate, the second band slower, and after that rewards stop for the week{a.skillsStopWeekly ? '' : ' (from T15, the attack skills keep their slower chance)'}.</p>
-            <p>The week resets {reset.day} at {String(reset.hour).padStart(2, '0')}:00 {reset.timeZone}. Next reset: {new Date(reset.nextUtc).toLocaleString()}.</p>
-          </Card>
-        )}
-        {a.gemsAsLoot && (
-          <Card title="Aug gems" accent="emerald">
-            <p>Every hunting aug drops as a gem in the corpse instead of going straight onto your aug. A gem is yours only: it works for you while that aug is under the end of the tier it dropped at, and anyone else's gem crumbles.</p>
-            <p>Gems that can't reach the corpse go to your pack, and if you're offline you get them at your next login. Use one, or <Cmd>/usegems</Cmd> for all, and the Yes / No tells you how much luminance and how many Enlightened Coins it saves.</p>
-          </Card>
-        )}
-      </div>
-
+    <>
       <Table
-        head={['Tier', 'How augs come', 'Kills / week (band 1)', 'Band 2', 'Fastest', 'At the low pace']}
+        head={['Tier', 'How augs come', 'Fastest', 'Steady']}
         rows={data.tiers.map(t => {
           const g = t.augs
           const banded = g.mode !== 'off' && g.weeklyBands !== false
           return [
             <b key="t">T{t.tier}</b>,
-            augModeText(g) + (g.cilOwnPace ? ' (Creature/Item/Life weekly)' : ''),
-            banded && g.band1Kills ? num(Math.round(g.band1Kills)) : '-',
-            banded && g.band2Kills ? `+${num(Math.round(g.band2Kills))}` : '-',
-            banded ? `${weeks(g.fastWeeks)} at ${num(g.ceilingKph ?? 0)}/hr` : '-',
-            banded ? `${weeks(g.slowWeeks)} at ${num(g.floorKph ?? 0)}/hr` : '-',
+            augModeText(g) + (g.cilOwnPace ? ' + weekly Creature/Item/Life' : ''),
+            banded ? `${weeks(g.fastWeeks)} (${num(g.ceilingKph ?? 0)}/hr)` : '-',
+            banded ? `${weeks(g.slowWeeks)} (${num(g.floorKph ?? 0)}/hr)` : '-',
           ]
         })}
       />
-      <p className="text-[11px] text-neutral-500">Fastest and low pace are for hunting around the clock at that many kills an hour. Most players take longer.</p>
-    </Section>
+      <p className="text-[12px] text-neutral-500">Fastest and steady are for hunting around the clock at that many kills an hour. Most players take longer.</p>
+    </>
   )
 }
+
