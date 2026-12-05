@@ -55,6 +55,8 @@ namespace ACE.Server.Mods
         private volatile bool _released;
         private bool _releasing;
         private volatile bool _cleanupFailed;
+        // Set once any Dispose throws.  A later Dispose may do nothing, so success then proves nothing was removed
+        private bool _disposeFailed;
         private WeakReference _releasedAssembly;
         private volatile bool _isUnloaded;
 
@@ -183,14 +185,27 @@ namespace ACE.Server.Mods
 
             try
             {
-                Instance?.Dispose();
-                Instance = null;
+                DisposeInstance();
             }
             catch (TypeInitializationException ex)
             {
                 ModManager.Log($"Failed to dispose {FolderName}: {ex.Message}", ModManager.LogLevel.Error);
             }
             Status = ModStatus.Inactive;
+        }
+
+        private void DisposeInstance()
+        {
+            try
+            {
+                Instance?.Dispose();
+                Instance = null;
+            }
+            catch
+            {
+                _disposeFailed = true;
+                throw;
+            }
         }
 
         public void Restart() => WithLock("restart", () =>
@@ -238,11 +253,13 @@ namespace ACE.Server.Mods
         /// Static state in the mod assembly carries over, as it does with /mod restart.  Changes that need a second copy
         /// (HotReload, or other DLLs in the folder) are logged as needing a server restart.
         /// </summary>
-        public bool TryKeep(ModMetadata meta)
+        public KeepResult TryKeep(ModMetadata meta)
         {
             var keep = false;
-            WithLock("keep", () => keep = TryKeepLocked(meta));
-            return keep;
+            if (!WithLock("keep", () => keep = TryKeepLocked(meta)))
+                return KeepResult.Busy;
+
+            return keep ? KeepResult.Kept : KeepResult.Replace;
         }
 
         private bool TryKeepLocked(ModMetadata meta)
@@ -257,8 +274,7 @@ namespace ACE.Server.Mods
             {
                 DisableLocked();
                 //Left behind when Initialize threw
-                Instance?.Dispose();
-                Instance = null;
+                DisposeInstance();
             }
             catch (Exception ex)
             {
@@ -268,8 +284,9 @@ namespace ACE.Server.Mods
 
             Meta = meta;
 
-            if (meta.HotReload && !_loaderHotReload)
-                log.Warn($"{FolderName}: turning HotReload on needs a server restart");
+            //The loader's file watcher is set when it is created, and only unloading the mod stops it
+            if (meta.HotReload != _loaderHotReload)
+                log.Warn($"{FolderName}: turning HotReload {(meta.HotReload ? "on" : "off")} needs a server restart");
 
             var changed = ChangedDependencies();
             if (changed.Count > 0)
@@ -304,9 +321,10 @@ namespace ACE.Server.Mods
             try
             {
                 var main = Path.GetFullPath(DllPath);
+                var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
                 foreach (var path in Directory.EnumerateFiles(FolderPath, "*.dll", SearchOption.AllDirectories))
                 {
-                    if (string.Equals(Path.GetFullPath(path), main, StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(Path.GetFullPath(path), main, comparison))
                         continue;
 
                     using var stream = OpenShared(path);
@@ -335,8 +353,9 @@ namespace ACE.Server.Mods
         /// </summary>
         public WeakReference Unload()
         {
-            if (IsUnloaded)
-                return _released ? _releasedAssembly : null;
+            //An unloaded container that is not released yet falls through and tries the lock again
+            if (_released)
+                return _releasedAssembly;
 
             //Set before taking the lock so nothing can enable the mod from here on
             _isUnloaded = true;
@@ -359,7 +378,7 @@ namespace ACE.Server.Mods
             {
                 DisableLocked();
                 //A mod whose Initialize threw is not Active but may be partly patched
-                Instance?.Dispose();
+                DisposeInstance();
             }
             catch (Exception ex)
             {
@@ -384,6 +403,7 @@ namespace ACE.Server.Mods
             }
             Loader = null;
 
+            failed |= _disposeFailed;
             Status = failed ? ModStatus.LoadFailure : ModStatus.Unloaded;
             _cleanupFailed = failed;
             _released = true;
@@ -515,6 +535,25 @@ namespace ACE.Server.Mods
             Disable();
         }
         #endregion
+    }
+
+    /// <summary>
+    /// What /mod find may do with an existing container
+    /// </summary>
+    public enum KeepResult
+    {
+        /// <summary>
+        /// Same build on disk: reuse the container
+        /// </summary>
+        Kept,
+        /// <summary>
+        /// A different build, or nothing worth keeping: unload it and make a new container
+        /// </summary>
+        Replace,
+        /// <summary>
+        /// Another thread holds the container, so the DLL was not checked: leave it for the next find
+        /// </summary>
+        Busy,
     }
 
     public enum ModStatus

@@ -252,12 +252,19 @@ namespace ACE.Server.Mods
                 //Both paths come from listing ModPath, so an exact match is right on any file system
                 var index = entries.FindIndex(x => string.Equals(x.FolderPath, container.FolderPath, StringComparison.Ordinal));
 
-                if (index >= 0 && container.TryKeep(entries[index].Meta))
+                if (index >= 0)
                 {
-                    entries[index] = container;
-                    kept.Add(container);
-                    log.Info($"Keeping loaded copy of {container.FolderName}, DLL unchanged");
-                    continue;
+                    var result = container.TryKeep(entries[index].Meta);
+                    if (result != KeepResult.Replace)
+                    {
+                        entries[index] = container;
+                        kept.Add(container);
+                        if (result == KeepResult.Kept)
+                            log.Info($"Keeping loaded copy of {container.FolderName}, DLL unchanged");
+                        else
+                            log.Warn($"{container.FolderName} is busy and was left as it is. Run /mod find again.");
+                        continue;
+                    }
                 }
 
                 var assembly = container.Unload();
