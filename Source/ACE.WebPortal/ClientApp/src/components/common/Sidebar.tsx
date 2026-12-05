@@ -23,6 +23,7 @@ const Sidebar: React.FC = () => {
   const playerToolsRoute = visibleRoutes.find(r => r.key === 'player-tools');
   const dressingRoomRoute = visibleRoutes.find(r => r.key === 'dressing-room');
   const beyondRetailRoute = visibleRoutes.find(r => r.key === 'beyond-retail');
+  const recipesRoute = visibleRoutes.find(r => r.key === 'recipes');
   const adminRoutes = visibleRoutes.filter(r => !TOP_LEVEL_ROUTE_KEYS.includes(r.key));
 
   // Pages added by server mods, already placed and ordered by the server (mod's registration, or Menu Layout).
@@ -93,6 +94,12 @@ const Sidebar: React.FC = () => {
             const Icon = dressingRoomRoute.icon;
             return Icon ? <Icon className="w-4 h-4" /> : null;
           })()} label={dressingRoomRoute.label} />
+        )}
+        {recipesRoute && (
+          <SidebarItem to={recipesRoute.path} icon={(() => {
+            const Icon = recipesRoute.icon;
+            return Icon ? <Icon className="w-4 h-4" /> : null;
+          })()} label={recipesRoute.label} />
         )}
 
         {modSections.map(([section, pages]) => (
