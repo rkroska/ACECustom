@@ -1227,6 +1227,14 @@ namespace ACE.Server.WorldObjects
                             return;
                         }
 
+                        // the pack aimed at is checked again as the item lands: a trade may have handed it over, or offered it,
+                        // during the walk (CodeRabbit #663)
+                        if (containerRootOwner == this && !PickupPackStillOurs(container, itemGuid))
+                        {
+                            EnqueuePickupDone(pickupMotion);
+                            return;
+                        }
+
                         // Checking to see if item to pick is an container itself and IsOpen
                         if (!VerifyContainerOpenStatus(itemAsContainer, item))
                         {
@@ -2807,6 +2815,14 @@ namespace ACE.Server.WorldObjects
                             return;
                         }
 
+                        // the pack aimed at is checked again as the stack lands: a trade may have handed it over, or offered it,
+                        // during the walk (CodeRabbit #663)
+                        if (containerRootOwner == this && !PickupPackStillOurs(container, stackId))
+                        {
+                            EnqueuePickupDone(pickupMotion);
+                            return;
+                        }
+
                         // Earned augmentation gems (AugGems): part of a corpse stack checks the pickup room as the whole stack does -
                         // the player's own earned gems with no room left crumble here (CodeRabbit #662)
                         if (stackRootOwner is Corpse && ACE.Server.Managers.ZoneControl.AugGems.CrumbleOnPickup(this, stack, stackRootOwner))
@@ -3672,6 +3688,18 @@ namespace ACE.Server.WorldObjects
                             return;
                         }
 
+                        // the carried stack aimed at is checked again as the merge lands: one offered in a trade during the walk, or
+                        // in a pack offered, would go to the trade partner (CodeRabbit #663). One a trade handed over fails in the
+                        // merge itself, which looks the stack up again in the inventory
+                        if (targetStackRootOwner == this && IsTrading && (ItemsInTradeWindow.Contains(targetStack.Guid)
+                            || (targetStack.Container != null && ItemsInTradeWindow.Contains(targetStack.Container.Guid))))
+                        {
+                            Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, $"The {targetStack.Name} is in a trade, so the pickup was cancelled."));
+                            Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, mergeFromGuid, WeenieError.ActionCancelled));
+                            EnqueuePickupDone(pickupMotion);
+                            return;
+                        }
+
                         // Earned augmentation gems (stacks of 1,000, AugGems): a loot click that tops up a carried stack checks the
                         // pickup room too - the player's own earned gem with no room left crumbles here, as on a plain pickup
                         if (sourceStackRootOwner is Corpse && ACE.Server.Managers.ZoneControl.AugGems.CrumbleOnPickup(this, sourceStack, sourceStackRootOwner))
@@ -3785,7 +3813,8 @@ namespace ACE.Server.WorldObjects
         /// Item bounties (stacks since 2026-12-04): the pack a looted bounty goes into as a stack of its own when no carried stack
         /// can take it - the pack holding the stack the client aimed at, else the first with a free slot (the main pack, then the
         /// side packs in order), else the main pack, where the pickup fails as any pickup into a full pack does. Never a side
-        /// pack offered in a trade: the trade partner would receive the bounty.
+        /// pack offered in a trade: the trade partner would receive the bounty. The pickup checks the pack again as the bounty
+        /// lands (PickupPackStillOurs), since the walk to it leaves the player free to trade.
         /// </summary>
         private Container PackForLootedBounty(WorldObject aimedAt)
         {
@@ -3797,6 +3826,23 @@ namespace ACE.Server.WorldObjects
             if (HasRoom(this))
                 return this;
             return GetCachedSideContainers().FirstOrDefault(HasRoom) ?? this;
+        }
+
+        /// <summary>
+        /// The pack a pickup goes into, checked again as the item lands (CodeRabbit #663): the main pack, or a side pack still in
+        /// it and not offered in a trade. The walk to the item leaves the player free to trade - only the pickup itself makes them
+        /// busy - so a trade can hand the pack over, or offer it, before the item arrives, and the trade partner would receive
+        /// what lands in it. Says why and fails the pickup when the pack can't take it. A merge into a carried stack checks that
+        /// stack the same way as it lands (HandleActionStackableMerge).
+        /// </summary>
+        private bool PickupPackStillOurs(Container pack, uint itemGuid)
+        {
+            if (pack == this || (pack != null && pack.Container == this && !(IsTrading && ItemsInTradeWindow.Contains(pack.Guid))))
+                return true;
+
+            Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, $"The {pack?.Name ?? "pack"} is in a trade or no longer in your inventory, so the pickup was cancelled."));
+            Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, itemGuid, WeenieError.ActionCancelled));
+            return false;
         }
 
         private bool DoHandleActionStackableMerge(WorldObject sourceStack, WorldObject targetStack, int amount)
