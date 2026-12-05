@@ -532,6 +532,26 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Gems_The_Server_Holds_Reach_From_The_Count_Now_Off_The_Players_Thread()
+        {
+            // CodeRabbit #665: the packs were last read at Creature 6,300, a luminance buy took it to 6,499 since, and the server
+            // holds 50 T15 Creature gems (they end at 6,500). Read off the player's thread, the held gems still reach 6,500 - T16
+            var none = new (long, long)[0];
+            var held = new[] { (6500L, 50L) };
+            Assert.AreEqual(6500L, AugGems.HeldReach(6499, 6300, none, held, exact: false));
+            Assert.AreEqual(6350L, AugGems.HeldReach(6300, 6300, none, held, exact: false), "nothing bought since: as before");
+
+            // never more than they give: carried gems only add to the held ones
+            Assert.AreEqual(6500L, AugGems.HeldReach(6499, 6300, new[] { (6500L, 10L) }, held, exact: false));
+            Assert.AreEqual(6500L, AugGems.HeldReach(6499, 6499, new[] { (6500L, 10L) }, held, exact: true));
+
+            // the four-argument form is the one with nothing held
+            var carried = new[] { (5000L, 250L) };
+            Assert.AreEqual(AugGems.HeldReach(4600, 4500, carried, exact: false), AugGems.HeldReach(4600, 4500, carried, none, exact: false));
+            Assert.AreEqual(4750L, AugGems.HeldReach(4600, 4500, carried, none, exact: false));
+        }
+
+        [TestMethod]
         public void A_Luminance_Buy_Under_Carried_Gems_Says_Use_Them_First()
         {
             ItemBountiesTests.InCulture("de-DE", () =>

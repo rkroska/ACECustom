@@ -157,6 +157,11 @@ namespace ACE.Server.Managers.ZoneControl
         public static bool HoldsEarnedGem(WorldObject wo)
             => IsEarnedGem(wo) || (wo is Container pack && pack.Inventory.Values.Any(HoldsEarnedGem));
 
+        /// <summary>This player's own earned gem, or a pack holding one (RefreshCardSoon).</summary>
+        public static bool HoldsOwnEarnedGem(Player player, WorldObject wo)
+            => player != null && ((IsAugGem(wo) && Stamp(wo)?.Earner == player.Guid.Full)
+                || (wo is Container pack && pack.Inventory.Values.Any(i => HoldsOwnEarnedGem(player, i))));
+
         /// <summary>
         /// Binds an earned gem to its earner: sticky attuned, bonded (a Sticky bond is kept) and not sellable. On every gem the
         /// server makes or meets (MakeStackable, MakeGems, CopyStamp); idempotent. An unstamped (retired) gem is left as its
@@ -310,7 +315,7 @@ namespace ACE.Server.Managers.ZoneControl
         }
 
         /// <summary>The player's own earned gems by aug (Kinds order): one (end, how many) pile per stack they carry, every gem
-        /// counted, and one per pile the server holds for them (AugGemsOwed, owner 2026-12-05): a full pack makes the server hold
+        /// counted, and one per pile the server holds for them (HeldPiles, owner 2026-12-05): a full pack makes the server hold
         /// new gems instead of dropping them at the feet, and a held gem is as sure to arrive as a carried one.</summary>
         private static List<(long Ceiling, long Count)>[] CarriedPiles(Player player, TriuneEarning.Config cfg, WorldObject except = null)
         {
@@ -331,7 +336,7 @@ namespace ACE.Server.Managers.ZoneControl
                 piles[i].Add((Ceiling(cfg, stamp.Value.Tier, Kinds[i]), item.StackSize ?? 1));
             }
 
-            foreach (var o in ParseOwed(player.GetProperty(PropertyString.AugGemsOwed), out _))
+            foreach (var o in HeldPiles(player))
             {
                 var i = IndexOfGem(o.Wcid);
                 if (i >= 0 && o.Tier > 0 && o.Count > 0)
@@ -415,11 +420,30 @@ namespace ACE.Server.Managers.ZoneControl
         }
 
         /// <summary>Remembers the gems the player carries now, for the pay tier and luminance buys read off their thread: after a
-        /// gem moves, a use, a delivery, at login. On the player's thread only.</summary>
+        /// gem moves, a use, a delivery, a luminance buy, at login. On the player's thread only. Never throws (CodeRabbit #665:
+        /// a delivery calls it before holding what it could not give): a reading that fails is dropped, so reads off the
+        /// player's thread count the held piles alone until the next good one.</summary>
         public static void NoteHeld(Player player)
         {
-            if (player != null)
+            if (player == null)
+                return;
+            try
+            {
                 ReadHeld(player);
+            }
+            catch (Exception ex)
+            {
+                LastHeld.Remove(player);
+                WarnOnce("note " + ex.GetType().Name, $"reading the gems {player.Name} carries failed - their last reading is dropped: {ex}");
+            }
+        }
+
+        /// <summary>NoteHeld on the player's own thread: now when the calling thread owns them, else the world queue (a luminance
+        /// buy's Yes, EmoteManager).</summary>
+        public static void NoteHeldSoon(Player player)
+        {
+            if (player != null)
+                LandblockManager.RunOnThreadFor(player, ActionType.AugGems_Refresh, () => NoteHeld(player));
         }
 
         /// <summary>
@@ -429,12 +453,28 @@ namespace ACE.Server.Managers.ZoneControl
         /// moved into the count, a luminance buy only raised it), whichever is higher. Pure, tested.
         /// </summary>
         public static long HeldReach(long powerNow, long powerSeen, IEnumerable<(long Ceiling, long Count)> piles, bool exact)
-            => exact ? Reach(powerNow, piles) : Math.Max(powerNow, Reach(powerSeen, piles));
+            => HeldReach(powerNow, powerSeen, piles, Array.Empty<(long Ceiling, long Count)>(), exact);
+
+        /// <summary>
+        /// HeldReach with the piles the server holds (<paramref name="held"/>: AugGemsOwed and payouts on their way, read just
+        /// now on any thread) apart from the packs as last read (<paramref name="carried"/>). Off the player's thread the held
+        /// piles also reach from the count now (CodeRabbit #665: a luminance buy since the packs were read cannot hide them) -
+        /// never more than they give, as carried gems only add to them. Pure, tested.
+        /// </summary>
+        public static long HeldReach(long powerNow, long powerSeen, IEnumerable<(long Ceiling, long Count)> carried,
+            IEnumerable<(long Ceiling, long Count)> held, bool exact)
+        {
+            var all = carried.Concat(held).ToList();
+            if (exact)
+                return Reach(powerNow, all);
+            return Math.Max(Math.Max(powerNow, Reach(powerSeen, all)), Reach(powerNow, held));
+        }
 
         /// <summary>
         /// Each aug's count (Kinds order) as if the player's own earned gems were used: the ones in their packs and, with
-        /// <paramref name="withOwed"/>, the ones the server holds for them (AugGemsOwed). Exact on the player's thread, where the
-        /// packs are read (and remembered); elsewhere the packs as last read there (HeldReach). Gems in a corpse do not count.
+        /// <paramref name="withOwed"/>, the ones the server holds for them (HeldPiles: AugGemsOwed, and a login payout on its way).
+        /// Exact on the player's thread, where the packs are read (and remembered); elsewhere the packs as last read there
+        /// (HeldReach). Gems in a corpse do not count.
         /// Never throws: if the gems cannot be read, the counts alone (as before held gems counted), logged once.
         /// </summary>
         public static long[] HeldCounts(Player player, bool withOwed)
@@ -452,17 +492,18 @@ namespace ACE.Server.Managers.ZoneControl
                 else
                     LastHeld.TryGetValue(player, out seen);
 
-                var owed = withOwed ? ParseOwed(player.GetProperty(PropertyString.AugGemsOwed), out _) : null;
+                var owed = withOwed ? HeldPiles(player) : null;
                 var counts = new long[Kinds.Length];
                 for (var i = 0; i < Kinds.Length; i++)
                 {
                     var k = Kinds[i];
-                    var piles = new List<(long Ceiling, long Count)>();
-                    if (seen != null)
-                        piles.AddRange(seen.Piles[i].Select(p => (Ceiling(cfg, p.Tier, k), p.Count)));
-                    if (owed != null)
-                        piles.AddRange(owed.Where(o => o.Wcid == k.GemWcid).Select(o => (Ceiling(cfg, o.Tier, k), o.Count)));
-                    counts[i] = HeldReach(power[i], seen?.Power[i] ?? power[i], piles, exact);
+                    var carried = seen == null
+                        ? new List<(long Ceiling, long Count)>()
+                        : seen.Piles[i].Select(p => (Ceiling(cfg, p.Tier, k), p.Count)).ToList();
+                    var held = owed == null
+                        ? new List<(long Ceiling, long Count)>()
+                        : owed.Where(o => o.Wcid == k.GemWcid && o.Tier > 0).Select(o => (Ceiling(cfg, o.Tier, k), o.Count)).ToList();
+                    counts[i] = HeldReach(power[i], seen?.Power[i] ?? power[i], carried, held, exact);
                 }
                 return counts;
             }
@@ -753,11 +794,13 @@ namespace ACE.Server.Managers.ZoneControl
                 (owed ??= new List<OwedGems>()).Add(OwedOf(gem));
                 gem.Destroy();   // never placed, never saved: the server holds what it stood for
             }
-            NoteHeld(player);   // the pay tier and luminance buys read the packs as they are now
-            if (arrived > 0 && line != null)
-                player.SendMessage(line(arrived), ChatMessageType.Broadcast);
+            // what could not be given is held first: nothing after the gems were destroyed may stand between them and the record
+            // (CodeRabbit #665)
             if (owed != null)
                 HoldOn(player, "your pack had no room for them", owed);
+            NoteHeld(player);   // the pay tier and luminance buys read the packs as they are now (never throws)
+            if (arrived > 0 && line != null)
+                player.SendMessage(line(arrived), ChatMessageType.Broadcast);
         }
 
         // ---- gems the server holds ----------------------------------------------------------------------------------------
@@ -765,8 +808,8 @@ namespace ACE.Server.Managers.ZoneControl
         // Earned gems that cannot be handed over - their earner offline when a delayed hand-off runs, a pack with no room, a
         // gem the world database cannot make - are never thrown away: the server holds them on the character
         // (PropertyString.AugGemsOwed, saved at once) and gives them at its next login (PayOwedSoon). Held gems count as
-        // carried ones do (CarriedPiles, HeldCounts: owner 2026-12-05) - they are as sure to arrive - but gems still lying in a
-        // corpse do not count until they are looted.
+        // carried ones do (HeldPiles, read by CarriedPiles and HeldCounts: owner 2026-12-05), and so does a payout on its way
+        // (Paying) - they are as sure to arrive - but gems still lying in a corpse do not count until they are looted.
 
         /// <summary>A pile the server holds for a character: Count of the gem Wcid, earned at Tier.</summary>
         public readonly record struct OwedGems(uint Wcid, int Tier, long Count);
@@ -1034,9 +1077,27 @@ namespace ACE.Server.Managers.ZoneControl
         /// </summary>
         public static void PayOwedSoon(Player player)
         {
-            if (string.IsNullOrEmpty(player?.GetProperty(PropertyString.AugGemsOwed)))
+            if (player == null)
+                return;
+            Paying.TryRemove(player.Guid.Full, out _);   // a payout an earlier session never finished: the record read now is what counts
+            if (string.IsNullOrEmpty(player.GetProperty(PropertyString.AugGemsOwed)))
                 return;
             After(OwedPayDelaySeconds, () => PayOwed(player, 0));
+        }
+
+        /// <summary>
+        /// The piles a login payout took off the record and has not given yet, by character (PayOwed to PayOwedSaved: the save
+        /// round trip). They still count as held (HeldPiles, CodeRabbit #665): they are on their way.
+        /// </summary>
+        private static readonly ConcurrentDictionary<uint, List<OwedGems>> Paying = new ConcurrentDictionary<uint, List<OwedGems>>();
+
+        /// <summary>The piles the server holds for a player (any thread): their record (AugGemsOwed) and a payout on its way.</summary>
+        private static List<OwedGems> HeldPiles(Player player)
+        {
+            var held = ParseOwed(player.GetProperty(PropertyString.AugGemsOwed), out _);
+            if (Paying.TryGetValue(player.Guid.Full, out var paying))
+                held.AddRange(paying);
+            return held;
         }
 
         /// <summary>
@@ -1079,6 +1140,7 @@ namespace ACE.Server.Managers.ZoneControl
                     player.SetProperty(PropertyString.AugGemsOwed, keep);
                 else
                     player.RemoveProperty(PropertyString.AugGemsOwed);
+                Paying[player.Guid.Full] = pay;   // off the record, not given yet: still counted until PayOwedSaved
             }
 
             // the onCompleted call comes from the database thread (or at once, when a save was already running): back to the
@@ -1104,6 +1166,9 @@ namespace ACE.Server.Managers.ZoneControl
         private static void PayOwedSaved(Player player, List<OwedGems> pay, bool saved, int tries)
         {
             var earner = player.Guid.Full;
+            // from here on (the world queue: no landblock reads in between) the piles are given, back on the record or held
+            // again - no longer on their way; only this payout's own entry is taken off
+            Paying.TryRemove(new KeyValuePair<uint, List<OwedGems>>(earner, pay));
             var here = ReferenceEquals(PlayerManager.GetOnlinePlayer(earner), player) && !Leaving(player);
             if (!saved)
             {
@@ -1790,14 +1855,16 @@ namespace ACE.Server.Managers.ZoneControl
         }
 
         /// <summary>
-        /// The player's own earned gem moves into their pack or out of it (a pickup, a loot merge or split, a drop, a give, a
-        /// chest: Player_Inventory). Once the move is done - queued behind the inventory action this is called from - the packs
-        /// are noted for the pay tier and luminance buys (NoteHeld, whether gems drop or not), and with 'gemloot on' the hunting
-        /// card is sent again, as after a kill: carried gems count toward its numbers (EarnCounts, CodeRabbit #662).
+        /// The player's own earned gem - or a pack holding one (CodeRabbit #665) - moves into their pack or out of it (a pickup, a
+        /// loot merge or split, a drop, a give, a chest: Player_Inventory). Once the move is done - queued behind the inventory
+        /// action this is called from - the packs are noted for the pay tier and luminance buys (NoteHeld, whether gems drop or
+        /// not), and with 'gemloot on' the hunting card is sent again, as after a kill: carried gems count toward its numbers
+        /// (EarnCounts, CodeRabbit #662). Bound gems, and packs holding them, can no longer leave (Protect); this still notes it
+        /// if one ever does.
         /// </summary>
         public static void RefreshCardSoon(Player player, WorldObject item)
         {
-            if (player == null || !IsAugGem(item) || Stamp(item)?.Earner != player.Guid.Full)
+            if (player == null || !HoldsOwnEarnedGem(player, item))
                 return;
             var chain = new ActionChain();
             chain.AddAction(player, ActionType.AugGems_Refresh, () =>
