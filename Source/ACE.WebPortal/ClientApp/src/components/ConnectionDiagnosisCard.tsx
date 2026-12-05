@@ -217,6 +217,19 @@ export default function ConnectionDiagnosisCard() {
           )}
         </>
       )}
+
+      <p className="text-xs text-neutral-500 border-t border-neutral-800 pt-3">
+        Our downloadable connection check (coming soon) is open source:{' '}
+        <a
+          href="https://github.com/Schneebs/LeaftideConnectionCheck"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-sky-400 hover:text-sky-300 underline"
+        >
+          see its source code
+        </a>
+        .
+      </p>
     </section>
   )
 }
