@@ -55,9 +55,10 @@ namespace ACE.Server.Factories.Tables
 
             var isT11 = profile.Tier >= LootGenerationFactory.ZoneLootSetMinTier;
 
-            // loot quality mod?
-            var hasSet = isT11
-                ? RollsT11Set(ThreadSafeRandom.Next(0.0f, 1.0f), ACE.Server.Managers.ServerConfig.zc_set_piece_chance.Value, profile.LootQualityMod)
+            // T9, T10 and T11+ each have a live chance (owner 2026-12-05); T7/T8 keep the retail table, loot quality mod included
+            var tierChance = SetPieceChanceSetting(profile.Tier);
+            var hasSet = tierChance.HasValue
+                ? RollsSetPiece(ThreadSafeRandom.Next(0.0f, 1.0f), tierChance.Value, DefaultSetPieceChance(profile.Tier))
                 : armorSetChance.Roll(profile.LootQualityMod);
             if (!hasSet)
                 return null;
@@ -70,123 +71,41 @@ namespace ACE.Server.Factories.Tables
             return sets[rng];
         }
 
+        public const double DefaultT9SetChance = 0.50;
+        public const double DefaultT10SetChance = 0.40;
         public const double DefaultT11SetChance = 0.34;
 
+        /// <summary>The live set-piece chance for a loot tier: zc_set_piece_chance_t9 / _t10, zc_set_piece_chance at T11+.
+        /// Null below T9, where the retail table rolls.</summary>
+        internal static double? SetPieceChanceSetting(int tier) => tier switch
+        {
+            >= LootGenerationFactory.ZoneLootSetMinTier => ACE.Server.Managers.ServerConfig.zc_set_piece_chance.Value,
+            10 => ACE.Server.Managers.ServerConfig.zc_set_piece_chance_t10.Value,
+            9 => ACE.Server.Managers.ServerConfig.zc_set_piece_chance_t9.Value,
+            _ => null,
+        };
+
+        internal static double DefaultSetPieceChance(int tier) => tier switch
+        {
+            >= LootGenerationFactory.ZoneLootSetMinTier => DefaultT11SetChance,
+            10 => DefaultT10SetChance,
+            _ => DefaultT9SetChance,
+        };
+
         /// <summary>
-        /// The T11+ "does this armour piece get a set" roll, against the live zc_set_piece_chance. Same shape as the
-        /// ChanceTable roll below T11, so at the default 0.34 nothing changes: the top <paramref name="chance"/> of the
-        /// draw wins, and a loot profile whose quality mod is above the miss share (1 - chance) always wins.
-        /// 0 or less = no sets (whatever the quality), 1 or more = every piece; NaN reads as the default.
+        /// The T9+ "does this armour piece get a set" roll: exactly <paramref name="chance"/> of pieces, whatever the loot
+        /// profile's quality mod (owner 2026-12-05 - the retail table let quality 0.75+ T9 profiles skip the miss, so T9 gave a
+        /// set on every piece). 0 or less = no sets, 1 or more = every piece; NaN reads as <paramref name="fallback"/>.
         /// </summary>
-        internal static bool RollsT11Set(double draw, double chance, float qualityMod)
+        internal static bool RollsSetPiece(double draw, double chance, double fallback)
         {
             if (double.IsNaN(chance))
-                chance = DefaultT11SetChance;
+                chance = fallback;
             if (chance <= 0)
                 return false;
             if (chance >= 1)
                 return true;
-
-            var miss = (float)(1.0 - chance);
-            return draw >= miss || qualityMod > miss;
-        }
-    }
-
-    public static class EquipmentSetChanceT9
-    {
-        // t9 chance of having an equipment set
-        private static readonly ChanceTable<bool> armorSetChanceT9 = new ChanceTable<bool>()
-        {
-            ( false, 0.25f ),
-            ( true,  0.75f ),
-        };
-
-        private static readonly List<EquipmentSet> armorSetsT9 = new List<EquipmentSet>()
-        {
-            EquipmentSet.Soldiers,
-            EquipmentSet.Adepts,
-            EquipmentSet.Archers,
-            EquipmentSet.Defenders,
-            EquipmentSet.Tinkers,
-            EquipmentSet.Crafters,
-            EquipmentSet.Hearty,
-            EquipmentSet.Dexterous,
-            EquipmentSet.Wise,
-            EquipmentSet.Swift,
-            EquipmentSet.Hardened,
-            EquipmentSet.Reinforced,
-            EquipmentSet.Interlocking,
-            EquipmentSet.Flameproof,
-            EquipmentSet.Acidproof,
-            EquipmentSet.Coldproof,
-            EquipmentSet.Lightningproof,
-        };
-
-        public static EquipmentSet? RollT9(WorldObject wo, TreasureDeath profile, TreasureRoll roll)
-        {
-            if (profile.Tier <= 8 || !roll.HasArmorLevel(wo))
-                return null;
-
-            if (wo.ClothingPriority == null || (wo.ClothingPriority & (CoverageMask)CoverageMaskHelper.Outerwear) == 0)
-                return null;
-
-            // loot quality mod?
-            if (!armorSetChanceT9.Roll(profile.LootQualityMod))
-                return null;
-
-            // each armor set has an even chance of being selected
-            var rng = ThreadSafeRandom.Next(0, armorSetsT9.Count - 1);
-
-            return armorSetsT9[rng];
-        }
-    }
-
-    public static class EquipmentSetChanceT10
-    {
-        // t10 chance of having an equipment set
-        private static readonly ChanceTable<bool> armorSetChanceT10 = new ChanceTable<bool>()
-        {
-            ( false, 0.15f ),
-            ( true,  0.85f ),
-        };
-
-        private static readonly List<EquipmentSet> armorSetsT10 = new List<EquipmentSet>()
-        {
-            EquipmentSet.Soldiers,
-            EquipmentSet.Adepts,
-            EquipmentSet.Archers,
-            EquipmentSet.Defenders,
-            EquipmentSet.Tinkers,
-            EquipmentSet.Crafters,
-            EquipmentSet.Hearty,
-            EquipmentSet.Dexterous,
-            EquipmentSet.Wise,
-            EquipmentSet.Swift,
-            EquipmentSet.Hardened,
-            EquipmentSet.Reinforced,
-            EquipmentSet.Interlocking,
-            EquipmentSet.Flameproof,
-            EquipmentSet.Acidproof,
-            EquipmentSet.Coldproof,
-            EquipmentSet.Lightningproof,
-        };
-
-        public static EquipmentSet? RollT10(WorldObject wo, TreasureDeath profile, TreasureRoll roll)
-        {
-            if (profile.Tier <= 9 || !roll.HasArmorLevel(wo))
-                return null;
-
-            if (wo.ClothingPriority == null || (wo.ClothingPriority & (CoverageMask)CoverageMaskHelper.Outerwear) == 0)
-                return null;
-
-            // loot quality mod?
-            if (!armorSetChanceT10.Roll(profile.LootQualityMod))
-                return null;
-
-            // each armor set has an even chance of being selected
-            var rng = ThreadSafeRandom.Next(0, armorSetsT10.Count - 1);
-
-            return armorSetsT10[rng];
+            return draw >= 1.0 - chance;
         }
     }
 }
