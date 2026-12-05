@@ -1519,6 +1519,8 @@ namespace ACE.Server.WorldObjects
                             {
                                 item.EmoteManager.OnDrop(this);
                                 EnqueueBroadcast(new GameMessageSound(Guid, Sound.DropItem));
+                                // an earned augmentation gem out of the pack: the hunting card counts carried gems (AugGems)
+                                ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(this, item);
                             }
                             else if (containerRootOwner == this)
                             {
@@ -1864,6 +1866,9 @@ namespace ACE.Server.WorldObjects
                     EnqueueBroadcast(new GameMessageSound(Guid, Sound.DropItem));
 
                     item.EmoteManager.OnDrop(this);
+
+                    // an earned augmentation gem out of the pack: the hunting card counts carried gems (AugGems, CodeRabbit #662)
+                    ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(this, item);
 
                     PyrealLedger.OnItemMoved(this, item, item.StackSize ?? 1, this, null);
 
@@ -2809,8 +2814,8 @@ namespace ACE.Server.WorldObjects
                             EnqueuePickupDone(pickupMotion);
                             return;
                         }
-                        // ... and gems that come into the pack count toward the hunting card: sent again once they are in
-                        if (stackRootOwner != this && containerRootOwner == this)
+                        // ... and gems that come into the pack or leave it count toward the hunting card: sent again once they moved
+                        if ((stackRootOwner == this) != (containerRootOwner == this))
                             ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(this, stack);
 
                         var newStack = WorldObjectFactory.CreateNewWorldObject(stack.WeenieClassId);
@@ -3099,6 +3104,9 @@ namespace ACE.Server.WorldObjects
                 if (TryDropItem(newStack))
                 {
                     EnqueueBroadcast(new GameMessageSound(Guid, Sound.DropItem));
+
+                    // earned augmentation gems out of the pack: the hunting card counts carried gems (AugGems)
+                    ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(this, newStack);
 
                     PyrealLedger.OnItemMoved(this, newStack, amount, this, null);
 
@@ -3628,8 +3636,8 @@ namespace ACE.Server.WorldObjects
                             EnqueuePickupDone(pickupMotion);
                             return;
                         }
-                        // ... and gems that come into the pack count toward the hunting card: sent again once they are in
-                        if (sourceStackRootOwner != this && targetStackRootOwner == this)
+                        // ... and gems that come into the pack or leave it count toward the hunting card: sent again once they moved
+                        if ((sourceStackRootOwner == this) != (targetStackRootOwner == this))
                             ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(this, sourceStack);
 
                         if (DoHandleActionStackableMerge(sourceStack, targetStack, amount))
@@ -4045,6 +4053,10 @@ namespace ACE.Server.WorldObjects
 
                 target.EnqueueBroadcast(new GameMessageSound(target.Guid, Sound.ReceiveItem));
 
+                // earned augmentation gems change hands: each side's hunting card counts its own carried gems (AugGems)
+                ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(this, itemToGive);
+                ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(target, itemToGive);
+
                 // Admin audit logging
                 if (Session.AccessLevel >= AccessLevel.Admin)
                 {
@@ -4215,6 +4227,10 @@ namespace ACE.Server.WorldObjects
 
                         Session.Network.EnqueueSend(new GameMessageSystemChat($"You give {target.Name} {stackMsg}{itemName}.", ChatMessageType.Broadcast));
                         target.EnqueueBroadcast(new GameMessageSound(target.Guid, Sound.ReceiveItem));
+
+                        // an earned augmentation gem out of the pack: the hunting card counts carried gems (AugGems) - read
+                        // before the NPC's emotes, which may take the gem
+                        ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(this, itemToGive);
 
                         target.EmoteManager.ExecuteEmoteSet(emoteResult, this);
 

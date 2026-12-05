@@ -331,7 +331,7 @@ namespace ACE.Server.Managers.ZoneControl
                 }
             }
 
-            GiveToPlayer(player, specs.SelectMany(MakeGems), KillGemsLine);
+            GiveToPlayer(player, specs.SelectMany(MakeGems), _ => KillGemsLine);
         }
 
         /// <summary>
@@ -448,7 +448,7 @@ namespace ACE.Server.Managers.ZoneControl
                         HoldOffline(earner, $"offline when the gems from {from} came", TakeBack(specs, made));
                         return;
                     }
-                    GiveToPlayer(now, made ?? specs.SelectMany(MakeGems), KillGemsLine);
+                    GiveToPlayer(now, made ?? specs.SelectMany(MakeGems), _ => KillGemsLine);
                     TriuneEarning.PushHuntState(now, full: false);
                 }
                 catch (Exception ex)
@@ -464,24 +464,27 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>
         /// Gems for an online player, on their own thread: into the pack; a full pack drops them at their feet; any that can go
         /// neither place (not in the world, or the ground refused them) the server holds for the next login (HoldOn). A
-        /// character object that is no longer the online one (a kill credit that ran after its logout) gets them held too.
-        /// <paramref name="line"/> is said when any arrived.
+        /// character object that is no longer the online one (a kill credit that ran after its logout), or one that is leaving,
+        /// gets them held instead (Owe).
+        /// <paramref name="line"/> makes the line said for the gems that arrived, from how many did (CodeRabbit #662: never the
+        /// ones held again).
         /// </summary>
-        private static void GiveToPlayer(Player player, IEnumerable<WorldObject> gems, string line)
+        private static void GiveToPlayer(Player player, IEnumerable<WorldObject> gems, Func<long, string> line)
         {
-            if (!ReferenceEquals(PlayerManager.GetOnlinePlayer(player.Guid.Full), player))
+            if (!ReferenceEquals(PlayerManager.GetOnlinePlayer(player.Guid.Full), player) || Leaving(player))
             {
-                Owe(player.Guid.Full, "you were offline", TakeBack(null, gems.ToList()));
+                Owe(player.Guid.Full, "you were logging off", TakeBack(null, gems.ToList()));
                 return;
             }
 
-            var arrived = false;
+            long arrived = 0;
             List<OwedGems> owed = null;
             foreach (var gem in gems)
             {
+                var size = gem.StackSize ?? 1;   // read before the gem merges into a carried stack
                 if (player.TryCreateInInventoryWithNetworking(gem))
                 {
-                    arrived = true;
+                    arrived += size;
                     continue;
                 }
                 if (player.Location != null && player.CurrentLandblock != null)
@@ -489,15 +492,15 @@ namespace ACE.Server.Managers.ZoneControl
                     gem.Location = new Position(player.Location);
                     if (LandblockManager.AddObject(gem))
                     {
-                        arrived = true;
+                        arrived += size;
                         continue;
                     }
                 }
                 (owed ??= new List<OwedGems>()).Add(OwedOf(gem));
                 gem.Destroy();   // never placed, never saved: the server holds what it stood for
             }
-            if (arrived && line != null)
-                player.SendMessage(line, ChatMessageType.Broadcast);
+            if (arrived > 0 && line != null)
+                player.SendMessage(line(arrived), ChatMessageType.Broadcast);
             if (owed != null)
                 HoldOn(player, "your pack was full and there was nowhere to drop them", owed);
         }
@@ -518,9 +521,42 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>Seconds after login before held gems are given: the client then has the character and its pack.</summary>
         public const double OwedPayDelaySeconds = 5.0;
 
-        /// <summary>The most gems one held pile is paid as (100 stacks of 1,000). A bigger pile - only a hand edit or a fault
-        /// makes one - stays held and is logged, instead of making that many objects at a login.</summary>
+        /// <summary>The most gems of one held pile a login pays (100 stacks of 1,000). A bigger pile is paid in batches: this
+        /// many now, the rest at the following logins (SplitPayout), so a login never makes more objects than that per pile.
+        /// Only a hand edit, a fault or a very long absence builds one.</summary>
         public const long MaxOwedPile = 100_000;
+
+        /// <summary>Seconds between tries while a payout or a hold waits: for the character's own save to finish, or for a
+        /// character that is logging out to be offline.</summary>
+        public const double OwedRetrySeconds = 2.0;
+
+        /// <summary>How many times a payout or a hold waits (OwedRetrySeconds apart) before it stops waiting (logged).</summary>
+        public const int OwedMaxTries = 300;
+
+        /// <summary>
+        /// What a login pays now and what stays held: a pile of a gem that is no longer an augmentation gem stays whole; a pile
+        /// over MaxOwedPile pays MaxOwedPile and keeps the rest. Pure, tested.
+        /// </summary>
+        public static (List<OwedGems> Pay, List<OwedGems> Keep) SplitPayout(IEnumerable<OwedGems> owed)
+        {
+            var pay = new List<OwedGems>();
+            var keep = new List<OwedGems>();
+            foreach (var o in owed ?? Enumerable.Empty<OwedGems>())
+            {
+                if (o.Count <= 0)
+                    continue;
+                if (IndexOfGem(o.Wcid) < 0)
+                    keep.Add(o);
+                else if (o.Count > MaxOwedPile)
+                {
+                    pay.Add(o with { Count = MaxOwedPile });
+                    keep.Add(o with { Count = o.Count - MaxOwedPile });
+                }
+                else
+                    pay.Add(o);
+            }
+            return (pay, keep);
+        }
 
         /// <summary>The gems in piles added up, staying at long.MaxValue instead of overflowing; piles of 0 or less add nothing.
         /// Pure, tested.</summary>
@@ -567,13 +603,42 @@ namespace ACE.Server.Managers.ZoneControl
             return entries.Count == 0 ? null : string.Join(";", entries);
         }
 
-        /// <summary>The line a player is told when the server holds gems for them. Pure, tested.</summary>
+        /// <summary>The line a player is told when the server holds gems for them (no promise of which login: one that has
+        /// just started still pays them). Pure, tested.</summary>
         public static string OwedHeldLine(long count, string why)
-            => $"{Num(count)} augmentation gem{(count == 1 ? "" : "s")} could not reach you ({why}). The server holds {(count == 1 ? "it" : "them")} for you until your next login.";
+            => $"{Num(count)} augmentation gem{(count == 1 ? "" : "s")} could not reach you ({why}). The server is holding {(count == 1 ? "it" : "them")} for you; held gems are given a few seconds after you log in.";
 
         /// <summary>The line a player is told when the gems the server held arrive. Pure, tested.</summary>
         public static string OwedPaidLine(long count)
             => $"The server gave you the {Num(count)} augmentation gem{(count == 1 ? "" : "s")} it held for you.";
+
+        /// <summary>The /aug line for what the server holds: given a few seconds after a login - this one's, while its payout is
+        /// still to come. Pure, tested.</summary>
+        public static string OwedTotalLine(long count)
+            => $"The server is holding {Num(count)} augmentation gem{(count == 1 ? "" : "s")} for you. Held gems are given a few seconds after you log in.";
+
+        /// <summary>A character leaving: logging out, or already out of the world for its logout save. A change made to it from
+        /// then on may miss that save, so held gems wait for it to be offline.</summary>
+        private static bool Leaving(Player player) => player.IsLoggingOut || player.HasLeftWorldToLogOut;
+
+        /// <summary>Runs work on the world queue after a delay (no landblock ticking then); an error is logged.</summary>
+        private static void After(double seconds, Action work)
+        {
+            var chain = new ActionChain();
+            chain.AddDelaySeconds(seconds);
+            chain.AddAction(WorldManager.ActionQueue, ActionType.AugGems_Owed, () =>
+            {
+                try
+                {
+                    work();
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[AugGems] held gems: {ex}");
+                }
+            });
+            chain.EnqueueChain();
+        }
 
         /// <summary>The pile a made gem stands for (its stamp's tier, its stack size).</summary>
         private static OwedGems OwedOf(WorldObject gem) => new OwedGems(gem.WeenieClassId, Stamp(gem)?.Tier ?? 0, gem.StackSize ?? 1);
@@ -632,11 +697,19 @@ namespace ACE.Server.Managers.ZoneControl
             });
         }
 
-        /// <summary>Holds gems for an online player (their own thread): added to their record, which is saved now - the whole
-        /// character with its pack, so gems a login payout already gave are saved with the record that no longer holds them -
-        /// and they are told.</summary>
+        /// <summary>
+        /// Holds gems for an online player (their own thread): added to their record, which is saved now - the whole character
+        /// with its pack, so gems a login payout already gave are saved with the record that no longer holds them - and they
+        /// are told. A character that is leaving gets them on its offline record once it is offline (HoldWhenOffline): a write
+        /// now could miss its logout save (CodeRabbit #662).
+        /// </summary>
         private static void HoldOn(Player player, string why, List<OwedGems> owed)
         {
+            if (Leaving(player))
+            {
+                HoldWhenOffline(player.Guid.Full, why, owed, 0);
+                return;
+            }
             lock (OwedLock)
             {
                 var text = AddOwed(player.GetProperty(PropertyString.AugGemsOwed), owed, player.Name);
@@ -647,6 +720,33 @@ namespace ACE.Server.Managers.ZoneControl
             player.SavePlayerToDatabase();
             log.Warn($"[AugGems] holding {OwedText(owed)} for {player.Name} until the next login ({why})");
             player.SendMessage(OwedHeldLine(SumCounts(owed), why), ChatMessageType.Broadcast);
+        }
+
+        /// <summary>Waits (world queue, OwedRetrySeconds apart) for a leaving character to be offline, then holds the gems on its
+        /// offline record (HoldOffline); back in the world, on the character again (HoldOn).</summary>
+        private static void HoldWhenOffline(uint earner, string why, List<OwedGems> owed, int tries)
+        {
+            After(OwedRetrySeconds, () =>
+            {
+                var now = PlayerManager.GetOnlinePlayer(earner);
+                if (now == null)
+                    HoldOffline(earner, why, owed);
+                else if (!Leaving(now))
+                    HoldOn(now, why, owed);
+                else if (tries < OwedMaxTries)
+                    HoldWhenOffline(earner, why, owed, tries + 1);
+                else
+                {
+                    // a logout that has not finished in ten minutes: the record is written anyway, and its next save keeps it
+                    log.Error($"[AugGems] {now.Name} still logging out after {OwedMaxTries} tries - holding {OwedText(owed)} on the live character ({why})");
+                    lock (OwedLock)
+                    {
+                        var text = AddOwed(now.GetProperty(PropertyString.AugGemsOwed), owed, now.Name);
+                        if (text != null)
+                            now.SetProperty(PropertyString.AugGemsOwed, text);
+                    }
+                }
+            });
         }
 
         /// <summary>Holds gems for a character that is offline (any thread): added to its offline record, which is saved now.
@@ -674,68 +774,118 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>
         /// Login (AugMove.OnLogin, before the client has the character): the gems the server holds for this character are
-        /// given a few seconds later, once the client has its pack (PayOwed).
+        /// given a few seconds later, once the client has its pack (PayOwed, on the world queue).
         /// </summary>
         public static void PayOwedSoon(Player player)
         {
             if (string.IsNullOrEmpty(player?.GetProperty(PropertyString.AugGemsOwed)))
                 return;
-            var chain = new ActionChain();
-            chain.AddDelaySeconds(OwedPayDelaySeconds);
-            chain.AddAction(player, ActionType.AugGems_Owed, () => PayOwed(player));
-            chain.EnqueueChain();
+            After(OwedPayDelaySeconds, () => PayOwed(player, 0));
         }
 
         /// <summary>
-        /// Gives the gems the server holds (the player's own thread): every pile made into gems and given as a kill's are
-        /// (GiveToPlayer: the pack, the feet, or held again). A pile that cannot be paid - a gem that is no longer an
-        /// augmentation gem, or more than MaxOwedPile - stays held (logged). Not online any more: everything stays held.
+        /// Gives the gems the server holds (world queue). The record without this payout is SAVED FIRST, and the gems are made
+        /// only once that save has succeeded (PayOwedSaved): a restart can then never pay the same pile twice (CodeRabbit
+        /// #662). A character busy saving is waited for; one that is offline or leaving keeps everything held. What a login
+        /// does not pay (SplitPayout) stays held.
         /// </summary>
-        private static void PayOwed(Player player)
+        private static void PayOwed(Player player, int tries)
         {
-            if (!ReferenceEquals(PlayerManager.GetOnlinePlayer(player.Guid.Full), player))
-                return;
+            if (!ReferenceEquals(PlayerManager.GetOnlinePlayer(player.Guid.Full), player) || Leaving(player))
+                return;   // the record stays as it is, and goes with the character's own saves
 
-            string text;
-            List<OwedGems> owed;
-            List<OwedGems> unknown;
+            if (player.SaveInProgress)
+            {
+                if (tries < OwedMaxTries)
+                    After(OwedRetrySeconds, () => PayOwed(player, tries + 1));
+                else
+                    log.Error($"[AugGems] {player.Name}: still saving after {OwedMaxTries} tries - the held gems wait for the next login");
+                return;
+            }
+
+            List<OwedGems> pay;
             lock (OwedLock)
             {
-                text = player.GetProperty(PropertyString.AugGemsOwed);
-                owed = ParseOwed(text, out var bad);
+                var text = player.GetProperty(PropertyString.AugGemsOwed);
+                var owed = ParseOwed(text, out var bad);
                 if (bad > 0)
-                    log.Error($"[AugGems] {player.Name}: {bad} unreadable held-gem entries dropped from \"{text}\"");
-                unknown = owed.Where(o => IndexOfGem(o.Wcid) < 0 || o.Count > MaxOwedPile).ToList();
-                owed = owed.Where(o => IndexOfGem(o.Wcid) >= 0 && o.Count <= MaxOwedPile).ToList();
-                var keep = OwedText(unknown);
+                    log.Error($"[AugGems] {player.Name}: {bad} unreadable held-gem entries in \"{text}\" are not paid (put them back by hand)");
+                var split = SplitPayout(owed);
+                pay = split.Pay;
+                var unknown = split.Keep.Where(o => IndexOfGem(o.Wcid) < 0).ToList();
+                if (unknown.Count > 0)
+                    log.Error($"[AugGems] {player.Name}: held gems {OwedText(unknown)} are no longer augmentation gems - kept held");
+                if (pay.Count == 0)
+                    return;   // nothing payable: the record is left as it is
+
+                var keep = OwedText(split.Keep);
                 if (keep != null)
                     player.SetProperty(PropertyString.AugGemsOwed, keep);
                 else
                     player.RemoveProperty(PropertyString.AugGemsOwed);
             }
-            if (unknown.Count > 0)
-                log.Error($"[AugGems] {player.Name}: held gems {OwedText(unknown)} cannot be paid (no longer an augmentation gem, or a pile over {MaxOwedPile}) - kept held");
-            if (owed.Count == 0)
-                return;
 
-            try
+            // the onCompleted call comes from the database thread (or at once, when a save was already running): back to the
+            // world queue for the rest
+            player.SaveBiotaToDatabase(true, saved => WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.AugGems_Owed, () =>
             {
-                var specs = owed.Select(o => new GemSpec { Kind = IndexOfGem(o.Wcid), Tier = o.Tier, Earner = player.Guid.Full, EarnerName = player.Name, Count = o.Count }).ToList();
-                GiveToPlayer(player, specs.SelectMany(MakeGems), OwedPaidLine(SumCounts(owed)));
-                TriuneEarning.PushHuntState(player, full: false);
-            }
-            catch (Exception ex)
-            {
-                // logged with what was held, so it can be put back by hand
-                log.Error($"[AugGems] {player.Name}: giving the held gems \"{text}\" failed: {ex}");
-            }
+                try
+                {
+                    PayOwedSaved(player, pay, saved, tries);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[AugGems] {player.Name}: paying the held gems {OwedText(pay)} failed: {ex}");
+                }
+            })));
         }
 
-        /// <summary>The /aug line for the gems the server holds for this player, or null when it holds none.</summary>
+        /// <summary>
+        /// After the save of the record without this payout (world queue). Not saved: nothing was given, so the piles go back on
+        /// the record and the payout tries again. Saved: the gems are made and given (GiveToPlayer: the pack, the feet, or held
+        /// again); a character that went offline or is leaving in the meantime gets them held again instead (Owe).
+        /// </summary>
+        private static void PayOwedSaved(Player player, List<OwedGems> pay, bool saved, int tries)
+        {
+            var earner = player.Guid.Full;
+            var here = ReferenceEquals(PlayerManager.GetOnlinePlayer(earner), player) && !Leaving(player);
+            if (!saved)
+            {
+                // nothing was given: the piles go back on the record - on this character, which tries again; or, gone or going,
+                // wherever the character is now (Owe)
+                log.Warn($"[AugGems] {player.Name}: the record could not be saved before the payout - {OwedText(pay)} held again");
+                if (!here)
+                {
+                    Owe(earner, "the payout could not start", pay);
+                    return;
+                }
+                lock (OwedLock)
+                {
+                    var text = AddOwed(player.GetProperty(PropertyString.AugGemsOwed), pay, player.Name);
+                    if (text != null)
+                        player.SetProperty(PropertyString.AugGemsOwed, text);
+                }
+                if (tries < OwedMaxTries)
+                    After(OwedRetrySeconds, () => PayOwed(player, tries + 1));
+                return;
+            }
+
+            if (!here)
+            {
+                Owe(earner, "you logged off before they came", pay);
+                return;
+            }
+
+            var specs = pay.Select(o => new GemSpec { Kind = IndexOfGem(o.Wcid), Tier = o.Tier, Earner = earner, EarnerName = player.Name, Count = o.Count }).ToList();
+            GiveToPlayer(player, specs.SelectMany(MakeGems), OwedPaidLine);
+            TriuneEarning.PushHuntState(player, full: false);
+        }
+
+        /// <summary>The /aug line for the gems the server holds for this player (OwedTotalLine), or null when it holds none.</summary>
         public static string OwedLine(Player player)
         {
             var n = SumCounts(ParseOwed(player?.GetProperty(PropertyString.AugGemsOwed), out _));
-            return n <= 0 ? null : $"The server holds {Num(n)} augmentation gem{(n == 1 ? "" : "s")} for you: {(n == 1 ? "it comes" : "they come")} at your next login.";
+            return n <= 0 ? null : OwedTotalLine(n);
         }
 
         /// <summary>Makes a spec's gems: stamped with the earner and tier, in stacks of up to MaxStack.</summary>
@@ -1326,9 +1476,10 @@ namespace ACE.Server.Managers.ZoneControl
         }
 
         /// <summary>
-        /// The player's own earned gem moves into their pack from outside it (a pickup, a loot merge or split: Player_Inventory).
-        /// Carried gems count toward the hunting card's numbers (EarnCounts), so the card is sent again once the move is done -
-        /// queued behind the inventory action this is called from - as after a kill (CodeRabbit #662).
+        /// The player's own earned gem moves into their pack or out of it (a pickup, a loot merge or split, a drop, a give, a
+        /// chest: Player_Inventory). Carried gems count toward the hunting card's numbers (EarnCounts), so the card is sent
+        /// again once the move is done - queued behind the inventory action this is called from - as after a kill
+        /// (CodeRabbit #662).
         /// </summary>
         public static void RefreshCardSoon(Player player, WorldObject item)
         {

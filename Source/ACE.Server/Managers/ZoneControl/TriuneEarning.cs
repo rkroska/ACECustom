@@ -1320,7 +1320,12 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>"Creature 6,312 of 6,500", or "Creature 6,500 (full)" once nothing more can be earned there this tier
         /// (a school bought to the luminance cap can already sit past where the tier ends).</summary>
-        internal static string SoFar(string school, long count, long end) => count >= end ? $"{school} {count:N0} (full)" : $"{school} {count:N0} of {end:N0}";
+        internal static string SoFar(string school, long count, long end)
+            => count >= end ? $"{school} {N0(count)} (full)" : $"{school} {N0(count)} of {N0(end)}";
+
+        /// <summary>A count for /aug's progress lines: grouped with ',' whatever the server's culture (the client draws only
+        /// ASCII - CodeRabbit #662).</summary>
+        private static string N0(long n) => n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
 
         /// <summary>
         /// One aug in "This tier so far" with the gems the player carries: its applied <paramref name="count"/> against the tier's
@@ -1332,7 +1337,20 @@ namespace ACE.Server.Managers.ZoneControl
         {
             if (count >= end || withGems <= count)
                 return SoFar(school, count, end);
-            return $"{school} {count:N0} of {end:N0} (+{withGems - count:N0} in your gems{(withGems >= end ? ": full" : "")})";
+            return $"{school} {N0(count)} of {N0(end)} (+{N0(withGems - count)} in your gems{(withGems >= end ? ": full" : "")})";
+        }
+
+        /// <summary>"This tier so far" for a weekly-reward tier's Creature, Item and Life: applied counts against their ends, with
+        /// the player's own carried gems that still add shown apart (SoFarWithGems, CodeRabbit #662).</summary>
+        internal static string DripSoFarLine(Player player, Config cfg, int tier)
+        {
+            var withGems = AugGems.EarnCounts(player, cfg);
+            return string.Join(", ", DripSchools.Select(s =>
+            {
+                var count = s.Count(player);
+                var i = AugGems.CounterOf(s.AugProperty);
+                return SoFarWithGems(s.Name, count, i >= 0 ? withGems[i] : count, DripCeiling(cfg, tier, s));
+            }));
         }
 
         /// <summary>"This tier so far" for /aug: every aug's applied count against the tier's end, with the player's own carried
@@ -1495,7 +1513,7 @@ namespace ACE.Server.Managers.ZoneControl
                 lines.Add($"  This tier so far: {SoFarLine(player, cfg, own)}."
                     + TierEndNote(player, cfg, own));
             else if (on)
-                lines.Add($"  This tier so far: {string.Join(", ", DripSchools.Select(s => SoFar(s.Name, s.Count(player), DripCeiling(cfg, own, s))))}."
+                lines.Add($"  This tier so far: {DripSoFarLine(player, cfg, own)}."
                     + (RollsDone(player, row) ? " This tier's rewards are all used." : ""));
             if (!pool && gems)
             {
@@ -1524,7 +1542,7 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>"War 4,120 of 4,500", "War 4,500 (full)", or "War 2,000 (below 4,000)".</summary>
         internal static string SchoolSoFar(string school, long count, long floor, long ceiling)
-            => count < floor ? $"{school} {count:N0} (below {floor:N0})" : SoFar(school, count, ceiling);
+            => count < floor ? $"{school} {N0(count)} (below {N0(floor)})" : SoFar(school, count, ceiling);
 
         private static string Here(bool here, double left) => !here ? "" : left > 0 ? $"   <- you are here ({left:N0} kills left)" : "   <- you are here";
     }

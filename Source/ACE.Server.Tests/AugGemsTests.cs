@@ -443,6 +443,21 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void A_Login_Pays_Each_Pile_Up_To_The_Cap_And_Keeps_The_Rest()
+        {
+            var (pay, keep) = AugGems.SplitPayout(new[]
+            {
+                new AugGems.OwedGems(98760550, 16, 3),                            // paid whole
+                new AugGems.OwedGems(777700052, 15, AugGems.MaxOwedPile + 250),   // paid to the cap, 250 kept for the next login
+                new AugGems.OwedGems(12345, 16, 4),                               // not an augmentation gem: kept whole
+                new AugGems.OwedGems(98760551, 16, 0),                            // nothing
+            });
+            CollectionAssert.AreEqual(new[] { new AugGems.OwedGems(98760550, 16, 3), new AugGems.OwedGems(777700052, 15, AugGems.MaxOwedPile) }, pay);
+            CollectionAssert.AreEqual(new[] { new AugGems.OwedGems(777700052, 15, 250), new AugGems.OwedGems(12345, 16, 4) }, keep);
+            Assert.AreEqual(0, AugGems.SplitPayout(null).Pay.Count);
+        }
+
+        [TestMethod]
         public void Held_Gems_Live_On_A_Server_Only_Property_Free_In_Every_Enum()
         {
             Assert.AreEqual(59500, (int)PropertyString.AugGemsOwed);
@@ -460,14 +475,18 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void Held_Gem_Lines_Say_What_Happened()
         {
-            Assert.AreEqual("3 augmentation gems could not reach you (your pack was full and there was nowhere to drop them). The server holds them for you until your next login.",
+            Assert.AreEqual("3 augmentation gems could not reach you (your pack was full and there was nowhere to drop them). The server is holding them for you; held gems are given a few seconds after you log in.",
                 AugGems.OwedHeldLine(3, "your pack was full and there was nowhere to drop them"));
-            Assert.AreEqual("1 augmentation gem could not reach you (the gem could not be made). The server holds it for you until your next login.",
+            Assert.AreEqual("1 augmentation gem could not reach you (the gem could not be made). The server is holding it for you; held gems are given a few seconds after you log in.",
                 AugGems.OwedHeldLine(1, "the gem could not be made"));
             Assert.AreEqual("The server gave you the 1,250 augmentation gems it held for you.", AugGems.OwedPaidLine(1250));
             Assert.AreEqual("The server gave you the 1 augmentation gem it held for you.", AugGems.OwedPaidLine(1));
+            // /aug: no promise of a later login - a payout may still be on its way for this one
+            Assert.AreEqual("The server is holding 2 augmentation gems for you. Held gems are given a few seconds after you log in.", AugGems.OwedTotalLine(2));
+            Assert.AreEqual("The server is holding 1 augmentation gem for you. Held gems are given a few seconds after you log in.", AugGems.OwedTotalLine(1));
             AssertAscii(AugGems.OwedHeldLine(2, "x"));
             AssertAscii(AugGems.OwedPaidLine(2));
+            AssertAscii(AugGems.OwedTotalLine(1_000));
             AssertAscii(AugGems.KillGemsLine);
         }
 
@@ -483,6 +502,12 @@ namespace ACE.Server.Tests
                 Assert.AreEqual("War 5,000 (full)", TriuneEarning.SoFarWithGems("War", 5_000, 5_003, 5_000), "full by applied count: as before");
                 Assert.AreEqual(TriuneEarning.SoFar("Void", 3_100, 4_500), TriuneEarning.SoFarWithGems("Void", 3_100, 3_100, 4_500));
                 AssertAscii(TriuneEarning.SoFarWithGems("Creature", 6_499, 6_500, 6_500));
+            });
+            // the numbers never take the server's culture: a German server still sends "6,499" (the client draws only ASCII)
+            ItemBountiesTests.InCulture("de-DE", () =>
+            {
+                Assert.AreEqual("Creature 6,499 of 6,500 (+1 in your gems: full)", TriuneEarning.SoFarWithGems("Creature", 6_499, 6_500, 6_500));
+                Assert.AreEqual("Item 4,500 (full)", TriuneEarning.SoFar("Item", 4_500, 4_500));
             });
         }
     }
