@@ -30,6 +30,11 @@ export default function TierGuide() {
           </div>
         </div>
 
+        <div className="flex items-start gap-2 text-[13px] text-amber-200/90 bg-amber-500/10 border border-amber-500/30 rounded-xl px-4 py-3">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>Every value on this page is read live from the server and is liable to change at any time as T11+ is balanced. Treat it as a guide to how things work today, not a promise.</span>
+        </div>
+
         {error && (
           <div className="flex items-center gap-2 text-sm text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-4 py-3">
             <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -368,7 +373,7 @@ function Guide({ data }: { data: TierGuideData }) {
 
       <GearGuide firstTier={data.firstTier} />
 
-      <p className="text-[11px] text-neutral-600">Numbers are live from the server, as of {new Date(data.generatedUtc).toLocaleString()}.</p>
+      <p className="text-[11px] text-neutral-600">Numbers are live from the server, as of {new Date(data.generatedUtc).toLocaleString()}, and are liable to change.</p>
     </>
   )
 }
