@@ -96,7 +96,7 @@ namespace ACE.Server.Command.Handlers
                 case "gemloot":
                 {
                     var onOff = args.Count < 3 ? "" : args[2].ToLowerInvariant();
-                    if (onOff != "on" && onOff != "off") { Msg("Usage: triune gemloot on|off   (off = T15+ attack skills gain straight onto the aug; on = the old corpse gems)"); return; }
+                    if (onOff != "on" && onOff != "off") { Msg("Usage: triune gemloot on|off   (on = every hunting aug - Creature / Item / Life, the kill roll, the T11-T14 pool, the T15+ attack skills - drops as an earned gem in the top damager's corpse; off = +1 straight onto the aug)"); return; }
                     var on = onOff == "on";
                     var cfg = TriuneEarning.Mutate(c => c.GemsAsLoot = on);
                     ShowTriune(cfg, Msg);
@@ -518,12 +518,16 @@ namespace ACE.Server.Command.Handlers
             Msg($"Hunting rewards T15-T25 ('on' / 'off'): {(cfg.Enabled ? "ON" : "OFF")}. Own-tier kills only, top damager; each reward +1 to ONE of Creature / Item / Life at random (Points rolls per school per tier), straight onto the aug count, up to the tier's end.");
             Msg($"T11-T14 aug pool ('drip on' / 'drip off'): {(cfg.DripEnabled ? "ON" : "OFF")}. Each own-tier kill's value grows Creature, Item, Life and all four attack skills together, priced like the luminance NPC (skills at half), all seven reaching the next tier's gate on the same day.");
             Msg(DescribeRoll(cfg));
+            // owner 2026-12-04: every hunting aug as an earned gem instead of the +1
+            Msg(cfg.GemsAsLoot
+                ? "  Hunting augs as gems ('gemloot on'): every gain above drops as an earned gem of that aug in the top damager's corpse, at the same pace; the earner uses it with a double-click or /usegems (Yes / No first), up to the end of the tier it dropped at. Gems stack to 1,000."
+                : "  Hunting augs as gems ('gemloot off'): every gain above adds +1 straight onto the aug.");
             // owner 2026-12-04: the kill-roll tiers whose Creature / Item / Life earn on a weekly pace of their own
             var ownPaceTiers = cfg.Tiers.Where(r => TriuneEarning.CilOnBands(r)).Select(r => "T" + r.Tier).ToList();
             Msg("  Creature / Item / Life on a weekly pace of their own beside the kill roll ('cilpace'): "
                 + (ownPaceTiers.Count > 0 ? string.Join(", ", ownPaceTiers) + " - there a roll that picks one of them adds nothing." : "none."));
             Msg($"  Ladder from Creature {cfg.DripBaseCreature:N0} / Item-Life {cfg.DripBaseItem:N0} at T11 ('dripbase'). Login move of the retired Triune / charm counts: {(cfg.MoveOff ? "OFF" : "ON")}.");
-            Msg($"T15+ attack skill gains ('gems on' / 'gems off'): {(cfg.GemsEnabled ? "ON" : "OFF")}, {(cfg.GemsAsLoot ? "as corpse gems ('gemloot on')" : "straight onto the aug ('gemloot off')")}. A roll per skill at the floor ({cfg.GemBaseCap:N0}) and under the tier's ceiling."
+            Msg($"T15+ attack skill gains ('gems on' / 'gems off'): {(cfg.GemsEnabled ? "ON" : "OFF")}, {(cfg.GemsAsLoot ? "as corpse gems ('gemloot on')" : "straight onto the aug")}. A roll per skill at the floor ({cfg.GemBaseCap:N0}) and under the tier's ceiling."
                 + (cfg.SkillsStopWeekly ? " Past both weekly bands they stop with Creature / Item / Life until the week turns ('skillstop on')."
                     : " Past both weekly bands they keep the second band's pace; Creature / Item / Life stop there ('skillstop off')."));
             Msg($"  Week turns {(DayOfWeek)cfg.ResetDay} {cfg.ResetHour:00}:00 {cfg.ResetTimeZone} (next: {TriuneEarning.NextResetText(cfg)}).");

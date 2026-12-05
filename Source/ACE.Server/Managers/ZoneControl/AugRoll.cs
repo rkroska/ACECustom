@@ -161,11 +161,12 @@ namespace ACE.Server.Managers.ZoneControl
             return open;
         }
 
-        /// <summary>The player's open counters at this tier (each aug's count against AugPool.Target).</summary>
-        public static bool[] OpenMask(Player player, TriuneEarning.Config cfg, int tier)
+        /// <summary>The player's open counters at this tier (each aug's count against AugPool.Target). While gems drop ('gemloot
+        /// on') the count holds the player's own carried gems and this kill's <paramref name="drop"/> so far (AugGems.EarnCounts).</summary>
+        public static bool[] OpenMask(Player player, TriuneEarning.Config cfg, int tier, AugGems.Drop drop = null)
         {
             var counters = AugPool.Counters;
-            return OpenMask(counters.Select(c => c.Power(player)).ToArray(), counters.Select(c => AugPool.Target(cfg, tier, c)).ToArray());
+            return OpenMask(AugGems.EarnCounts(player, cfg, drop), counters.Select(c => AugPool.Target(cfg, tier, c)).ToArray());
         }
 
         /// <summary>
@@ -186,7 +187,7 @@ namespace ACE.Server.Managers.ZoneControl
         /// The tier is done for this player: Creature, Item and Life at its end (CilDone - also true when all seven are). Kills
         /// here then add nothing - no kill roll, no T11-T14 pool share, no T15+ attack-skill gain or gem (owner 2026-11-29).
         /// </summary>
-        public static bool TierDone(Player player, TriuneEarning.Config cfg, int tier) => CilDone(OpenMask(player, cfg, tier), AugPool.Counters);
+        public static bool TierDone(Player player, TriuneEarning.Config cfg, int tier, AugGems.Drop drop = null) => CilDone(OpenMask(player, cfg, tier, drop), AugPool.Counters);
 
         /// <summary>The clock hour (UTC) a moment falls in.</summary>
         public static long HourOf(DateTime utc) => new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc)).ToUnixTimeSeconds() / 3600;
@@ -235,14 +236,16 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>One own-tier kill on a roll tier at <paramref name="odds"/> (OddsFor): the hourly cap, the chance, the pick,
         /// +1 onto the aug and one chat line. Odds below 1 roll nothing. <paramref name="skillsOnly"/> (a T15+ kill past the week's
         /// bands, at SkillOnlyOddsFor; or any kill on a tier whose Creature / Item / Life earn on a weekly pace of their own,
-        /// TriuneEarning.CilOnBands, owner 2026-12-04): only a pick that lands on an attack skill adds (PickSkillOnly).</summary>
-        public static void Roll(Player player, TriuneEarning.Config cfg, int tier, TriuneTierRow row, double odds, bool skillsOnly = false)
+        /// TriuneEarning.CilOnBands, owner 2026-12-04): only a pick that lands on an attack skill adds (PickSkillOnly). With
+        /// 'gemloot on' (<paramref name="drop"/> given, owner 2026-12-04) the hit drops a gem of the picked aug instead of the +1,
+        /// and the open augs are read with the player's carried gems counted.</summary>
+        public static void Roll(Player player, TriuneEarning.Config cfg, int tier, TriuneTierRow row, double odds, bool skillsOnly = false, AugGems.Drop drop = null)
         {
             if (!IsOn(row) || !(odds >= 1))
                 return;
 
             var counters = AugPool.Counters;
-            var open = OpenMask(player, cfg, tier);
+            var open = OpenMask(player, cfg, tier, drop);
             if (CilDone(open, counters))
                 return;   // Creature / Item / Life at the tier's end (or all seven): the tier is done, the attack skills are never
                           // farmed here (and no hour slot used)
@@ -258,6 +261,12 @@ namespace ACE.Server.Managers.ZoneControl
             var pick = skillsOnly ? PickSkillOnly(pickRoll, open, counters, cfg.RollAttackShare) : Pick(pickRoll, open, counters, cfg.RollAttackShare);
             if (pick < 0)
                 return;
+
+            if (drop != null)
+            {
+                drop.Add(pick);   // a gem for the corpse instead of the +1
+                return;
+            }
 
             var c = counters[pick];
             var stored = (player.GetProperty(c.AugProperty) ?? 0) + 1;

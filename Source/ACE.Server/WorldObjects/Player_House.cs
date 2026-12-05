@@ -399,6 +399,8 @@ namespace ACE.Server.WorldObjects
         {
             // create a new item w/ stacksize = amount for the slumlord's inventory
             var newItem = WorldObjectFactory.CreateNewWorldObject(item.WeenieClassId);
+            // an earned augmentation gem keeps its stamp when split (stacks of 1,000, AugGems)
+            ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(item, newItem);
             newItem.SetStackSize(amount);
 
             // verify it can be added to slumlord's inventory

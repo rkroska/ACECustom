@@ -1204,6 +1204,10 @@ namespace ACE.Server.WorldObjects
                     if (destinationItem.WeenieClassId != sourceItem.WeenieClassId || destinationItem.StackSize == destinationItem.MaxStackSize)
                         continue;
 
+                    // earned augmentation gems keep one earner and tier stamp per stack (AugGems, 2026-12-04): never fold others together
+                    if (!ACE.Server.Managers.ZoneControl.AugGems.StacksMatch(sourceItem, destinationItem))
+                        continue;
+
                     var amount = Math.Min(sourceItem.StackSize ?? 0, (destinationItem.MaxStackSize - destinationItem.StackSize) ?? 0);
 
                     sourceItem.SetStackSize(sourceItem.StackSize - amount);

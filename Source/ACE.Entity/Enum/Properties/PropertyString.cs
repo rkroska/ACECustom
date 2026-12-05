@@ -239,5 +239,12 @@ namespace ACE.Entity.Enum.Properties
         /// handed to it go to that goal (every item of a stack counted) instead of its Give emotes, and using it shows the
         /// goal's progress before its Use emotes run. Server-only. 59400, free in EVERY Property enum.</summary>
         CommunityGoalId = 59400,
+
+        /// <summary>Augmentation gems (PR #662), on a CHARACTER: earned gems the server holds for this character because they
+        /// could not be handed over - it was offline when they came (a delayed hand-off, or a kill credit that ran after its
+        /// logout), its pack was full with nowhere to drop them, or the gem could not be made. Given at its next login
+        /// (AugGems.PayOwedSoon). "wcid:tier:count" entries joined by ';' - AugGems owns the format (ParseOwed / OwedText).
+        /// Server-only. 59500, free in EVERY Property enum.</summary>
+        AugGemsOwed = 59500,
     }
 }
