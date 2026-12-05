@@ -4,6 +4,7 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading;
 
+using ACE.Database.Entity;
 using ACE.Database.Models.Shard;
 using ACE.Entity;
 
@@ -238,6 +239,33 @@ namespace ACE.Database
         {
             InvalidateBiotaCache(id);
             return base.RemoveBiota(id);
+        }
+
+        /// <summary>
+        /// The cached copies are of the stacks as they were read, before the fold: a target read back from the cache would come
+        /// back at its old size. Dropped whether or not the fold committed.
+        /// </summary>
+        public override bool FoldStacks(IReadOnlyList<StackFold> folds)
+        {
+            var folded = base.FoldStacks(folds);
+
+            if (folds != null)
+            {
+                foreach (var fold in folds)
+                {
+                    if (fold == null)
+                        continue;
+
+                    InvalidateBiotaCache(fold.TargetId);
+                    if (fold.Sources != null)
+                    {
+                        foreach (var source in fold.Sources)
+                            InvalidateBiotaCache(source.Id);
+                    }
+                }
+            }
+
+            return folded;
         }
 
         /// <summary>

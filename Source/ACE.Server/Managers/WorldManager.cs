@@ -158,7 +158,12 @@ namespace ACE.Server.Managers
                 DatabaseManager.Shard.GetPossessedBiotasInParallel(character.Id, biotas =>
                 {
                     log.Debug($"GetPossessedBiotasInParallel for {character.Name} took {(DateTime.UtcNow - start).TotalMilliseconds:N0} ms, Queue Size: {DatabaseManager.Shard.QueueCount}");
-                    ActionQueue.EnqueueAction(new ActionEventDelegate(ActionType.WorldManager_DoPlayerEnterWorld, () => DoPlayerEnterWorld(session, fullCharacter, offlinePlayer.Biota, biotas), ActionPriority.High));
+
+                    // item bounties (2026-12-05): the bounties the character carries with the same terms are folded into stacks
+                    // in the database, once per character, before it is made from its possessions (ItemBounties.FoldAtLoad,
+                    // which hands back what to make it from - read again after a fold); the login goes on either way
+                    ItemBounties.FoldAtLoad(character.Id, character.Name, offlinePlayer, biotas, possessed =>
+                        ActionQueue.EnqueueAction(new ActionEventDelegate(ActionType.WorldManager_DoPlayerEnterWorld, () => DoPlayerEnterWorld(session, fullCharacter, offlinePlayer.Biota, possessed), ActionPriority.High)));
                 });
             });            
         }

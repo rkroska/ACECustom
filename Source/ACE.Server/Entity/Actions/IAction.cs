@@ -504,6 +504,7 @@ namespace ACE.Server.Entity.Actions
         AugGems_Deliver,                    // augmentation gems: a kill's gems for a corpse that never came (or could not be placed), on their earner's thread
         AugGems_Refresh,                    // augmentation gems: the hunting card sent again once a picked-up gem is in the pack
         AugGems_Owed,                       // augmentation gems: gems the server holds for a character written on its thread, or given at its login
+        ItemBounty_LoginNote,               // item bounties: a player told, a few seconds after login, that their bounties were folded into stacks
     }
     public static class ActionTypeConverter
     {

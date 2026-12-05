@@ -14,6 +14,12 @@ using ACE.Server.WorldObjects;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using BiotaConverter = ACE.Database.Adapter.BiotaConverter;
+using BiotaRows = ACE.Database.Models.Shard.BiotaExtensions;
+using DbBiota = ACE.Database.Models.Shard.Biota;
+using PossessedBiotas = ACE.Database.Entity.PossessedBiotas;
+using StackFold = ACE.Database.Entity.StackFold;
+
 namespace ACE.Server.Tests
 {
     /// <summary>
@@ -97,7 +103,7 @@ namespace ACE.Server.Tests
             Assert.AreEqual(98760483L, ServerConfig.item_bounty_ledger_wcid.Default);
             Assert.AreEqual("100,500,1500,4000,10000,25000", ServerConfig.item_bounty_ledger_growth.Default);
             Assert.AreEqual(98760485L, ServerConfig.item_bounty_silas_wcid.Default, "the Projection of Silas, 2026-12-04-00-Projection-Of-Silas.sql");
-            Assert.IsTrue(ServerConfig.item_bounty_restack_at_login.Default, "the bounties carried from before they stacked fold at login");
+            Assert.IsTrue(ServerConfig.item_bounty_restack_at_login.Default, "the bounties carried from before they stacked fold at the first login");
         }
 
         // -- slot names --
@@ -1903,18 +1909,6 @@ namespace ACE.Server.Tests
             Assert.AreEqual(kills, target.GetProperty(PropertyInt.ItemBountyKills), "not a bounty: nothing to copy");
         }
 
-        /// <summary>A pack made from a weenie, no DB: room for <paramref name="items"/> items and <paramref name="packs"/> side packs.</summary>
-        private static Container Pack(uint wcid, int items, int packs = 0)
-        {
-            var w = new Weenie
-            {
-                WeenieClassId = wcid, ClassName = "testpack" + wcid, WeenieType = WeenieType.Container,
-                PropertiesInt = new Dictionary<PropertyInt, int> { [PropertyInt.ItemsCapacity] = items, [PropertyInt.ContainersCapacity] = packs },
-                PropertiesString = new Dictionary<PropertyString, string> { [PropertyString.Name] = "Test Pack" },
-            };
-            return new Container(w, new ObjectGuid(nextGuid++));
-        }
-
         /// <summary>A bounty as live's are: a CraftTool weighing 5, <paramref name="kills"/> kills in T15.</summary>
         private static WorldObject CraftBounty(uint wcid, int kills = 2000)
         {
@@ -1924,161 +1918,273 @@ namespace ACE.Server.Tests
             return Factory(w);
         }
 
+        /// <summary>An item's database row, converted from it as a save converts it (no DB).</summary>
+        private static DbBiota Saved(WorldObject item) => BiotaConverter.ConvertFromEntityBiota(item.Biota);
+
         /// <summary>
-        /// At login the bounties a player carries are folded into stacks (RestackHeldBounties): going through the pack in the
-        /// order the client shows it, a bounty stack joins the first stack before it with the very same terms and room for all
-        /// of it. Other terms, a stack that doesn't fit whole, a carry limit, a lifespan, a broken stack of 0 and anything that
-        /// isn't a stackable bounty stay as they are.
+        /// A carried item's row as a login reads it: in <paramref name="container"/> at <paramref name="slot"/>.
+        /// <paramref name="legacy"/>: saved before bounties stacked, with a stack limit of 1.
+        /// </summary>
+        private static DbBiota Row(WorldObject item, uint container, int slot, bool legacy = true)
+        {
+            if (legacy)
+                item.MaxStackSize = 1;
+            var row = Saved(item);
+            BiotaRows.SetProperty(row, PropertyInstanceId.Container, container);
+            BiotaRows.SetProperty(row, PropertyInt.PlacementPosition, slot);
+            return row;
+        }
+
+        /// <summary>A side pack's row: a Container in <paramref name="owner"/>'s side slot <paramref name="slot"/>.</summary>
+        private static DbBiota PackRow(uint id, uint owner, int slot)
+        {
+            var row = new DbBiota { Id = id, WeenieClassId = 136, WeenieType = (int)WeenieType.Container };
+            BiotaRows.SetProperty(row, PropertyInstanceId.Container, owner);
+            BiotaRows.SetProperty(row, PropertyInt.PlacementPosition, slot);
+            return row;
+        }
+
+        /// <summary>The login fold's plan for <paramref name="owner"/> carrying <paramref name="rows"/>.</summary>
+        private static List<StackFold> Plan(uint owner, params DbBiota[] rows)
+            => ItemBounties.PlanFold(ItemBounties.HeldStacks(owner, rows));
+
+        /// <summary>
+        /// The login fold reads bounties off their database rows (FoldAtLoad): two bounties have the same terms key exactly when
+        /// StacksMatch matches the items they load as, and FoldsAsBounty takes exactly what the factory makes a bounty stack
+        /// from (StacksAsBounty) that a merge may join - no Unique carry limit, no Lifespan.
         /// </summary>
         [TestMethod]
-        public void Stacks_RestackAtLogin_Plan()
+        public void Stacks_FoldAtLogin_ReadsTheRowsAsTheItems()
         {
-            var first = StackBounty(99985142);
-            var same = StackBounty(99985142);
-            var otherCount = StackBounty(99985142, kills: 450);
-            var otherTier = StackBounty(99985142, tier: 16);
-            var sameAgain = StackBounty(99985142);
-            var sameOtherCount = StackBounty(99985142, kills: 450);
-            var plan = ItemBounties.PlanRestack(new List<WorldObject> { first, same, otherCount, otherTier, sameAgain, sameOtherCount });
-            Assert.AreEqual(3, plan.Count);
-            Assert.AreSame(same, plan[0].Source);
-            Assert.AreSame(first, plan[0].Target);
-            Assert.AreSame(sameAgain, plan[1].Source);
-            Assert.AreSame(first, plan[1].Target, "the first stack with the same terms, wherever the bounty sits");
-            Assert.AreSame(sameOtherCount, plan[2].Source);
-            Assert.AreSame(otherCount, plan[2].Target, "each set of terms its own stack");
-
-            // a stack joins whole or not at all: the first one with room for all of it, else it stays and later ones may join it
-            var nearlyFull = StackBounty(99985143);
-            nearlyFull.SetStackSize(ItemBounties.MaxStack - 1);
-            var one = StackBounty(99985143);
-            var two = StackBounty(99985143);
-            var five = StackBounty(99985143);
-            five.SetStackSize(5);
-            plan = ItemBounties.PlanRestack(new List<WorldObject> { nearlyFull, one, two, five });
-            Assert.AreEqual(2, plan.Count);
-            Assert.AreSame(one, plan[0].Source);
-            Assert.AreSame(nearlyFull, plan[0].Target, "fills it to 1,000");
-            Assert.AreSame(five, plan[1].Source);
-            Assert.AreSame(two, plan[1].Target, "no room left in the full one");
-
-            // mystery counts not rolled yet are the same terms
-            WorldObject Mystery() => Factory(BountyWeenie(99985144, (PropertyInt.ItemBountyTier, 15), (PropertyInt.ItemBountyKillsMin, 300),
+            WorldObject Named(WorldObject wo, string name)
+            {
+                wo.SetProperty(PropertyString.Name, name);
+                return wo;
+            }
+            WorldObject Region(WorldObject wo, string region)
+            {
+                wo.SetProperty(PropertyString.ItemBountyRegion, region);
+                return wo;
+            }
+            WorldObject Mystery() => Factory(BountyWeenie(99985158, (PropertyInt.ItemBountyTier, 15), (PropertyInt.ItemBountyKillsMin, 300),
                 (PropertyInt.ItemBountyKillsMax, 900), (PropertyInt.ItemBountyMystery, ItemBounties.MysteryKills), (PropertyInt.ItemBountyRewardWcid, 78780315)));
-            var hidden = Mystery();
-            var hiddenToo = Mystery();
-            plan = ItemBounties.PlanRestack(new List<WorldObject> { hidden, hiddenToo });
-            Assert.AreEqual(1, plan.Count);
-            Assert.AreSame(hidden, plan[0].Target);
 
-            // left alone: a carry limit, a bounty that isn't a Stackable, a plain item, the same stack listed twice, nothing
-            var limited = StackBounty(99985145);
+            var bounties = new List<WorldObject>
+            {
+                CraftBounty(99985159), CraftBounty(99985159), CraftBounty(99985159, kills: 450), CraftBounty(99985160),
+                StackBounty(99985161), StackBounty(99985161, tier: 16), Named(CraftBounty(99985159), "Bounty of Something"),
+                Region(CraftBounty(99985159), "vod"), Region(CraftBounty(99985159), "vod"), Mystery(), Mystery(),
+            };
+            var keys = bounties.Select(b => ItemBounties.TermsKey(Saved(b))).ToList();
+            for (var i = 0; i < bounties.Count; i++)
+                for (var j = 0; j < bounties.Count; j++)
+                    Assert.AreEqual(ItemBounties.StacksMatch(bounties[i], bounties[j]), keys[i] == keys[j], $"bounties {i} and {j}");
+            Assert.AreEqual(keys[0], keys[1], "the same terms");
+            Assert.AreEqual(keys[7], keys[8], "the same region");
+            Assert.AreEqual(keys[9], keys[10], "mystery counts not rolled yet are the same terms");
+
+            var limited = CraftBounty(99985162);
             limited.Unique = 1;
-            var limitedToo = StackBounty(99985145);
-            limitedToo.Unique = 1;
-            Assert.AreEqual(0, ItemBounties.PlanRestack(new List<WorldObject> { limited, limitedToo }).Count, "a merge would skip the carry-limit check");
-            var generic = MakeItem(BountyWeenie(99985146, (PropertyInt.ItemBountyTier, 15), (PropertyInt.ItemBountyKills, 500)));
-            var genericToo = MakeItem(BountyWeenie(99985146, (PropertyInt.ItemBountyTier, 15), (PropertyInt.ItemBountyKills, 500)));
-            Assert.AreEqual(0, ItemBounties.PlanRestack(new List<WorldObject> { generic, genericToo }).Count, "can't stack");
-            var plain = MakeItem(BountyWeenie(99985147));
-            var lone = StackBounty(99985148);
-            Assert.AreEqual(0, ItemBounties.PlanRestack(new List<WorldObject> { lone, plain, lone, null }).Count, "not with itself");
-            Assert.AreEqual(0, ItemBounties.PlanRestack(null).Count);
-            var expiring = StackBounty(99985149);
+            var expiring = CraftBounty(99985162);
             expiring.Lifespan = 3600;
-            var expiringToo = StackBounty(99985149);
-            expiringToo.Lifespan = 3600;
-            Assert.AreEqual(0, ItemBounties.PlanRestack(new List<WorldObject> { expiring, expiringToo }).Count, "a merge would put them on one clock");
-            var whole = StackBounty(99985157);
-            var broken = StackBounty(99985157);
-            broken.SetStackSize(0);
-            Assert.AreEqual(0, ItemBounties.PlanRestack(new List<WorldObject> { whole, broken }).Count, "a broken stack of 0 is left to the merge rules");
+            var gem = BountyWeenie(99985163, (PropertyInt.ItemBountyTier, 15), (PropertyInt.ItemBountyKills, 500));
+            gem.WeenieType = WeenieType.Gem;
+            var plainCraft = BountyWeenie(99985164);
+            plainCraft.WeenieType = WeenieType.CraftTool;
+            var kinds = new List<WorldObject>
+            {
+                CraftBounty(99985162), StackBounty(99985165), Factory(gem), Mystery(), Factory(plainCraft), MakeItem(BountyWeenie(99985166)),
+                limited, expiring,
+            };
+            foreach (var wo in kinds)
+                Assert.AreEqual(ItemBounties.StacksAsBounty(wo.Biota) && wo.Unique == null && wo.Lifespan == null,
+                    ItemBounties.FoldsAsBounty(Saved(wo)), $"{wo.WeenieType} {wo.Guid}");
+            Assert.IsTrue(ItemBounties.FoldsAsBounty(Saved(kinds[0])), "a CraftTool bounty, as live's are");
+            Assert.IsFalse(ItemBounties.FoldsAsBounty(Saved(limited)), "a merge would skip the carry-limit check");
+            Assert.IsFalse(ItemBounties.FoldsAsBounty(Saved(expiring)), "a merge would put them on one clock");
+            Assert.IsFalse(ItemBounties.FoldsAsBounty(Saved(kinds[4])), "not a bounty");
+            var asPack = Saved(CraftBounty(99985162));
+            asPack.WeenieType = (int)WeenieType.Container;
+            Assert.IsFalse(ItemBounties.FoldsAsBounty(asPack), "a bounty of another weenie type keeps its class and doesn't stack");
+            Assert.IsFalse(ItemBounties.FoldsAsBounty(null));
         }
 
         /// <summary>
-        /// The fold itself, in a pack with a side pack: in the order the client shows them, each bounty stack is taken out of
-        /// its pack and the first stack with its terms grows by as many - the grown stack saved BEFORE any is destroyed, the
-        /// packs' burden following, and nothing gained or lost in all. A target with no room left for all its sources is left
-        /// alone, with them, and a fold that throws before anything is destroyed is undone.
+        /// The login fold's plan, from the rows a login reads (HeldStacks, PlanFold): in the order the client shows the pack -
+        /// the main pack by slot, then each side pack by slot, the packs in the order they sit - a bounty joins the first stack
+        /// before it with the very same terms and room for all of it. A stack saved with a limit of 1 counts at the bounty
+        /// limit, and the grown stack weighs and is worth that many bounties. Other terms, a stack that doesn't fit whole, a
+        /// carry limit, a lifespan, a broken stack of 0, what isn't a bounty stack and anything outside the character's own
+        /// packs stay as they are.
         /// </summary>
         [TestMethod]
-        public void Stacks_RestackAtLogin_Folds()
+        public void Stacks_FoldAtLogin_Plan()
         {
-            var root = Pack(99985150, items: 2, packs: 1);
-            var side = Pack(99985151, items: 10);
-            Assert.IsTrue(root.TryAddToInventory(side));
+            const uint me = 0x50000F01, pack1 = 0xF0057F01, pack2 = 0xF0057F02, chest = 0xF0057F03;
+            var a1 = Row(CraftBounty(99985167), me, 1);
+            var a2 = Row(CraftBounty(99985167), me, 3);
+            var a3 = Row(CraftBounty(99985167), pack1, 0);
+            var b1 = Row(CraftBounty(99985167, kills: 450), pack1, 1);
+            var a4 = Row(CraftBounty(99985167), pack2, 0);
+            var away = Row(CraftBounty(99985167), chest, 0);
+            var rows = new List<DbBiota> { PackRow(pack2, me, 1), a4, a2, b1, away, a3, PackRow(pack1, me, 0), a1 };
 
-            var a1 = CraftBounty(99985152);
-            var a2 = CraftBounty(99985152);
-            var a3 = CraftBounty(99985152);
-            var b1 = CraftBounty(99985152, kills: 450);
-            var a4 = CraftBounty(99985152);
-            Assert.IsTrue(root.TryAddToInventory(a1, 0));
-            Assert.IsTrue(root.TryAddToInventory(a2, 1));
-            Assert.IsTrue(root.TryAddToInventory(a3, 0));   // the main pack holds 2: these go to the side pack, in this order
-            Assert.IsTrue(root.TryAddToInventory(b1, 1));
-            Assert.IsTrue(root.TryAddToInventory(a4, 2));
-            Assert.AreSame(root, a2.Container);
-            Assert.AreSame(side, a3.Container);
-            Assert.AreEqual(25, root.EncumbranceVal, "five bounties of 5, the side pack weighing nothing");
-            Assert.AreEqual(15, side.EncumbranceVal);
+            var held = ItemBounties.HeldStacks(me, rows);
+            CollectionAssert.AreEqual(new[] { a1.Id, a2.Id, a3.Id, b1.Id, a4.Id }, held.Select(h => h.Id).ToArray(),
+                "the main pack, then the side packs as they sit, each by slot - nothing in a chest");
+            Assert.IsTrue(held.All(h => h.Limit == ItemBounties.MaxStack), "saved with a limit of 1, counted at the bounty limit");
+            Assert.AreEqual(5, held[0].UnitBurden);
 
-            var order = ItemBounties.PackOrder(root);
-            CollectionAssert.AreEqual(new List<WorldObject> { a1, a2, a3, b1, a4 }, order, "the main pack, then the side pack, each by slot");
+            var plan = ItemBounties.PlanFold(held);
+            Assert.AreEqual(1, plan.Count, "b1's terms are its own");
+            var fold = plan[0];
+            Assert.AreEqual(a1.Id, fold.TargetId, "the first stack the client shows");
+            Assert.AreEqual(me, fold.TargetContainer);
+            Assert.AreEqual(1, fold.TargetSize);
+            Assert.AreEqual(4, fold.NewSize);
+            Assert.AreEqual(20, fold.NewBurden, "four bounties of 5");
+            CollectionAssert.AreEqual(new[] { a2.Id, a3.Id, a4.Id }, fold.Sources.Select(s => s.Id).ToArray());
+            CollectionAssert.AreEqual(new[] { me, pack1, pack2 }, fold.Sources.Select(s => s.Container).ToArray(), "each where it was read");
+            Assert.AreEqual(fold.NewSize, fold.TargetSize + fold.Sources.Sum(s => s.Size), "nothing gained or lost");
+            Assert.AreEqual(0, ItemBounties.PlanFold(held.Where(h => h.Id == a1.Id || h.Id == b1.Id)).Count, "nothing left to fold");
 
-            var plan = ItemBounties.PlanRestack(order);
-            Assert.AreEqual(3, plan.Count);
-            var events = new List<string>();
-            var folded = ItemBounties.ApplyRestack(root, plan, s => events.Add("save " + s.Guid.Full), s => events.Add("destroy " + s.Guid.Full), out var grown);
-            Assert.AreEqual(3, folded);
-            Assert.AreEqual(1, grown);
-            Assert.AreEqual(4, a1.StackSize);
-            Assert.AreEqual(20, a1.EncumbranceVal);
-            Assert.AreEqual(4, events.Count);
-            Assert.AreEqual("save " + a1.Guid.Full, events[0], "the grown stack is saved before any is destroyed");
-            CollectionAssert.AreEqual(new[] { "destroy " + a2.Guid.Full, "destroy " + a3.Guid.Full, "destroy " + a4.Guid.Full }, events.Skip(1).ToArray());
-            Assert.IsFalse(root.Inventory.ContainsKey(a2.Guid));
-            Assert.IsFalse(side.Inventory.ContainsKey(a3.Guid));
-            Assert.IsFalse(side.Inventory.ContainsKey(a4.Guid));
-            Assert.AreSame(side, b1.Container, "other terms: left where it was");
-            Assert.AreEqual(0, b1.PlacementPosition, "the side pack closed up behind the folded ones");
-            Assert.AreEqual(25, root.EncumbranceVal, "nothing gained or lost in all");
-            Assert.AreEqual(5, side.EncumbranceVal, "the side pack gave up two");
-            Assert.AreEqual(0, ItemBounties.PlanRestack(ItemBounties.PackOrder(root)).Count, "nothing left to fold");
+            // the burden and value of one bounty: the stack's own, else what Stackable works out as it loads - over its size
+            var priced = Row(CraftBounty(99985168), me, 0);
+            BiotaRows.SetProperty(priced, PropertyInt.StackSize, 4);
+            BiotaRows.SetProperty(priced, PropertyInt.EncumbranceVal, 28);
+            BiotaRows.SetProperty(priced, PropertyInt.Value, 100);
+            BiotaRows.TryRemoveProperty(priced, PropertyInt.StackUnitEncumbrance, out _);
+            BiotaRows.TryRemoveProperty(priced, PropertyInt.StackUnitValue, out _);
+            plan = Plan(me, priced, Row(CraftBounty(99985168), me, 1));
+            Assert.AreEqual(1, plan.Count);
+            Assert.AreEqual(5, plan[0].NewSize);
+            Assert.AreEqual(35, plan[0].NewBurden, "7 a bounty");
+            Assert.AreEqual(125, plan[0].NewValue, "25 a bounty");
 
-            // a target with no room left for all its sources (filled since the plan was made) is left alone, with them
-            var pack = Pack(99985153, items: 5);
-            var c1 = CraftBounty(99985154);
-            var c2 = CraftBounty(99985154);
-            Assert.IsTrue(pack.TryAddToInventory(c1, 0));
-            Assert.IsTrue(pack.TryAddToInventory(c2, 1));
-            var stale = ItemBounties.PlanRestack(ItemBounties.PackOrder(pack));
-            Assert.AreEqual(1, stale.Count);
-            c1.SetStackSize(ItemBounties.MaxStack);
-            events.Clear();
-            Assert.AreEqual(0, ItemBounties.ApplyRestack(pack, stale, s => events.Add("save"), s => events.Add("destroy"), out grown));
-            Assert.AreEqual(0, grown);
-            Assert.AreEqual(0, events.Count);
-            Assert.IsTrue(pack.Inventory.ContainsKey(c2.Guid));
-            Assert.AreEqual(1, c2.StackSize);
+            // a stack joins whole or not at all: the first one with room for all of it, else it stays and later ones may join it
+            var nearlyFull = Row(CraftBounty(99985169), me, 0);
+            BiotaRows.SetProperty(nearlyFull, PropertyInt.StackSize, ItemBounties.MaxStack - 1);
+            var one = Row(CraftBounty(99985169), me, 1);
+            var two = Row(CraftBounty(99985169), me, 2);
+            var five = Row(CraftBounty(99985169), me, 3);
+            BiotaRows.SetProperty(five, PropertyInt.StackSize, 5);
+            plan = Plan(me, nearlyFull, one, two, five);
+            Assert.AreEqual(2, plan.Count);
+            Assert.AreEqual(nearlyFull.Id, plan[0].TargetId);
+            Assert.AreEqual(ItemBounties.MaxStack, plan[0].NewSize, "filled to 1,000");
+            CollectionAssert.AreEqual(new[] { one.Id }, plan[0].Sources.Select(s => s.Id).ToArray());
+            Assert.AreEqual(two.Id, plan[1].TargetId, "no room left in the full one");
+            Assert.AreEqual(6, plan[1].NewSize);
 
-            // a fold that throws before anything is destroyed (here the save) is undone: the target back to its size and
-            // the stacks taken out back in the pack, the burden as it was
-            var undo = Pack(99985155, items: 5);
-            var d1 = CraftBounty(99985156);
-            var d2 = CraftBounty(99985156);
-            Assert.IsTrue(undo.TryAddToInventory(d1, 0));
-            Assert.IsTrue(undo.TryAddToInventory(d2, 1));
-            events.Clear();
-            Assert.AreEqual(0, ItemBounties.ApplyRestack(undo, ItemBounties.PlanRestack(ItemBounties.PackOrder(undo)),
-                s => throw new InvalidOperationException("the save failed"), s => events.Add("destroy"), out grown));
-            Assert.AreEqual(0, grown);
-            Assert.AreEqual(0, events.Count, "nothing destroyed");
-            Assert.AreEqual(1, d1.StackSize);
-            Assert.AreEqual(5, d1.EncumbranceVal);
-            Assert.IsTrue(undo.Inventory.ContainsKey(d2.Guid), "put back");
-            Assert.AreSame(undo, d2.Container);
-            Assert.AreEqual(10, undo.EncumbranceVal, "the burden as it was");
+            // a stack whose weenie allows more than the bounty limit keeps its own
+            var big = Row(CraftBounty(99985170), me, 0, legacy: false);
+            BiotaRows.SetProperty(big, PropertyInt.MaxStackSize, 5000);
+            Assert.AreEqual(5000, ItemBounties.HeldStacks(me, new[] { big })[0].Limit);
+
+            // left alone: a carry limit, a lifespan, a broken stack of 0, a plain item, the same row twice, nothing
+            var limited = CraftBounty(99985171);
+            limited.Unique = 1;
+            var limitedToo = CraftBounty(99985171);
+            limitedToo.Unique = 1;
+            Assert.AreEqual(0, Plan(me, Row(limited, me, 0), Row(limitedToo, me, 1)).Count, "a merge would skip the carry-limit check");
+            var expiring = CraftBounty(99985172);
+            expiring.Lifespan = 3600;
+            var expiringToo = CraftBounty(99985172);
+            expiringToo.Lifespan = 3600;
+            Assert.AreEqual(0, Plan(me, Row(expiring, me, 0), Row(expiringToo, me, 1)).Count, "a merge would put them on one clock");
+            var broken = Row(CraftBounty(99985173), me, 1);
+            BiotaRows.SetProperty(broken, PropertyInt.StackSize, 0);
+            Assert.AreEqual(0, Plan(me, Row(CraftBounty(99985173), me, 0), broken).Count, "a broken stack of 0 is left to the merge rules");
+            Assert.AreEqual(0, Plan(me, Row(MakeItem(BountyWeenie(99985174)), me, 0), Row(MakeItem(BountyWeenie(99985174)), me, 1)).Count, "not a bounty");
+            var lone = Row(CraftBounty(99985175), me, 0);
+            Assert.AreEqual(0, Plan(me, lone, lone, null).Count, "not with itself");
+            Assert.AreEqual(0, ItemBounties.PlanFold(null).Count);
+            Assert.AreEqual(0, ItemBounties.HeldStacks(me, null).Count);
+        }
+
+        /// <summary>
+        /// FoldAtLoad's way through a login, its database calls faked: the character is made once and only once - from what was
+        /// read when nothing is due or there is nothing to fold, from a fresh read after a fold whether or not it committed, and
+        /// never from what was read before a fold that committed. OnLogin learns what was done (TakeLoginFold) when the fold
+        /// committed or there was nothing to fold, and from nothing else.
+        /// </summary>
+        [TestMethod]
+        public void Stacks_FoldAtLogin_Flow()
+        {
+            const uint me = 0x50000F02;
+            PossessedBiotas Carrying(params DbBiota[] rows) => new PossessedBiotas(rows.ToList(), new List<DbBiota>());
+            var read = Carrying(Row(CraftBounty(99985176), me, 0), Row(CraftBounty(99985176), me, 1), Row(CraftBounty(99985176), me, 2));
+            var fresh = Carrying(Row(CraftBounty(99985176), me, 0));
+            var made = new List<PossessedBiotas>();
+            var queued = new List<IReadOnlyList<StackFold>>();
+
+            void Login(bool due, PossessedBiotas possessed, bool? commits, bool queueFails = false, bool rereadFails = false)
+            {
+                made.Clear();
+                queued.Clear();
+                ItemBounties.FoldAtLoad(due, me, "Tester", possessed,
+                    (folds, done) =>
+                    {
+                        if (queueFails)
+                            throw new InvalidOperationException("the save queue is gone");
+                        queued.Add(folds);
+                        if (commits.HasValue)
+                        {
+                            done(commits.Value);
+                            done(commits.Value);   // called back twice: still made once
+                        }
+                    },
+                    reread =>
+                    {
+                        if (rereadFails)
+                            throw new InvalidOperationException("the read queue is gone");
+                        reread(fresh);
+                    },
+                    made.Add);
+            }
+
+            // not due (off, or folded before): made from what was read, nothing queued, nothing for OnLogin
+            Login(false, read, commits: true);
+            Assert.AreEqual(0, queued.Count);
+            CollectionAssert.AreEqual(new[] { read }, made);
+            Assert.IsFalse(ItemBounties.TakeLoginFold(me, out _));
+
+            // nothing to fold: made from what was read, and OnLogin marks the character done
+            var single = Carrying(Row(CraftBounty(99985176), me, 0), Row(CraftBounty(99985176, kills: 450), me, 1));
+            Login(true, single, commits: true);
+            Assert.AreEqual(0, queued.Count);
+            CollectionAssert.AreEqual(new[] { single }, made);
+            Assert.IsTrue(ItemBounties.TakeLoginFold(me, out var note));
+            Assert.AreEqual(new ItemBounties.LoginFold(0, 0), note);
+
+            // a fold that commits: made once, from the fresh read, and OnLogin tells what was folded
+            Login(true, read, commits: true);
+            Assert.AreEqual(1, queued.Count);
+            Assert.AreEqual(1, queued[0].Count);
+            Assert.AreEqual(3, queued[0][0].NewSize);
+            CollectionAssert.AreEqual(new[] { fresh }, made);
+            Assert.IsTrue(ItemBounties.TakeLoginFold(me, out note));
+            Assert.AreEqual(new ItemBounties.LoginFold(3, 1), note);
+
+            // a fold that doesn't commit: made from a fresh read too, and nothing for OnLogin - it runs again at the next login
+            Login(true, read, commits: false);
+            CollectionAssert.AreEqual(new[] { fresh }, made);
+            Assert.IsFalse(ItemBounties.TakeLoginFold(me, out _));
+
+            // a fold that couldn't be queued changed nothing: made from what was read
+            Login(true, read, commits: null, queueFails: true);
+            CollectionAssert.AreEqual(new[] { read }, made);
+            Assert.IsFalse(ItemBounties.TakeLoginFold(me, out _));
+
+            // the fresh read fails: after a fold that didn't commit, made from what was read; after one that did, not made at all
+            Login(true, read, commits: false, rereadFails: true);
+            CollectionAssert.AreEqual(new[] { read }, made);
+            Login(true, read, commits: true, rereadFails: true);
+            Assert.AreEqual(0, made.Count, "never from stacks that are gone");
+
+            // what that login left for an OnLogin that never came is gone at the next login
+            Login(false, read, commits: null);
+            Assert.IsFalse(ItemBounties.TakeLoginFold(me, out _));
         }
 
         // -- the Bounty Ledger (2026-11-12) --
