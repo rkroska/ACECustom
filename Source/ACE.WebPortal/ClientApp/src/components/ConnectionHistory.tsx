@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Wifi, Loader, AlertTriangle, Server, Gamepad2, UserRound, Router, HelpCircle } from 'lucide-react'
 import { api } from '../services/api'
+import ConnectionDiagnosisCard from './ConnectionDiagnosisCard'
 
 interface Entry {
   time: string
@@ -110,6 +111,8 @@ export default function ConnectionHistory() {
             ))}
           </div>
         </div>
+
+        <ConnectionDiagnosisCard />
 
         {error && (
           <div className="rounded-xl border border-red-500/20 bg-red-500/5 text-red-400 text-sm p-4 flex items-center gap-3">

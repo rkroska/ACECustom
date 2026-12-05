@@ -723,7 +723,7 @@ namespace ACE.Server.Network
                 // this logs the character off to character select without ending the session, so the session-end record
                 // never sees it: record the packet-loss logoff here
                 ConnectionHistory.RecordRetransmitFlood(session.AccountId, session.Account, session.Player.Name,
-                    session.EndPoint?.Address?.ToString(), $"Requested sequence {sequence}");
+                    session.EndPoint?.Address?.ToString(), $"Requested sequence {sequence}", session.EndPoint?.Port);
                 ForceLogOff($"NetworkSession error: client and server are out of sync", $"{session.Player.Name} - disconnected to prevent retransmit flood (Requested sequence: {sequence})");
             }
             else

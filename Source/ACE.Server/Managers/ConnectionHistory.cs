@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Linq;
 using System.Threading;
 
 using log4net;
@@ -48,6 +49,12 @@ namespace ACE.Server.Managers
             public string CharacterName { get; set; }
             public string Ip { get; set; }
             public string Detail { get; set; }
+            /// <summary>The client's UDP port as the server saw it (after the player's router). Null on older rows.</summary>
+            public int? Port { get; set; }
+            /// <summary>Session ends only: true if the login got past the handshake. Null on older rows and other kinds.</summary>
+            public bool? Connected { get; set; }
+            /// <summary>Whether a character ever entered the world in this session (null on older rows).</summary>
+            public bool? EnteredWorld { get; set; }
 
             /// <summary>Failed inserts so far (writer only).</summary>
             internal int Attempts;
@@ -246,10 +253,14 @@ namespace ACE.Server.Managers
         public static bool ShouldStoreIpOnly(ConcurrentDictionary<string, DateTime> seen, string ip, string kind, DateTime nowUtc, TimeSpan window)
         {
             var key = ip + "|" + kind;
-            if (seen.TryGetValue(key, out var last) && nowUtc - last < window)
-                return false;
-            seen[key] = nowUtc;
-            return true;
+            // check and update as one step: two sessions failing at once must not both get a row
+            lock (seen)
+            {
+                if (seen.TryGetValue(key, out var last) && nowUtc - last < window)
+                    return false;
+                seen[key] = nowUtc;
+                return true;
+            }
         }
 
         // ---------------------------------------------------------------- recording
@@ -277,6 +288,9 @@ namespace ACE.Server.Managers
                             `CharacterName` varchar(255) DEFAULT NULL,
                             `Ip` varchar(50) DEFAULT NULL,
                             `Detail` varchar(255) DEFAULT NULL,
+                            `Port` int DEFAULT NULL,
+                            `Connected` tinyint(1) DEFAULT NULL,
+                            `EnteredWorld` tinyint(1) DEFAULT NULL,
                             PRIMARY KEY (`Id`),
                             KEY `IX_connection_event_Account` (`AccountId`, `EventTime`),
                             KEY `IX_connection_event_Ip` (`Ip`, `EventTime`),
@@ -296,6 +310,18 @@ namespace ACE.Server.Managers
                             cmd.ExecuteNonQuery();
                             log.Info($"[CONNECTION HISTORY] Widened connection_event.Kind to {KindMaxLength}.");
                         }
+
+                        // tables made before the troubleshooter: add the client port and the handshake flag
+                        foreach (var (column, type) in new[] { ("Port", "int DEFAULT NULL"), ("Connected", "tinyint(1) DEFAULT NULL"), ("EnteredWorld", "tinyint(1) DEFAULT NULL") })
+                        {
+                            cmd.CommandText = $"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'connection_event' AND COLUMN_NAME = '{column}'";
+                            if (Convert.ToInt64(cmd.ExecuteScalar()) == 0)
+                            {
+                                cmd.CommandText = $"ALTER TABLE `connection_event` ADD COLUMN `{column}` {type}";
+                                cmd.ExecuteNonQuery();
+                                log.Info($"[CONNECTION HISTORY] Added connection_event.{column}.");
+                            }
+                        }
                     }
                 }
                 Interlocked.Exchange(ref ready, 1);
@@ -312,7 +338,8 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>Call when a session ends (Session.DropSession).</summary>
-        public static void RecordSessionEnd(uint accountId, string accountName, string characterName, string ip, string reasonName, string extraReason)
+        public static void RecordSessionEnd(uint accountId, string accountName, string characterName, string ip, string reasonName, string extraReason,
+            int? port = null, bool? connected = null, bool? enteredWorld = null)
         {
             try
             {
@@ -322,6 +349,11 @@ namespace ACE.Server.Managers
                 var kind = ClassifyEnd(reasonName, extraReason);
                 var hasAccount = accountId != 0;
                 if (!hasAccount && (string.IsNullOrEmpty(ip) || !ShouldStoreIpOnly(lastIpOnly, ip, kind, DateTime.UtcNow, IpOnlyRepeatWindow)))
+                    return;
+                // wrong-password rows carry the account (Session.RefusedAccountId) but no login cost limits them: one per account
+                // per address per minute, so repeated guessing can't flood the owner's history
+                if (hasAccount && kind == "NotAuthorizedPasswordMismatch"
+                    && !ShouldStoreIpOnly(lastIpOnly, $"acct:{accountId}:{ip}", kind, DateTime.UtcNow, FloodRepeatWindow))
                     return;
 
                 Enqueue(new Event
@@ -333,6 +365,9 @@ namespace ACE.Server.Managers
                     CharacterName = hasAccount ? characterName : null,
                     Ip = ip,
                     Detail = Truncate(extraReason, 255),
+                    Port = port,
+                    Connected = connected,
+                    EnteredWorld = enteredWorld,
                 });
             }
             catch (Exception ex)
@@ -342,11 +377,11 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>Call when the server rescues a player stuck loading (Player.ForceEndPortalSpaceStuck).</summary>
-        public static void RecordStuckLoading(uint accountId, string accountName, string characterName, string ip, string landblock)
+        public static void RecordStuckLoading(uint accountId, string accountName, string characterName, string ip, string landblock, int? port = null)
         {
             if (!Enabled || Volatile.Read(ref ready) == 0 || accountId == 0)
                 return;
-            Enqueue(new Event { Utc = DateTime.UtcNow, Kind = KindStuckLoading, AccountId = accountId, AccountName = accountName, CharacterName = characterName, Ip = ip, Detail = landblock });
+            Enqueue(new Event { Utc = DateTime.UtcNow, Kind = KindStuckLoading, AccountId = accountId, AccountName = accountName, CharacterName = characterName, Ip = ip, Detail = landblock, Port = port });
         }
 
         /// <summary>
@@ -354,7 +389,7 @@ namespace ACE.Server.Managers
         /// character select without ending the session, so RecordSessionEnd never sees it. One row per account per minute,
         /// since every further out-of-cache request repeats the logoff.
         /// </summary>
-        public static void RecordRetransmitFlood(uint accountId, string accountName, string characterName, string ip, string detail)
+        public static void RecordRetransmitFlood(uint accountId, string accountName, string characterName, string ip, string detail, int? port = null)
         {
             try
             {
@@ -362,7 +397,7 @@ namespace ACE.Server.Managers
                     return;
                 if (!ShouldStoreIpOnly(lastFlood, accountId.ToString(), KindRetransmitFlood, DateTime.UtcNow, FloodRepeatWindow))
                     return;
-                Enqueue(new Event { Utc = DateTime.UtcNow, Kind = KindRetransmitFlood, AccountId = accountId, AccountName = accountName, CharacterName = characterName, Ip = ip, Detail = Truncate(detail, 255) });
+                Enqueue(new Event { Utc = DateTime.UtcNow, Kind = KindRetransmitFlood, AccountId = accountId, AccountName = accountName, CharacterName = characterName, Ip = ip, Detail = Truncate(detail, 255), Port = port, Connected = true });
             }
             catch (Exception ex)
             {
@@ -465,7 +500,7 @@ namespace ACE.Server.Managers
         private static void InsertEvent(DbConnection conn, Event e)
         {
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "INSERT INTO connection_event (EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail) VALUES (@t, @k, @a, @an, @c, @ip, @d)";
+            cmd.CommandText = "INSERT INTO connection_event (EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail, Port, Connected, EnteredWorld) VALUES (@t, @k, @a, @an, @c, @ip, @d, @p, @cn, @ew)";
             AddParam(cmd, "@t", e.Utc);
             AddParam(cmd, "@k", Truncate(e.Kind, KindMaxLength));
             AddParam(cmd, "@a", (object)e.AccountId ?? DBNull.Value);
@@ -473,6 +508,9 @@ namespace ACE.Server.Managers
             AddParam(cmd, "@c", (object)e.CharacterName ?? DBNull.Value);
             AddParam(cmd, "@ip", (object)e.Ip ?? DBNull.Value);
             AddParam(cmd, "@d", (object)e.Detail ?? DBNull.Value);
+            AddParam(cmd, "@p", (object)e.Port ?? DBNull.Value);
+            AddParam(cmd, "@cn", e.Connected.HasValue ? (e.Connected.Value ? 1 : 0) : DBNull.Value);
+            AddParam(cmd, "@ew", e.EnteredWorld.HasValue ? (e.EnteredWorld.Value ? 1 : 0) : DBNull.Value);
             cmd.ExecuteNonQuery();
         }
 
@@ -489,7 +527,7 @@ namespace ACE.Server.Managers
             var conn = context.Database.GetDbConnection();
             conn.Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = @"SELECT Id, EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail FROM connection_event
+            cmd.CommandText = $@"SELECT {SelectColumns} FROM connection_event
                 WHERE EventTime >= @since AND (AccountId = @acct OR (AccountId IS NULL AND Ip = @ip AND Kind <> @serverStart) OR Kind = @serverStart)
                 ORDER BY EventTime DESC LIMIT @limit";
             AddParam(cmd, "@since", DateTime.UtcNow.AddDays(-Math.Max(1, days)));
@@ -499,20 +537,122 @@ namespace ACE.Server.Managers
             AddParam(cmd, "@limit", limit);
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
+                list.Add(ReadEvent(reader));
+            return list;
+        }
+
+        private const string SelectColumns = "Id, EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail, Port, Connected, EnteredWorld";
+
+        private static Event ReadEvent(DbDataReader reader) => new Event
+        {
+            Id = Convert.ToInt64(reader.GetValue(0)),
+            Utc = DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc),
+            Kind = reader.GetString(2),
+            AccountId = reader.IsDBNull(3) ? null : Convert.ToUInt32(reader.GetValue(3)),
+            AccountName = reader.IsDBNull(4) ? null : reader.GetString(4),
+            CharacterName = reader.IsDBNull(5) ? null : reader.GetString(5),
+            Ip = reader.IsDBNull(6) ? null : reader.GetString(6),
+            Detail = reader.IsDBNull(7) ? null : reader.GetString(7),
+            Port = reader.IsDBNull(8) ? null : Convert.ToInt32(reader.GetValue(8)),
+            Connected = reader.IsDBNull(9) ? null : Convert.ToInt32(reader.GetValue(9)) != 0,
+            EnteredWorld = reader.IsDBNull(10) ? null : Convert.ToInt32(reader.GetValue(10)) != 0,
+        };
+
+        /// <summary>
+        /// For the troubleshooter: OTHER accounts' rows from the given IPs (a household with two accounts shares one address),
+        /// newest first. Names are stripped before they leave this method: only time, kind, port and the handshake flag are
+        /// used, and only as counts.
+        /// </summary>
+        public static List<Event> OtherAccountsAtIps(uint accountId, IReadOnlyCollection<string> ips, DateTime sinceUtc, int limit = 500)
+        {
+            var list = new List<Event>();
+            if (ips == null || ips.Count == 0)
+                return list;
+            using var context = new ShardDbContext();
+            var conn = context.Database.GetDbConnection();
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            var ipParams = new List<string>();
+            var i = 0;
+            foreach (var ip in StoredForms(ips))
             {
-                list.Add(new Event
-                {
-                    Id = Convert.ToInt64(reader.GetValue(0)),
-                    Utc = DateTime.SpecifyKind(reader.GetDateTime(1), DateTimeKind.Utc),
-                    Kind = reader.GetString(2),
-                    AccountId = reader.IsDBNull(3) ? null : Convert.ToUInt32(reader.GetValue(3)),
-                    AccountName = reader.IsDBNull(4) ? null : reader.GetString(4),
-                    CharacterName = reader.IsDBNull(5) ? null : reader.GetString(5),
-                    Ip = reader.IsDBNull(6) ? null : reader.GetString(6),
-                    Detail = reader.IsDBNull(7) ? null : reader.GetString(7),
-                });
+                ipParams.Add("@ip" + i);
+                AddParam(cmd, "@ip" + i, ip);
+                i++;
+            }
+            cmd.CommandText = $@"SELECT {SelectColumns} FROM connection_event
+                WHERE EventTime >= @since AND AccountId IS NOT NULL AND AccountId <> @acct AND Ip IN ({string.Join(", ", ipParams)})
+                ORDER BY EventTime DESC LIMIT @limit";
+            AddParam(cmd, "@since", sinceUtc);
+            AddParam(cmd, "@acct", accountId);
+            AddParam(cmd, "@limit", limit);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var e = ReadEvent(reader);
+                e.AccountId = null;
+                e.AccountName = null;
+                e.CharacterName = null;
+                list.Add(e);
             }
             return list;
+        }
+
+        /// <summary>
+        /// Rows store EndPoint.Address.ToString(), which on a dual-mode socket is "::ffff:a.b.c.d" for IPv4. The callers pass
+        /// normalized addresses, so match both spellings of each IPv4 address.
+        /// </summary>
+        public static List<string> StoredForms(IEnumerable<string> ips)
+        {
+            var forms = new List<string>();
+            foreach (var ip in ips ?? Array.Empty<string>())
+            {
+                if (string.IsNullOrEmpty(ip))
+                    continue;
+                forms.Add(ip);
+                if (System.Net.IPAddress.TryParse(ip, out var a) && a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                    forms.Add("::ffff:" + ip);
+            }
+            return forms.Distinct().ToList();
+        }
+
+        /// <summary>
+        /// How many OTHER addresses had a confirmed failed handshake (Connected = 0: the game's reply never arrived) between
+        /// the two times, leaving out the minutes around server starts, when every reconnecting game logs some. Many at once
+        /// means the server or the route to it, not one player's router. A count only.
+        /// </summary>
+        public static int OtherIpsWithFailedHandshake(DateTime fromUtc, DateTime toUtc, IReadOnlyCollection<string> excludeIps,
+            IReadOnlyCollection<DateTime> serverStarts, TimeSpan restartNear)
+        {
+            using var context = new ShardDbContext();
+            var conn = context.Database.GetDbConnection();
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            var sql = new System.Text.StringBuilder(
+                "SELECT COUNT(DISTINCT REPLACE(Ip, '::ffff:', '')) FROM connection_event WHERE Kind = @k AND Connected = 0 AND EventTime BETWEEN @from AND @to AND Ip IS NOT NULL");
+            var exclude = new List<string>();
+            var i = 0;
+            foreach (var ip in StoredForms(excludeIps))
+            {
+                exclude.Add("@x" + i);
+                AddParam(cmd, "@x" + i, ip);
+                i++;
+            }
+            if (exclude.Count > 0)
+                sql.Append($" AND Ip NOT IN ({string.Join(", ", exclude)})");
+            i = 0;
+            foreach (var start in serverStarts ?? Array.Empty<DateTime>())
+            {
+                sql.Append($" AND EventTime NOT BETWEEN @s{i}a AND @s{i}b");
+                AddParam(cmd, $"@s{i}a", start - restartNear);
+                AddParam(cmd, $"@s{i}b", start + restartNear);
+                i++;
+            }
+            cmd.CommandText = sql.ToString();
+            AddParam(cmd, "@k", "BadHandshake");
+            AddParam(cmd, "@from", fromUtc);
+            AddParam(cmd, "@to", toUtc);
+            return Convert.ToInt32(cmd.ExecuteScalar());
         }
 
         /// <summary>
