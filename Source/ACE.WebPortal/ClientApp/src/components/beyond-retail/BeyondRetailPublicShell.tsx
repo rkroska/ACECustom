@@ -15,7 +15,7 @@ export default function BeyondRetailPublicShell({ children }: { children: ReactN
           <img src={logo} alt="" className="w-7 h-7 object-contain" />
           <span className="font-black tracking-tight text-white truncate">{SERVER_LINKS.serverName}</span>
         </Link>
-        <nav className="ml-auto flex items-center gap-1 text-xs font-black">
+        <nav className="ml-auto flex items-center gap-1 text-xs font-black whitespace-nowrap">
           <Link to="/pets" className="px-2.5 py-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 hidden sm:inline">Pet Guide</Link>
           <Link to="/dressing-room" className="px-2.5 py-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 hidden sm:inline">Dressing Room</Link>
           <Link to="/recipes" className="px-2.5 py-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800">Recipes</Link>

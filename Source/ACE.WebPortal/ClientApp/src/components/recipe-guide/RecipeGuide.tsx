@@ -21,34 +21,33 @@ export default function RecipeGuide() {
   const wcid = wcidParam && /^\d+$/.test(wcidParam) ? Number(wcidParam) : null
   const query = params.get('q') ?? ''
   const [input, setInput] = useState(query)
-  const [debounced, setDebounced] = useState(query)
+  const typing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
-  // The box follows the url (back button, quick picks); typing updates the url after a short pause.
-  useEffect(() => { setInput(query); setDebounced(query) }, [query])
-  useEffect(() => {
-    if (input === debounced) return
-    const t = setTimeout(() => setDebounced(input), 250)
-    return () => clearTimeout(t)
-  }, [input, debounced])
-  useEffect(() => {
-    if (debounced === query) return
-    const next = new URLSearchParams(params)
-    if (debounced.trim()) next.set('q', debounced)
-    else next.delete('q')
-    setParams(next, { replace: true })
-  }, [debounced, query, params, setParams])
+  // The url holds the search (back button, quick picks, shared links); the box follows it, and typing writes it
+  // back after a short pause.
+  useEffect(() => { setInput(query) }, [query])
+  useEffect(() => () => clearTimeout(typing.current), [])
+  const setQuery = (value: string) => {
+    clearTimeout(typing.current)
+    setParams(value.trim() ? { q: value } : {}, { replace: true })
+  }
+  const onType = (value: string) => {
+    setInput(value)
+    clearTimeout(typing.current)
+    typing.current = setTimeout(() => setQuery(value), 250)
+  }
 
   useEffect(() => { scroller.current?.scrollTo({ top: 0 }) }, [wcid])
 
-  const openItem = (id: number) => navigate(`/recipes/${id}`)
+  const openItem = (id: number) => { clearTimeout(typing.current); navigate(`/recipes/${id}`) }
   const openPick = (pick: QuickPick) => {
     if (pick.wcids.length === 1) openItem(pick.wcids[0])
     else navigate(`/recipes?q=${encodeURIComponent(pick.name)}`)
   }
-  const clearSearch = () => { setInput(''); setDebounced('') }
+  const clearSearch = () => { setInput(''); setQuery('') }
 
   return (
-    <div ref={scroller} className="absolute inset-0 bg-neutral-950 text-neutral-200 overflow-y-auto p-3 sm:p-4 md:p-8 font-sans selection:bg-amber-500/30">
+    <div ref={scroller} className="absolute inset-0 bg-neutral-950 text-neutral-200 overflow-y-auto overflow-x-hidden p-3 sm:p-4 md:p-8 font-sans selection:bg-amber-500/30">
       <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full bg-amber-500/10 blur-[120px] pointer-events-none" />
       <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full bg-sky-500/10 blur-[120px] pointer-events-none" />
 
@@ -67,7 +66,7 @@ export default function RecipeGuide() {
           <Search className="w-4 h-4 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             value={input}
-            onChange={e => setInput(e.target.value)}
+            onChange={e => onType(e.target.value)}
             placeholder="Search an item, e.g. Enlightened Coin or Aetheria"
             aria-label="Search items"
             className="w-full bg-neutral-900 border border-neutral-700 focus:border-amber-500 rounded-xl pl-9 pr-10 py-3 text-base sm:text-sm text-white placeholder:text-neutral-500 outline-none"
@@ -79,9 +78,9 @@ export default function RecipeGuide() {
           )}
         </div>
 
-        {debounced.trim().length >= 2 && <SearchResults query={debounced} onOpen={openItem} />}
+        {query.trim().length >= 2 && <SearchResults query={query} onOpen={openItem} />}
 
-        {wcid ? <ItemView wcid={wcid} onOpen={openItem} /> : !debounced.trim() && <Landing onPick={openPick} onOpen={openItem} />}
+        {wcid ? <ItemView wcid={wcid} onOpen={openItem} /> : !query.trim() && <Landing onPick={openPick} onOpen={openItem} />}
       </div>
     </div>
   )
@@ -317,7 +316,7 @@ function CraftCard({ recipe: r, current, onOpen }: { recipe: CraftRecipe; curren
         {r.skill
           ? <Badge tone="sky">{r.skill} {r.difficulty}</Badge>
           : <Badge tone="emerald">No skill check</Badge>}
-        {r.fail && <Badge tone="rose">On failure: {r.failAmount > 1 ? `${r.failAmount} x ` : ''}{r.fail.name}</Badge>}
+        {r.canFail && r.fail && <Badge tone="rose">On failure: {r.failAmount > 1 ? `${r.failAmount} x ` : ''}{r.fail.name}</Badge>}
       </div>
     </div>
   )
