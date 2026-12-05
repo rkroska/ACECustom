@@ -1303,6 +1303,9 @@ namespace ACE.Server.WorldObjects
                             EnqueuePickupDone(pickupMotion);
                             return;
                         }
+                        // ... one that comes into the pack counts toward the hunting card: sent again once it is in
+                        if (itemRootOwner != this && containerRootOwner == this)
+                            ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(this, item);
 
                         // Capture item data before it might be destroyed during stackable merges
                         bool isGroundPickup = itemRootOwner == null && containerRootOwner == this;
@@ -2799,6 +2802,17 @@ namespace ACE.Server.WorldObjects
                             return;
                         }
 
+                        // Earned augmentation gems (AugGems): part of a corpse stack checks the pickup room as the whole stack does -
+                        // the player's own earned gems with no room left crumble here (CodeRabbit #662)
+                        if (stackRootOwner is Corpse && ACE.Server.Managers.ZoneControl.AugGems.CrumbleOnPickup(this, stack, stackRootOwner))
+                        {
+                            EnqueuePickupDone(pickupMotion);
+                            return;
+                        }
+                        // ... and gems that come into the pack count toward the hunting card: sent again once they are in
+                        if (stackRootOwner != this && containerRootOwner == this)
+                            ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(this, stack);
+
                         var newStack = WorldObjectFactory.CreateNewWorldObject(stack.WeenieClassId);
 
                         if (newStack == null)
@@ -3614,6 +3628,9 @@ namespace ACE.Server.WorldObjects
                             EnqueuePickupDone(pickupMotion);
                             return;
                         }
+                        // ... and gems that come into the pack count toward the hunting card: sent again once they are in
+                        if (sourceStackRootOwner != this && targetStackRootOwner == this)
+                            ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(this, sourceStack);
 
                         if (DoHandleActionStackableMerge(sourceStack, targetStack, amount))
                         {

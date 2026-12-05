@@ -501,6 +501,8 @@ namespace ACE.Server.Entity.Actions
         CommunityGoal_Reward,               // community goals: a contributor reward banked on the contributor's own thread
         ItemBounty_Silas,                   // item bounties: the Projection of Silas speaks, bows and leaves, or a stale one left behind is removed on its own thread
         AugGems_Prompt,                     // augmentation gems: the Yes / No for a gem use or /usegems, on the world queue once the luminance NPC's gems are re-read
+        AugGems_Deliver,                    // augmentation gems: a kill's gems for a corpse that never came (or could not be placed), on their earner's thread
+        AugGems_Refresh,                    // augmentation gems: the hunting card sent again once a picked-up gem is in the pack
     }
     public static class ActionTypeConverter
     {

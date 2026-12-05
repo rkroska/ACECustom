@@ -894,6 +894,10 @@ namespace ACE.Server.Managers.ZoneControl
                     SchoolGems.AutoGain(player, cfg, killTier, row, kills, drop);
                 // this kill's gems to its corpse (or, if the corpse is already made, to the player)
                 AugGems.Hand(player, victim, drop);
+                // what the NEXT kill can earn, read after the hand-off: gems still on their way to the corpse count only once they
+                // are picked up, gems handed straight to the pack count now (CodeRabbit #662)
+                if (drop != null)
+                    tierDone = AugRoll.TierDone(player, cfg, killTier);
                 var canStillEarn = on && !tierDone && (pool || roll || !RollsDone(player, row));
 
                 PushHuntState(player, full);
@@ -1319,6 +1323,28 @@ namespace ACE.Server.Managers.ZoneControl
         internal static string SoFar(string school, long count, long end) => count >= end ? $"{school} {count:N0} (full)" : $"{school} {count:N0} of {end:N0}";
 
         /// <summary>
+        /// One aug in "This tier so far" with the gems the player carries: its applied <paramref name="count"/> against the tier's
+        /// <paramref name="end"/>, and when carried gems still add to it (<paramref name="withGems"/> = the count once they are
+        /// used, AugGems.EarnCounts) how much, and whether that fills the tier - they already count toward its end, so kills stop
+        /// rolling for an aug they fill (CodeRabbit #662). Pure, tested.
+        /// </summary>
+        internal static string SoFarWithGems(string school, long count, long withGems, long end)
+        {
+            if (count >= end || withGems <= count)
+                return SoFar(school, count, end);
+            return $"{school} {count:N0} of {end:N0} (+{withGems - count:N0} in your gems{(withGems >= end ? ": full" : "")})";
+        }
+
+        /// <summary>"This tier so far" for /aug: every aug's applied count against the tier's end, with the player's own carried
+        /// gems that still add shown apart (SoFarWithGems).</summary>
+        internal static string SoFarLine(Player player, Config cfg, int tier)
+        {
+            var counters = AugPool.Counters;
+            var withGems = AugGems.EarnCounts(player, cfg);
+            return string.Join(", ", counters.Select((c, i) => SoFarWithGems(c.Name, c.Power(player), withGems[i], AugPool.Target(cfg, tier, c))));
+        }
+
+        /// <summary>
         /// The "Hunting rewards this week" block of /aug (owner-trimmed 2026-11-22). Example at T15:
         ///   Hunting rewards this week:
         ///     Each reward adds 1 to Creature, Item or Life at random. Attack school gems drop on their own
@@ -1358,8 +1384,12 @@ namespace ACE.Server.Managers.ZoneControl
             // a kill roll tier with Creature / Item / Life full (Enlightenment holds the player here): no chance left, no odds
             if (on && AugRoll.IsOn(row) && AugRoll.TierDone(player, cfg, own))
             {
-                lines.Add("Hunting rewards: none here - Creature, Item and Life are full for this tier.");
-                lines.Add($"  This tier so far: {string.Join(", ", AugPool.Counters.Select(c => SoFar(c.Name, c.Power(player), AugPool.Target(cfg, own, c))))}.");
+                // full only once the gems the player carries are used: say so, the counts below are still the applied ones
+                // (CodeRabbit #662)
+                lines.Add(AugGems.CilFullWithoutGems(player, cfg, own)
+                    ? "Hunting rewards: none here - Creature, Item and Life are full for this tier."
+                    : "Hunting rewards: none here - the gems you carry fill Creature, Item and Life for this tier (/usegems uses them).");
+                lines.Add($"  This tier so far: {SoFarLine(player, cfg, own)}.");
                 return lines;
             }
             // the T11-T14 kill roll (2026-11-28): one chance a kill, no week
@@ -1367,7 +1397,7 @@ namespace ACE.Server.Managers.ZoneControl
             {
                 lines.Add("Hunting rewards:");
                 lines.Add($"  Each kill here has a 1 in {row.RollOdds:N0} chance to add 1 to one of your seven augmentations{RollPickNote(cfg)}. No weekly limit.");
-                lines.Add($"  This tier so far: {string.Join(", ", AugPool.Counters.Select(c => SoFar(c.Name, c.Power(player), AugPool.Target(cfg, own, c))))}."
+                lines.Add($"  This tier so far: {SoFarLine(player, cfg, own)}."
                     + TierEndNote(player, cfg, own));
                 return lines;
             }
@@ -1395,7 +1425,7 @@ namespace ACE.Server.Managers.ZoneControl
                 var startC = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
                 var (whenC, leftC) = NextResetParts(cfg, wkC > 0 ? startC : 0);
                 lines.Add($"  Week resets {whenC} (in {leftC}).");
-                lines.Add($"  This tier so far: {string.Join(", ", AugPool.Counters.Select(c => SoFar(c.Name, c.Power(player), AugPool.Target(cfg, own, c))))}."
+                lines.Add($"  This tier so far: {SoFarLine(player, cfg, own)}."
                     + TierEndNote(player, cfg, own));
                 return lines;
             }
@@ -1424,7 +1454,7 @@ namespace ACE.Server.Managers.ZoneControl
                 var start = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
                 var (whenR, leftR) = NextResetParts(cfg, wk > 0 ? start : 0);
                 lines.Add($"  Week resets {whenR} (in {leftR}).");
-                lines.Add($"  This tier so far: {string.Join(", ", AugPool.Counters.Select(c => SoFar(c.Name, c.Power(player), AugPool.Target(cfg, own, c))))}."
+                lines.Add($"  This tier so far: {SoFarLine(player, cfg, own)}."
                     + TierEndNote(player, cfg, own));
                 return lines;
             }
@@ -1462,7 +1492,7 @@ namespace ACE.Server.Managers.ZoneControl
             // each school's count against where this tier ends (owner 2026-11-22): always true, also after the own tier changed
             // and came back (the roll counts restart then, so "312 of 500 rolls" would read as 0 of 500 with only 188 to go)
             if (pool)
-                lines.Add($"  This tier so far: {string.Join(", ", AugPool.Counters.Select(c => SoFar(c.Name, c.Power(player), AugPool.Target(cfg, own, c))))}."
+                lines.Add($"  This tier so far: {SoFarLine(player, cfg, own)}."
                     + TierEndNote(player, cfg, own));
             else if (on)
                 lines.Add($"  This tier so far: {string.Join(", ", DripSchools.Select(s => SoFar(s.Name, s.Count(player), DripCeiling(cfg, own, s))))}."

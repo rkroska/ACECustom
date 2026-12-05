@@ -32,6 +32,9 @@ namespace ACE.Server.Managers.ZoneControl
     ///     end of the gem's own tier (Ceiling); one that can never add anything again crumbles, and so does anyone else's;
     ///   - while gems drop, the rewards decide with each aug's count PLUS the earner's own carried gems of it (EarnCounts): an
     ///     aug whose gems already fill the tier is full, exactly as if they had been used;
+    ///   - gems the corpse never gets - no corpse, a full one, one placed nowhere, a creature gone before its corpse is made -
+    ///     go to their earner instead: the pack, or the earner's feet when it is full (Hand, AddToCorpse, RescueFromCorpse,
+    ///     OnVictimGone);
     ///   - gems stack to 1,000 with one earner and tier per stack (the stacking of PR #624);
     ///   - using a gem, or every gem with /usegems, asks Yes / No first and says what the gems save: the luminance the luminance
     ///     NPC would charge for the same augs bought one 1x gem at a time from the player's count (its own price rule, read from
@@ -96,6 +99,11 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>What a retired gem (an unstamped one) says when used (owner 2026-11-22). It stays put.</summary>
         public const string RetiredGemLine = "This gem is no longer used. Its power now lives in your augmentations.";
+
+        /// <summary>Text the client shows, made printable 7-bit ASCII: any other character - control characters such as a
+        /// carriage return included - becomes '?' (a player name can hold them, and the appraisal panel cannot draw them).
+        /// Pure, tested.</summary>
+        public static string AsciiOnly(string text) => text == null ? null : new string(text.Select(c => c >= ' ' && c <= '~' ? c : '?').ToArray());
 
         // ---- the stamp -------------------------------------------------------------------------------------------------
 
@@ -180,7 +188,7 @@ namespace ACE.Server.Managers.ZoneControl
             to.SetProperty(PropertyInt.EarnedGemTier, stamp.Value.Tier);
             var earnedBy = from.GetProperty(PropertyString.LongDesc);
             if (earnedBy != null)
-                to.SetProperty(PropertyString.LongDesc, earnedBy);
+                to.SetProperty(PropertyString.LongDesc, AsciiOnly(earnedBy));
             if (to.Name != from.Name)
                 to.Name = from.Name;
         }
@@ -286,13 +294,14 @@ namespace ACE.Server.Managers.ZoneControl
             public long Count;
         }
 
-        /// <summary>Guards Creature.PendingAugGems / AugGemsClosed between the killer's thread (Hand) and the victim's (AddToCorpse).</summary>
+        /// <summary>Guards Creature.PendingAugGems / AugGemsClosed between the killer's thread (Hand) and the victim's (AddToCorpse,
+        /// OnVictimGone).</summary>
         private static readonly object HandLock = new object();
 
         /// <summary>
         /// The end of a kill's credit (TriuneEarning.Credit, the killer's thread): this kill's gems go to the corpse, which the
-        /// victim's thread fills after the death animation. A credit that runs after that (another thread's queue), or a
-        /// death that makes no loot, hands them to the player instead.
+        /// victim's thread fills after the death animation. A credit that runs after that (another thread's queue), a victim
+        /// already gone, or a creature that makes no corpse at all hands them to the player instead.
         /// </summary>
         public static void Hand(Player player, Creature victim, Drop drop)
         {
@@ -307,9 +316,9 @@ namespace ACE.Server.Managers.ZoneControl
                     specs.Add(new GemSpec { Kind = i, Tier = drop.Tier, Earner = player.Guid.Full, EarnerName = player.Name, Count = n });
             }
 
-            // a generator's no-corpse spawn makes no loot at all (Creature.CreateCorpse): its gems go to the player
-            var noLoot = victim == null || (victim.NoCorpse && victim.GetProperty(PropertyBool.GeneratorNoCorpse) == true);
-            if (!noLoot)
+            // a no-corpse creature (Creature.CreateCorpse: its loot goes on the ground, or nowhere for a generator's no-corpse
+            // spawn): its gems go to the player instead (CodeRabbit #662)
+            if (victim != null && !victim.NoCorpse)
             {
                 lock (HandLock)
                 {
@@ -321,64 +330,144 @@ namespace ACE.Server.Managers.ZoneControl
                 }
             }
 
-            GiveToPlayer(player, specs);
+            GiveToPlayer(player, specs.SelectMany(MakeGems));
         }
 
         /// <summary>
         /// Called from Creature.GenerateTreasure (the victim's thread) as the corpse is filled: the gems the killer's credit
-        /// handed over. No corpse (a no-corpse creature): onto the ground with the rest of its loot. A full corpse: onto the
-        /// ground beside it, never lost.
+        /// handed over go into it. Any it cannot take - a full corpse, or no corpse at all - go to their earner instead
+        /// (CodeRabbit #662). A corpse that then cannot enter the world gives them back too (RescueFromCorpse).
         /// </summary>
-        public static void AddToCorpse(Creature victim, Corpse corpse, List<WorldObject> droppedItems)
+        public static void AddToCorpse(Creature victim, Corpse corpse)
         {
-            if (victim == null)
-                return;
-
-            List<GemSpec> specs;
-            lock (HandLock)
-            {
-                victim.AugGemsClosed = true;   // a credit that runs after this hands its gems to the player
-                specs = victim.PendingAugGems;
-                victim.PendingAugGems = null;
-            }
+            var specs = Close(victim);
             if (specs == null)
                 return;
 
-            try
+            foreach (var earner in specs.GroupBy(s => s.Earner))
             {
-                foreach (var gem in specs.SelectMany(MakeGems))
+                List<WorldObject> left = null;
+                try
                 {
-                    if (corpse != null && corpse.TryAddToInventory(gem))
-                        continue;
-                    if (corpse == null && droppedItems != null)
+                    foreach (var gem in earner.SelectMany(MakeGems))
                     {
-                        droppedItems.Add(gem);
-                        continue;
-                    }
-                    if (victim.Location != null)
-                    {
-                        log.Warn($"[AugGems] {corpse?.Name} is full - {gem.Name} x{gem.StackSize ?? 1} goes on the ground beside it");
-                        gem.Location = new Position(victim.Location);
-                        LandblockManager.AddObject(gem);
-                    }
-                    else
-                    {
-                        log.Error($"[AugGems] {gem.Name} x{gem.StackSize ?? 1} for {Stamp(gem)?.Earner:X8} could not be placed anywhere");
-                        gem.Destroy();
+                        if (corpse == null || !corpse.TryAddToInventory(gem))
+                            (left ??= new List<WorldObject>()).Add(gem);
                     }
                 }
-            }
-            catch (Exception ex)
-            {
-                log.Error($"[AugGems] AddToCorpse for {victim.Name}: {ex}");
+                catch (Exception ex)
+                {
+                    log.Error($"[AugGems] AddToCorpse for {victim.Name}: {ex}");
+                }
+                if (left != null)
+                    Deliver(earner.Key, victim.Name, null, left);
             }
         }
 
-        /// <summary>The gems for the player's pack (the killer's thread); a full pack drops them at their feet.</summary>
-        private static void GiveToPlayer(Player player, List<GemSpec> specs)
+        /// <summary>
+        /// The victim leaves the world (Creature.Destroy, its own thread). Normally its corpse took the gems first and this finds
+        /// nothing. Gems still waiting for a corpse that will never be made - a death emote that deleted the creature (its
+        /// corpse action is then dropped), a landblock unloaded during the death animation, an Olthoi killer's corpse - go to
+        /// their earner instead (CodeRabbit #662), and a credit that runs after this hands its gems to the player.
+        /// </summary>
+        public static void OnVictimGone(Creature victim)
+        {
+            var specs = Close(victim);   // the usual case: the corpse already took them, and this finds the list empty
+            if (specs == null)
+                return;
+
+            foreach (var earner in specs.GroupBy(s => s.Earner))
+                Deliver(earner.Key, victim.Name, earner.ToList(), null);
+        }
+
+        /// <summary>
+        /// A monster corpse that could enter the world neither at the death spot nor at the killer's feet (Creature.CreateCorpse,
+        /// the victim's thread): its earned gems come back out and go to their earners, not onto a corpse nobody can reach
+        /// (CodeRabbit #662). A corpse that entered the world keeps them.
+        /// </summary>
+        public static void RescueFromCorpse(Corpse corpse)
+        {
+            if (corpse == null)
+                return;
+
+            List<WorldObject> gems;
+            try
+            {
+                gems = corpse.Inventory.Values.Where(w => IsAugGem(w) && Stamp(w) != null).ToList();
+                gems.RemoveAll(g => !corpse.TryRemoveFromInventory(g.Guid));
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[AugGems] RescueFromCorpse for {corpse.Name}: {ex}");
+                return;
+            }
+
+            foreach (var earner in gems.GroupBy(g => Stamp(g).Value.Earner))
+                Deliver(earner.Key, corpse.Name, null, earner.ToList());
+        }
+
+        /// <summary>Closes a victim's gem list (a credit after this hands its gems to the player) and takes what waits in it.</summary>
+        private static List<GemSpec> Close(Creature victim)
+        {
+            if (victim == null)
+                return null;
+            lock (HandLock)
+            {
+                victim.AugGemsClosed = true;
+                var specs = victim.PendingAugGems;
+                victim.PendingAugGems = null;
+                return specs;
+            }
+        }
+
+        /// <summary>
+        /// Gems for their earner - still to be made (<paramref name="specs"/>) or already made (<paramref name="made"/>) - given
+        /// on the earner's own thread (now when the calling thread owns them, else the world queue), then the hunting card sent
+        /// again: carried gems count toward it. An earner who logged off in the seconds since the kill gets none (Undelivered).
+        /// </summary>
+        private static void Deliver(uint earner, string from, List<GemSpec> specs, List<WorldObject> made)
+        {
+            var player = PlayerManager.GetOnlinePlayer(earner);
+            if (player == null)
+            {
+                Undelivered(earner, from, specs, made);
+                return;
+            }
+
+            LandblockManager.RunOnThreadFor(player, ActionType.AugGems_Deliver, () =>
+            {
+                try
+                {
+                    // the world queue runs this later: still the same character online?
+                    if (!ReferenceEquals(PlayerManager.GetOnlinePlayer(earner), player))
+                    {
+                        Undelivered(earner, from, specs, made);
+                        return;
+                    }
+                    GiveToPlayer(player, made ?? specs.SelectMany(MakeGems));
+                    TriuneEarning.PushHuntState(player, full: false);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[AugGems] delivering the gems from {from} to {player.Name}: {ex}");
+                }
+            });
+        }
+
+        /// <summary>Gems for an earner who is no longer online: logged, and any already made are destroyed (never placed).</summary>
+        private static void Undelivered(uint earner, string from, List<GemSpec> specs, List<WorldObject> made)
+        {
+            var count = made != null ? made.Sum(g => (long)(g.StackSize ?? 1)) : specs?.Sum(s => s.Count) ?? 0;
+            log.Warn($"[AugGems] {count} gem(s) from {from} for 0x{earner:X8} not delivered: the earner is offline");
+            made?.ForEach(g => g.Destroy());
+        }
+
+        /// <summary>The gems for the player's pack (the player's own thread); a full pack drops them at their feet. One that can go
+        /// neither place is logged.</summary>
+        private static void GiveToPlayer(Player player, IEnumerable<WorldObject> gems)
         {
             var any = false;
-            foreach (var gem in specs.SelectMany(MakeGems))
+            foreach (var gem in gems)
             {
                 any = true;
                 if (player.TryCreateInInventoryWithNetworking(gem))
@@ -386,13 +475,11 @@ namespace ACE.Server.Managers.ZoneControl
                 if (player.Location != null && player.CurrentLandblock != null)
                 {
                     gem.Location = new Position(player.Location);
-                    LandblockManager.AddObject(gem);
+                    if (LandblockManager.AddObject(gem))
+                        continue;
                 }
-                else
-                {
-                    log.Error($"[AugGems] {gem.Name} x{gem.StackSize ?? 1} for {player.Name} could not be placed anywhere");
-                    gem.Destroy();
-                }
+                log.Error($"[AugGems] {gem.Name} x{gem.StackSize ?? 1} for {player.Name} could not be placed anywhere");
+                gem.Destroy();
             }
             if (any)
                 player.SendMessage("Your augmentation gems from that kill came straight to you.", ChatMessageType.Broadcast);
@@ -416,7 +503,7 @@ namespace ACE.Server.Managers.ZoneControl
                 var size = gem is Stackable ? StackSizes(left, gem.MaxStackSize ?? 1)[0] : 1;
                 gem.AllowedActivator = spec.Earner;
                 gem.SetProperty(PropertyInt.EarnedGemTier, spec.Tier);
-                gem.SetProperty(PropertyString.LongDesc, $"Earned by {spec.EarnerName}.");
+                gem.SetProperty(PropertyString.LongDesc, $"Earned by {AsciiOnly(spec.EarnerName)}.");
                 if (gem.Name != kind.GemName)
                     gem.Name = kind.GemName;
                 if (size > 1)
@@ -668,6 +755,9 @@ namespace ACE.Server.Managers.ZoneControl
                 return true;
             }
 
+            // no floor at use (PR #662): a T15+ attack-skill gem had its floor checked when it dropped, as the +1 it stands for
+            // did, and kill-roll gems never had one (a T16 roll gives War gems below 4,000, as it gave +1s there). A floor here
+            // would refuse some of those and make the order gems are used in matter
             if (kind.Aug.Power(player) < Ceiling(TriuneEarning.Current, stamp.Tier, kind))
                 return false;
 
@@ -693,14 +783,16 @@ namespace ACE.Server.Managers.ZoneControl
             var confirm = new Confirmation_Custom(player.Guid, (response, _) =>
             {
                 if (response)
-                    UseOne(player, gemGuid, i);
+                    UseOne(player, gemGuid, i, stored);
             });
             if (!player.ConfirmationManager.EnqueueSend(confirm, text))
                 player.SendWeenieError(WeenieError.ConfirmationInProgress);
         }
 
-        /// <summary>Yes on one gem: every check again, then the gem is used up BEFORE its +1, so a failed take never gives one.</summary>
-        private static void UseOne(Player player, uint gemGuid, int i)
+        /// <summary>Yes on one gem: every check again, then the gem is used up BEFORE its +1, so a failed take never gives one.
+        /// A count that moved since the box was shown (the price it quoted, <paramref name="quotedFrom"/>, no longer holds) asks
+        /// again with the new price instead.</summary>
+        private static void UseOne(Player player, uint gemGuid, int i, long quotedFrom)
         {
             var gem = player.FindObject(gemGuid, Player.SearchLocations.MyInventory);
             if (gem == null || IndexOfGem(gem.WeenieClassId) != i || Stamp(gem) == null)
@@ -711,18 +803,26 @@ namespace ACE.Server.Managers.ZoneControl
             if (!Usable(player, gem) || Crumbled(player, gem, i))
                 return;
 
+            var kind = Kinds[i];
+            if ((player.GetProperty(kind.Aug.AugProperty) ?? 0) != quotedFrom)
+            {
+                player.SendMessage($"Your {kind.Name} augmentations changed while the box was open - here is the new price.", ChatMessageType.Broadcast);
+                ReloadPricesThen(player, new[] { kind }, () => PromptOne(player, gemGuid, i));
+                return;
+            }
+
             if (!player.TryConsumeFromInventoryWithNetworking(gem, 1))
             {
                 player.SendMessage("Failed to use the gem. Please try again.", ChatMessageType.Broadcast);
                 return;
             }
 
-            var kind = Kinds[i];
             // the stored count + 1: power also adds a retired counter still held, which is never written back
             var newCount = (player.GetProperty(kind.Aug.AugProperty) ?? 0) + 1;
             player.SetProperty(kind.Aug.AugProperty, newCount);
             AugPool.SendCount(player, kind.Aug.AugProperty, newCount);
             player.SendMessage($"Your {kind.Name} augmentations grow to {Num(newCount)}.", ChatMessageType.Broadcast);
+            TriuneEarning.PushHuntState(player, full: false);
         }
 
         // ---- /usegems ---------------------------------------------------------------------------------------------------------
@@ -917,6 +1017,7 @@ namespace ACE.Server.Managers.ZoneControl
                 player.SendMessage($"{Num(foreign)} gem{(foreign == 1 ? "" : "s")} earned by someone else crumbled.", ChatMessageType.Broadcast);
             if (failed > 0)
                 player.SendMessage($"{Num(failed)} gem{(failed == 1 ? "" : "s")} could not be used - type /usegems again.", ChatMessageType.Broadcast);
+            TriuneEarning.PushHuntState(player, full: false);
         }
 
         // ---- pickup (the player's thread) -------------------------------------------------------------------------------
@@ -969,6 +1070,20 @@ namespace ACE.Server.Managers.ZoneControl
             }
         }
 
+        /// <summary>
+        /// The player's own earned gem moves into their pack from outside it (a pickup, a loot merge or split: Player_Inventory).
+        /// Carried gems count toward the hunting card's numbers (EarnCounts), so the card is sent again once the move is done -
+        /// queued behind the inventory action this is called from - as after a kill (CodeRabbit #662).
+        /// </summary>
+        public static void RefreshCardSoon(Player player, WorldObject item)
+        {
+            if (player == null || !IsAugGem(item) || Stamp(item)?.Earner != player.Guid.Full || !TriuneEarning.Current.GemsAsLoot)
+                return;
+            var chain = new ActionChain();
+            chain.AddAction(player, ActionType.AugGems_Refresh, () => TriuneEarning.PushHuntState(player, full: false));
+            chain.EnqueueChain();
+        }
+
         /// <summary>The /aug line for the earned gems a player carries (their own), or null when they carry none.</summary>
         public static string CarriedLine(Player player)
         {
@@ -988,6 +1103,15 @@ namespace ACE.Server.Managers.ZoneControl
             return "Augmentation gems in your pack: "
                 + string.Join(", ", Enumerable.Range(0, Kinds.Length).Where(i => counts[i] > 0).Select(i => $"{Kinds[i].Name} {Num(counts[i])}"))
                 + ". /usegems uses them all.";
+        }
+
+        /// <summary>Are Creature, Item and Life at the tier's end by their applied counts alone, without the gems the player
+        /// carries (AugRoll.TierDone counts those)? For /aug: a tier that only carried gems fill says so.</summary>
+        public static bool CilFullWithoutGems(Player player, TriuneEarning.Config cfg, int tier)
+        {
+            var counters = AugPool.Counters;
+            var open = AugRoll.OpenMask(counters.Select(c => c.Power(player)).ToArray(), counters.Select(c => AugPool.Target(cfg, tier, c)).ToArray());
+            return AugRoll.CilDone(open, counters);
         }
 
         // ---- login ------------------------------------------------------------------------------------------------------------

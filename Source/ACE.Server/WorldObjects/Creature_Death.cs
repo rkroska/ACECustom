@@ -26,11 +26,12 @@ namespace ACE.Server.WorldObjects
         private bool onDeathEntered = false;
 
         /// <summary>Earned augmentation gems (owner 2026-12-04, 'gemloot on'): the gems the killer's credit made for this death,
-        /// waiting for the corpse (AugGems.Hand fills it, AugGems.AddToCorpse empties it into the corpse). Guarded by AugGems'
-        /// lock. Not saved.</summary>
+        /// waiting for the corpse (AugGems.Hand fills it, AugGems.AddToCorpse empties it into the corpse - or, when the creature
+        /// leaves without one, AugGems.OnVictimGone to the earner). Guarded by AugGems' lock. Not saved.</summary>
         internal List<ACE.Server.Managers.ZoneControl.AugGems.GemSpec> PendingAugGems;
 
-        /// <summary>True once the corpse has taken this death's gems: a credit that runs later hands its gems to the player.</summary>
+        /// <summary>True once the corpse (or the creature's Destroy) has taken this death's gems: a credit that runs later hands
+        /// its gems to the player.</summary>
         internal bool AugGemsClosed;
 
         /// <summary>
@@ -818,16 +819,16 @@ namespace ACE.Server.WorldObjects
         /// <summary>
         /// Second try for a monster corpse that physics refused at the death spot: place it at the killing
         /// player's position, same landblock and same layer only. Runs only on the failure path, so a corpse
-        /// that spawns normally is never moved. Loot rights (KillerId) are unchanged.
+        /// that spawns normally is never moved. Loot rights (KillerId) are unchanged. True when the corpse entered the world.
         /// </summary>
-        private void TrySpawnCorpseAtKiller(Corpse corpse, DamageHistoryInfo killer)
+        private bool TrySpawnCorpseAtKiller(Corpse corpse, DamageHistoryInfo killer)
         {
             if (corpse.Location == null || killer?.TryGetPetOwnerOrAttacker() is not Player looter || looter.Location == null)
-                return;
+                return false;
 
             if (looter.Location.LandblockId.Landblock != corpse.Location.LandblockId.Landblock
                 || VariationManager.NormalizeBase(looter.Location.Variation) != VariationManager.NormalizeBase(corpse.Location.Variation))
-                return;
+                return false;
 
             var original = corpse.Location;
             corpse.Location = new Position(looter.Location) { Variation = original.Variation };
@@ -836,9 +837,12 @@ namespace ACE.Server.WorldObjects
                 corpse.PhysicsObj.Velocity = System.Numerics.Vector3.Zero;
 
             if (corpse.EnterWorld())
+            {
                 log.Warn($"[CORPSE] {corpse.Name} (0x{corpse.Guid}) could not spawn at {original}; placed at {looter.Name}'s position {corpse.Location} instead");
-            else
-                log.Warn($"[CORPSE] {corpse.Name} (0x{corpse.Guid}) could not spawn at {original} or at {looter.Name}'s position {corpse.Location}");
+                return true;
+            }
+            log.Warn($"[CORPSE] {corpse.Name} (0x{corpse.Guid}) could not spawn at {original} or at {looter.Name}'s position {corpse.Location}");
+            return false;
         }
 
         /// <summary>
@@ -1117,8 +1121,13 @@ namespace ACE.Server.WorldObjects
 
             // Monster corpses only: when the death spot can't hold the corpse (e.g. a large model wedged into a wall),
             // retry once at the killing player's feet so the loot isn't lost. Player corpses keep the old behaviour.
-            if (!corpse.EnterWorld() && player == null)
-                TrySpawnCorpseAtKiller(corpse, killer);
+            var placed = corpse.EnterWorld();
+            if (!placed && player == null)
+                placed = TrySpawnCorpseAtKiller(corpse, killer);
+
+            // placed nowhere: the earned augmentation gems inside go to their earners instead (CodeRabbit #662)
+            if (!placed && player == null)
+                ACE.Server.Managers.ZoneControl.AugGems.RescueFromCorpse(corpse);
 
             if (player != null)
             {
@@ -1670,8 +1679,8 @@ namespace ACE.Server.WorldObjects
             InjectZoneBonusCurrency(zoneLoot, killer, corpse, droppedItems);
 
             // Earned augmentation gems (owner 2026-12-04, 'gemloot on'): the gems the killer's credit handed over for this death,
-            // into the corpse (no corpse: onto the ground with the loot above)
-            ACE.Server.Managers.ZoneControl.AugGems.AddToCorpse(this, corpse, droppedItems);
+            // into the corpse (no corpse, or a full one: to their earner, not onto the ground here)
+            ACE.Server.Managers.ZoneControl.AugGems.AddToCorpse(this, corpse);
 
             return droppedItems;
         }

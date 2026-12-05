@@ -385,5 +385,33 @@ namespace ACE.Server.Tests
             Assert.AreEqual("None of your gems can add anything more.\n1 gem can add nothing more and will crumble.", AugGems.AllGemsText(0, 0, 0, 1, 0));
             AssertAscii(AugGems.RetiredGemLine);
         }
+
+        [TestMethod]
+        public void A_Gem_Names_Its_Earner_In_Plain_Ascii()
+        {
+            // the appraisal panel shows "Earned by <name>." - a name the client cannot draw is made ASCII (CodeRabbit #662)
+            Assert.AreEqual("Nerd Parade", AugGems.AsciiOnly("Nerd Parade"));
+            Assert.AreEqual("Ren?e", AugGems.AsciiOnly("Ren\u00e9e"), "one character the client cannot draw: one '?'");
+            Assert.AreEqual("x??", AugGems.AsciiOnly("x\U0001F600"), "an emoji is two UTF-16 units");
+            Assert.AreEqual("a?b?c", AugGems.AsciiOnly("a\rb\nc"), "no control characters either");
+            Assert.AreEqual(" ~", AugGems.AsciiOnly(" ~"), "the printable ends stay");
+            Assert.IsNull(AugGems.AsciiOnly(null));
+            AssertAscii(AugGems.AsciiOnly("Gr\u00fcn \u2014 \u00d7 \u2026"));
+        }
+
+        [TestMethod]
+        public void Aug_Shows_Applied_Counts_And_Carried_Gems_Apart()
+        {
+            ItemBountiesTests.InCulture("en-US", () =>
+            {
+                // CodeRabbit #662's case: Creature at 6,499 of T15's 6,500 with one usable gem carried - full, but not applied yet
+                Assert.AreEqual("Creature 6,499 of 6,500 (+1 in your gems: full)", TriuneEarning.SoFarWithGems("Creature", 6_499, 6_500, 6_500));
+                Assert.AreEqual("Item 4,000 of 4,500 (+12 in your gems)", TriuneEarning.SoFarWithGems("Item", 4_000, 4_012, 4_500));
+                Assert.AreEqual("Life 4,000 of 4,500", TriuneEarning.SoFarWithGems("Life", 4_000, 4_000, 4_500), "no gems: as before");
+                Assert.AreEqual("War 5,000 (full)", TriuneEarning.SoFarWithGems("War", 5_000, 5_003, 5_000), "full by applied count: as before");
+                Assert.AreEqual(TriuneEarning.SoFar("Void", 3_100, 4_500), TriuneEarning.SoFarWithGems("Void", 3_100, 3_100, 4_500));
+                AssertAscii(TriuneEarning.SoFarWithGems("Creature", 6_499, 6_500, 6_500));
+            });
+        }
     }
 }
