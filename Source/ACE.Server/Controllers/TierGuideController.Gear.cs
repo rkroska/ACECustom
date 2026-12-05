@@ -339,7 +339,10 @@ namespace ACE.Server.Controllers
                     weightsFrom ??= rp;
                 }
                 var odds = byRank.Count > 0 ? byRank.Min(r => r.OneIn) : 0;
-                var weights = GearEssences.BagWeights(weightsFrom ?? p, true).Select(b => (b.Wcid, W: double.IsFinite(b.Weight) ? Math.Max(0.0, b.Weight) : 0.0)).ToList();
+                // a bag whose item is missing from the world database can never be made (the drop is logged and lost), so it is not listed
+                var weights = GearEssences.BagWeights(weightsFrom ?? p, true)
+                    .Where(b => DatabaseManager.World.GetCachedWeenie(b.Wcid) != null)
+                    .Select(b => (b.Wcid, W: double.IsFinite(b.Weight) ? Math.Max(0.0, b.Weight) : 0.0)).ToList();
                 var total = weights.Sum(b => b.W);
                 var (up, down, topIndex) = GearEssences.TemperingSettings(p, t);
                 var mad = GearEssences.MadnessSettingsFrom(p, t);
