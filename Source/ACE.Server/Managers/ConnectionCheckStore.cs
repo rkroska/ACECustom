@@ -71,6 +71,13 @@ namespace ACE.Server.Managers
                 return Find(token, now)?.AccountId;
         }
 
+        /// <summary>Whether the link can still be downloaded. Counts nothing.</summary>
+        public bool CanDownload(string token, DateTime now)
+        {
+            lock (sync)
+                return Find(token, now) is { } link && link.Downloads < MaxDownloadsPerLink;
+        }
+
         /// <summary>Counts a download of the link; false when it is unknown, expired or used up.</summary>
         public bool TryDownload(string token, DateTime now)
         {

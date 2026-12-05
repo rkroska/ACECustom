@@ -80,7 +80,9 @@ namespace ACE.Server.Controllers
         [HttpGet("download")]
         public IActionResult Download([FromQuery] string token)
         {
-            var bytes = Enabled ? Program() : null;
+            // the link is checked before the program is loaded (a mismatched file is re-read and hashed on every try), and
+            // counted only once there is a program to send
+            var bytes = Enabled && Store.CanDownload(token, DateTime.UtcNow) ? Program() : null;
             if (bytes == null || !Store.TryDownload(token, DateTime.UtcNow))
                 return NotFound("This download link has expired. Get a new one from your Connection History page.");
             Response.Headers["Cache-Control"] = "no-store";

@@ -60,8 +60,13 @@ namespace ACE.Server.Tests
             Assert.IsNull(store.Issue(7, Now.AddMinutes(1)));
             Assert.IsNotNull(store.Issue(8, Now.AddMinutes(1)));
 
+            Assert.IsFalse(store.CanDownload("not-a-link", Now));
             for (var i = 0; i < ConnectionCheckStore.MaxDownloadsPerLink; i++)
+            {
+                Assert.IsTrue(store.CanDownload(token, Now.AddMinutes(1)), "asking counts nothing");
                 Assert.IsTrue(store.TryDownload(token, Now.AddMinutes(1)));
+            }
+            Assert.IsFalse(store.CanDownload(token, Now.AddMinutes(1)));
             Assert.IsFalse(store.TryDownload(token, Now.AddMinutes(1)));
 
             Assert.IsNotNull(store.Issue(7, Now.AddMinutes(11)));
