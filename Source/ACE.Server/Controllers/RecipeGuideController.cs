@@ -705,9 +705,12 @@ namespace ACE.Server.Controllers
                 RewardTimer best = null;
                 foreach (var (name, npcWide) in walk.Stamped)
                 {
-                    if (!quests.TryGetValue(name, out var q) || (q.MinDelta == 0 && (q.MaxSolves <= 0 || erased.Contains(name))))
+                    if (!quests.TryGetValue(name, out var q))
                         continue;
-                    int? maxSolves = q.MaxSolves > 0 ? q.MaxSolves : null;
+                    // A solve limit that a script can reset is not a limit on the reward; only the wait is left.
+                    int? maxSolves = q.MaxSolves > 0 && !erased.Contains(name) ? q.MaxSolves : null;
+                    if (q.MinDelta == 0 && maxSolves == null)
+                        continue;
                     if (best != null && (q.MinDelta < best.Seconds || (q.MinDelta == best.Seconds && (maxSolves ?? int.MaxValue) >= (best.MaxSolves ?? int.MaxValue))))
                         continue;
                     var scope = npcWide ? "everyone" : walk.AccountChecked.Contains(name) ? "account" : walk.IpChecked.Contains(name) ? "ip" : "character";

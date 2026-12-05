@@ -139,7 +139,7 @@ function EnlightenmentLadder({ bands, onOpen, admin }: { bands: EnlightenmentBan
                 Level {b.minLevel}{b.maxLevel ? `-${b.maxLevel}` : '+'}
               </div>
               <div className="flex items-center gap-2 flex-wrap min-w-0">
-                <ItemChip item={b.item} onOpen={onOpen} />
+                <div><ItemChip item={b.item} onOpen={onOpen} /></div>
                 <span className="text-xs text-neutral-400">
                   level minus {b.countMinus} ({first} for level {b.minLevel}{b.maxLevel ? `, ${b.maxLevel - b.countMinus} for level ${b.maxLevel}` : ''})
                 </span>
@@ -463,10 +463,10 @@ function TurnInCard({ turnIn: t, current, onOpen }: { turnIn: TurnIn; current: n
 /** "Once every 20h per character", "Up to 10 times per account", "Once only". */
 function timerText(timer: NonNullable<TurnIn['timer']>) {
   const who = { character: ' per character', account: ' per account', ip: ' per IP address', everyone: ', shared by all players' }[timer.scope]
+  // With a single solve the wait never comes into play.
+  if (timer.maxSolves === 1) return `Once only${who}`
   const wait = timer.seconds > 0 ? `Once every ${duration(timer.seconds)}` : null
-  const limit = timer.maxSolves === null ? null
-    : timer.maxSolves === 1 ? (wait ? 'once only' : 'Once only')
-    : `${wait ? 'up to' : 'Up to'} ${timer.maxSolves.toLocaleString()} times`
+  const limit = timer.maxSolves === null ? null : `${wait ? 'up to' : 'Up to'} ${timer.maxSolves.toLocaleString()} times`
   return [wait, limit].filter(Boolean).join(', ') + who
 }
 

@@ -13,7 +13,7 @@ export default function BeyondRetailPublicShell({ children }: { children: ReactN
       <header className="h-14 shrink-0 border-b border-neutral-800 bg-neutral-950/90 backdrop-blur flex items-center gap-4 px-4 md:px-8 z-20">
         <Link to="/beyond-retail" className="flex items-center gap-2 min-w-0">
           <img src={logo} alt="" className="w-7 h-7 object-contain" />
-          <span className="font-black tracking-tight text-white truncate">{SERVER_LINKS.serverName}</span>
+          <span className="font-black tracking-tight text-white truncate hidden min-[480px]:inline">{SERVER_LINKS.serverName}</span>
         </Link>
         <nav className="ml-auto flex items-center gap-1 text-xs font-black whitespace-nowrap">
           <Link to="/pets" className="px-2.5 py-1.5 rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-800 hidden sm:inline">Pet Guide</Link>
