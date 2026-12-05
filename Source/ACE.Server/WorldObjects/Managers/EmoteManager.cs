@@ -257,18 +257,30 @@ namespace ACE.Server.WorldObjects.Managers
 
         /// <summary>
         /// Checked both when the gem is used and again inside the confirmation callback (before any
-        /// luminance is spent), because the count can change between prompt and confirm.
+        /// luminance is spent), because the count can change between prompt and confirm. Refuses a buy past the cap, and
+        /// (owner 2026-12-05) a buy of an aug the player still carries earned gems for: the gems go first.
         /// </summary>
         private static bool CheckAugmentationCap(Player player, string school, long currentCount, int augCount)
         {
             var cap = AugmentationCaps[school];
             // one stat (owner 2026-11-22): the count already holds everything earned from kills and gems, so luminance buys
             // stop at the cap however the count got there - and nothing ever lowers a count above it
-            if (currentCount + augCount <= cap)
-                return true;
+            if (currentCount + augCount > cap)
+            {
+                player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You cannot use this gem: adding {augCount} would take you past the {school} augmentation cap of {cap:N0}. You currently have {currentCount:N0}.", ChatMessageType.Broadcast));
+                return false;
+            }
 
-            player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You cannot use this gem: adding {augCount} would take you past the {school} augmentation cap of {cap:N0}. You currently have {currentCount:N0}.", ChatMessageType.Broadcast));
-            return false;
+            // earned gems first: the T11-T14 pool valued each carried gem at the slot it fills as if used, so a buy made under them
+            // would push them up into dearer slots (AugGems.UseGemsFirstLine)
+            var gemsFirst = ACE.Server.Managers.ZoneControl.AugGems.UseGemsFirstLine(player, school);
+            if (gemsFirst != null)
+            {
+                player.Session.Network.EnqueueSend(new GameMessageSystemChat(gemsFirst, ChatMessageType.Broadcast));
+                return false;
+            }
+
+            return true;
         }
 
         /// <summary>

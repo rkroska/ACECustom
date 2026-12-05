@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 
 using log4net;
@@ -32,6 +33,8 @@ namespace ACE.Server.Managers.ZoneControl
     ///     end of the gem's own tier (Ceiling); one that can never add anything again crumbles, and so does anyone else's;
     ///   - while gems drop, the rewards decide with each aug's count PLUS the earner's own carried gems of it (EarnCounts): an
     ///     aug whose gems already fill the tier is full, exactly as if they had been used;
+    ///   - held gems count as used for pay too (owner 2026-12-05): the tier the dip and the rare odds pay a player as
+    ///     (TierHitGate.PayTier, HeldCounts), and a luminance buy of an aug waits until its gems are used (UseGemsFirstLine);
     ///   - gems the corpse never gets - no corpse, a full one, one placed nowhere, a creature gone before its corpse is made -
     ///     go to their earner instead: the pack, or the earner's feet when it is full (Hand, AddToCorpse, RescueFromCorpse,
     ///     OnVictimGone). Gems that cannot reach their earner at all - offline, or no room and no ground - the server holds
@@ -264,6 +267,152 @@ namespace ACE.Server.Managers.ZoneControl
             }
             return counts;
         }
+
+        // ---- held gems count as used: pay and luminance buys (owner 2026-12-05) ----------------------------------------------
+        //
+        // A gem a player holds is a +1 already earned. Two more places read it as used:
+        //   - the tier a player is PAID as (TierHitGate.PayTier: the tier dip on coins, kill tasks and bounties, and the rare
+        //     odds). Holding the gems that finish a tier no longer keeps a player paid in full there ("tier parking"). Hunting
+        //     progress, the hit gate and the portals still read used augs only: the gems must be used to fight the next tier;
+        //   - a luminance buy of an aug (EmoteManager.CheckAugmentationCap): refused while the player carries gems that can still
+        //     raise it. The T11-T14 pool values each gem at the slot it fills as if used, so a buy made under carried gems pushed
+        //     them up into dearer slots (Creature x8 -> x16 at 4,750 and x16 -> x24 at 5,250; Life and the attack skills x16 -> x24
+        //     at 3,750).
+
+        /// <summary>The player's own earned gems as last read on their thread: each aug's count then, and its (stamp tier, how
+        /// many) piles, Kinds order. Never changed once made, so any thread may read it.</summary>
+        private sealed class HeldSeen
+        {
+            public readonly long[] Power;
+            public readonly (int Tier, long Count)[][] Piles;
+
+            public HeldSeen(long[] power, (int Tier, long Count)[][] piles)
+            {
+                Power = power;
+                Piles = piles;
+            }
+        }
+
+        private static readonly ConditionalWeakTable<Player, HeldSeen> LastHeld = new();
+
+        /// <summary>Reads the player's own earned gems from their packs, and remembers them for reads off their thread. On the
+        /// player's thread only.</summary>
+        private static HeldSeen ReadHeld(Player player)
+        {
+            var piles = new List<(int Tier, long Count)>[Kinds.Length];
+            for (var i = 0; i < piles.Length; i++)
+                piles[i] = new List<(int Tier, long Count)>();
+
+            foreach (var item in player.GetAllPossessions())
+            {
+                var i = IndexOfGem(item.WeenieClassId);
+                if (i < 0)
+                    continue;
+                var stamp = Stamp(item);
+                if (stamp == null || stamp.Value.Earner != player.Guid.Full)
+                    continue;
+                piles[i].Add((stamp.Value.Tier, item.StackSize ?? 1));
+            }
+
+            var seen = new HeldSeen(Kinds.Select(k => k.Aug.Power(player)).ToArray(), piles.Select(p => p.ToArray()).ToArray());
+            LastHeld.AddOrUpdate(player, seen);
+            return seen;
+        }
+
+        /// <summary>Remembers the gems the player carries now, for the pay tier and luminance buys read off their thread: after a
+        /// gem moves, a use, a delivery, at login. On the player's thread only.</summary>
+        public static void NoteHeld(Player player)
+        {
+            if (player != null)
+                ReadHeld(player);
+        }
+
+        /// <summary>
+        /// How far an aug reaches with the player's own gems used. <paramref name="exact"/> (the packs were read just now, on the
+        /// player's thread): from the count now. Otherwise the gems are as last read and may have changed since, so the answer
+        /// never claims more than they can give: the count now, or what those gems reached from the count then (a gem used since
+        /// moved into the count, a luminance buy only raised it), whichever is higher. Pure, tested.
+        /// </summary>
+        public static long HeldReach(long powerNow, long powerSeen, IEnumerable<(long Ceiling, long Count)> piles, bool exact)
+            => exact ? Reach(powerNow, piles) : Math.Max(powerNow, Reach(powerSeen, piles));
+
+        /// <summary>
+        /// Each aug's count (Kinds order) as if the player's own earned gems were used: the ones in their packs and, with
+        /// <paramref name="withOwed"/>, the ones the server holds for them (AugGemsOwed). Exact on the player's thread, where the
+        /// packs are read (and remembered); elsewhere the packs as last read there (HeldReach). Gems in a corpse do not count.
+        /// Never throws: if the gems cannot be read, the counts alone (as before held gems counted), logged once.
+        /// </summary>
+        public static long[] HeldCounts(Player player, bool withOwed)
+        {
+            if (player == null)
+                return new long[Kinds.Length];
+            var power = Kinds.Select(k => k.Aug.Power(player)).ToArray();
+            try
+            {
+                var cfg = TriuneEarning.Current;
+                var exact = LandblockManager.IsOnThreadFor(player);
+                HeldSeen seen = null;
+                if (exact)
+                    seen = ReadHeld(player);
+                else
+                    LastHeld.TryGetValue(player, out seen);
+
+                var owed = withOwed ? ParseOwed(player.GetProperty(PropertyString.AugGemsOwed), out _) : null;
+                var counts = new long[Kinds.Length];
+                for (var i = 0; i < Kinds.Length; i++)
+                {
+                    var k = Kinds[i];
+                    var piles = new List<(long Ceiling, long Count)>();
+                    if (seen != null)
+                        piles.AddRange(seen.Piles[i].Select(p => (Ceiling(cfg, p.Tier, k), p.Count)));
+                    if (owed != null)
+                        piles.AddRange(owed.Where(o => o.Wcid == k.GemWcid).Select(o => (Ceiling(cfg, o.Tier, k), o.Count)));
+                    counts[i] = HeldReach(power[i], seen?.Power[i] ?? power[i], piles, exact);
+                }
+                return counts;
+            }
+            catch (Exception ex)
+            {
+                // a pay or a buy never fails on this: the counts alone, as before held gems counted
+                WarnOnce("held " + ex.GetType().Name, $"reading held gems for {player.Name} failed - counts alone used: {ex}");
+                return power;
+            }
+        }
+
+        /// <summary>
+        /// The line that refuses a luminance buy of <paramref name="aug"/> (the luminance NPC's name: "Creature" ... "Missile")
+        /// while the player carries their own earned gems that can still raise it, or null when the buy may go ahead: no such
+        /// gems, an aug without gems (Duration, Specialize, Summon), or counts still waiting for the move (no gem can be used
+        /// yet). Gems the server holds do not stop a buy: they cannot be used before they arrive.
+        /// </summary>
+        public static string UseGemsFirstLine(Player player, string aug)
+        {
+            var i = Array.FindIndex(Kinds, k => k.Name == aug);
+            if (player == null || i < 0 || AugMove.AwaitsMove(player))
+                return null;
+            var room = HeldCounts(player, withOwed: false)[i] - Kinds[i].Aug.Power(player);
+            return room > 0 ? GemsFirstLine(Kinds[i], room) : null;
+        }
+
+        /// <summary>"You carry 250 Gems of Creature Augmentation that can still raise your Creature augmentations. ..." The gems
+        /// counted are the ones that would add, not every one carried. Pure, tested.</summary>
+        public static string GemsFirstLine(Kind kind, long gems)
+        {
+            var name = gems == 1 ? kind.GemName : $"Gems of {kind.Name} Augmentation";
+            return $"You carry {Num(gems)} {name} that can still raise your {kind.Name} augmentations. "
+                + $"Use {(gems == 1 ? "it" : "them")} first (/usegems), then buy more with luminance.";
+        }
+
+        /// <summary>The line for /aug, /tierdip and /zcrare when a player's own gems (carried, or held by the server) pay them a
+        /// tier above the one their used augs reach (each narrowed to the enabled zone tiers), or null. Pure, tested.</summary>
+        public static string PayTierLine(int ownTier, int payTier)
+            => payTier > ownTier
+                ? $"Your augmentation gems make you T{payTier} for coins, kill tasks, bounties and rare odds. Use them (/usegems) to fight T{payTier} monsters."
+                : null;
+
+        /// <summary>PayTierLine for this player (TierRewardScale.OwnTier and PayTier).</summary>
+        public static string PayTierLine(Player player)
+            => player == null ? null : PayTierLine(TierRewardScale.OwnTier(player), TierRewardScale.PayTier(player));
 
         // ---- the drop -----------------------------------------------------------------------------------------------------
 
@@ -499,6 +648,7 @@ namespace ACE.Server.Managers.ZoneControl
                 (owed ??= new List<OwedGems>()).Add(OwedOf(gem));
                 gem.Destroy();   // never placed, never saved: the server holds what it stood for
             }
+            NoteHeld(player);   // the pay tier and luminance buys read the packs as they are now
             if (arrived > 0 && line != null)
                 player.SendMessage(line(arrived), ChatMessageType.Broadcast);
             if (owed != null)
@@ -1227,6 +1377,7 @@ namespace ACE.Server.Managers.ZoneControl
             player.SetProperty(kind.Aug.AugProperty, newCount);
             AugPool.SendCount(player, kind.Aug.AugProperty, newCount);
             player.SendMessage($"Your {kind.Name} augmentations grow to {Num(newCount)}.", ChatMessageType.Broadcast);
+            NoteHeld(player);
             TriuneEarning.PushHuntState(player, full: false);
         }
 
@@ -1422,6 +1573,7 @@ namespace ACE.Server.Managers.ZoneControl
                 player.SendMessage($"{Num(foreign)} gem{(foreign == 1 ? "" : "s")} earned by someone else crumbled.", ChatMessageType.Broadcast);
             if (failed > 0)
                 player.SendMessage($"{Num(failed)} gem{(failed == 1 ? "" : "s")} could not be used - type /usegems again.", ChatMessageType.Broadcast);
+            NoteHeld(player);
             TriuneEarning.PushHuntState(player, full: false);
         }
 
@@ -1477,16 +1629,21 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>
         /// The player's own earned gem moves into their pack or out of it (a pickup, a loot merge or split, a drop, a give, a
-        /// chest: Player_Inventory). Carried gems count toward the hunting card's numbers (EarnCounts), so the card is sent
-        /// again once the move is done - queued behind the inventory action this is called from - as after a kill
-        /// (CodeRabbit #662).
+        /// chest: Player_Inventory). Once the move is done - queued behind the inventory action this is called from - the packs
+        /// are noted for the pay tier and luminance buys (NoteHeld, whether gems drop or not), and with 'gemloot on' the hunting
+        /// card is sent again, as after a kill: carried gems count toward its numbers (EarnCounts, CodeRabbit #662).
         /// </summary>
         public static void RefreshCardSoon(Player player, WorldObject item)
         {
-            if (player == null || !IsAugGem(item) || Stamp(item)?.Earner != player.Guid.Full || !TriuneEarning.Current.GemsAsLoot)
+            if (player == null || !IsAugGem(item) || Stamp(item)?.Earner != player.Guid.Full)
                 return;
             var chain = new ActionChain();
-            chain.AddAction(player, ActionType.AugGems_Refresh, () => TriuneEarning.PushHuntState(player, full: false));
+            chain.AddAction(player, ActionType.AugGems_Refresh, () =>
+            {
+                NoteHeld(player);
+                if (TriuneEarning.Current.GemsAsLoot)
+                    TriuneEarning.PushHuntState(player, full: false);
+            });
             chain.EnqueueChain();
         }
 
@@ -1539,6 +1696,7 @@ namespace ACE.Server.Managers.ZoneControl
                 if (Stamp(gem) != null && gem.Name != Kinds[i].GemName)
                     gem.Name = Kinds[i].GemName;
             }
+            NoteHeld(player);   // the pay tier and luminance buys, read off the player's thread before their first kill
         }
     }
 }

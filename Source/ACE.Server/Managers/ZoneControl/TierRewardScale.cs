@@ -13,8 +13,9 @@ namespace ACE.Server.Managers.ZoneControl
     /// without a tier are never touched).
     ///
     /// "Own tier" is AUG-BASED: the highest tier whose monsters the player can hit AND whose portal gem lets them in
-    /// (TierHitGate.RewardTier, 2026-11-17) narrowed to the highest tier that has an enabled zone (ZoneRare.OwnTier) - the same
-    /// own tier the rare odds use.
+    /// (TierHitGate.RewardTier, 2026-11-17) narrowed to the highest tier that has an enabled zone (ZoneRare.OwnTier). The dip
+    /// reads it with the player's own earned gems counted as used (PayTier, owner 2026-12-05) - the same tier the rare odds use -
+    /// so holding the gems that finish a tier does not keep a full share there.
     ///
     /// The credit scales Prestige Coins per kill, kill-task credit and bounty kills (and, behind zc_tier_dip_xp_enabled, kill XP and
     /// luminance). Rares keep their own ZoneRare.BelowTierScale. The rules here are pure functions so they can be tested
@@ -53,7 +54,8 @@ namespace ACE.Server.Managers.ZoneControl
             return Credit(ownTier, killTier, ServerConfig.zc_tier_dip_step.Value, ServerConfig.zc_tier_dip_floor.Value);
         }
 
-        /// <summary>This player's own tier for the dip: the tier they can hit and enter, narrowed to the enabled zone tiers. 0 = none.</summary>
+        /// <summary>This player's own tier by their USED augs: the tier they can hit and enter (TierHitGate.RewardTier), narrowed to
+        /// the enabled zone tiers. 0 = none. What hunting progress reads (which tier's augs a kill earns); pay reads PayTier.</summary>
         public static int OwnTier(Player player)
         {
             if (player == null)
@@ -62,8 +64,19 @@ namespace ACE.Server.Managers.ZoneControl
             return ZoneRare.OwnTier(TierHitGate.RewardTier(player), ZoneControlManager.EnabledZoneTiers);
         }
 
-        /// <summary>The live credit for this player on a kill at <paramref name="killTier"/>.</summary>
-        public static double CreditFor(Player player, int killTier) => Credit(OwnTier(player), killTier);
+        /// <summary>This player's own tier for PAY - the tier dip and the T10 dip (owner 2026-12-05): OwnTier with their own earned
+        /// gems counted as used (TierHitGate.PayTier), so holding the gems that finish a tier does not keep a full share there.
+        /// 0 = none.</summary>
+        public static int PayTier(Player player)
+        {
+            if (player == null)
+                return 0;
+
+            return ZoneRare.OwnTier(TierHitGate.PayTier(player), ZoneControlManager.EnabledZoneTiers);
+        }
+
+        /// <summary>The live credit for this player on a kill at <paramref name="killTier"/>, at their pay tier.</summary>
+        public static double CreditFor(Player player, int killTier) => Credit(PayTier(player), killTier);
 
         /// <summary>
         /// Kill XP / luminance through the tier dip - the per-recipient multiplier slot. A T11+ <paramref name="killTier"/> is
@@ -85,7 +98,7 @@ namespace ACE.Server.Managers.ZoneControl
                 if (!ServerConfig.zc_t10_dip_enabled.Value)
                     return amount;
 
-                var credit = BelowZoneShareCredit(OwnTier(player), killerOwnTier, ServerConfig.zc_t10_dip_step.Value, ServerConfig.zc_t10_dip_max_tier.Value);
+                var credit = BelowZoneShareCredit(PayTier(player), killerOwnTier, ServerConfig.zc_t10_dip_step.Value, ServerConfig.zc_t10_dip_max_tier.Value);
                 return credit >= 1.0 ? amount : (long)Math.Round(amount * credit);
             }
 
@@ -216,7 +229,7 @@ namespace ACE.Server.Managers.ZoneControl
             if (killer == null || killTier != BelowZoneTier)
                 return NoKiller;
 
-            return OwnTier(killer);
+            return PayTier(killer);
         }
 
         /// <summary>

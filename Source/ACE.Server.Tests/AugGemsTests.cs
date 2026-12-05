@@ -510,5 +510,52 @@ namespace ACE.Server.Tests
                 Assert.AreEqual("Item 4,500 (full)", TriuneEarning.SoFar("Item", 4_500, 4_500));
             });
         }
+
+        // ---- held gems count as used: pay and luminance buys (owner 2026-12-05) ------------------------------------------------
+
+        [TestMethod]
+        public void Held_Gems_Read_Off_The_Players_Thread_Never_Claim_More_Than_They_Can_Give()
+        {
+            var piles = new[] { (5000L, 250L) };   // 250 T12 Creature gems: they end at 5,000
+
+            // read just now on the player's thread: from the count now
+            Assert.AreEqual(4750L, AugGems.HeldReach(4500, 4500, piles, exact: true));
+            Assert.AreEqual(4850L, AugGems.HeldReach(4600, 4500, piles, exact: true));
+
+            // as last read (4,500 then): never above what the gems can really reach now
+            Assert.AreEqual(4750L, AugGems.HeldReach(4500, 4500, piles, exact: false), "nothing changed since");
+            Assert.AreEqual(4750L, AugGems.HeldReach(4600, 4500, piles, exact: false), "100 bought since: the gems now reach 4,850 - 4,750 is never more");
+            Assert.AreEqual(4750L, AugGems.HeldReach(4750, 4500, piles, exact: false), "all 250 used since: they are in the count, not counted twice");
+            Assert.AreEqual(4900L, AugGems.HeldReach(4900, 4500, piles, exact: false), "the count alone is higher");
+            Assert.AreEqual(5000L, AugGems.HeldReach(4995, 4990, new[] { (5000L, 20L) }, exact: false), "never past the gems' own end");
+            Assert.AreEqual(4600L, AugGems.HeldReach(4600, 4600, new (long, long)[0], exact: false), "no gems: the count");
+        }
+
+        [TestMethod]
+        public void A_Luminance_Buy_Under_Carried_Gems_Says_Use_Them_First()
+        {
+            ItemBountiesTests.InCulture("de-DE", () =>
+            {
+                Assert.AreEqual("You carry 1,250 Gems of Creature Augmentation that can still raise your Creature augmentations. Use them first (/usegems), then buy more with luminance.",
+                    AugGems.GemsFirstLine(AugGems.Kinds[0], 1250));
+                Assert.AreEqual("You carry 1 Gem of War Augmentation that can still raise your War augmentations. Use it first (/usegems), then buy more with luminance.",
+                    AugGems.GemsFirstLine(AugGems.Kinds[3], 1));
+            });
+            foreach (var k in AugGems.Kinds)
+            {
+                AssertAscii(AugGems.GemsFirstLine(k, 1));
+                AssertAscii(AugGems.GemsFirstLine(k, 250));
+            }
+        }
+
+        [TestMethod]
+        public void The_Pay_Tier_Line_Shows_Only_When_Held_Gems_Lift_The_Tier()
+        {
+            Assert.AreEqual("Your augmentation gems make you T16 for coins, kill tasks, bounties and rare odds. Use them (/usegems) to fight T16 monsters.",
+                AugGems.PayTierLine(15, 16));
+            Assert.IsNull(AugGems.PayTierLine(15, 15), "no lift: nothing to say");
+            Assert.IsNull(AugGems.PayTierLine(0, 0));
+            AssertAscii(AugGems.PayTierLine(11, 12));
+        }
     }
 }
