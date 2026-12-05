@@ -36,6 +36,17 @@ namespace ACE.Database
 
         private DateTime lastMaintenanceInterval;
 
+        // Invalidations by biota id (2026-12-05, CodeRabbit on PR #668): a read that began before its id was invalidated - by a
+        // save, a removal or a stack fold - must not put its older copy into the cache when it ends, or the next read of that id
+        // returns the old copy. Each invalidation stamps its id with the next generation; a read notes the generation it began
+        // at and is cached only if its id has not been stamped since. Stamps older than InvalidationMemory are dropped at
+        // maintenance: no read takes that long. All of it under biotaCacheMutex.
+        private long cacheGeneration;
+
+        private readonly Dictionary<uint, (long Generation, DateTime At)> invalidations = new Dictionary<uint, (long Generation, DateTime At)>();
+
+        private static readonly TimeSpan InvalidationMemory = TimeSpan.FromMinutes(10);
+
         /// <summary>
         /// Make sure this is called from within a lock(biotaCacheMutex)
         /// </summary>
@@ -69,13 +80,28 @@ namespace ACE.Database
             foreach (var removal in removals)
                 biotaCache.Remove(removal);
 
+            if (invalidations.Count > 0)
+            {
+                var forgetBefore = DateTime.UtcNow - InvalidationMemory;
+                var forgotten = invalidations.Where(kvp => kvp.Value.At < forgetBefore).Select(kvp => kvp.Key).ToList();
+                foreach (var id in forgotten)
+                    invalidations.Remove(id);
+            }
+
             lastMaintenanceInterval = DateTime.UtcNow;
         }
 
-        private void TryAddToCache(Biota biota)
+        /// <summary>
+        /// Caches <paramref name="biota"/>, read from the database by a read that began at generation
+        /// <paramref name="readBegan"/> - unless its id was invalidated since: then this copy may be older than the database.
+        /// </summary>
+        private void TryAddToCache(Biota biota, long readBegan)
         {
             lock (biotaCacheMutex)
             {
+                if (invalidations.TryGetValue(biota.Id, out var stamp) && stamp.Generation > readBegan)
+                    return;
+
                 if (ObjectGuid.IsPlayer(biota.Id))
                 {
                     if (PlayerBiotaRetentionTime > TimeSpan.Zero)
@@ -95,6 +121,8 @@ namespace ACE.Database
 
         public override Biota GetBiota(ShardDbContext context, uint id, bool skipCache = false)
         {
+            long readBegan;
+
             lock (biotaCacheMutex)
             {
                 TryPerformMaintenance();
@@ -104,12 +132,14 @@ namespace ACE.Database
                     cachedBiota.LastSeen = DateTime.UtcNow;
                     return cachedBiota.CachedObject;
                 }
+
+                readBegan = cacheGeneration;
             }
 
             var biota = base.GetBiota(context, id);
 
             if (biota != null && !skipCache)
-                TryAddToCache(biota);
+                TryAddToCache(biota, readBegan);
 
             return biota;
         }
@@ -238,7 +268,9 @@ namespace ACE.Database
         public override bool RemoveBiota(uint id)
         {
             InvalidateBiotaCache(id);
-            return base.RemoveBiota(id);
+            var removed = base.RemoveBiota(id);
+            InvalidateBiotaCache(id);   // and after: a read that began during the delete may have found the row still there
+            return removed;
         }
 
         /// <summary>
@@ -275,7 +307,12 @@ namespace ACE.Database
         public void InvalidateBiotaCache(uint id)
         {
             lock (biotaCacheMutex)
+            {
+                TryPerformMaintenance();
+
                 biotaCache.Remove(id);
+                invalidations[id] = (++cacheGeneration, DateTime.UtcNow);
+            }
         }
     }
 }

@@ -327,6 +327,29 @@ namespace ACE.Database
             }, "GetPossessedBiotasInParallel: " + id));
         }
 
+        /// <summary>
+        /// GetPossessedBiotasInParallel whose callback always runs: with null when the read failed (logged), so the caller can
+        /// go on (item bounties' login fold reads a character's possessions again after the fold, 2026-12-05).
+        /// </summary>
+        public void TryGetPossessedBiotasInParallel(uint id, Action<PossessedBiotas> callback)
+        {
+            _readOnlyQueue.Add(new Task((x) =>
+            {
+                PossessedBiotas c;
+                try
+                {
+                    c = BaseDatabase.GetPossessedBiotasInParallel(id);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[DATABASE] TryGetPossessedBiotasInParallel failed for 0x{id:X8}: {ex}");
+                    c = null;
+                }
+
+                callback?.Invoke(c);
+            }, "TryGetPossessedBiotasInParallel: " + id));
+        }
+
         public void GetInventoryInParallel(uint parentId, bool includedNestedItems, Action<List<Biota>> callback)
         {
             _readOnlyQueue.Add(new Task((x) =>

@@ -3326,7 +3326,8 @@ namespace ACE.Server.Managers
         //   - written in ONE transaction on the save queue (ShardDatabase.FoldStacks), after every save queued before it: each
         //     target's size, burden and value set and the stacks folded into it deleted - only if every one is still as it was
         //     read, else nothing changes;
-        //   - the character then made from its possessions read again, so what it carries is what the database holds;
+        //   - the character then made from its possessions read again, so what it carries is what the database holds (a fold
+        //     that committed is read up to FoldRereads times, then the login fails; the next one reads the folded stacks);
         //   - marked done on the character at OnLogin (ItemBountyStacksFolded = FoldVersion), so it never runs again for it,
         //     and the player told what was folded a few seconds later. Off with item_bounty_restack_at_login.
 
@@ -3336,8 +3337,15 @@ namespace ACE.Server.Managers
         /// <summary>What a login fold did, for OnLogin: how many stacks were folded into how many (0 and 0: nothing to fold).</summary>
         internal readonly record struct LoginFold(int Stacks, int Into);
 
-        /// <summary>FoldAtLoad's results by character, until that character's OnLogin takes its own (TakeLoginFold).</summary>
-        private static readonly ConcurrentDictionary<uint, LoginFold> loginFolds = new();
+        /// <summary>What a login attempt's fold did, for that character.</summary>
+        private sealed record LoginNote(uint CharacterId, LoginFold Fold);
+
+        /// <summary>
+        /// FoldAtLoad's results by login attempt - the session that asked to enter - until that attempt's OnLogin takes its own
+        /// (TakeLoginFold), so one login never takes another's (CodeRabbit on PR #668). Held weakly: an attempt that never gets
+        /// in leaves nothing behind.
+        /// </summary>
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, LoginNote> loginFolds = new();
 
         /// <summary>A bounty stack a character carries, as read from the database at login (HeldStacks): all a fold needs.</summary>
         internal sealed record HeldStack(uint Id, uint Container, string Terms, int Size, int Limit, int UnitBurden, int UnitValue);
@@ -3346,11 +3354,12 @@ namespace ACE.Server.Managers
         /// Login, as the character's possessions come from the database and before the character is made from them
         /// (WorldManager.PlayerEnterWorld): the bounties it carries with the very same terms are folded into stacks - once per
         /// character (its ItemBountyStacksFolded below FoldVersion), when item_bounty_restack_at_login is on.
-        /// <paramref name="enterWorld"/> is called once, with what the character is to be made from - not at all only when,
-        /// after a fold that committed, the possessions can't be read again. A failure of its own is logged and the login goes on.
+        /// <paramref name="loginAttempt"/> is the session that asked to enter: its OnLogin takes what was done. Exactly one of
+        /// <paramref name="enterWorld"/> (with what the character is to be made from) and <paramref name="failLogin"/> is called,
+        /// once: the login fails only when, after a fold that committed, the possessions can't be read again.
         /// </summary>
-        public static void FoldAtLoad(uint characterId, string name, OfflinePlayer offlinePlayer, PossessedBiotas possessed,
-            Action<PossessedBiotas> enterWorld)
+        public static void FoldAtLoad(uint characterId, string name, object loginAttempt, OfflinePlayer offlinePlayer, PossessedBiotas possessed,
+            Action<PossessedBiotas> enterWorld, Action failLogin)
         {
             var due = false;
             try
@@ -3363,34 +3372,51 @@ namespace ACE.Server.Managers
                 log.Error($"[ItemBounty] fold at login for {name}: {ex}");
             }
 
-            FoldAtLoad(due, characterId, name, possessed,
+            FoldAtLoad(due, characterId, name, loginAttempt, possessed,
                 (folds, done) => ACE.Database.DatabaseManager.Shard.FoldStacks(characterId, folds, done),
-                reread => ACE.Database.DatabaseManager.Shard.GetPossessedBiotasInParallel(characterId, reread),
-                enterWorld);
+                reread => ACE.Database.DatabaseManager.Shard.TryGetPossessedBiotasInParallel(characterId, reread),
+                enterWorld, failLogin);
         }
+
+        /// <summary>How many times FoldAtLoad reads the possessions after a fold that committed before it fails the login.</summary>
+        internal const int FoldRereads = 3;
 
         /// <summary>
         /// FoldAtLoad with its database calls passed in. When <paramref name="due"/>, the fold planned from
         /// <paramref name="possessed"/> goes to <paramref name="fold"/> (FoldStacks, on the save queue), and the character is
-        /// then made from what <paramref name="reread"/> reads: the database as it is now, folded or not. Once the fold has
-        /// committed, what was read before it is never used - no login (the player logs in again) is better than a character
-        /// made from stacks that are gone. Not due, or nothing to fold: the character is made from <paramref name="possessed"/>
-        /// as it was read. <paramref name="enterWorld"/> is called at most once. Tested.
+        /// then made from what <paramref name="reread"/> reads (null: the read failed) - the database as it is now, folded or
+        /// not. A fold that committed is read up to FoldRereads times, and what was read before it is never used: if no read
+        /// comes back, <paramref name="failLogin"/> (the player logs in again, and that login reads the folded stacks). A fold
+        /// that didn't commit changed nothing, so a failed read falls back to <paramref name="possessed"/>. Not due, or nothing
+        /// to fold: the character is made from <paramref name="possessed"/> as it was read. Exactly one of
+        /// <paramref name="enterWorld"/> and <paramref name="failLogin"/> is called, once. Tested.
         /// </summary>
-        internal static void FoldAtLoad(bool due, uint characterId, string name, PossessedBiotas possessed,
-            Action<IReadOnlyList<StackFold>, Action<bool>> fold, Action<Action<PossessedBiotas>> reread, Action<PossessedBiotas> enterWorld)
+        internal static void FoldAtLoad(bool due, uint characterId, string name, object loginAttempt, PossessedBiotas possessed,
+            Action<IReadOnlyList<StackFold>, Action<bool>> fold, Action<Action<PossessedBiotas>> reread,
+            Action<PossessedBiotas> enterWorld, Action failLogin)
         {
-            var entered = 0;
+            var finished = 0;
             void Enter(PossessedBiotas biotas)
             {
-                if (Interlocked.Exchange(ref entered, 1) == 0)
+                if (Interlocked.Exchange(ref finished, 1) == 0)
                     enterWorld(biotas);
+            }
+            void Fail()
+            {
+                if (Interlocked.Exchange(ref finished, 1) == 0)
+                    failLogin?.Invoke();
+            }
+            void Note(LoginFold done)
+            {
+                if (loginAttempt != null)
+                    loginFolds.AddOrUpdate(loginAttempt, new LoginNote(characterId, done));
             }
 
             List<StackFold> folds;
             try
             {
-                loginFolds.TryRemove(characterId, out _);   // nothing left over from a login that never got in
+                if (loginAttempt != null)
+                    loginFolds.Remove(loginAttempt);   // nothing left from an earlier try of this attempt
                 if (!due)
                 {
                     Enter(possessed);
@@ -3400,7 +3426,7 @@ namespace ACE.Server.Managers
                 folds = PlanFold(HeldStacks(characterId, possessed?.Inventory));
                 if (folds.Count == 0)
                 {
-                    loginFolds[characterId] = new LoginFold(0, 0);   // done: nothing to fold
+                    Note(new LoginFold(0, 0));   // done: nothing to fold
                     Enter(possessed);
                     return;
                 }
@@ -3412,6 +3438,41 @@ namespace ACE.Server.Managers
                 return;
             }
 
+            // the character made from the possessions read again; a fold that committed is read up to FoldRereads times
+            void ReadAgain(bool committed, int tries)
+            {
+                void Got(PossessedBiotas fresh)
+                {
+                    if (fresh != null)
+                        Enter(fresh);
+                    else if (!committed)
+                    {
+                        log.Error($"[ItemBounty] fold at login for {name}: reading the possessions again failed; the fold changed nothing, so the first read is used");
+                        Enter(possessed);
+                    }
+                    else if (tries + 1 < FoldRereads)
+                    {
+                        log.Warn($"[ItemBounty] fold at login for {name}: reading the possessions again after the fold failed; trying again");
+                        ReadAgain(true, tries + 1);
+                    }
+                    else
+                    {
+                        log.Error($"[ItemBounty] fold at login for {name}: the possessions could not be read again after the fold; the login fails, and the next one reads the folded stacks");
+                        Fail();
+                    }
+                }
+
+                try
+                {
+                    reread(Got);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[ItemBounty] fold at login for {name}: {ex}");
+                    Got(null);
+                }
+            }
+
             try
             {
                 fold(folds, committed =>
@@ -3421,7 +3482,7 @@ namespace ACE.Server.Managers
                         if (committed)
                         {
                             var stacks = folds.Count + folds.Sum(f => f.Sources.Count);
-                            loginFolds[characterId] = new LoginFold(stacks, folds.Count);
+                            Note(new LoginFold(stacks, folds.Count));
                             log.Info($"[ItemBounty] login {name}: {stacks} bounty stacks with the same terms folded into {folds.Count}");
                             foreach (var f in folds)
                                 log.Info($"[ItemBounty] login {name}: stack 0x{f.TargetId:X8} grew from {f.TargetSize} to {f.NewSize}; deleted "
@@ -3435,20 +3496,7 @@ namespace ACE.Server.Managers
                         log.Error($"[ItemBounty] fold at login for {name}: {ex}");
                     }
 
-                    try
-                    {
-                        reread(Enter);
-                    }
-                    catch (Exception ex)
-                    {
-                        if (committed)
-                            log.Error($"[ItemBounty] fold at login for {name}: reading the possessions again after the fold failed; no login, the next one reads the folded stacks: {ex}");
-                        else
-                        {
-                            log.Error($"[ItemBounty] fold at login for {name}: reading the possessions again failed: {ex}");
-                            Enter(possessed);   // the fold changed nothing: what was read is as good as any login's read
-                        }
-                    }
+                    ReadAgain(committed, 0);
                 });
             }
             catch (Exception ex)
@@ -3507,13 +3555,15 @@ namespace ACE.Server.Managers
         /// <summary>
         /// HeldStacks: a bounty the server makes a bounty stack from (StacksAsBounty: a bounty of a plain item type, read off its
         /// rows as IsBountyWeenie reads a biota) that a merge may join - no Unique carry limit (a merge skips the carry-limit
-        /// check) and no Lifespan (a merge would put the joining ones on the target's clock). Tested against StacksAsBounty.
+        /// check), and no expiry, neither a Lifespan nor an ItemExpirationTimestamp (IsLifespanSpent reads either): a fold would
+        /// put the ones joining on the target's clock, or take theirs away. Tested against StacksAsBounty.
         /// </summary>
         internal static bool FoldsAsBounty(DbBiota b)
             => b != null && (WeenieType)b.WeenieType is WeenieType.Generic or WeenieType.Stackable or WeenieType.CraftTool or WeenieType.Gem
                 && ((DbInt(b, PropertyInt.ItemBountyKills) ?? 0) > 0 || (DbInt(b, PropertyInt.ItemBountyKillsMin) ?? 0) > 0
                     || (DbInt(b, PropertyInt.ItemBountyKillsMax) ?? 0) > 0)
-                && DbInt(b, PropertyInt.Unique) == null && DbInt(b, PropertyInt.Lifespan) == null;
+                && DbInt(b, PropertyInt.Unique) == null && DbInt(b, PropertyInt.Lifespan) == null
+                && DbInt(b, PropertyInt.ItemExpirationTimestamp) == null;
 
         /// <summary>
         /// A bounty's terms as one string, read off its database rows as the item it loads as reads them - its weenie, then
@@ -3598,9 +3648,23 @@ namespace ACE.Server.Managers
         private static int Times(int perBounty, int size)
             => (int)Math.Clamp((long)perBounty * size, int.MinValue, int.MaxValue);
 
-        /// <summary>What FoldAtLoad did for <paramref name="characterId"/>, taken: false when it didn't fold or check it.</summary>
-        internal static bool TakeLoginFold(uint characterId, out LoginFold fold)
-            => loginFolds.TryRemove(characterId, out fold);
+        /// <summary>
+        /// What FoldAtLoad did in <paramref name="loginAttempt"/> for <paramref name="characterId"/>, taken: false when that
+        /// attempt didn't fold or check it - or did so for another character.
+        /// </summary>
+        internal static bool TakeLoginFold(object loginAttempt, uint characterId, out LoginFold fold)
+        {
+            fold = default;
+            if (loginAttempt == null || !loginFolds.TryGetValue(loginAttempt, out var note))
+                return false;
+
+            loginFolds.Remove(loginAttempt);
+            if (note.CharacterId != characterId)
+                return false;
+
+            fold = note.Fold;
+            return true;
+        }
 
         /// <summary>
         /// Login (OnLogin): after FoldAtLoad, the character is marked done (ItemBountyStacksFolded = FoldVersion, saved with
@@ -3611,7 +3675,7 @@ namespace ACE.Server.Managers
         {
             try
             {
-                if (player == null || !TakeLoginFold(player.Guid.Full, out var fold))
+                if (player == null || !TakeLoginFold(player.Session, player.Guid.Full, out var fold))
                     return;
 
                 player.SetProperty(PropertyInt.ItemBountyStacksFolded, FoldVersion);

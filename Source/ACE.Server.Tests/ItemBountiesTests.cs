@@ -1951,7 +1951,7 @@ namespace ACE.Server.Tests
         /// <summary>
         /// The login fold reads bounties off their database rows (FoldAtLoad): two bounties have the same terms key exactly when
         /// StacksMatch matches the items they load as, and FoldsAsBounty takes exactly what the factory makes a bounty stack
-        /// from (StacksAsBounty) that a merge may join - no Unique carry limit, no Lifespan.
+        /// from (StacksAsBounty) that a merge may join - no Unique carry limit, no Lifespan, no ItemExpirationTimestamp.
         /// </summary>
         [TestMethod]
         public void Stacks_FoldAtLogin_ReadsTheRowsAsTheItems()
@@ -1987,6 +1987,8 @@ namespace ACE.Server.Tests
             limited.Unique = 1;
             var expiring = CraftBounty(99985162);
             expiring.Lifespan = 3600;
+            var expiresAt = CraftBounty(99985162);
+            expiresAt.ItemExpirationTimestamp = 1900000000;
             var gem = BountyWeenie(99985163, (PropertyInt.ItemBountyTier, 15), (PropertyInt.ItemBountyKills, 500));
             gem.WeenieType = WeenieType.Gem;
             var plainCraft = BountyWeenie(99985164);
@@ -1994,14 +1996,15 @@ namespace ACE.Server.Tests
             var kinds = new List<WorldObject>
             {
                 CraftBounty(99985162), StackBounty(99985165), Factory(gem), Mystery(), Factory(plainCraft), MakeItem(BountyWeenie(99985166)),
-                limited, expiring,
+                limited, expiring, expiresAt,
             };
             foreach (var wo in kinds)
-                Assert.AreEqual(ItemBounties.StacksAsBounty(wo.Biota) && wo.Unique == null && wo.Lifespan == null,
+                Assert.AreEqual(ItemBounties.StacksAsBounty(wo.Biota) && wo.Unique == null && wo.Lifespan == null && wo.ItemExpirationTimestamp == null,
                     ItemBounties.FoldsAsBounty(Saved(wo)), $"{wo.WeenieType} {wo.Guid}");
             Assert.IsTrue(ItemBounties.FoldsAsBounty(Saved(kinds[0])), "a CraftTool bounty, as live's are");
             Assert.IsFalse(ItemBounties.FoldsAsBounty(Saved(limited)), "a merge would skip the carry-limit check");
             Assert.IsFalse(ItemBounties.FoldsAsBounty(Saved(expiring)), "a merge would put them on one clock");
+            Assert.IsFalse(ItemBounties.FoldsAsBounty(Saved(expiresAt)), "an absolute expiry: the same");
             Assert.IsFalse(ItemBounties.FoldsAsBounty(Saved(kinds[4])), "not a bounty");
             var asPack = Saved(CraftBounty(99985162));
             asPack.WeenieType = (int)WeenieType.Container;
@@ -2081,7 +2084,7 @@ namespace ACE.Server.Tests
             BiotaRows.SetProperty(big, PropertyInt.MaxStackSize, 5000);
             Assert.AreEqual(5000, ItemBounties.HeldStacks(me, new[] { big })[0].Limit);
 
-            // left alone: a carry limit, a lifespan, a broken stack of 0, a plain item, the same row twice, nothing
+            // left alone: a carry limit, a lifespan or an expiry date, a broken stack of 0, a plain item, the same row twice, nothing
             var limited = CraftBounty(99985171);
             limited.Unique = 1;
             var limitedToo = CraftBounty(99985171);
@@ -2092,6 +2095,10 @@ namespace ACE.Server.Tests
             var expiringToo = CraftBounty(99985172);
             expiringToo.Lifespan = 3600;
             Assert.AreEqual(0, Plan(me, Row(expiring, me, 0), Row(expiringToo, me, 1)).Count, "a merge would put them on one clock");
+            var dated = CraftBounty(99985177);
+            dated.ItemExpirationTimestamp = 1900000000;
+            Assert.AreEqual(0, Plan(me, Row(CraftBounty(99985177), me, 0), Row(dated, me, 1)).Count,
+                "an absolute expiry: a permanent bounty never takes it on, nor loses its own to one");
             var broken = Row(CraftBounty(99985173), me, 1);
             BiotaRows.SetProperty(broken, PropertyInt.StackSize, 0);
             Assert.AreEqual(0, Plan(me, Row(CraftBounty(99985173), me, 0), broken).Count, "a broken stack of 0 is left to the merge rules");
@@ -2103,10 +2110,10 @@ namespace ACE.Server.Tests
         }
 
         /// <summary>
-        /// FoldAtLoad's way through a login, its database calls faked: the character is made once and only once - from what was
-        /// read when nothing is due or there is nothing to fold, from a fresh read after a fold whether or not it committed, and
-        /// never from what was read before a fold that committed. OnLogin learns what was done (TakeLoginFold) when the fold
-        /// committed or there was nothing to fold, and from nothing else.
+        /// FoldAtLoad's way through a login, its database calls faked: each login ends once and only once - the character made
+        /// from what was read when nothing is due or there is nothing to fold, from a fresh read after a fold whether or not it
+        /// committed, and never from what was read before a fold that committed: that one is read again up to FoldRereads
+        /// times, then the login fails. What a fold did is for the login attempt that did it, and that character, alone.
         /// </summary>
         [TestMethod]
         public void Stacks_FoldAtLogin_Flow()
@@ -2115,14 +2122,20 @@ namespace ACE.Server.Tests
             PossessedBiotas Carrying(params DbBiota[] rows) => new PossessedBiotas(rows.ToList(), new List<DbBiota>());
             var read = Carrying(Row(CraftBounty(99985176), me, 0), Row(CraftBounty(99985176), me, 1), Row(CraftBounty(99985176), me, 2));
             var fresh = Carrying(Row(CraftBounty(99985176), me, 0));
+            var attempt = new object();   // the session that asked to enter
             var made = new List<PossessedBiotas>();
             var queued = new List<IReadOnlyList<StackFold>>();
+            var failed = 0;
+            var rereads = 0;
 
-            void Login(bool due, PossessedBiotas possessed, bool? commits, bool queueFails = false, bool rereadFails = false)
+            void Login(bool due, PossessedBiotas possessed, bool? commits, bool queueFails = false, bool callbackTwice = false,
+                int nullReads = 0, bool rereadThrows = false)
             {
                 made.Clear();
                 queued.Clear();
-                ItemBounties.FoldAtLoad(due, me, "Tester", possessed,
+                failed = 0;
+                rereads = 0;
+                ItemBounties.FoldAtLoad(due, me, "Tester", attempt, possessed,
                     (folds, done) =>
                     {
                         if (queueFails)
@@ -2131,60 +2144,84 @@ namespace ACE.Server.Tests
                         if (commits.HasValue)
                         {
                             done(commits.Value);
-                            done(commits.Value);   // called back twice: still made once
+                            if (callbackTwice)
+                                done(commits.Value);
                         }
                     },
                     reread =>
                     {
-                        if (rereadFails)
+                        rereads++;
+                        if (rereadThrows)
                             throw new InvalidOperationException("the read queue is gone");
-                        reread(fresh);
+                        reread(rereads <= nullReads ? null : fresh);
                     },
-                    made.Add);
+                    made.Add, () => failed++);
             }
 
             // not due (off, or folded before): made from what was read, nothing queued, nothing for OnLogin
             Login(false, read, commits: true);
             Assert.AreEqual(0, queued.Count);
             CollectionAssert.AreEqual(new[] { read }, made);
-            Assert.IsFalse(ItemBounties.TakeLoginFold(me, out _));
+            Assert.IsFalse(ItemBounties.TakeLoginFold(attempt, me, out _));
 
             // nothing to fold: made from what was read, and OnLogin marks the character done
             var single = Carrying(Row(CraftBounty(99985176), me, 0), Row(CraftBounty(99985176, kills: 450), me, 1));
             Login(true, single, commits: true);
             Assert.AreEqual(0, queued.Count);
             CollectionAssert.AreEqual(new[] { single }, made);
-            Assert.IsTrue(ItemBounties.TakeLoginFold(me, out var note));
+            Assert.IsTrue(ItemBounties.TakeLoginFold(attempt, me, out var note));
             Assert.AreEqual(new ItemBounties.LoginFold(0, 0), note);
 
             // a fold that commits: made once, from the fresh read, and OnLogin tells what was folded
-            Login(true, read, commits: true);
+            Login(true, read, commits: true, callbackTwice: true);
             Assert.AreEqual(1, queued.Count);
             Assert.AreEqual(1, queued[0].Count);
             Assert.AreEqual(3, queued[0][0].NewSize);
-            CollectionAssert.AreEqual(new[] { fresh }, made);
-            Assert.IsTrue(ItemBounties.TakeLoginFold(me, out note));
+            CollectionAssert.AreEqual(new[] { fresh }, made, "made once, though called back twice");
+            Assert.AreEqual(0, failed);
+            Assert.IsTrue(ItemBounties.TakeLoginFold(attempt, me, out note));
             Assert.AreEqual(new ItemBounties.LoginFold(3, 1), note);
+            Assert.IsFalse(ItemBounties.TakeLoginFold(attempt, me, out _), "taken once");
+
+            // what a fold did is that login attempt's alone, and that character's
+            Login(true, read, commits: true);
+            Assert.IsFalse(ItemBounties.TakeLoginFold(new object(), me, out _), "another login attempt");
+            Assert.IsFalse(ItemBounties.TakeLoginFold(attempt, me + 1u, out _), "another character");
+            Assert.IsFalse(ItemBounties.TakeLoginFold(attempt, me, out _), "dropped once looked at for another character");
 
             // a fold that doesn't commit: made from a fresh read too, and nothing for OnLogin - it runs again at the next login
             Login(true, read, commits: false);
             CollectionAssert.AreEqual(new[] { fresh }, made);
-            Assert.IsFalse(ItemBounties.TakeLoginFold(me, out _));
+            Assert.IsFalse(ItemBounties.TakeLoginFold(attempt, me, out _));
 
             // a fold that couldn't be queued changed nothing: made from what was read
             Login(true, read, commits: null, queueFails: true);
             CollectionAssert.AreEqual(new[] { read }, made);
-            Assert.IsFalse(ItemBounties.TakeLoginFold(me, out _));
+            Assert.AreEqual(0, failed);
+            Assert.IsFalse(ItemBounties.TakeLoginFold(attempt, me, out _));
 
-            // the fresh read fails: after a fold that didn't commit, made from what was read; after one that did, not made at all
-            Login(true, read, commits: false, rereadFails: true);
+            // the fresh read fails after a fold that didn't commit: made from what was read
+            Login(true, read, commits: false, nullReads: 1);
             CollectionAssert.AreEqual(new[] { read }, made);
-            Login(true, read, commits: true, rereadFails: true);
-            Assert.AreEqual(0, made.Count, "never from stacks that are gone");
+            Assert.AreEqual(0, failed);
 
-            // what that login left for an OnLogin that never came is gone at the next login
+            // after a fold that committed: read again, up to FoldRereads times, and never made from what was read before it
+            Login(true, read, commits: true, nullReads: ItemBounties.FoldRereads - 1);
+            CollectionAssert.AreEqual(new[] { fresh }, made, "the last try came back");
+            Assert.AreEqual(ItemBounties.FoldRereads, rereads);
+            Assert.AreEqual(0, failed);
+            Login(true, read, commits: true, nullReads: ItemBounties.FoldRereads);
+            Assert.AreEqual(0, made.Count, "never from stacks that are gone");
+            Assert.AreEqual(1, failed, "the login fails, once: the next one reads the folded stacks");
+            Assert.AreEqual(ItemBounties.FoldRereads, rereads);
+            Login(true, read, commits: true, rereadThrows: true);
+            Assert.AreEqual(0, made.Count);
+            Assert.AreEqual(1, failed);
+            Assert.AreEqual(ItemBounties.FoldRereads, rereads);
+
+            // what a login that never got in left behind is gone when that attempt tries again
             Login(false, read, commits: null);
-            Assert.IsFalse(ItemBounties.TakeLoginFold(me, out _));
+            Assert.IsFalse(ItemBounties.TakeLoginFold(attempt, me, out _));
         }
 
         // -- the Bounty Ledger (2026-11-12) --

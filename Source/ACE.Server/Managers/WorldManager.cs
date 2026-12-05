@@ -161,15 +161,25 @@ namespace ACE.Server.Managers
 
                     // item bounties (2026-12-05): the bounties the character carries with the same terms are folded into stacks
                     // in the database, once per character, before it is made from its possessions (ItemBounties.FoldAtLoad,
-                    // which hands back what to make it from - read again after a fold); the login goes on either way
-                    ItemBounties.FoldAtLoad(character.Id, character.Name, offlinePlayer, biotas, possessed =>
-                        ActionQueue.EnqueueAction(new ActionEventDelegate(ActionType.WorldManager_DoPlayerEnterWorld, () => DoPlayerEnterWorld(session, fullCharacter, offlinePlayer.Biota, possessed), ActionPriority.High)));
+                    // which hands back what to make it from - read again after a fold). The login fails, back to character
+                    // select, only if the possessions can't be read again after a fold that committed.
+                    ItemBounties.FoldAtLoad(character.Id, character.Name, session, offlinePlayer, biotas,
+                        possessed => ActionQueue.EnqueueAction(new ActionEventDelegate(ActionType.WorldManager_DoPlayerEnterWorld, () => DoPlayerEnterWorld(session, fullCharacter, offlinePlayer.Biota, possessed), ActionPriority.High)),
+                        () => ActionQueue.EnqueueAction(new ActionEventDelegate(ActionType.WorldManager_PlayerEnterWorld, () => session.SendCharacterError(Network.Enum.CharacterError.EnterGameGeneric))));
                 });
             });            
         }
 
         private static void DoPlayerEnterWorld(Session session, Character character, Biota playerBiota, PossessedBiotas possessedBiotas)
         {
+            // a session that ended while the login waited (for its possessions, or a bounty fold) gets no player: it was dropped
+            // with none, so nothing would ever log one out (CodeRabbit on PR #668)
+            if (session.PendingTermination != null)
+            {
+                log.Info($"DoPlayerEnterWorld: the session for {character.Name} ended while the login waited; not entering");
+                return;
+            }
+
             Player player;
 
             Player.HandleNoLogLandblock(playerBiota, out var playerLoggedInOnNoLogLandblock);
