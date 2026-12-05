@@ -33,7 +33,8 @@ namespace ACE.Server.Controllers
     /// script stamps a quest with a timer or a solve limit carries it (quest table min_delta / max_solves).
     ///
     /// Admins (Developer+) can hide items players can't get yet (ServerConfig recipe_guide_hidden_wcids, ticked on the
-    /// page). For everyone else a hidden item, and every recipe that makes or needs it, is left out.
+    /// page). For everyone else a hidden item is never shown: recipes that need it, or make only it, are left out, and a
+    /// turn-in that also hands out other things is listed without it.
     /// </summary>
     [ApiController]
     [Route("api/recipe-guide")]

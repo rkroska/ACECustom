@@ -129,6 +129,9 @@ const isGoals = (v: unknown): v is GoalsData => isObject(v) && Array.isArray(v.g
 const isSearch = (v: unknown): v is { results: SearchResult[] } => isObject(v) && Array.isArray(v.results)
 const isItem = (v: unknown): v is ItemData => isObject(v) && isObject(v.item) && isObject(v.made) && isObject(v.used)
 
+/** The most entries the server sends in one list (RecipeGuideController.MaxLimit). */
+export const MAX_LIST = 500
+
 export const useGoals = () => useFetch('/api/recipe-guide/goals', isGoals)
 
 export function useSearch(query: string) {
@@ -181,5 +184,5 @@ export function useRecipeAdmin() {
 export type RecipeAdmin = ReturnType<typeof useRecipeAdmin>
 
 export function useItem(wcid: number | null, all: boolean) {
-  return useFetch(wcid ? `/api/recipe-guide/item/${wcid}${all ? '?limit=500' : ''}` : null, isItem)
+  return useFetch(wcid ? `/api/recipe-guide/item/${wcid}${all ? `?limit=${MAX_LIST}` : ''}` : null, isItem)
 }

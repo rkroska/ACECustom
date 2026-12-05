@@ -227,7 +227,8 @@ namespace ACE.Server.Controllers
             if (at < 0)
                 Gives.Add((wcid, amount, chance));
             else
-                Gives[at] = (wcid, Gives[at].Amount + amount, Gives[at].Chance && chance);
+                // An amount that is partly down to a draw is not certain.
+                Gives[at] = (wcid, Gives[at].Amount + amount, Gives[at].Chance || chance);
         }
 
         /// <summary>Takes add up; -1 (take all) stays.</summary>

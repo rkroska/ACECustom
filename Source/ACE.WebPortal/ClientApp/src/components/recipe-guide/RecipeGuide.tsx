@@ -4,7 +4,7 @@ import { AlertTriangle, ArrowRight, ChevronRight, Clock, EyeOff, FlaskConical, H
 import { cn } from '../../utils/cn'
 import {
   CraftRecipe, CraftSide, EnlightenmentBand, ItemRef, QuickPick, RecipeAdmin, RecipeSection, TurnIn, TurnInKind,
-  useGoals, useItem, useRecipeAdmin, useSearch,
+  MAX_LIST, useGoals, useItem, useRecipeAdmin, useSearch,
 } from './recipeGuideApi'
 
 /**
@@ -277,6 +277,9 @@ function ItemView({ wcid, onOpen, admin }: { wcid: number; onOpen: (wcid: number
   const madeCount = data.made.craftTotal + data.made.turnInTotal
   const usedCount = data.used.craftTotal + data.used.turnInTotal
   const section = tab === 'made' ? data.made : data.used
+  const total = section.craftTotal + section.turnInTotal
+  const listed = section.craft.length + section.turnIns.length
+  const overCap = section.craftTotal > MAX_LIST || section.turnInTotal > MAX_LIST
 
   return (
     <div className="space-y-4">
@@ -315,10 +318,13 @@ function ItemView({ wcid, onOpen, admin }: { wcid: number; onOpen: (wcid: number
           : 'This item is not an ingredient in any crafting recipe or NPC turn-in.'}
       />
 
-      {!all && (section.craft.length < section.craftTotal || section.turnIns.length < section.turnInTotal) && (
+      {!all && listed < total && (
         <button onClick={() => setAllFor(wcid)} className="w-full py-2.5 rounded-xl bg-neutral-900 border border-neutral-800 hover:bg-neutral-800 text-sm font-bold text-neutral-300 cursor-pointer">
-          Show all ({section.craftTotal + section.turnInTotal})
+          {overCap ? `Show more (up to ${MAX_LIST} per list, ${total.toLocaleString()} in all)` : `Show all (${total})`}
         </button>
+      )}
+      {all && listed < total && (
+        <p className="text-center text-xs text-neutral-500">Showing {listed.toLocaleString()} of {total.toLocaleString()}. Open a related item to narrow the list.</p>
       )}
     </div>
   )
