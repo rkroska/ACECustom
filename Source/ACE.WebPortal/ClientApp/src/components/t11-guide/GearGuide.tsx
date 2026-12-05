@@ -242,8 +242,11 @@ function Salvage({ data, tier }: { data: GearData; tier: number }) {
   return (
     <div className="space-y-4 text-[14px] text-neutral-300 leading-relaxed">
       <p>
-        Salvage bags drop from kills in T11+ zones and change the properties on T11+ gear: use a bag on the item. At <b>T{tier}</b> about
-        {' '}<b>1 in {num(at.oneIn)}</b> kills drops a bag. Key properties (the ones a weapon is built around) are never added or removed by a
+        Salvage bags drop from kills in T11+ zones and change the properties on T11+ gear: use a bag on the item. At <b>T{tier}</b>
+        {' '}{at.byRank.length > 0
+          ? at.byRank.map((r, i) => <span key={r.rank}>{i > 0 && (i === at.byRank.length - 1 ? ' and ' : ', ')}{r.rank.toLowerCase()} drop one about <b>1 kill in {num(r.oneIn)}</b></span>)
+          : <>about <b>1 kill in {num(at.oneIn)}</b> drops one</>}
+        {at.byRank.length > 0 && at.byRank.length < 4 && <>; other monsters drop none</>}. Key properties (the ones a weapon is built around) are never added or removed by a
         bag, and a locked property is skipped.
       </p>
 
@@ -267,7 +270,8 @@ function Salvage({ data, tier }: { data: GearData; tier: number }) {
 
       {dropping.length > 1 && (
         <Rows head={['Tier', ...dropping.map(x => `T${x.tier}`)]}
-          rows={[['A bag drops from', ...dropping.map(x => `1 in ${num(x.oneIn!)}`)]]} />
+          rows={[...new Set(dropping.flatMap(x => x.byRank.map(r => r.rank)))].map(rank =>
+            [rank, ...dropping.map(x => { const r = x.byRank.find(y => y.rank === rank); return r ? `1 in ${num(r.oneIn)}` : 'none' })])} />
       )}
     </div>
   )

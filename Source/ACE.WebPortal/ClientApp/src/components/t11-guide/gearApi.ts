@@ -59,6 +59,8 @@ export interface SalvageTier {
   tier: number
   /** 1 in this many kills drops a bag; null = bags are off at this tier */
   oneIn: number | null
+  /** the drop odds per monster rank; ranks that drop no bags are left out */
+  byRank: { rank: string; oneIn: number }[]
   bags: { name: string; share: number; what: string }[]
   baneChance: number
   traits: { name: string; bane: boolean; effect: string }[]

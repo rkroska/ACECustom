@@ -307,6 +307,16 @@ namespace ACE.Server.Controllers
             { GearEssences.SunderingWcid, "Adds a weapon's armor rend (Armor Rend, or Spell Armor Rend on a wand). The only bag that gives one." },
         };
 
+        private static readonly ZcRank[] RankOrder = { ZcRank.Regular, ZcRank.Leader, ZcRank.Boss, ZcRank.None };
+
+        private static string RankLabel(ZcRank rank) => rank switch
+        {
+            ZcRank.Regular => "Regular monsters",
+            ZcRank.Leader => "Leaders",
+            ZcRank.Boss => "Bosses",
+            _ => "Other monsters",
+        };
+
         private static string P(double fraction) => $"{Math.Round(fraction * 100, 1)}%";
 
         private static object SalvageBlock()
@@ -315,9 +325,21 @@ namespace ACE.Server.Controllers
             {
                 var p = x.P;
                 var t = x.Tier;
-                // the per-kill bag roll: 1 in bag_odds, unset or below 1 = bags never drop (GearEssences.TryRollDrop)
-                var odds = ZoneStatResolver.OddsToInt(p.Get(ZoneStat.BagOdds, 0.0));
-                var weights = GearEssences.BagWeights(p, true).Select(b => (b.Wcid, W: double.IsFinite(b.Weight) ? Math.Max(0.0, b.Weight) : 0.0)).ToList();
+                // the per-kill bag roll: 1 in bag_odds, unset or below 1 = bags never drop (GearEssences.TryRollDrop). It is read
+                // from the killed monster's rank row (ILT sets it on Regular and Leader only), so each rank is listed on its own and a
+                // rank that drops no bags is left out.
+                var byRank = new List<(string Rank, int OneIn)>();
+                EvaluatedProfile weightsFrom = null;
+                foreach (var rank in RankOrder)
+                {
+                    var rp = rank == ZcRank.None ? p : ZoneControlManager.EvaluateDefaultForDisplay(t, rank);
+                    var ro = rp == null ? 0 : ZoneStatResolver.OddsToInt(rp.Get(ZoneStat.BagOdds, 0.0));
+                    if (ro <= 0) continue;
+                    byRank.Add((RankLabel(rank), ro));
+                    weightsFrom ??= rp;
+                }
+                var odds = byRank.Count > 0 ? byRank.Min(r => r.OneIn) : 0;
+                var weights = GearEssences.BagWeights(weightsFrom ?? p, true).Select(b => (b.Wcid, W: double.IsFinite(b.Weight) ? Math.Max(0.0, b.Weight) : 0.0)).ToList();
                 var total = weights.Sum(b => b.W);
                 var (up, down, topIndex) = GearEssences.TemperingSettings(p, t);
                 var mad = GearEssences.MadnessSettingsFrom(p, t);
@@ -351,6 +373,7 @@ namespace ACE.Server.Controllers
                 {
                     tier = t,
                     oneIn = odds > 0 && total > 0 ? odds : (int?)null,
+                    byRank = total > 0 ? byRank.Select(r => new { rank = r.Rank, oneIn = r.OneIn }).ToList() : new(),
                     bags,
                     baneChance = Round(baneChance),
                     traits,
