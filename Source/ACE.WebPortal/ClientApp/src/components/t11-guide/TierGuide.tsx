@@ -49,11 +49,14 @@ export default function TierGuide() {
 
 // ---- small helpers ----------------------------------------------------------------------------
 
-/** 0.05 -> "1 coin per 20 kills"; 1.5 -> "1.5 coins per kill". */
+/**
+ * Coins per 100 kills, so tiers compare at a glance (a "1 per N kills" form rounds T23-T25 all to "1 per 2").
+ * 0.05 -> "5 per 100 kills"; 0.6386 -> "63.9 per 100 kills".
+ */
 function coinRate(perKill: number): string {
   if (!(perKill > 0)) return 'none'
-  if (perKill >= 1) return `${+perKill.toFixed(2)} coins per kill`
-  return `1 coin per ${num(Math.round(1 / perKill))} kills`
+  const per100 = perKill * 100
+  return `${num(+per100.toFixed(per100 < 100 ? 1 : 0))} per 100 kills`
 }
 const odds = (n: number | undefined) => (n && n >= 1 ? `1 in ${num(Math.round(n))}` : '-')
 const weeks = (w: number | undefined) => (w && w > 0 ? `${+w.toFixed(1)} weeks` : '-')
@@ -348,6 +351,9 @@ function AugAnswer({ data }: { data: TierGuideData }) {
   return (
     <>
       <p>By hunting <b>your own tier</b>. Luminance purchases still work too, and they shorten the climb right away.</p>
+      {data.tiers.some(t => t.augs.mode === 'off') && (
+        <p className="text-amber-200">Hunting augs are off right now at {data.tiers.filter(t => t.augs.mode === 'off').map(t => `T${t.tier}`).join(', ')}: there, augs come from luminance only.</p>
+      )}
       {modes.has('roll') && (
         <p><b>Kill roll:</b> each kill you make at your tier has a small chance to give +1 to one aug, usually an attack skill (War, Void, Melee, Missile {pct(attackEach)} each; Creature, Item, Life {pct(cilEach)} each). Augs that already reach the next tier are skipped.</p>
       )}
