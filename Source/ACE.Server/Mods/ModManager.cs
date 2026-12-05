@@ -8,6 +8,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 
@@ -74,21 +75,27 @@ namespace ACE.Server.Mods
         }
 
         /// <summary>
-        /// Shuts down existing mods recreates ModContainers
+        /// Rescans the mod directory.  A mod whose DLL is unchanged keeps its container and loaded assembly;
+        /// every other existing container is dropped and a new one is created.  All mods are left disabled.
         /// </summary>
         /// <param name="directory"></param>
-        private static List<ModContainer> LoadMods(string directory, bool unpatch = true)
+        private static List<ModContainer> LoadMods(string directory)
         {
-            //Todo: decide if this should always be done?
-            if (unpatch)
-            {
-                DisableAllMods();
-            }
-
             var entries = LoadAllMetadata(directory);
-            foreach (var entry in entries)
+            var kept = ReplaceContainers(entries);
+
+            foreach (var entry in entries.Where(x => !kept.Contains(x)))
             {
-                entry.Initialize();
+                //One broken folder must not abort the find and lose track of the other mods
+                try
+                {
+                    entry.Initialize();
+                }
+                catch (Exception ex)
+                {
+                    entry.Status = ModStatus.LoadFailure;
+                    log.Error($"Unable to set up mod {entry.FolderName}: {ex}");
+                }
             }
             return entries;
         }
@@ -147,6 +154,12 @@ namespace ACE.Server.Mods
             {
                 var metadata = JsonSerializer.Deserialize<ModMetadata>(File.ReadAllText(metadataPath), ConfigManager.SerializerOptions);
 
+                if (metadata is null)
+                {
+                    log.Error($"Empty mod metadata in: {metadataPath}");
+                    return false;
+                }
+
                 container = new ModContainer()
                 {
                     Meta = metadata,
@@ -179,7 +192,7 @@ namespace ACE.Server.Mods
         #region Enable / Disable
         private static void EnableMods(List<ModContainer> containers)
         {
-            foreach (var container in containers.Where(m => m.Meta.Enabled && (m.Status == ModStatus.Inactive || m.Status == ModStatus.Unloaded)))
+            foreach (var container in containers.Where(m => m.Meta.Enabled && !m.IsUnloaded && (m.Status == ModStatus.Inactive || m.Status == ModStatus.Unloaded)))
             {
                 container.Enable();
             }
@@ -198,6 +211,81 @@ namespace ACE.Server.Mods
             {
                 container?.Disable();
             }
+        }
+
+        private const int UNLOAD_GC_PASSES = 2;
+
+        /// <summary>
+        /// Swaps kept containers into the new entries and drops the rest before any new one is created.  Disabling alone
+        /// leaves the old loader watching its DLL, and a second loaded copy of a mod can make Harmony run patch methods
+        /// from the wrong copy.
+        /// </summary>
+        private static HashSet<ModContainer> ReplaceContainers(List<ModContainer> entries)
+        {
+            var kept = new HashSet<ModContainer>();
+            var released = DropContainers(entries, kept);
+
+            //Unloading only completes once the GC has collected the load contexts
+            //Few passes: a mod that used Harmony stays alive however often we collect, and each pass stalls the server
+            for (var i = 0; i < UNLOAD_GC_PASSES && released.Any(x => x.Assembly.IsAlive); i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+            }
+
+            foreach (var (name, assembly) in released)
+            {
+                if (assembly.IsAlive)
+                    log.Warn($"Old copy of mod {name} is still in memory. Restart the server if its patches misbehave.");
+            }
+
+            return kept;
+        }
+
+        //Not inlined so no local keeps a dropped container alive while ReplaceContainers collects
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static List<(string Name, WeakReference Assembly)> DropContainers(List<ModContainer> entries, HashSet<ModContainer> kept)
+        {
+            var released = new List<(string, WeakReference)>();
+            foreach (var container in Mods)
+            {
+                //Both paths come from listing ModPath, so an exact match is right on any file system
+                var index = entries.FindIndex(x => string.Equals(x.FolderPath, container.FolderPath, StringComparison.Ordinal));
+
+                if (index >= 0)
+                {
+                    var result = container.TryKeep(entries[index].Meta);
+                    if (result != KeepResult.Replace)
+                    {
+                        entries[index] = container;
+                        kept.Add(container);
+                        if (result == KeepResult.Kept)
+                            log.Info($"Keeping loaded copy of {container.FolderName}, DLL unchanged");
+                        else
+                            log.Warn($"{container.FolderName} is busy and was left as it is. Run /mod find again.");
+                        continue;
+                    }
+                }
+
+                var assembly = container.Unload();
+
+                //No new copy next to one that may still be patched in
+                if (container.BlocksReplacement)
+                {
+                    log.Error($"{container.FolderName} could not be fully unloaded and is not replaced. Run /mod find again, or restart the server if this repeats.");
+                    if (index >= 0)
+                        entries[index] = container;
+                    else
+                        entries.Add(container);
+                    kept.Add(container);
+                    continue;
+                }
+
+                if (assembly is not null)
+                    released.Add((container.FolderName, assembly));
+            }
+
+            return released;
         }
 
         public static void DisableModByPath(string modPath)
