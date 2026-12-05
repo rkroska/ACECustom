@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using ACE.Entity.Models;
 using ACE.Server.Managers.ZoneControl;
 using ACE.Server.WorldObjects;
@@ -397,6 +398,77 @@ namespace ACE.Server.Tests
             Assert.AreEqual(" ~", AugGems.AsciiOnly(" ~"), "the printable ends stay");
             Assert.IsNull(AugGems.AsciiOnly(null));
             AssertAscii(AugGems.AsciiOnly("Gr\u00fcn \u2014 \u00d7 \u2026"));
+        }
+
+        // ---- gems the server holds ------------------------------------------------------------------------------------------
+
+        [TestMethod]
+        public void Held_Gems_Read_And_Write_As_Gem_Tier_Count_Entries()
+        {
+            var owed = AugGems.ParseOwed("98760550:16:3;777700052:15:2", out var bad);
+            Assert.AreEqual(0, bad);
+            CollectionAssert.AreEqual(new[] { new AugGems.OwedGems(98760550, 16, 3), new AugGems.OwedGems(777700052, 15, 2) }, owed);
+            Assert.AreEqual("98760550:16:3;777700052:15:2", AugGems.OwedText(owed), "written back the same");
+            Assert.AreEqual(0, AugGems.ParseOwed(null, out bad).Count);
+            Assert.AreEqual(0, AugGems.ParseOwed("  ", out bad).Count);
+            Assert.AreEqual(0, bad);
+        }
+
+        [TestMethod]
+        public void Held_Gems_Add_Up_Per_Gem_And_Tier_In_A_Fixed_Order()
+        {
+            var text = AugGems.OwedText(new[]
+            {
+                new AugGems.OwedGems(777700052, 16, 2),
+                new AugGems.OwedGems(98760550, 16, 3),
+                new AugGems.OwedGems(98760550, 15, 1),
+                new AugGems.OwedGems(98760550, 16, 4),
+                new AugGems.OwedGems(98760551, 16, 0),   // nothing: left out
+            });
+            Assert.AreEqual("98760550:15:1;98760550:16:7;777700052:16:2", text);
+            Assert.IsNull(AugGems.OwedText(new AugGems.OwedGems[0]), "nothing held: no text, so the property is removed");
+            Assert.IsNull(AugGems.OwedText(null));
+            Assert.AreEqual(long.MaxValue, AugGems.SumCounts(new[] { new AugGems.OwedGems(1, 1, long.MaxValue), new AugGems.OwedGems(1, 1, 5) }), "never overflows");
+            Assert.AreEqual(5L, AugGems.SumCounts(new[] { new AugGems.OwedGems(1, 1, 5), new AugGems.OwedGems(1, 1, -3) }), "a pile below 1 adds nothing");
+            Assert.AreEqual(100_000L, AugGems.MaxOwedPile);
+        }
+
+        [TestMethod]
+        public void Unreadable_Held_Entries_Are_Counted_Not_Guessed()
+        {
+            // empty entries are skipped; a word, two parts, a sign, a 0 count and spaces inside a number are not read
+            var owed = AugGems.ParseOwed("98760550:16:3; ;x:16:1;98760551:16;98760552:16:-2;98760552:16:0;777700057:-1:4;98760552: 17 :2;98760551:16:2", out var bad);
+            CollectionAssert.AreEqual(new[] { new AugGems.OwedGems(98760550, 16, 3), new AugGems.OwedGems(98760551, 16, 2) }, owed);
+            Assert.AreEqual(6, bad);
+        }
+
+        [TestMethod]
+        public void Held_Gems_Live_On_A_Server_Only_Property_Free_In_Every_Enum()
+        {
+            Assert.AreEqual(59500, (int)PropertyString.AugGemsOwed);
+            Assert.IsFalse(SendOnLoginProperties.PropertiesString.Contains(PropertyString.AugGemsOwed), "never sent to the client");
+            // every Property enum is a ushort: IsDefined needs the value as one
+            const ushort id = 59500;
+            Assert.IsFalse(System.Enum.IsDefined(typeof(PropertyInt), id));
+            Assert.IsFalse(System.Enum.IsDefined(typeof(PropertyInt64), id));
+            Assert.IsFalse(System.Enum.IsDefined(typeof(PropertyBool), id));
+            Assert.IsFalse(System.Enum.IsDefined(typeof(PropertyFloat), id));
+            Assert.IsFalse(System.Enum.IsDefined(typeof(PropertyDataId), id));
+            Assert.IsFalse(System.Enum.IsDefined(typeof(PropertyInstanceId), id));
+        }
+
+        [TestMethod]
+        public void Held_Gem_Lines_Say_What_Happened()
+        {
+            Assert.AreEqual("3 augmentation gems could not reach you (your pack was full and there was nowhere to drop them). The server holds them for you until your next login.",
+                AugGems.OwedHeldLine(3, "your pack was full and there was nowhere to drop them"));
+            Assert.AreEqual("1 augmentation gem could not reach you (the gem could not be made). The server holds it for you until your next login.",
+                AugGems.OwedHeldLine(1, "the gem could not be made"));
+            Assert.AreEqual("The server gave you the 1,250 augmentation gems it held for you.", AugGems.OwedPaidLine(1250));
+            Assert.AreEqual("The server gave you the 1 augmentation gem it held for you.", AugGems.OwedPaidLine(1));
+            AssertAscii(AugGems.OwedHeldLine(2, "x"));
+            AssertAscii(AugGems.OwedPaidLine(2));
+            AssertAscii(AugGems.KillGemsLine);
         }
 
         [TestMethod]

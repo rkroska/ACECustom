@@ -503,6 +503,7 @@ namespace ACE.Server.Entity.Actions
         AugGems_Prompt,                     // augmentation gems: the Yes / No for a gem use or /usegems, on the world queue once the luminance NPC's gems are re-read
         AugGems_Deliver,                    // augmentation gems: a kill's gems for a corpse that never came (or could not be placed), on their earner's thread
         AugGems_Refresh,                    // augmentation gems: the hunting card sent again once a picked-up gem is in the pack
+        AugGems_Owed,                       // augmentation gems: gems the server holds for a character written on its thread, or given at its login
     }
     public static class ActionTypeConverter
     {

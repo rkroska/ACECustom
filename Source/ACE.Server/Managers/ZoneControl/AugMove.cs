@@ -210,7 +210,8 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>
         /// Called from Player.PlayerEnterWorld before the description goes out (so the hunting numbers it carries already
-        /// match the moved counts): the move when it is due, the gem renames, and the hunting numbers for a plugin.
+        /// match the moved counts): the move when it is due, the gem renames, the hunting numbers for a plugin, and the gems
+        /// the server held for this character (given a few seconds later, AugGems.PayOwedSoon).
         /// </summary>
         public static void OnLogin(Player player)
         {
@@ -240,6 +241,14 @@ namespace ACE.Server.Managers.ZoneControl
             catch (Exception ex)
             {
                 log.Error($"[AugMove] login extras for {player.Name}: {ex}");
+            }
+            try
+            {
+                AugGems.PayOwedSoon(player);   // gems the server held for this character (PR #662, owner 2026-12-04)
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[AugMove] held gems for {player.Name}: {ex}");
             }
         }
 

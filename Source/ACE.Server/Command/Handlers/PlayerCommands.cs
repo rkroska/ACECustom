@@ -515,6 +515,10 @@ namespace ACE.Server.Command.Handlers
             var gemsLine = ACE.Server.Managers.ZoneControl.AugGems.CarriedLine(player);
             if (gemsLine != null)
                 Say(gemsLine);
+            // ... and any the server holds for this character until its next login (PR #662)
+            var owedLine = ACE.Server.Managers.ZoneControl.AugGems.OwedLine(player);
+            if (owedLine != null)
+                Say(owedLine);
         }
 
         [CommandHandler("augs", AccessLevel.Player, CommandHandlerFlag.None, "Shows your augmentations and this week's hunting rewards", "")]
