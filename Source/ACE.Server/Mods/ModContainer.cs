@@ -275,6 +275,10 @@ namespace ACE.Server.Mods
                 DisableLocked();
                 //Left behind when Initialize threw
                 DisposeInstance();
+
+                //DisableLocked logs some Dispose failures and returns, and a second Dispose may do nothing
+                if (_disposeFailed)
+                    return false;
             }
             catch (Exception ex)
             {
