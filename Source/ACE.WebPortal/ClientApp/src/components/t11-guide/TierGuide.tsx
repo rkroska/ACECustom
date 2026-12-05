@@ -163,7 +163,7 @@ function TierChecker({ data }: { data: TierGuideData }) {
     setResult(null)
     if (!filled) return
     let cancelled = false
-    const clean = (k: string) => String(Math.max(0, Math.floor(Number((form[k] ?? '').replace(/[^0-9]/g, '')) || 0)))
+    const clean = (k: string) => String(Math.max(0, Math.floor(Number((form[k] ?? '').replace(/[,\s]/g, '')) || 0)))
     const qs = new URLSearchParams({ creature: clean('creature'), item: clean('item'), life: clean('life'), enlightenment: clean('enlightenment') })
     const t = setTimeout(() => {
       fetch(`/api/t11-guide/check?${qs}`).then(r => (r.ok ? r.json() : null))

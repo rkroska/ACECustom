@@ -22,7 +22,7 @@ namespace ACE.Server.Controllers
     /// That means ServerConfig (effective values, so shard overrides apply), the Zone Control tier table
     /// (WeaponScalingManager), the hunting-aug pace store (TriuneEarning), and the same rule functions the game code calls
     /// (TierHitGate.MinEnlightenment, TierRewardScale.Credit / ZoneValue / FalloffBands). A change made in game
-    /// (@modify*, /zonecontrol, /weaponscale) shows on the next page load.
+    /// (@modify*, /zonecontrol, /weaponscale) shows on the next page load; the gear half is cached for up to one minute.
     ///
     /// Only what a player needs to plan is exposed. Monster stat scaling, bounty drop weights, reward-table weights and
     /// kill-rate data stay staff-only. Rare odds are given as on/off plus the tier rule, not as the raw 1-in-N number. The

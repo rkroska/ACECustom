@@ -100,7 +100,8 @@ namespace ACE.Server.Controllers
             Func<EvaluatedProfile, int, (double, double)> Range(string minStat, string maxStat) => (p, t) =>
             {
                 var (lo, hi) = ZoneLootMutator.CleaveSplitBandAt(t);
-                return ZoneLootMutator.RangeBandAt(p, minStat, maxStat, lo, hi, 1, 10, t);
+                var (a, b) = ZoneLootMutator.RangeBandAt(p, minStat, maxStat, lo, hi, 1, 10, t);
+                return (Math.Round(a), Math.Round(b)); // whole targets, rounded as the drop rounds its roll
             };
             Func<EvaluatedProfile, int, (double, double)> Rate(string rateStat) => (p, t) =>
             {
@@ -113,7 +114,9 @@ namespace ACE.Server.Controllers
                 Card(tiers, "rend", "Rending (element)", "all", "vuln", ZoneStat.WeaponImbueChance, Spec(ZoneStatResolver.SpecRendPower),
                     "Monsters take more damage from the weapon's element."),
                 Card(tiers, "slayer", "Slayer", "all", "x", ZoneStat.WeaponSlayerChance, Spec(ZoneStatResolver.SpecSlayer),
-                    "Extra damage against the kind of creature that dropped it."),
+                    tiers.Any(x => x.P.GetT(ZoneStat.SlayerPoolShare, 0.0, x.Tier) > 0)
+                        ? "Extra damage against the kind of creature that dropped it, or sometimes another kind from the same zone (rares always keep the one that dropped them)."
+                        : "Extra damage against the kind of creature that dropped it."),
                 Card(tiers, "armorRend", "Armor Rend", "melee+missile", "pct", ZoneStat.WeaponArmorRendChance, Spec(ZoneStatResolver.SpecArmorRend),
                     "Ignores this share of the monster's armour."),
                 Card(tiers, "spellArmorRend", "Spell Armor Rend", "caster", "pct", ZoneStat.WeaponSpellArmorRendChance, Spec(ZoneStatResolver.SpecSpellArmorRend),
@@ -296,7 +299,7 @@ namespace ACE.Server.Controllers
             { GearEssences.FortuneWcid, "Rerolls one random property, keeping the old value if the new roll is no better." },
             { GearEssences.RenewalWcid, "Rerolls every property (a locked one stays)." },
             { GearEssences.KeepingWcid, "Locks one random property so other bags skip it. One lock per item; another Bag of Locking moves it." },
-            { GearEssences.HuntWcid, "Sets a weapon's Slayer to the kind of monster that dropped the bag. The only bag that gives a Slayer." },
+            { GearEssences.HuntWcid, "Sets a weapon's Slayer to the kind of monster that dropped the bag. The only bag that gives a Slayer. Only monsters with a creature type drop it." },
             { GearEssences.ChaosWcid, "A gamble: {nothing} nothing, {over} one property pushed past its max, {shift} every property shifted up or down, {remove} one property removed. The item can never take another bag." },
             { GearEssences.TransmutationWcid, "Changes a weapon's damage type to a new random one; its Rending and Cast on Strike follow." },
             { GearEssences.EmptinessWcid, "Removes every property a bag can change (locked and key properties stay)." },
@@ -304,7 +307,7 @@ namespace ACE.Server.Controllers
             { GearEssences.GenesisWcid, "Adds one property to an item with none a bag can change." },
             { GearEssences.AugmentationWcid, "Adds one property to an item with exactly one a bag can change." },
             { GearEssences.AlterationWcid, "On an item with one or two changeable properties: removes them and adds one new one." },
-            { GearEssences.ReforgingWcid, "Replaces every changeable property with new random ones, keeping the count." },
+            { GearEssences.ReforgingWcid, "Replaces every changeable property with new random ones, keeping the count where the item's limit and the available properties allow." },
             { GearEssences.SunderingWcid, "Adds a weapon's armor rend (Armor Rend, or Spell Armor Rend on a wand). The only bag that gives one." },
         };
 
@@ -327,7 +330,7 @@ namespace ACE.Server.Controllers
                 var p = x.P;
                 var t = x.Tier;
                 var (up, down, topIndex) = GearEssences.TemperingSettings(p, t);
-                var mad = GearEssences.MadnessSettingsFrom(p, t);
+                var mad = GearEssences.MadnessScaled(GearEssences.MadnessSettingsFrom(p, t));
                 var madTotal = mad.Nothing + mad.OverMax + mad.Shift + mad.Remove;
                 string Fill(string text) => text
                     .Replace("{up}", P(up)).Replace("{down}", P(down)).Replace("{stay}", P(Math.Max(0.0, 1 - up - down)))

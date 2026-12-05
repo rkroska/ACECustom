@@ -161,6 +161,7 @@ function Weapons({ data, tier }: { data: GearData; tier: number }) {
       <p>
         Each T{tier} weapon rolls every property below on its own.
         {cap != null && <> It keeps <b>at most {cap}</b>{floor != null && floor > 0 ? <> and always gets <b>at least {Math.min(floor, cap)}</b></> : null}; extra rolls are dropped at random.</>}
+        {' '}"Chance" is each property's own roll, before that limit and which weapons can take it.
         {' '}Higher tiers roll better within each range, not just bigger ranges.
       </p>
       {groupText && <p className="text-neutral-400">Weapon types at T{tier}: {groupText}.</p>}
@@ -219,7 +220,7 @@ function Armor({ data, tier }: { data: GearData; tier: number }) {
       <p>
         Armour, shields, jewellery, cloaks and clothing roll extra lines.
         {cap != null && <> A T{tier} piece keeps <b>at most {cap}</b> of the rolled lines{floor != null && floor > 0 ? <> and gets <b>at least {Math.min(floor, cap)}</b></> : null}.</>}
-        {' '}"On" says which pieces a line can roll on.
+        {' '}"On" says which pieces a line can roll on. "Chance" is each line's own roll, before that limit.
       </p>
       {always.length > 0 && (
         <>
