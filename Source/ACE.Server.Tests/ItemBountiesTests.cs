@@ -1656,9 +1656,10 @@ namespace ACE.Server.Tests
             => Factory(BountyWeenie(wcid, (PropertyInt.ItemBountyTier, tier), (PropertyInt.ItemBountyKills, kills), (PropertyInt.ItemBountyRewardWcid, 78780315)));
 
         /// <summary>
-        /// Every bounty is made as a stack of up to 1,000: a Generic bounty weenie - as bounties are authored, which ACE can't
-        /// split or merge - as a Stackable, and one loaded from the database the same way, so the bounties already out there
-        /// stack too. A kill range still to roll is a bounty as well; anything else is made as before.
+        /// Every bounty is made as a stack of 1,000: a Generic bounty weenie - as bounties are authored, which ACE can't split or
+        /// merge - as a Stackable, and one loaded from the database the same way, so the bounties already out there stack too.
+        /// A kill range still to roll is a bounty as well. A weenie that allows more keeps it; a bounty with a Unique carry limit
+        /// keeps its weenie's stack size; anything else is made as before.
         /// </summary>
         [TestMethod]
         public void Stacks_EveryBountyIsAStackOf1000()
@@ -1697,17 +1698,32 @@ namespace ACE.Server.Tests
             Assert.IsFalse(ItemBounties.IsBountyWeenie(BountyWeenie(99985124, (PropertyInt.ItemBountyKills, 0), (PropertyInt.ItemBountyKillsMin, 0))),
                 "a count or range of 0 is unset, as for an item");
 
-            // the limit is 1,000 exactly: a Stackable bounty weenie that says more is brought down, unless its stack is already
-            // bigger; a Stackable that isn't a bounty keeps its own
+            // at least 1,000: a Stackable bounty weenie that allows less is raised, one that allows more keeps it - so all its
+            // stacks share one limit, and a split off a big stack is never above its own limit (it can still be used one at a
+            // time); a Stackable that isn't a bounty keeps its own
+            var small = BountyWeenie(99985136, (PropertyInt.ItemBountyTier, 15), (PropertyInt.ItemBountyKills, 500), (PropertyInt.MaxStackSize, 50));
+            small.WeenieType = WeenieType.Stackable;
+            Assert.AreEqual((ushort)ItemBounties.MaxStack, Factory(small).MaxStackSize, "raised to 1,000");
+
             var big = BountyWeenie(99985132, (PropertyInt.ItemBountyTier, 15), (PropertyInt.ItemBountyKills, 500), (PropertyInt.MaxStackSize, 5000));
             big.WeenieType = WeenieType.Stackable;
-            var bigBounty = Factory(big);
-            Assert.IsInstanceOfType<Stackable>(bigBounty);
-            Assert.AreEqual((ushort)ItemBounties.MaxStack, bigBounty.MaxStackSize);
-            bigBounty.MaxStackSize = 5000;
-            bigBounty.SetStackSize(1500);
-            ItemBounties.MakeStackable(bigBounty);
-            Assert.AreEqual((ushort)5000, bigBounty.MaxStackSize, "a stack is never cut");
+            var bigStack = Factory(big);
+            Assert.IsInstanceOfType<Stackable>(bigStack);
+            Assert.AreEqual((ushort)5000, bigStack.MaxStackSize, "a weenie that allows more keeps it");
+            bigStack.SetStackSize(2000);
+            var bigSplit = Factory(big);
+            ItemBounties.CopyTerms(bigStack, bigSplit);
+            bigSplit.SetStackSize(1500);
+            Assert.AreEqual((ushort)5000, bigSplit.MaxStackSize);
+            Assert.IsTrue(bigSplit.StackSize <= bigSplit.MaxStackSize, "1,500 split off 2,000: within its own limit");
+
+            // a Unique carry limit: the weenie's stack size, so every pickup meets the carry-limit check a merge would skip
+            var unique = BountyWeenie(99985137, (PropertyInt.ItemBountyTier, 15), (PropertyInt.ItemBountyKills, 500), (PropertyInt.Unique, 1));
+            Assert.IsTrue(ItemBounties.StacksAsBounty(unique));
+            Assert.IsFalse(ItemBounties.StacksToMax(unique));
+            Assert.AreEqual((ushort)1, Factory(unique).MaxStackSize);
+            Assert.IsTrue(ItemBounties.StacksToMax(BountyWeenie(99985120, (PropertyInt.ItemBountyKills, 500))));
+            Assert.IsFalse(ItemBounties.StacksToMax(book), "another weenie type");
 
             var arrows = BountyWeenie(99985133, (PropertyInt.MaxStackSize, 50));
             arrows.WeenieType = WeenieType.Stackable;
@@ -1788,6 +1804,10 @@ namespace ACE.Server.Tests
             Assert.IsNull(ItemBounties.PickStackFor(carried, otherCount, 1, InTrade), "its own terms are carried nowhere else");
             Assert.IsNull(ItemBounties.PickStackFor(carried, plain, 1, InTrade), "not a bounty");
             Assert.IsNull(ItemBounties.PickStackFor(null, looted, 1, InTrade));
+
+            var limited = StackBounty(99985134);
+            limited.Unique = 1;
+            Assert.IsNull(ItemBounties.PickStackFor(carried, limited, 1, InTrade), "a carry limit: the pickup that checks it, never a merge");
         }
 
         /// <summary>

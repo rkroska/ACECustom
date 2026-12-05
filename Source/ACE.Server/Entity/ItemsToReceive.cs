@@ -132,9 +132,10 @@ namespace ACE.Server.Entity
 
             requiresBackpackSlot = item.RequiresBackpackSlotOrIsContainer();
 
-            // item bounties stack to 1,000 (owner 2026-12-04) though authored as plain Generic items: made as Stackable with
-            // that limit (ItemBounties.StacksAsBounty), so a give or sale of several needs one slot per 1,000, not one each
-            var bountyStack = ItemBounties.StacksAsBounty(item);
+            // item bounties stack to 1,000 (owner 2026-12-04) though authored as plain Generic items: made as Stackable with at
+            // least that limit (ItemBounties.StacksToMax / MakeStackable), so a give or sale of several needs one slot per 1,000,
+            // not one each. One with a Unique carry limit keeps its weenie's stack size, as counted below
+            var bountyStack = ItemBounties.StacksToMax(item);
 
             if (!item.IsStackable() && !bountyStack)
             {
@@ -144,7 +145,7 @@ namespace ACE.Server.Entity
 
             var itemStackUnitEncumbrance = item.GetStackUnitEncumbrance();   // a Generic bounty: its EncumbranceVal, one bounty's
 
-            var itemMaxStackSize = bountyStack ? ItemBounties.MaxStack : item.GetMaxStackSize();
+            var itemMaxStackSize = bountyStack ? Math.Max(ItemBounties.MaxStack, item.GetMaxStackSize()) : item.GetMaxStackSize();
 
             requiredEncumbrance = amount * itemStackUnitEncumbrance;
 

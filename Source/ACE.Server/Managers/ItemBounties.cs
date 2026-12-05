@@ -655,8 +655,9 @@ namespace ACE.Server.Managers
         // Every bounty item stacks to MaxStack in a pack. A bounty's terms live on the item - a kill count rolled when it was
         // made, the tier of the kill it dropped from - so a stack holds bounties with ONE set of terms:
         //   - made as a Stackable (WorldObjectFactory, StacksAsBounty): bounties are authored as plain Generic items, which ACE
-        //     can't split or merge, so the factory makes them as Stackable with MaxStackSize MaxStack (MakeStackable) - new
-        //     ones and the ones loaded from the database (packs, corpses, chests). No world SQL to import;
+        //     can't split or merge, so the factory makes them as Stackable with MaxStackSize at least MaxStack (MakeStackable) -
+        //     new ones and the ones loaded from the database (packs, corpses, chests). No world SQL to import. A bounty with a
+        //     Unique carry limit keeps its weenie's stack size (StacksToMax), since a merge skips the carry-limit check;
         //   - a merge only joins the same terms (StacksMatch), since it keeps the target's: a hard bounty merged into an easy
         //     stack would become easy. A loot or ground pickup the client aims at a stack by wcid alone goes to a carried
         //     stack that matches (FindStackFor), else into a pack with a free slot as a stack of its own; two stacks with
@@ -669,7 +670,7 @@ namespace ACE.Server.Managers
         //     (CopyRolledTerms); the pack-room checks count a bounty as stacking to MaxStack (ItemsToReceive);
         //   - starting a bounty takes one off the stack (Commit consumes 1), and the rest of the stack stays in the pack.
 
-        /// <summary>The most bounties one stack holds (owner 2026-12-04).</summary>
+        /// <summary>The stack limit a bounty gets (owner 2026-12-04); a weenie that already allows more keeps its own (MakeStackable).</summary>
         public const int MaxStack = 1000;
 
         /// <summary>
@@ -711,13 +712,23 @@ namespace ACE.Server.Managers
             => weenie != null && (weenie.WeenieType == WeenieType.Generic || weenie.WeenieType == WeenieType.Stackable) && IsBountyWeenie(weenie);
 
         /// <summary>
-        /// Gives a Stackable bounty the stack limit MaxStack - raised from a weenie's 1, or brought down from a weenie that says
-        /// more, unless the stack already holds more than MaxStack (it is never cut). Anything else is left as it is. Returns
-        /// <paramref name="wo"/>.
+        /// True when bounties made from this weenie stack to at least MaxStack (MakeStackable): one made as a Stackable
+        /// (StacksAsBounty) with no Unique carry limit. A bounty with a carry limit keeps its weenie's stack size, so every one
+        /// picked up still meets the carry-limit check (Player.CheckUniques), which a merge into a carried stack would skip.
+        /// ItemsToReceive counts pack room by the same rule.
+        /// </summary>
+        public static bool StacksToMax(ACE.Entity.Models.IWeenie weenie)
+            => StacksAsBounty(weenie) && !weenie.PropertiesInt.ContainsKey(PropertyInt.Unique);
+
+        /// <summary>
+        /// Raises a Stackable bounty's stack limit to MaxStack. A weenie that already allows more keeps its own limit, so every
+        /// stack of that weenie shares one limit and a split never makes a stack above its own limit (a stack over its limit
+        /// can't be used one at a time). A bounty with a Unique carry limit keeps its weenie's (StacksToMax); anything else is
+        /// left as it is. Returns <paramref name="wo"/>.
         /// </summary>
         public static WorldObject MakeStackable(WorldObject wo)
         {
-            if (wo is Stackable && (wo.MaxStackSize ?? 1) != MaxStack && (wo.StackSize ?? 1) <= MaxStack && IsBountyItem(wo))
+            if (wo is Stackable && (wo.MaxStackSize ?? 1) < MaxStack && wo.Unique == null && IsBountyItem(wo))
                 wo.MaxStackSize = (ushort)MaxStack;
             return wo;
         }
@@ -803,11 +814,12 @@ namespace ACE.Server.Managers
         /// <summary>
         /// The first of <paramref name="carried"/> that can take <paramref name="amount"/> more of <paramref name="bounty"/>: a
         /// Stackable with the same terms (StacksMatch) and room for all of them, not the bounty itself, not destroyed, and not
-        /// <paramref name="offered"/> in a trade. Null when none can, or for an amount below 1. Pure, tested.
+        /// <paramref name="offered"/> in a trade. Null when none can, for an amount below 1, and for a bounty with a Unique carry
+        /// limit, which goes into the pack by the pickup that checks that limit. Pure, tested.
         /// </summary>
         internal static WorldObject PickStackFor(IEnumerable<WorldObject> carried, WorldObject bounty, int amount, Func<WorldObject, bool> offered)
         {
-            if (carried == null || amount < 1 || !IsBountyItem(bounty))
+            if (carried == null || amount < 1 || !IsBountyItem(bounty) || bounty.Unique != null)
                 return null;
 
             foreach (var stack in carried)
