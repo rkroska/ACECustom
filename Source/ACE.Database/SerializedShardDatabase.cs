@@ -260,6 +260,33 @@ namespace ACE.Database
             }, "RemoveBiota: " + id));
         }
 
+        private static long stackFoldRequests;
+
+        /// <summary>
+        /// ShardDatabase.FoldStacks for the stacks <paramref name="ownerId"/> carries (item bounties at login, 2026-12-05), on
+        /// this save queue: it runs after every save queued before it, and no other save runs while it does. The callback always
+        /// runs, with true only when the fold committed. Every request has a key of its own - the queue replaces a queued task
+        /// that has the same key, and this one's callback carries a login.
+        /// </summary>
+        public void FoldStacks(uint ownerId, IReadOnlyList<StackFold> folds, Action<bool> callback)
+        {
+            _uniqueQueue.Enqueue(new Task((x) =>
+            {
+                bool result;
+                try
+                {
+                    result = BaseDatabase.FoldStacks(folds);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[DATABASE] FoldStacks failed for 0x{ownerId:X8}: {ex}");
+                    result = false;
+                }
+
+                callback?.Invoke(result);
+            }, $"FoldStacks: {ownerId} #{Interlocked.Increment(ref stackFoldRequests)}"));
+        }
+
         public void RemoveBiota(uint id, Action<bool> callback, Action<TimeSpan, TimeSpan> performanceResults)
         {
             var initialCallTime = DateTime.UtcNow;
@@ -298,6 +325,29 @@ namespace ACE.Database
                 var c = BaseDatabase.GetPossessedBiotasInParallel(id);
                 callback?.Invoke(c);
             }, "GetPossessedBiotasInParallel: " + id));
+        }
+
+        /// <summary>
+        /// GetPossessedBiotasInParallel whose callback always runs: with null when the read failed (logged), so the caller can
+        /// go on (item bounties' login fold reads a character's possessions again after the fold, 2026-12-05).
+        /// </summary>
+        public void TryGetPossessedBiotasInParallel(uint id, Action<PossessedBiotas> callback)
+        {
+            _readOnlyQueue.Add(new Task((x) =>
+            {
+                PossessedBiotas c;
+                try
+                {
+                    c = BaseDatabase.GetPossessedBiotasInParallel(id);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[DATABASE] TryGetPossessedBiotasInParallel failed for 0x{id:X8}: {ex}");
+                    c = null;
+                }
+
+                callback?.Invoke(c);
+            }, "TryGetPossessedBiotasInParallel: " + id));
         }
 
         public void GetInventoryInParallel(uint parentId, bool includedNestedItems, Action<List<Biota>> callback)
