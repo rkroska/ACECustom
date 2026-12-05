@@ -435,24 +435,11 @@ namespace ACE.Server.Entity
 
         // -- drops -------------------------------------------------------------------------------
 
-        /// <summary>
-        /// The per-kill bag roll (zone drops only; the caller checks the zone gate). 1 in bag_odds,
-        /// per rank like special_odds; then the bag_weight_* stats pick which. Unset odds = never.
-        /// The four core weights default to 1; every extra defaults to 0 (off until the owner sets it).
-        /// A Bag of Vengeance remembers the killed monster's type. Returns the new bag, or null.
-        /// <paramref name="chanceMult"/> multiplies the 1-in-bag_odds chance: the killer's Fortunate / Unlucky weapon traits
-        /// (WeaponTraits.BagDropMultiplier); 1 = the plain roll.
-        /// </summary>
-        public static WorldObject TryRollDrop(EvaluatedProfile zoneLoot, string killerName, Creature killed, double chanceMult = 1.0)
+        /// <summary>Every bag with its drop weight on this profile (the four core bags default to 1, the rest to 0). Vengeance needs
+        /// a monster with a creature type (<paramref name="huntable"/>). The T11+ guide lists the bags that can drop from it.</summary>
+        internal static List<(uint Wcid, double Weight)> BagWeights(EvaluatedProfile zoneLoot, bool huntable)
         {
-            var denom = ZoneStatResolver.OddsToInt(zoneLoot.Get(ZoneStat.BagOdds, 0.0));   // 0 = unset, below 1 or not finite
-            if (!BagRollHits(denom, chanceMult, (lo, hi) => ThreadSafeRandom.Next(lo, hi), () => ThreadSafeRandom.Next(0.0f, 1.0f)))
-                return null;
-
-            var species = killed?.CreatureType;
-            var huntable = species != null && species != CreatureType.Invalid;
-
-            var table = new List<(uint Wcid, double Weight)>
+            return new List<(uint Wcid, double Weight)>
             {
                 (LossWcid, zoneLoot.Get(ZoneStat.BagWeightForgetfulness, 1.0)),
                 (GainWcid, zoneLoot.Get(ZoneStat.BagWeightMemory, 1.0)),
@@ -472,6 +459,26 @@ namespace ACE.Server.Entity
                 (ReforgingWcid, zoneLoot.Get(ZoneStat.BagWeightReforging, 0.0)),
                 (SunderingWcid, zoneLoot.Get(ZoneStat.BagWeightSundering, 0.0)),
             };
+        }
+
+        /// <summary>
+        /// The per-kill bag roll (zone drops only; the caller checks the zone gate). 1 in bag_odds,
+        /// per rank like special_odds; then the bag_weight_* stats pick which. Unset odds = never.
+        /// The four core weights default to 1; every extra defaults to 0 (off until the owner sets it).
+        /// A Bag of Vengeance remembers the killed monster's type. Returns the new bag, or null.
+        /// <paramref name="chanceMult"/> multiplies the 1-in-bag_odds chance: the killer's Fortunate / Unlucky weapon traits
+        /// (WeaponTraits.BagDropMultiplier); 1 = the plain roll.
+        /// </summary>
+        public static WorldObject TryRollDrop(EvaluatedProfile zoneLoot, string killerName, Creature killed, double chanceMult = 1.0)
+        {
+            var denom = ZoneStatResolver.OddsToInt(zoneLoot.Get(ZoneStat.BagOdds, 0.0));   // 0 = unset, below 1 or not finite
+            if (!BagRollHits(denom, chanceMult, (lo, hi) => ThreadSafeRandom.Next(lo, hi), () => ThreadSafeRandom.Next(0.0f, 1.0f)))
+                return null;
+
+            var species = killed?.CreatureType;
+            var huntable = species != null && species != CreatureType.Invalid;
+
+            var table = BagWeights(zoneLoot, huntable);
             var weights = table.Select(t => double.IsFinite(t.Weight) ? Math.Max(0.0, t.Weight) : 0.0).ToList();
             if (weights.Sum() <= 0.0)
                 return null;

@@ -55,6 +55,15 @@ export interface Bounty {
   rewardTable: string | null
 }
 
+export interface SalvageTier {
+  tier: number
+  /** 1 in this many kills drops a bag; null = bags are off at this tier */
+  oneIn: number | null
+  bags: { name: string; share: number; what: string }[]
+  baneChance: number
+  traits: { name: string; bane: boolean; effect: string }[]
+}
+
 export interface GearData {
   weapons: {
     tiers: number[]
@@ -74,12 +83,14 @@ export interface GearData {
     gems: { name: string; coins: number; soldBy: Seller[] }[]
   }
   bounties: { enabled: boolean; ledger: boolean; list: Bounty[]; tables: { name: string; items: string[] }[] }
+  salvage: { tiers: SalvageTier[] }
 }
 
 function isGearData(x: unknown): x is GearData {
   const d = x as GearData
   return !!d && Array.isArray(d.weapons?.tiers) && Array.isArray(d.weapons?.cards) && Array.isArray(d.armor?.lines)
     && Array.isArray(d.charms?.charms) && Array.isArray(d.charms?.gems) && Array.isArray(d.bounties?.list) && Array.isArray(d.bounties?.tables)
+    && Array.isArray(d.salvage?.tiers)
 }
 
 export function useGearGuide() {

@@ -1,16 +1,17 @@
 import { useState, type ReactNode } from 'react'
-import { AlertTriangle, Gem, ScrollText, Shield, Sparkles, Swords } from 'lucide-react'
+import { AlertTriangle, Gem, Package, ScrollText, Shield, Sparkles, Swords } from 'lucide-react'
 import { num, pct } from '../pet-guide/format'
 import { useGearGuide, type ArmorLine, type Bounty, type CardUnit, type GearData, type Seller, type WeaponCard } from './gearApi'
 
 // "What can drop, charms and bounties" - the gear half of the T11+ guide. One tier picker drives every tab, so a player picks
 // the tier they hunt and reads what drops there, what bounties it gives and how far charms work there.
 
-type Tab = 'weapons' | 'armor' | 'charms' | 'bounties'
+type Tab = 'weapons' | 'armor' | 'salvage' | 'charms' | 'bounties'
 
 const TABS: { key: Tab; label: string; icon: ReactNode }[] = [
   { key: 'weapons', label: 'Weapons', icon: <Swords className="w-4 h-4" /> },
   { key: 'armor', label: 'Armour & jewellery', icon: <Shield className="w-4 h-4" /> },
+  { key: 'salvage', label: 'Salvage bags', icon: <Package className="w-4 h-4" /> },
   { key: 'charms', label: 'Charms', icon: <Sparkles className="w-4 h-4" /> },
   { key: 'bounties', label: 'Bounties', icon: <ScrollText className="w-4 h-4" /> },
 ]
@@ -90,6 +91,7 @@ export default function GearGuide({ firstTier }: { firstTier: number }) {
           </div>
           {tab === 'weapons' && <Weapons data={data} tier={tier} />}
           {tab === 'armor' && <Armor data={data} tier={tier} />}
+          {tab === 'salvage' && <Salvage data={data} tier={tier} />}
           {tab === 'charms' && <Charms data={data} tier={tier} />}
           {tab === 'bounties' && <Bounties data={data} tier={tier} />}
         </div>
@@ -226,13 +228,63 @@ function Armor({ data, tier }: { data: GearData; tier: number }) {
   )
 }
 
+// ---- salvage bags -----------------------------------------------------------------------------
+
+function Salvage({ data, tier }: { data: GearData; tier: number }) {
+  const all = data.salvage.tiers
+  const at = all.find(x => x.tier === tier)
+  if (!at || at.oneIn == null || at.bags.length === 0)
+    return <p className="text-sm text-neutral-400">Salvage bags don't drop in T{tier} right now.</p>
+  const good = at.traits.filter(t => !t.bane)
+  const banes = at.traits.filter(t => t.bane)
+  const dropping = all.filter(x => x.oneIn != null && x.bags.length > 0)
+
+  return (
+    <div className="space-y-4 text-[14px] text-neutral-300 leading-relaxed">
+      <p>
+        Salvage bags drop from kills in T11+ zones and change the properties on T11+ gear: use a bag on the item. At <b>T{tier}</b> about
+        {' '}<b>1 in {num(at.oneIn)}</b> kills drops a bag. Key properties (the ones a weapon is built around) are never added or removed by a
+        bag, and a locked property is skipped.
+      </p>
+
+      <Rows head={['Bag', 'Share of drops', 'What it does']}
+        rows={at.bags.map(b => [<b className="text-white whitespace-nowrap">{b.name}</b>, pct(b.share), <span className="text-neutral-400">{b.what}</span>])} />
+
+      {(good.length > 0 || banes.length > 0) && (
+        <>
+          <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">Weapon traits that only bags add</h3>
+          <p>
+            A bag that adds a property to a weapon can add one of these.
+            {banes.length > 0 && <> {pct(at.baneChance)} of the time it adds a <b className="text-rose-300">bane</b> instead, which works against you; another bag can remove it.</>}
+          </p>
+          <Rows head={['Trait', 'Effect']}
+            rows={[...good, ...banes].map(t => [
+              <b className={t.bane ? 'text-rose-300' : 'text-white'}>{t.name}{t.bane ? ' (bane)' : ''}</b>,
+              <span className="text-neutral-400">{t.effect}</span>,
+            ])} />
+        </>
+      )}
+
+      {dropping.length > 1 && (
+        <Rows head={['Tier', ...dropping.map(x => `T${x.tier}`)]}
+          rows={[['A bag drops from', ...dropping.map(x => `1 in ${num(x.oneIn!)}`)]]} />
+      )}
+    </div>
+  )
+}
+
 // ---- charms -----------------------------------------------------------------------------------
 
 function Charms({ data, tier }: { data: GearData; tier: number }) {
   const c = data.charms
+  // player facing: a charm that is switched off, or a gem nobody sells, is not shown at all
+  const charms = c.charms.filter(ch => ch.enabled)
+  const gems = c.gems.filter(g => g.soldBy.length > 0)
   const cap = c.levelCaps.find(x => x.tier === tier)?.cap ?? null
-  const shownLevels = c.charms[0]?.levels.map(l => l.level) ?? []
+  const shownLevels = charms[0]?.levels.map(l => l.level) ?? []
   const [level, setLevel] = useState<number>(shownLevels.includes(50) ? 50 : shownLevels[0] ?? 1)
+
+  if (charms.length === 0) return <p className="text-sm text-neutral-400">No levelled charms are available right now.</p>
 
   return (
     <div className="space-y-4 text-[14px] text-neutral-300 leading-relaxed">
@@ -255,13 +307,12 @@ function Charms({ data, tier }: { data: GearData; tier: number }) {
       </div>
 
       <div className="grid md:grid-cols-2 gap-3">
-        {c.charms.map(ch => {
+        {charms.map(ch => {
           const at = ch.levels.find(l => l.level === level) ?? ch.levels[0]
           return (
             <div key={ch.name} className="rounded-xl border border-neutral-800 bg-neutral-950/50 p-4 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <b className="text-white">{ch.name}</b>
-                {!ch.enabled && <span className="text-[10px] font-bold uppercase text-rose-300">switched off</span>}
               </div>
               <p className="text-[13px] text-neutral-400">{ch.summary}</p>
               {at && <p className="text-[13px]"><span className="text-violet-300 font-bold">Level {at.level}:</span> {at.text}</p>}
@@ -275,11 +326,11 @@ function Charms({ data, tier }: { data: GearData; tier: number }) {
       <Rows head={['Tier', ...c.levelCaps.map(x => `T${x.tier}`)]}
         rows={[['Highest level that works', ...c.levelCaps.map(x => x.cap == null || x.cap >= c.maxLevel ? 'full' : num(x.cap))]]} />
 
-      {c.gems.length > 0 && (
+      {gems.length > 0 && (
         <>
           <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">Charm Infusion Gems</h3>
           <Rows head={['Gem', 'Puts in', 'Where']}
-            rows={c.gems.map(g => [<b className="text-white whitespace-nowrap">{g.name}</b>, `${num(g.coins)} coins`, <span className="text-neutral-400">{sellers(g.soldBy)}</span>])} />
+            rows={gems.map(g => [<b className="text-white whitespace-nowrap">{g.name}</b>, `${num(g.coins)} coins`, <span className="text-neutral-400">{sellers(g.soldBy)}</span>])} />
         </>
       )}
     </div>

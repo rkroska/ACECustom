@@ -6,7 +6,9 @@ using ACE.Database;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Entity.Models;
+using ACE.Server.Entity;
 using ACE.Server.Managers;
+using ACE.Server.Managers.WeaponScaling;
 using ACE.Server.Managers.ZoneControl;
 using ACE.Server.Managers.ZoneScaling;
 using ACE.Server.WorldObjects;
@@ -44,7 +46,7 @@ namespace ACE.Server.Controllers
                 if (gearCache == null || DateTime.UtcNow - gearCachedAt > GearCacheFor)
                 {
                     ZoneControlManager.EnsureLoaded();
-                    gearCache = new { weapons = WeaponBlock(), armor = ArmorBlock(), charms = CharmBlock(), bounties = BountyBlock() };
+                    gearCache = new { weapons = WeaponBlock(), armor = ArmorBlock(), charms = CharmBlock(), bounties = BountyBlock(), salvage = SalvageBlock() };
                     gearCachedAt = DateTime.UtcNow;
                 }
                 return Ok(gearCache);
@@ -279,6 +281,83 @@ namespace ACE.Server.Controllers
                 });
             }
             return result;
+        }
+
+        // ---- salvage bags -------------------------------------------------------------------------------------------------
+
+        /// <summary>What each bag does, in a player's words. The numbers in it are filled from the live settings.</summary>
+        private static readonly Dictionary<uint, string> BagText = new()
+        {
+            { GearEssences.LossWcid, "Removes one random property a bag can change. Never the last one, never a key property." },
+            { GearEssences.GainWcid, "Adds one random property. On a weapon it can be a bane (see below)." },
+            { GearEssences.ChangeWcid, "Rerolls the item's lowest property within its range. It can go up or down." },
+            { GearEssences.EdgeWcid, "Moves a weapon's grade one step: {up} up, {stay} no change, {down} down. Never above {top}." },
+            { GearEssences.FortuneWcid, "Rerolls one random property, keeping the old value if the new roll is no better." },
+            { GearEssences.RenewalWcid, "Rerolls every property (a locked one stays)." },
+            { GearEssences.KeepingWcid, "Locks one random property so other bags skip it. One lock per item; another Bag of Locking moves it." },
+            { GearEssences.HuntWcid, "Sets a weapon's Slayer to the kind of monster that dropped the bag. The only bag that gives a Slayer." },
+            { GearEssences.ChaosWcid, "A gamble: {nothing} nothing, {over} one property pushed past its max, {shift} every property shifted up or down, {remove} one property removed. The item can never take another bag." },
+            { GearEssences.TransmutationWcid, "Changes a weapon's damage type to a new random one; its Rending and Cast on Strike follow." },
+            { GearEssences.EmptinessWcid, "Removes every property a bag can change (locked and key properties stay)." },
+            { GearEssences.TradeWcid, "Removes one random property and adds a different one." },
+            { GearEssences.GenesisWcid, "Adds one property to an item with none a bag can change." },
+            { GearEssences.AugmentationWcid, "Adds one property to an item with exactly one a bag can change." },
+            { GearEssences.AlterationWcid, "On an item with one or two changeable properties: removes them and adds one new one." },
+            { GearEssences.ReforgingWcid, "Replaces every changeable property with new random ones, keeping the count." },
+            { GearEssences.SunderingWcid, "Adds a weapon's armor rend (Armor Rend, or Spell Armor Rend on a wand). The only bag that gives one." },
+        };
+
+        private static string P(double fraction) => $"{Math.Round(fraction * 100, 1)}%";
+
+        private static object SalvageBlock()
+        {
+            var tiers = TierProfiles().Select(x =>
+            {
+                var p = x.P;
+                var t = x.Tier;
+                // the per-kill bag roll: 1 in bag_odds, unset or below 1 = bags never drop (GearEssences.TryRollDrop)
+                var odds = ZoneStatResolver.OddsToInt(p.Get(ZoneStat.BagOdds, 0.0));
+                var weights = GearEssences.BagWeights(p, true).Select(b => (b.Wcid, W: double.IsFinite(b.Weight) ? Math.Max(0.0, b.Weight) : 0.0)).ToList();
+                var total = weights.Sum(b => b.W);
+                var (up, down, topIndex) = GearEssences.TemperingSettings(p, t);
+                var mad = GearEssences.MadnessSettingsFrom(p, t);
+                var madTotal = mad.Nothing + mad.OverMax + mad.Shift + mad.Remove;
+                string Fill(string text) => text
+                    .Replace("{up}", P(up)).Replace("{down}", P(down)).Replace("{stay}", P(Math.Max(0.0, 1 - up - down)))
+                    .Replace("{top}", WeaponScalingManager.SubGradeBands[Math.Clamp(topIndex, 0, WeaponScalingManager.SubGradeBands.Length - 1)].Grade)
+                    .Replace("{nothing}", P(mad.Nothing / madTotal)).Replace("{over}", P(mad.OverMax / madTotal))
+                    .Replace("{shift}", P(mad.Shift / madTotal)).Replace("{remove}", P(mad.Remove / madTotal));
+
+                var bags = odds <= 0 || total <= 0 ? new List<object>() : weights.Where(b => b.W > 0).Select(b => (object)new
+                {
+                    name = RoomAssignManager.ItemName(b.Wcid),
+                    share = Round(b.W / total),
+                    what = BagText.TryGetValue(b.Wcid, out var text) ? Fill(text) : "",
+                }).ToList();
+
+                // what an adding bag can put on a weapon: the bag-only traits (by their pick weight) and the banes (by the bane chance)
+                var settings = WeaponTraits.SettingsFrom(p, t);
+                var baneChance = GearEssences.BaneChance(p, t);
+                var traits = WeaponTraits.All
+                    .Where(tr => tr.Role == ZoneStatResolver.BagRole.Bane ? baneChance > 0 : GearEssences.FillerWeight(p, tr, t) > 0)
+                    .Select(tr => new
+                    {
+                        name = tr.Name,
+                        bane = tr.Role == ZoneStatResolver.BagRole.Bane,
+                        effect = tr == WeaponTraits.Chronicler ? "counts your kills with it" : WeaponTraits.Effect(tr, settings),
+                    }).ToList();
+
+                return new
+                {
+                    tier = t,
+                    oneIn = odds > 0 && total > 0 ? odds : (int?)null,
+                    bags,
+                    baneChance = Round(baneChance),
+                    traits,
+                };
+            }).ToList();
+
+            return new { tiers };
         }
 
         // ---- bounties ----------------------------------------------------------------------------------------------------
