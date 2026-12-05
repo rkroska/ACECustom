@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { api } from '../../services/api'
+import { useAuthStore } from '../../store/useAuthStore'
 
 /** Shapes of /api/recipe-guide (RecipeGuideController). Every value comes live from the world database. */
 
@@ -77,6 +79,8 @@ export interface TurnIn {
   outputs: { item: ItemRef; amount: number; chance: boolean }[]
   /** Depends on quest progress or a timer. */
   conditional: boolean
+  /** From the quest the reward stamps: seconds between solves (0 = no wait), solves allowed (null = no limit), who shares it. */
+  timer: { seconds: number; maxSolves: number | null; scope: 'character' | 'account' | 'ip' | 'everyone' } | null
 }
 
 export interface RecipeSection {
@@ -132,6 +136,49 @@ export function useSearch(query: string) {
   const { data, error, loading } = useFetch(q.length >= 2 ? `/api/recipe-guide/search?q=${encodeURIComponent(q)}` : null, isSearch)
   return { results: data?.results ?? null, error, loading }
 }
+
+/** Hide editor state. Only Developer+ accounts ask the server; for everyone else canEdit stays false. */
+export interface AdminState {
+  canEdit: boolean
+  hidden: ItemRef[]
+}
+
+const isAdmin = (v: unknown): v is AdminState => isObject(v) && typeof v.canEdit === 'boolean' && Array.isArray(v.hidden)
+const DEVELOPER = 4
+
+export function useRecipeAdmin() {
+  const accessLevel = useAuthStore(s => s.accessLevel)
+  const mayEdit = (accessLevel ?? 0) >= DEVELOPER
+  const [state, setState] = useState<AdminState>({ canEdit: false, hidden: [] })
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (!mayEdit) { setState({ canEdit: false, hidden: [] }); return }
+    let cancelled = false
+    api.get<unknown>('/api/recipe-guide/admin')
+      .then(v => { if (!cancelled && isAdmin(v)) setState(v) })
+      .catch(() => { /* not an editor after all: the page stays read-only */ })
+    return () => { cancelled = true }
+  }, [mayEdit])
+
+  const setHidden = useCallback(async (wcid: number, hidden: boolean) => {
+    setBusy(true); setError(null)
+    try {
+      const v = await api.post<unknown>('/api/recipe-guide/hidden', { wcid, hidden })
+      if (isAdmin(v)) setState(v)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'The change was refused.')
+    } finally {
+      setBusy(false)
+    }
+  }, [])
+
+  const isHidden = useCallback((wcid: number) => state.hidden.some(h => h.wcid === wcid), [state.hidden])
+  return { ...state, isHidden, setHidden, error, busy }
+}
+
+export type RecipeAdmin = ReturnType<typeof useRecipeAdmin>
 
 export function useItem(wcid: number | null, all: boolean) {
   return useFetch(wcid ? `/api/recipe-guide/item/${wcid}${all ? '?limit=500' : ''}` : null, isItem)

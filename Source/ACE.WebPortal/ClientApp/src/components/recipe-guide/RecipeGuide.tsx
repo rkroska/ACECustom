@@ -1,10 +1,10 @@
 import { ReactNode, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { AlertTriangle, ArrowRight, ChevronRight, FlaskConical, Hammer, Loader2, MapPin, Search, Sparkles, X } from 'lucide-react'
+import { AlertTriangle, ArrowRight, ChevronRight, Clock, EyeOff, FlaskConical, Hammer, Loader2, MapPin, Search, Sparkles, X } from 'lucide-react'
 import { cn } from '../../utils/cn'
 import {
-  CraftRecipe, CraftSide, EnlightenmentBand, ItemRef, QuickPick, RecipeSection, TurnIn, TurnInKind,
-  useGoals, useItem, useSearch,
+  CraftRecipe, CraftSide, EnlightenmentBand, ItemRef, QuickPick, RecipeAdmin, RecipeSection, TurnIn, TurnInKind,
+  useGoals, useItem, useRecipeAdmin, useSearch,
 } from './recipeGuideApi'
 
 /**
@@ -17,6 +17,7 @@ export default function RecipeGuide() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const scroller = useRef<HTMLDivElement>(null)
+  const admin = useRecipeAdmin()
 
   const wcid = wcidParam && /^\d+$/.test(wcidParam) ? Number(wcidParam) : null
   const query = params.get('q') ?? ''
@@ -80,7 +81,7 @@ export default function RecipeGuide() {
 
         {query.trim().length >= 2 && <SearchResults query={query} onOpen={openItem} />}
 
-        {wcid ? <ItemView wcid={wcid} onOpen={openItem} /> : !query.trim() && <Landing onPick={openPick} onOpen={openItem} />}
+        {wcid ? <ItemView wcid={wcid} onOpen={openItem} admin={admin} /> : !query.trim() && <Landing onPick={openPick} onOpen={openItem} admin={admin} />}
       </div>
     </div>
   )
@@ -88,7 +89,7 @@ export default function RecipeGuide() {
 
 // ------------------------------------------------------------------ landing
 
-function Landing({ onPick, onOpen }: { onPick: (p: QuickPick) => void; onOpen: (wcid: number) => void }) {
+function Landing({ onPick, onOpen, admin }: { onPick: (p: QuickPick) => void; onOpen: (wcid: number) => void; admin: RecipeAdmin }) {
   const { data, error, loading } = useGoals()
   if (error) return <ErrorBox message={error} />
   if (loading || !data) return <Spinner />
@@ -107,18 +108,21 @@ function Landing({ onPick, onOpen }: { onPick: (p: QuickPick) => void; onOpen: (
               >
                 <Icon src={pick.icon} size="sm" />
                 {pick.name}
+                {pick.wcids.every(admin.isHidden) && <EyeOff className="w-3.5 h-3.5 text-rose-400" aria-label="hidden from players" />}
               </button>
             ))}
           </div>
         </section>
       ))}
 
-      {data.enlightenment.length > 0 && <EnlightenmentLadder bands={data.enlightenment} onOpen={onOpen} />}
+      {data.enlightenment.length > 0 && <EnlightenmentLadder bands={data.enlightenment} onOpen={onOpen} admin={admin} />}
+
+      {admin.canEdit && <HiddenList admin={admin} onOpen={onOpen} />}
     </div>
   )
 }
 
-function EnlightenmentLadder({ bands, onOpen }: { bands: EnlightenmentBand[]; onOpen: (wcid: number) => void }) {
+function EnlightenmentLadder({ bands, onOpen, admin }: { bands: EnlightenmentBand[]; onOpen: (wcid: number) => void; admin: RecipeAdmin }) {
   return (
     <section className="bg-neutral-900/70 border border-neutral-800 rounded-2xl p-4 space-y-3">
       <div className="flex items-center gap-2">
@@ -140,11 +144,64 @@ function EnlightenmentLadder({ bands, onOpen }: { bands: EnlightenmentBand[]; on
                   level minus {b.countMinus} ({first} for level {b.minLevel}{b.maxLevel ? `, ${b.maxLevel - b.countMinus} for level ${b.maxLevel}` : ''})
                 </span>
                 {b.needsFlag && <Badge tone="violet">plus an unlock quest</Badge>}
+                {admin.canEdit && <HideToggle admin={admin} wcid={b.item.wcid} compact />}
               </div>
             </div>
           )
         })}
       </div>
+    </section>
+  )
+}
+
+// ------------------------------------------------------------------ admin hide editor (Developer+ only)
+
+/** Players never see a hidden item; editors still do, marked, so they can show it again. */
+function HideToggle({ admin, wcid, compact }: { admin: RecipeAdmin; wcid: number; compact?: boolean }) {
+  const hidden = admin.isHidden(wcid)
+  return (
+    <label className={cn(
+      'inline-flex items-center gap-1.5 rounded-lg border cursor-pointer select-none font-bold',
+      compact ? 'text-[11px] px-1.5 py-0.5' : 'text-xs px-2.5 py-1.5',
+      hidden ? 'text-rose-300 bg-rose-500/10 border-rose-500/30' : 'text-neutral-400 bg-neutral-900 border-neutral-700 hover:text-white',
+    )} title="Admins only: players never see a hidden item or any recipe that makes or needs it">
+      <input
+        type="checkbox"
+        checked={hidden}
+        disabled={admin.busy}
+        onChange={e => admin.setHidden(wcid, e.target.checked)}
+        className="accent-rose-500"
+      />
+      {hidden ? 'Hidden from players' : 'Hide from players'}
+    </label>
+  )
+}
+
+function HiddenList({ admin, onOpen }: { admin: RecipeAdmin; onOpen: (wcid: number) => void }) {
+  return (
+    <section className="bg-rose-950/20 border border-rose-500/20 rounded-2xl p-4 space-y-3">
+      <div className="flex items-center gap-2">
+        <EyeOff className="w-4 h-4 text-rose-400" />
+        <h2 className="text-sm font-black text-white">Hidden from players</h2>
+        <span className="text-[11px] font-bold text-neutral-500">only admins see this</span>
+      </div>
+      <p className="text-xs text-neutral-400">
+        Open an item and tick "Hide from players" to hide it, for example while it can't be found in game yet.
+        Players don't see a hidden item in search, quick picks or the enlightenment list, or any recipe that makes or needs it.
+      </p>
+      {admin.error && <ErrorBox message={admin.error} />}
+      {admin.hidden.length === 0
+        ? <p className="text-xs text-neutral-500">Nothing is hidden.</p>
+        : (
+          <div className="flex flex-col gap-1.5">
+            {admin.hidden.map(h => (
+              <div key={h.wcid} className="flex items-center gap-2 flex-wrap">
+                <div className="flex-1 min-w-[12rem]"><ItemChip item={h} onOpen={onOpen} /></div>
+                <HideToggle admin={admin} wcid={h.wcid} compact />
+              </div>
+            ))}
+          </div>
+        )}
     </section>
   )
 }
@@ -179,7 +236,7 @@ function SearchResults({ query, onOpen }: { query: string; onOpen: (wcid: number
 
 // ------------------------------------------------------------------ one item
 
-function ItemView({ wcid, onOpen }: { wcid: number; onOpen: (wcid: number) => void }) {
+function ItemView({ wcid, onOpen, admin }: { wcid: number; onOpen: (wcid: number) => void; admin: RecipeAdmin }) {
   const [allFor, setAllFor] = useState<number | null>(null)
   const all = allFor === wcid
   const { data, error, loading } = useItem(wcid, all)
@@ -227,7 +284,9 @@ function ItemView({ wcid, onOpen }: { wcid: number; onOpen: (wcid: number) => vo
         <Icon src={data.item.icon} size="lg" />
         <h2 className="text-xl sm:text-2xl font-extrabold text-white leading-tight">{data.item.name}</h2>
         {loading && <Loader2 className="w-4 h-4 animate-spin text-neutral-500" />}
+        {admin.canEdit && <span className="ml-auto"><HideToggle admin={admin} wcid={data.item.wcid} /></span>}
       </div>
+      {admin.canEdit && admin.error && <ErrorBox message={admin.error} />}
 
       <div className="flex bg-neutral-900 border border-neutral-800 rounded-xl p-1 gap-1">
         <TabButton active={tab === 'made'} onClick={() => setTab('made')} label="How to make it" count={madeCount} />
@@ -385,13 +444,39 @@ function TurnInCard({ turnIn: t, current, onOpen }: { turnIn: TurnIn; current: n
         </div>
       </div>
 
-      {(t.conditional || t.kind === 'talk') && (
+      {(t.timer || t.conditional || t.kind === 'talk') && (
         <div className="flex flex-wrap gap-1.5">
-          <Badge tone="violet">{t.kind === 'talk' ? 'Needs a quest step, kill task or timer' : 'May need a quest step or wait for a timer'}</Badge>
+          {t.timer && <Badge tone="amber"><Clock className="w-3 h-3 mr-1 shrink-0" />{timerText(t.timer)}</Badge>}
+          {(t.conditional || t.kind === 'talk') && (
+            <Badge tone="violet">
+              {t.kind === 'talk'
+                ? (t.timer ? 'Needs a quest step or kill task' : 'Needs a quest step, kill task or timer')
+                : (t.timer ? 'May need a quest step' : 'May need a quest step or wait for a timer')}
+            </Badge>
+          )}
         </div>
       )}
     </div>
   )
+}
+
+/** "Once every 20h per character", "Up to 10 times per account", "Once only". */
+function timerText(timer: NonNullable<TurnIn['timer']>) {
+  const who = { character: ' per character', account: ' per account', ip: ' per IP address', everyone: ', shared by all players' }[timer.scope]
+  const wait = timer.seconds > 0 ? `Once every ${duration(timer.seconds)}` : null
+  const limit = timer.maxSolves === null ? null
+    : timer.maxSolves === 1 ? (wait ? 'once only' : 'Once only')
+    : `${wait ? 'up to' : 'Up to'} ${timer.maxSolves.toLocaleString()} times`
+  return [wait, limit].filter(Boolean).join(', ') + who
+}
+
+function duration(seconds: number) {
+  const d = Math.floor(seconds / 86400)
+  const h = Math.floor((seconds % 86400) / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  const s = seconds % 60
+  const parts = [d && `${d}d`, h && `${h}h`, m && `${m}m`, !d && !h && s && `${s}s`].filter(Boolean)
+  return parts.length ? parts.slice(0, 2).join(' ') : `${seconds}s`
 }
 
 function Where({ spots }: { spots: TurnIn['npc']['spots'] }) {
@@ -448,8 +533,9 @@ function Icon({ src, size = 'md' }: { src: string | null; size?: 'sm' | 'md' | '
   )
 }
 
-function Badge({ tone, children }: { tone: 'sky' | 'emerald' | 'rose' | 'violet'; children: ReactNode }) {
+function Badge({ tone, children }: { tone: 'sky' | 'emerald' | 'rose' | 'violet' | 'amber'; children: ReactNode }) {
   const tones = {
+    amber: 'text-amber-300 bg-amber-500/10 border-amber-500/20',
     sky: 'text-sky-300 bg-sky-500/10 border-sky-500/20',
     emerald: 'text-emerald-300 bg-emerald-500/10 border-emerald-500/20',
     rose: 'text-rose-300 bg-rose-500/10 border-rose-500/20',
