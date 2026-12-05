@@ -1694,6 +1694,28 @@ namespace ACE.Server.Tests
             Assert.IsTrue(ItemBounties.IsBountyWeenie(book));
             Assert.IsFalse(ItemBounties.StacksAsBounty(book));
             Assert.IsFalse(ItemBounties.IsBountyWeenie(null));
+            Assert.IsFalse(ItemBounties.IsBountyWeenie(BountyWeenie(99985124, (PropertyInt.ItemBountyKills, 0), (PropertyInt.ItemBountyKillsMin, 0))),
+                "a count or range of 0 is unset, as for an item");
+
+            // the limit is 1,000 exactly: a Stackable bounty weenie that says more is brought down, unless its stack is already
+            // bigger; a Stackable that isn't a bounty keeps its own
+            var big = BountyWeenie(99985132, (PropertyInt.ItemBountyTier, 15), (PropertyInt.ItemBountyKills, 500), (PropertyInt.MaxStackSize, 5000));
+            big.WeenieType = WeenieType.Stackable;
+            var bigBounty = Factory(big);
+            Assert.IsInstanceOfType<Stackable>(bigBounty);
+            Assert.AreEqual((ushort)ItemBounties.MaxStack, bigBounty.MaxStackSize);
+            bigBounty.MaxStackSize = 5000;
+            bigBounty.SetStackSize(1500);
+            ItemBounties.MakeStackable(bigBounty);
+            Assert.AreEqual((ushort)5000, bigBounty.MaxStackSize, "a stack is never cut");
+
+            var arrows = BountyWeenie(99985133, (PropertyInt.MaxStackSize, 50));
+            arrows.WeenieType = WeenieType.Stackable;
+            var notBounty = Factory(arrows);
+            Assert.IsInstanceOfType<Stackable>(notBounty);
+            Assert.AreEqual((ushort)50, notBounty.MaxStackSize);
+            ItemBounties.MakeStackable(notBounty);
+            Assert.AreEqual((ushort)50, notBounty.MaxStackSize, "not a bounty: left as it is");
         }
 
         /// <summary>
@@ -1735,6 +1757,37 @@ namespace ACE.Server.Tests
             Assert.IsFalse(ItemBounties.StacksMatch(StackBounty(99985125), notBounty), "a bounty never joins anything else");
             Assert.IsFalse(ItemBounties.StacksMatch(notBounty, StackBounty(99985125)));
             Assert.IsTrue(ItemBounties.StacksMatch(MakeItem(BountyWeenie(99985128)), MakeItem(BountyWeenie(99985128))), "not a bounty: not this rule's business");
+            Assert.IsFalse(ItemBounties.StacksMatch(null, StackBounty(99985125)), "nothing joins a missing stack");
+            Assert.IsFalse(ItemBounties.StacksMatch(StackBounty(99985125), null));
+        }
+
+        /// <summary>
+        /// A pickup that the stack it was aimed at can't take goes to the first carried stack with the same terms and room for
+        /// all of it: never the bounty itself, a full stack, other terms, a plain item or a stack offered in a trade.
+        /// </summary>
+        [TestMethod]
+        public void Stacks_PickStackFor()
+        {
+            var looted = StackBounty(99985134);
+            var otherCount = StackBounty(99985134, kills: 450);
+            var full = StackBounty(99985134);
+            full.SetStackSize(ItemBounties.MaxStack);
+            var offered = StackBounty(99985134);
+            var plain = MakeItem(BountyWeenie(99985134));
+            var nearlyFull = StackBounty(99985134);
+            nearlyFull.SetStackSize(ItemBounties.MaxStack - 5);
+            var single = StackBounty(99985134);
+            var carried = new List<WorldObject> { looted, otherCount, full, offered, plain, nearlyFull, single };
+            bool InTrade(WorldObject stack) => ReferenceEquals(stack, offered);
+
+            Assert.AreSame(nearlyFull, ItemBounties.PickStackFor(carried, looted, 5, InTrade), "room for exactly 5");
+            Assert.AreSame(single, ItemBounties.PickStackFor(carried, looted, 6, InTrade), "no room for 6 in the nearly full one");
+            Assert.AreSame(offered, ItemBounties.PickStackFor(carried, looted, 5, null), "no trade going");
+            Assert.IsNull(ItemBounties.PickStackFor(carried, looted, ItemBounties.MaxStack, InTrade), "room for that many nowhere");
+            Assert.IsNull(ItemBounties.PickStackFor(carried, looted, 0, InTrade), "an amount below 1");
+            Assert.IsNull(ItemBounties.PickStackFor(carried, otherCount, 1, InTrade), "its own terms are carried nowhere else");
+            Assert.IsNull(ItemBounties.PickStackFor(carried, plain, 1, InTrade), "not a bounty");
+            Assert.IsNull(ItemBounties.PickStackFor(null, looted, 1, InTrade));
         }
 
         /// <summary>
@@ -1774,8 +1827,10 @@ namespace ACE.Server.Tests
             var mystery = Factory(mysteryWeenie);
             var rolled = Factory(mysteryWeenie);
             rolled.SetProperty(PropertyInt.ItemBountyKills, 600);
+            rolled.SetProperty(PropertyString.LongDesc, "Kill 600 creatures in Tier 15.");
             ItemBounties.CopyTerms(mystery, rolled);
             Assert.IsNull(rolled.GetProperty(PropertyInt.ItemBountyKills), "a mystery count stays unrolled");
+            Assert.IsNull(rolled.GetProperty(PropertyString.LongDesc), "no description of a roll it doesn't have");
             Assert.IsTrue(ItemBounties.StacksMatch(mystery, rolled));
 
             // nothing between two weenies, or from anything that isn't a bounty

@@ -3466,11 +3466,21 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
+            if (sourceStack.StackSize == null || sourceStack.StackSize == 0)
+            {
+                log.WarnFormat("Player 0x{0:X8}:{1} tried to merge invalid source item 0x{2:X8}:{3}.", Guid.Full, Name, sourceStack.Guid.Full, sourceStack.Name);
+                Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, "Stack not valid!")); // Custom error message
+                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, mergeFromGuid));
+                return;
+            }
+
             // Item bounties stack to 1,000 (owner 2026-12-04) with ONE set of terms per stack: a merge keeps the target's kill
             // count and tier, so a bounty only joins the same terms (ItemBounties.StacksMatch). The client aims a loot or ground
-            // pickup at a stack by wcid alone: one that stack can't take goes to a carried stack that can, else into the pack
-            // as a stack of its own. Any other merge of different terms is refused, with the reason
-            if ((ItemBounties.IsBountyItem(sourceStack) || ItemBounties.IsBountyItem(targetStack))
+            // pickup at a stack by wcid alone: one that stack can't take goes to a carried stack that can, else into a pack with
+            // a free slot as a stack of its own. Any other merge of different terms is refused, with the reason. A vendor's goods
+            // and a bad amount are left to the checks below
+            if (!(sourceStackRootOwner is Vendor) && amount > 0 && amount <= sourceStack.StackSize
+                && (ItemBounties.IsBountyItem(sourceStack) || ItemBounties.IsBountyItem(targetStack))
                 && (!ItemBounties.StacksMatch(sourceStack, targetStack) || (targetStack.StackSize ?? 1) + amount > (targetStack.MaxStackSize ?? 1)))
             {
                 if (sourceStackRootOwner != this && targetStackRootOwner == this)
@@ -3480,29 +3490,21 @@ namespace ACE.Server.WorldObjects
                         targetStack = matchingStack;
                     else
                     {
-                        var bountyContainerGuid = (targetStack.Container ?? this).Guid.Full;
-                        if (amount >= (sourceStack.StackSize ?? 1))
-                            HandleActionPutItemInContainer(mergeFromGuid, bountyContainerGuid);
+                        var intoPack = PackForLootedBounty(targetStack);
+                        if (amount >= sourceStack.StackSize)
+                            HandleActionPutItemInContainer(mergeFromGuid, intoPack.Guid.Full);
                         else
-                            HandleActionStackableSplitToContainer(mergeFromGuid, bountyContainerGuid, 0, amount);
+                            HandleActionStackableSplitToContainer(mergeFromGuid, intoPack.Guid.Full, 0, amount);
                         return;
                     }
                 }
                 else if (!ItemBounties.StacksMatch(sourceStack, targetStack))
                 {
-                    Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, "Those bounties have different terms (kill count, tier or reward), so they can't share a stack."));
+                    Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, "Those bounties have different terms, such as the kill count or tier, so they can't share a stack."));
                     Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, mergeFromGuid, WeenieError.YouCannotMergeDifferentStacks));
                     return;
                 }
                 // the same terms with no room left: refused below, as for any full stack
-            }
-
-            if (sourceStack.StackSize == null || sourceStack.StackSize == 0)
-            {
-                log.WarnFormat("Player 0x{0:X8}:{1} tried to merge invalid source item 0x{2:X8}:{3}.", Guid.Full, Name, sourceStack.Guid.Full, sourceStack.Name);
-                Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, "Stack not valid!")); // Custom error message
-                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, mergeFromGuid));
-                return;
             }
 
             if (targetStack.StackSize == null || targetStack.StackSize == 0 || targetStack.StackSize == targetStack.MaxStackSize)
@@ -3701,6 +3703,24 @@ namespace ACE.Server.WorldObjects
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Item bounties (stacks since 2026-12-04): the pack a looted bounty goes into as a stack of its own when no carried stack
+        /// can take it - the pack holding the stack the client aimed at, else the first with a free slot (the main pack, then the
+        /// side packs in order), else the main pack, where the pickup fails as any pickup into a full pack does. Never a side
+        /// pack offered in a trade: the trade partner would receive the bounty.
+        /// </summary>
+        private Container PackForLootedBounty(WorldObject aimedAt)
+        {
+            bool HasRoom(Container pack) => pack.GetFreeInventorySlots(false) > 0 && !(IsTrading && ItemsInTradeWindow.Contains(pack.Guid));
+
+            var aimedPack = aimedAt?.Container as Container ?? this;
+            if (HasRoom(aimedPack))
+                return aimedPack;
+            if (HasRoom(this))
+                return this;
+            return GetCachedSideContainers().FirstOrDefault(HasRoom) ?? this;
         }
 
         private bool DoHandleActionStackableMerge(WorldObject sourceStack, WorldObject targetStack, int amount)

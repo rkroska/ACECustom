@@ -659,8 +659,8 @@ namespace ACE.Server.Managers
         //     ones and the ones loaded from the database (packs, corpses, chests). No world SQL to import;
         //   - a merge only joins the same terms (StacksMatch), since it keeps the target's: a hard bounty merged into an easy
         //     stack would become easy. A loot or ground pickup the client aims at a stack by wcid alone goes to a carried
-        //     stack that matches (FindStackFor), else into the pack as a stack of its own; two stacks with different terms are
-        //     never merged, and MergeAllStackables never folds them;
+        //     stack that matches (FindStackFor), else into a pack with a free slot as a stack of its own; two stacks with
+        //     different terms are never merged, and neither MergeAllStackables nor a vendor's display stacks fold them;
         //   - a split copies the terms (CopyTerms): it makes the new stack from the weenie, which rolls its own kill count and
         //     knows no tier, so without it a split would re-roll the bounty. Every split: the six in Player_Inventory, the
         //     death drop off a stack, the house rent split;
@@ -710,21 +710,28 @@ namespace ACE.Server.Managers
         public static bool StacksAsBounty(ACE.Entity.Models.IWeenie weenie)
             => weenie != null && (weenie.WeenieType == WeenieType.Generic || weenie.WeenieType == WeenieType.Stackable) && IsBountyWeenie(weenie);
 
-        /// <summary>Lets a Stackable bounty stack to MaxStack; anything else is left as it is. Returns <paramref name="wo"/>.</summary>
+        /// <summary>
+        /// Gives a Stackable bounty the stack limit MaxStack - raised from a weenie's 1, or brought down from a weenie that says
+        /// more, unless the stack already holds more than MaxStack (it is never cut). Anything else is left as it is. Returns
+        /// <paramref name="wo"/>.
+        /// </summary>
         public static WorldObject MakeStackable(WorldObject wo)
         {
-            if (wo is Stackable && (wo.MaxStackSize ?? 1) < MaxStack && IsBountyItem(wo))
+            if (wo is Stackable && (wo.MaxStackSize ?? 1) != MaxStack && (wo.StackSize ?? 1) <= MaxStack && IsBountyItem(wo))
                 wo.MaxStackSize = (ushort)MaxStack;
             return wo;
         }
 
         /// <summary>
         /// May <paramref name="source"/> join <paramref name="target"/>'s stack? Anything that isn't a bounty is not this rule's
-        /// business (true). A bounty only joins a bounty of the same weenie with the very same terms (TermInts, TermStrings): a
-        /// merge keeps the target's terms, so anything else would change a bounty. Pure, tested.
+        /// business (true); nothing joins a missing stack (false). A bounty only joins a bounty of the same weenie with the very
+        /// same terms (TermInts, TermStrings): a merge keeps the target's terms, so anything else would change a bounty. Pure,
+        /// tested.
         /// </summary>
         public static bool StacksMatch(WorldObject source, WorldObject target)
         {
+            if (source == null || target == null)
+                return false;
             var sourceIsBounty = IsBountyItem(source);
             var targetIsBounty = IsBountyItem(target);
             if (!sourceIsBounty && !targetIsBounty)
@@ -743,8 +750,9 @@ namespace ACE.Server.Managers
         /// <summary>
         /// Gives a stack split off a bounty that bounty's terms, its description and the stack limit. A split makes the new
         /// stack from the weenie, which rolls its own kill count and knows no tier: without this, splitting would re-roll a
-        /// bounty. A term the source doesn't carry is taken off the new stack, so a mystery count stays unrolled. Nothing
-        /// happens for anything that isn't a bounty, or between two weenies.
+        /// bounty. A term (or description) the source doesn't carry is taken off the new stack, so a mystery count stays
+        /// unrolled and no description of the new stack's own roll is left behind. Nothing happens for anything that isn't a
+        /// bounty, or between two weenies.
         /// </summary>
         public static void CopyTerms(WorldObject from, WorldObject to)
         {
@@ -771,27 +779,44 @@ namespace ACE.Server.Managers
             var desc = from.GetProperty(PropertyString.LongDesc);
             if (desc != null)
                 to.SetProperty(PropertyString.LongDesc, desc);
+            else
+                to.RemoveProperty(PropertyString.LongDesc);
 
             MakeStackable(to);
         }
 
         /// <summary>
         /// A stack of bounties <paramref name="player"/> carries that can take <paramref name="amount"/> more of
-        /// <paramref name="bounty"/>: the same terms (StacksMatch), room left, not the bounty itself, and not offered in a trade
-        /// (on its own, or in a side pack that is). Null when there is none.
+        /// <paramref name="bounty"/> (<see cref="PickStackFor"/>), leaving out a stack offered in a trade, on its own or in a
+        /// side pack that is. Null when there is none.
         /// </summary>
         public static WorldObject FindStackFor(Player player, WorldObject bounty, int amount)
         {
             if (player == null || !IsBountyItem(bounty))
                 return null;
 
-            foreach (var stack in player.GetInventoryItemsOfWCID(bounty.WeenieClassId))
+            return PickStackFor(player.GetInventoryItemsOfWCID(bounty.WeenieClassId), bounty, amount,
+                stack => player.IsTrading && (player.ItemsInTradeWindow.Contains(stack.Guid)
+                    || (stack.Container != null && player.ItemsInTradeWindow.Contains(stack.Container.Guid))));
+        }
+
+        /// <summary>
+        /// The first of <paramref name="carried"/> that can take <paramref name="amount"/> more of <paramref name="bounty"/>: a
+        /// Stackable with the same terms (StacksMatch) and room for all of them, not the bounty itself, not destroyed, and not
+        /// <paramref name="offered"/> in a trade. Null when none can, or for an amount below 1. Pure, tested.
+        /// </summary>
+        internal static WorldObject PickStackFor(IEnumerable<WorldObject> carried, WorldObject bounty, int amount, Func<WorldObject, bool> offered)
+        {
+            if (carried == null || amount < 1 || !IsBountyItem(bounty))
+                return null;
+
+            foreach (var stack in carried)
             {
-                if (ReferenceEquals(stack, bounty) || stack.IsDestroyed || !(stack is Stackable) || !StacksMatch(bounty, stack))
-                    continue;
-                if (player.IsTrading && (player.ItemsInTradeWindow.Contains(stack.Guid) || (stack.Container != null && player.ItemsInTradeWindow.Contains(stack.Container.Guid))))
+                if (stack == null || ReferenceEquals(stack, bounty) || stack.IsDestroyed || !(stack is Stackable) || !StacksMatch(bounty, stack))
                     continue;
                 if ((stack.StackSize ?? 1) + amount > (stack.MaxStackSize ?? 1))
+                    continue;
+                if (offered != null && offered(stack))
                     continue;
                 return stack;
             }
