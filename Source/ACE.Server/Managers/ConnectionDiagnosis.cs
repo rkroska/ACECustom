@@ -62,8 +62,9 @@ namespace ACE.Server.Managers
             public bool? Connected { get; set; }
             /// <summary>The player's own account (false: another account on the same address, no names).</summary>
             public bool Own { get; set; }
-            /// <summary>A character was in the world when it ended.</summary>
-            public bool HasCharacter { get; set; }
+            /// <summary>A character entered the world at some point in this session, even if it was back at character select
+            /// when it ended (null on older rows: no game-closing finding rests on those).</summary>
+            public bool? EnteredWorld { get; set; }
             /// <summary>Own connection drops: other accounts that dropped within 30 seconds (null: not measured).</summary>
             public int? OthersDropped { get; set; }
             /// <summary>The public address the game connected from (ports are only compared within one address).</summary>
@@ -124,7 +125,8 @@ namespace ACE.Server.Managers
             var since = now - Window;
             var attempts = (input.Attempts ?? new List<Attempt>()).Where(a => a.Utc >= since && a.Utc <= now.AddMinutes(1)).OrderBy(a => a.Utc).ToList();
             var live = input.Live ?? new List<LiveSession>();
-            var starts = (input.ServerStarts ?? new List<DateTime>()).Where(s => s >= since).ToList();
+            // a restart just before the window still explains failures at its start
+            var starts = (input.ServerStarts ?? new List<DateTime>()).Where(s => s >= since - RestartNear).ToList();
             var result = new Result();
 
             result.Status.AddRange(StatusLines(live));
@@ -213,7 +215,7 @@ namespace ACE.Server.Managers
 
         /// <summary>
         /// Handshake failures that count: the game's reply never arrived (Connected == false; ACE also ends a session as
-        /// BadHandshake when the reply comes just after a retry, and that one did get through), away from server restarts.
+        /// BadHandshake when the reply comes just after a retry, so that reply did get out and back), away from server restarts.
         /// Rows without the flag are left out: "nothing got through" must never rest on missing data.
         /// </summary>
         public static List<Attempt> CountedHandshakeFailures(IEnumerable<Attempt> attempts, IEnumerable<DateTime> starts)
@@ -226,23 +228,32 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
-        /// The failures of the one address that has a burst (MinHandshakeFailures within BurstWindow) that itself includes
-        /// a failure from the requesting account: other accounts on the address only support it, never diagnose this
-        /// player alone. Null if no address qualifies. The controller takes the crowd-count interval from this same list.
+        /// The most recent burst (MinHandshakeFailures within BurstWindow, on one address) that itself includes a failure
+        /// from the requesting account: other accounts on the address only support it, never diagnose this player alone.
+        /// Only that burst's failures come back, so the crowd count, port share and overlap checks all use its window.
+        /// Null if no address qualifies.
         /// </summary>
         public static List<Attempt> QualifyingHandshakeFailures(IEnumerable<Attempt> attempts, IEnumerable<DateTime> starts)
         {
-            foreach (var group in CountedHandshakeFailures(attempts, starts).GroupBy(f => f.Ip ?? "").OrderByDescending(g => g.Count()))
+            List<Attempt> best = null;
+            foreach (var group in CountedHandshakeFailures(attempts, starts).GroupBy(f => f.Ip ?? ""))
             {
                 var list = group.ToList();   // sorted by time
-                for (var i = 0; i < list.Count; i++)
+                // windows that END at each failure, latest first: the burst closest to now, with every failure in the
+                // BurstWindow before its end
+                for (var j = list.Count - 1; j >= 0; j--)
                 {
-                    var window = list.Skip(i).TakeWhile(f => f.Utc - list[i].Utc <= BurstWindow).ToList();
+                    var end = list[j].Utc;
+                    var window = list.Take(j + 1).Where(f => end - f.Utc <= BurstWindow).ToList();
                     if (window.Count >= MinHandshakeFailures && window.Any(f => f.Own))
-                        return list;
+                    {
+                        if (best == null || window.Last().Utc > best.Last().Utc)
+                            best = window;
+                        break;
+                    }
                 }
             }
-            return null;
+            return best;
         }
 
         private static Finding HandshakeFinding(List<Attempt> attempts, List<LiveSession> live, int? otherIps, DateTime now, List<DateTime> starts)
@@ -379,13 +390,15 @@ namespace ACE.Server.Managers
                 return null;
 
             // a drop whose crowd count wasn't measured (the count query failed) is neither shared nor alone
-            var shared = drops.Count(d => d.OthersDropped.HasValue && d.OthersDropped.Value >= ConnectionHistory.CrowdSharedThreshold);
-            var alone = drops.Count(d => d.OthersDropped.HasValue && d.OthersDropped.Value < ConnectionHistory.CrowdSharedThreshold);
-            var last = drops.Last().Utc;
-            var still = now - last <= StillHappeningWindow;
+            var sharedDrops = drops.Where(d => d.OthersDropped.HasValue && d.OthersDropped.Value >= ConnectionHistory.CrowdSharedThreshold).ToList();
+            var aloneDrops = drops.Where(d => d.OthersDropped.HasValue && d.OthersDropped.Value < ConnectionHistory.CrowdSharedThreshold).ToList();
+            var shared = sharedDrops.Count;
+            var alone = aloneDrops.Count;
 
             if (shared * 2 >= drops.Count)
             {
+                // recency from the drops that support this finding only
+                var lastShared = sharedDrops.Last().Utc;
                 return new Finding
                 {
                     Code = "SharedDrops",
@@ -398,13 +411,14 @@ namespace ACE.Server.Managers
                         "If it keeps happening, tell staff the times shown below.",
                     },
                     Evidence = { $"{shared} of your {drops.Count} disconnects in the last 3 hours happened while 5 or more other players dropped within 30 seconds." },
-                    LastSeenUtc = last,
-                    StillHappening = still,
+                    LastSeenUtc = lastShared,
+                    StillHappening = now - lastShared <= StillHappeningWindow,
                 };
             }
 
             if (alone < MinDrops)
                 return null;
+            var last = aloneDrops.Last().Utc;
 
             return new Finding
             {
@@ -425,14 +439,14 @@ namespace ACE.Server.Managers
                     $"{Plural(alone, "of them", "of them")} happened while almost no one else dropped.",
                 },
                 LastSeenUtc = last,
-                StillHappening = still,
+                StillHappening = now - last <= StillHappeningWindow,
             };
         }
 
         private static Finding GameClosingFinding(List<Attempt> own, DateTime now)
         {
             // the game itself said goodbye right after logging in, before any character entered the world
-            var closes = own.Where(a => a.Kind == KindPacketHeaderDisconnect && a.Connected == true && !a.HasCharacter).ToList();
+            var closes = own.Where(a => a.Kind == KindPacketHeaderDisconnect && a.Connected == true && a.EnteredWorld == false).ToList();
             var burst = BestBurst(closes.Select(c => c.Utc).ToList(), BurstWindow);
             if (burst < MinGameCloses)
                 return null;
@@ -487,12 +501,15 @@ namespace ACE.Server.Managers
             if (AccountInUseKinds.Contains(a.Kind))
                 return false;
             if (a.Kind == KindPacketHeaderDisconnect)
-                return a.Connected == true && !a.HasCharacter;   // only the quick closes at character select are odd
-            if (a.Kind == KindBadHandshake && a.Connected == true)
-                return false;   // the game's reply arrived just after a retry: that login got through
+                return a.Connected == true && a.EnteredWorld == false;   // only closes before any character entered are odd
+            // a BadHandshake whose reply arrived late (Connected == true) still ended the session, so it counts as a problem;
+            // it is only kept out of the "reply never arrived" evidence (CountedHandshakeFailures)
             var (_, _, side) = ConnectionHistory.Explain(a.Kind);
-            return side != ConnectionHistory.Side.Server || a.Kind == "CharacterSaveFailed" || a.Kind == "BiotaSaveFailed" || a.Kind == "AccountSelectCallbackException";
+            return side != ConnectionHistory.Side.Server || OwnServerErrorKinds.Contains(a.Kind);
         }
+
+        /// <summary>Server errors that name their own cause: being near a restart doesn't make the restart the cause.</summary>
+        public static readonly string[] OwnServerErrorKinds = { "CharacterSaveFailed", "BiotaSaveFailed", "AccountSelectCallbackException" };
 
         /// <summary>Game-file mismatches: a restart doesn't cause these.</summary>
         public static readonly string[] GameFilesKinds = { "ClientVersionIncorrect", "DATsPatchingDisabled", "DATsNewerThanServer" };
@@ -503,7 +520,7 @@ namespace ACE.Server.Managers
         /// </summary>
         public static bool RestartCompatible(Attempt a)
         {
-            if (!IsProblem(a) || GameFilesKinds.Contains(a.Kind))
+            if (!IsProblem(a) || GameFilesKinds.Contains(a.Kind) || OwnServerErrorKinds.Contains(a.Kind))
                 return false;
             var (_, _, side) = ConnectionHistory.Explain(a.Kind);
             return side != ConnectionHistory.Side.YourAccount;

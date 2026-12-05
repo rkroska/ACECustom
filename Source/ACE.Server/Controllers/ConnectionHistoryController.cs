@@ -133,7 +133,8 @@ namespace ACE.Server.Controllers
                 var since = now - ConnectionDiagnosis.Window;
                 var hours = (int)Math.Ceiling(ConnectionDiagnosis.Window.TotalHours);
 
-                var rows = ConnectionHistory.ForAccount(accountId.Value, null, 1, 1000).Where(r => r.Utc >= since).ToList();
+                var fetched = ConnectionHistory.ForAccount(accountId.Value, null, 1, 1000);
+                var rows = fetched.Where(r => r.Utc >= since).ToList();
                 var ownRows = rows.Where(r => r.AccountId == accountId).ToList();
 
                 System.Collections.Generic.Dictionary<long, int> crowd = null;
@@ -142,9 +143,12 @@ namespace ACE.Server.Controllers
 
                 // live connections: this account's, and (without names) others from the same addresses
                 var ownLive = Network.Managers.NetworkManager.FindAllByAccount(accountId.Value);
-                var ips = ownRows.Where(r => !string.IsNullOrEmpty(r.Ip)).Select(r => NormalizeIp(r.Ip))
-                    .Concat(ownLive.Where(s => s.EndPoint != null).Select(s => NormalizeIp(s.EndPoint.Address)))
-                    .Distinct().Take(5).ToList();
+                // every own address, so none of them is ever counted as "another address"; the per-address lookups below
+                // (other accounts, live sessions) use the five most recent only
+                var allIps = ownLive.Where(s => s.EndPoint != null).Select(s => NormalizeIp(s.EndPoint.Address))
+                    .Concat(ownRows.OrderByDescending(r => r.Utc).Where(r => !string.IsNullOrEmpty(r.Ip)).Select(r => NormalizeIp(r.Ip)))
+                    .Distinct().ToList();
+                var ips = allIps.Take(5).ToList();
 
                 var otherRows = ConnectionHistory.OtherAccountsAtIps(accountId.Value, ips, since);
                 var live = new System.Collections.Generic.List<ConnectionDiagnosis.LiveSession>();
@@ -166,7 +170,7 @@ namespace ACE.Server.Controllers
                     Port = r.Port,
                     Connected = r.Connected,
                     Own = true,
-                    HasCharacter = !string.IsNullOrEmpty(r.CharacterName),
+                    EnteredWorld = r.EnteredWorld,
                     OthersDropped = crowd != null && ConnectionHistory.ConnectionDropKinds.Contains(r.Kind) ? (crowd.TryGetValue(r.Id, out var n) ? n : 0) : null,
                     Ip = NormalizeIp(r.Ip),
                 }).Concat(otherRows.Select(r => new ConnectionDiagnosis.Attempt
@@ -179,7 +183,9 @@ namespace ACE.Server.Controllers
                     Ip = NormalizeIp(r.Ip),
                 })).ToList();
 
-                var starts = rows.Where(r => r.Kind == ConnectionHistory.KindServerStart).Select(r => r.Utc).ToList();
+                // starts from just before the window too: a restart at its edge still explains the failures that follow it
+                var starts = fetched.Where(r => r.Kind == ConnectionHistory.KindServerStart && r.Utc >= since - ConnectionDiagnosis.RestartNear)
+                    .Select(r => r.Utc).ToList();
 
                 // other addresses failing the handshake while this player's did: the server-or-route check. Same failures
                 // and interval as the rule uses (confirmed failures only, away from restarts); null if the count failed.
@@ -187,7 +193,7 @@ namespace ACE.Server.Controllers
                 var failures = ConnectionDiagnosis.QualifyingHandshakeFailures(attempts, starts);
                 if (failures != null)
                 {
-                    try { otherIps = ConnectionHistory.OtherIpsWithFailedHandshake(failures.First().Utc, failures.Last().Utc, ips, starts, ConnectionDiagnosis.RestartNear); }
+                    try { otherIps = ConnectionHistory.OtherIpsWithFailedHandshake(failures.First().Utc, failures.Last().Utc, allIps, starts, ConnectionDiagnosis.RestartNear); }
                     catch (Exception ex) { otherIps = null; Log.Error($"[CONNECTION HISTORY] Handshake crowd count failed: {ex.Message}"); }
                 }
 

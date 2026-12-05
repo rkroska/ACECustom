@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 
 using log4net;
 
+using ACE.Common;
 using ACE.Server.Managers;
 
 namespace ACE.Server.Network
@@ -60,6 +61,15 @@ namespace ACE.Server.Network
             if (!ServerConfig.connection_test_stun_enabled.Value)
                 return;
             var port = (int)ServerConfig.connection_test_stun_port.Value;
+            // never take the game's own ports (login and connect): the game listener would fail to bind
+            var gamePort = (int)ConfigManager.Config.Server.Network.Port;
+            if (port == gamePort || port == gamePort + 1)
+            {
+                log.Error($"[CONNECTION TEST] connection_test_stun_port {port} is one of the game's ports ({gamePort}, {gamePort + 1}); the STUN responder stays off. Pick another port.");
+                lastFailedStartUtc = DateTime.UtcNow;
+                lastFailedPort = port;
+                return;
+            }
             UdpClient client = null;
             try
             {
@@ -199,6 +209,16 @@ namespace ACE.Server.Network
             var cookie = (uint)((request[4] << 24) | (request[5] << 16) | (request[6] << 8) | request[7]);
             if (type != BindingRequest || cookie != MagicCookie || length % 4 != 0 || 20 + length != request.Length)
                 return null;
+            // every attribute must fit: 4-byte header, then its value padded to a multiple of 4
+            for (var a = 20; a < request.Length;)
+            {
+                if (a + 4 > request.Length)
+                    return null;
+                var attrLength = (request[a + 2] << 8) | request[a + 3];
+                a += 4 + ((attrLength + 3) & ~3);
+                if (a > request.Length)
+                    return null;
+            }
 
             var addr = mapped.Address.GetAddressBytes();
             var family = addr.Length == 4 ? (byte)0x01 : (byte)0x02;

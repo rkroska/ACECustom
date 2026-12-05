@@ -20,8 +20,8 @@ namespace ACE.Server.Tests
         private static Attempt Fail(double minutesAgo, int port, bool own = true) =>
             new Attempt { Utc = Now.AddMinutes(-minutesAgo), Kind = KindBadHandshake, Port = port, Connected = false, Own = own };
 
-        private static Attempt Ended(double minutesAgo, string kind, int port, bool connected = true, bool hasCharacter = true, int? othersDropped = null) =>
-            new Attempt { Utc = Now.AddMinutes(-minutesAgo), Kind = kind, Port = port, Connected = connected, Own = true, HasCharacter = hasCharacter, OthersDropped = othersDropped };
+        private static Attempt Ended(double minutesAgo, string kind, int port, bool connected = true, bool? enteredWorld = true, int? othersDropped = null) =>
+            new Attempt { Utc = Now.AddMinutes(-minutesAgo), Kind = kind, Port = port, Connected = connected, Own = true, EnteredWorld = enteredWorld, OthersDropped = othersDropped };
 
         /// <summary>Once a minute on one port, like a client retrying.</summary>
         private static IEnumerable<Attempt> Retrying(int count, double startMinutesAgo, int port, bool own = true) =>
@@ -100,7 +100,7 @@ namespace ACE.Server.Tests
         public void OtherPortConnectedOnlyAfterTheFailures_IsNoRouterFault()
         {
             // failures 40..31 min ago; a session on another port that ended 5 min ago may have started after them
-            var attempts = Retrying(10, 40, 10551).Append(Ended(5, "PacketHeaderDisconnect", 10807, connected: true, hasCharacter: true));
+            var attempts = Retrying(10, 40, 10551).Append(Ended(5, "PacketHeaderDisconnect", 10807, connected: true, enteredWorld: true));
             var live = new[] { new LiveSession { Own = true, Port = 10900, Connected = true, ConnectedSinceUtc = Now.AddMinutes(-10) } };
 
             var r = Run(attempts, live);
@@ -159,18 +159,20 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void WrongPasswordNearRestart_IsNotBlamedOnTheRestart()
         {
-            var attempts = Enumerable.Range(0, 3).Select(i => Ended(20 - i, KindPasswordMismatch, 5000, connected: false, hasCharacter: false));
+            var attempts = Enumerable.Range(0, 3).Select(i => Ended(20 - i, KindPasswordMismatch, 5000, connected: false, enteredWorld: false));
             var r = Run(attempts, starts: new[] { Now.AddMinutes(-19) });
             CollectionAssert.AreEqual(new[] { "WrongPassword" }, Codes(r));
         }
 
         [TestMethod]
-        public void LateReplyHandshakes_AreNotProblems()
+        public void LateReplyHandshakes_CountAsProblems_ButNotAsBlockedReplies()
         {
+            // the late reply doesn't cancel the termination: the session still closed, so it is a problem, but the reply
+            // did arrive, so it is never evidence that replies are blocked
             var attempts = new[] { 50.0, 30, 10 }.Select(m => new Attempt { Utc = Now.AddMinutes(-m), Kind = KindBadHandshake, Port = 1, Connected = true, Own = true });
             var r = Run(attempts);
-            Assert.AreEqual(0, r.ProblemCount);
-            Assert.AreEqual(0, r.Findings.Count);
+            Assert.AreEqual(3, r.ProblemCount);
+            Assert.IsFalse(Codes(r).Any(c => c == "StaleRouterPort" || c == "HandshakeBlocked" || c == "ServerHandshake"));
         }
 
         // ---------------------------------------------------------------- the MPB case (2026-12-05)
@@ -198,7 +200,7 @@ namespace ACE.Server.Tests
         {
             // failures on 10551 from 46 min ago; the 10807 session ended (connected) 28 min ago; mpb1 now fails on 10551 too
             var attempts = Retrying(20, 46, 10551, own: false)
-                .Append(Ended(28, "PacketHeaderDisconnect", 10807, connected: true, hasCharacter: false))
+                .Append(Ended(28, "PacketHeaderDisconnect", 10807, connected: true, enteredWorld: false))
                 .Concat(Retrying(5, 5, 10551, own: true));
 
             var r = Run(attempts);
@@ -315,14 +317,14 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void QuickClosesAtCharacterSelect_IsGameClosing()
         {
-            var attempts = new[] { 20.0, 15, 10 }.Select(m => Ended(m, KindPacketHeaderDisconnect, 10551, connected: true, hasCharacter: false));
+            var attempts = new[] { 20.0, 15, 10 }.Select(m => Ended(m, KindPacketHeaderDisconnect, 10551, connected: true, enteredWorld: false));
             CollectionAssert.AreEqual(new[] { "GameClosing" }, Codes(Run(attempts)));
         }
 
         [TestMethod]
         public void NormalQuitsFromTheWorld_AreNotProblems()
         {
-            var attempts = new[] { 100.0, 50, 10 }.Select(m => Ended(m, KindPacketHeaderDisconnect, 10551, connected: true, hasCharacter: true));
+            var attempts = new[] { 100.0, 50, 10 }.Select(m => Ended(m, KindPacketHeaderDisconnect, 10551, connected: true, enteredWorld: true));
             var r = Run(attempts);
             Assert.AreEqual(0, r.Findings.Count);
             Assert.AreEqual(0, r.ProblemCount);
@@ -331,7 +333,7 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void WrongPasswords_ThreeOrMore()
         {
-            var attempts = Enumerable.Range(0, 3).Select(i => Ended(20 - i, KindPasswordMismatch, 5000, connected: false, hasCharacter: false));
+            var attempts = Enumerable.Range(0, 3).Select(i => Ended(20 - i, KindPasswordMismatch, 5000, connected: false, enteredWorld: false));
             CollectionAssert.AreEqual(new[] { "WrongPassword" }, Codes(Run(attempts)));
             Assert.AreEqual(0, Run(attempts.Take(2)).Findings.Count);
         }
@@ -339,8 +341,8 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void Reconnects_ReplacingTheOwnOldConnection_AreNotProblems()
         {
-            var attempts = new[] { 30.0, 20, 10, 5 }.Select(m => Ended(m, "AccountLoggedIn", 5000, connected: true, hasCharacter: true))
-                .Append(Ended(4, "AccountInUse", 5000, connected: false, hasCharacter: false));
+            var attempts = new[] { 30.0, 20, 10, 5 }.Select(m => Ended(m, "AccountLoggedIn", 5000, connected: true, enteredWorld: true))
+                .Append(Ended(4, "AccountInUse", 5000, connected: false, enteredWorld: false));
             var r = Run(attempts);
             Assert.AreEqual(0, r.Findings.Count);
             Assert.AreEqual(0, r.ProblemCount);
@@ -426,6 +428,99 @@ namespace ACE.Server.Tests
             var t = new List<DateTime> { Now, Now.AddMinutes(1), Now.AddMinutes(2), Now.AddMinutes(40), Now.AddMinutes(41) };
             Assert.AreEqual(3, BestBurst(t, TimeSpan.FromMinutes(30)));
             Assert.AreEqual(0, BestBurst(new List<DateTime>(), TimeSpan.FromMinutes(30)));
+        }
+
+        // ---------------------------------------------------------------- PR review fixes (2026-12-05, CodeRabbit on #666)
+
+        [TestMethod]
+        public void RestartJustBeforeTheWindow_StillExplainsFailuresAfterIt()
+        {
+            // window starts 180 min ago; restart 185 min ago; five failures 178-174 min ago
+            var start = Now.AddMinutes(-185);
+            var attempts = Enumerable.Range(0, 5).Select(i => Fail(178 - i, 10551)).ToList();
+
+            Assert.IsNull(QualifyingHandshakeFailures(attempts, new[] { start }));
+            var r = Run(attempts, starts: new[] { start });
+            Assert.IsFalse(Codes(r).Contains("HandshakeBlocked"));
+            Assert.IsFalse(Codes(r).Contains("StaleRouterPort"));
+            Assert.IsTrue(Codes(r).Contains("ServerRestart"));
+        }
+
+        [TestMethod]
+        public void QualifyingFailures_AreOnlyTheRecentBurst()
+        {
+            var attempts = new[] { Fail(170, 10551) }.Concat(Enumerable.Range(0, 5).Select(i => Fail(20 - i, 10551))).ToList();
+
+            var burst = QualifyingHandshakeFailures(attempts, null);
+
+            Assert.AreEqual(5, burst.Count);
+            Assert.AreEqual(Now.AddMinutes(-20), burst.First().Utc);
+        }
+
+        [TestMethod]
+        public void UnstableConnection_RecencyComesFromItsOwnDrops()
+        {
+            var attempts = new[] { 150.0, 140, 130 }.Select(m => Ended(m, "NetworkTimeout", 5000, othersDropped: 0))
+                .Append(Ended(5, "NetworkTimeout", 5000, othersDropped: 12));
+
+            var f = Run(attempts).Findings.Single(x => x.Code == "UnstableConnection");
+
+            Assert.AreEqual(Now.AddMinutes(-130), f.LastSeenUtc);
+            Assert.IsFalse(f.StillHappening);
+        }
+
+        [TestMethod]
+        public void SharedDrops_RecencyComesFromTheSharedDrops()
+        {
+            var attempts = new[] { 150.0, 140 }.Select(m => Ended(m, "NetworkTimeout", 5000, othersDropped: 12))
+                .Append(Ended(5, "NetworkTimeout", 5000, othersDropped: 0));
+
+            var f = Run(attempts).Findings.Single(x => x.Code == "SharedDrops");
+
+            Assert.AreEqual(Now.AddMinutes(-140), f.LastSeenUtc);
+            Assert.IsFalse(f.StillHappening);
+        }
+
+        [TestMethod]
+        public void GameClosing_IgnoresSessionsThatPlayed_AndOlderRows()
+        {
+            // play, log out to character select, close the game: three times. Normal, not a game problem.
+            var played = new[] { 25.0, 15, 5 }.Select(m => Ended(m, KindPacketHeaderDisconnect, 10551, connected: true, enteredWorld: true));
+            Assert.IsFalse(Codes(Run(played)).Contains("GameClosing"));
+            Assert.AreEqual(0, Run(played).ProblemCount);
+
+            // older rows don't know: no finding rests on them
+            var unknown = new[] { 25.0, 15, 5 }.Select(m => Ended(m, KindPacketHeaderDisconnect, 10551, connected: true, enteredWorld: null));
+            Assert.IsFalse(Codes(Run(unknown)).Contains("GameClosing"));
+
+            var neverEntered = new[] { 25.0, 15, 5 }.Select(m => Ended(m, KindPacketHeaderDisconnect, 10551, connected: true, enteredWorld: false));
+            Assert.IsTrue(Codes(Run(neverEntered)).Contains("GameClosing"));
+        }
+
+        [TestMethod]
+        public void SaveFailuresNearARestart_AreNotBlamedOnIt()
+        {
+            var start = Now.AddMinutes(-60);
+            foreach (var kind in OwnServerErrorKinds)
+            {
+                var a = Ended(58, kind, 5000);
+                Assert.IsFalse(RestartCompatible(a), kind);
+                Assert.IsFalse(Codes(Run(new[] { a }, starts: new[] { start })).Contains("ServerRestart"), kind);
+            }
+        }
+
+        [TestMethod]
+        public void Stun_RejectsAnAttributeLongerThanThePacket()
+        {
+            var req = BindingRequest(new byte[12]);
+            var bad = req.Concat(new byte[] { 0x00, 0x06, 0x00, 0x08 }).ToArray();
+            bad[3] = 4;   // message length: the 4-byte attribute header only
+            Assert.IsNull(StunResponder.BuildReply(bad, new IPEndPoint(IPAddress.Loopback, 1)));
+
+            // a complete attribute (USERNAME, 3 bytes padded to 4) is fine
+            var good = req.Concat(new byte[] { 0x00, 0x06, 0x00, 0x03, 0x61, 0x62, 0x63, 0x00 }).ToArray();
+            good[3] = 8;
+            Assert.IsNotNull(StunResponder.BuildReply(good, new IPEndPoint(IPAddress.Loopback, 1)));
         }
 
         // ---------------------------------------------------------------- STUN responder

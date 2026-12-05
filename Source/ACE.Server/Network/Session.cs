@@ -273,11 +273,17 @@ namespace ACE.Server.Network
         /// </summary>
         public string LastCharacterName { get; private set; }
 
+        /// <summary>True once any character entered the world in this session; never cleared (back at character select included).</summary>
+        public bool EnteredWorld { get; private set; }
+
         public void SetPlayer(Player player)
         {
             Player = player;
             if (player != null)
+            {
                 LastCharacterName = player.Name;
+                EnteredWorld = true;
+            }
         }
 
 
@@ -383,7 +389,7 @@ namespace ACE.Server.Network
                 var historyAccountId = AccountId != 0 ? AccountId : RefusedAccountId;
                 var historyAccount = AccountId != 0 ? Account : RefusedAccountName;
                 ConnectionHistory.RecordSessionEnd(historyAccountId, historyAccount, Player?.Name ?? LastCharacterName, EndPoint?.Address?.ToString(),
-                    reason.ToString(), PendingTermination.ExtraReason, EndPoint?.Port, HandshakeCompleted);
+                    reason.ToString(), PendingTermination.ExtraReason, EndPoint?.Port, HandshakeCompleted, EnteredWorld);
             }
 
             if (Player != null)

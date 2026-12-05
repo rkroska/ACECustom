@@ -53,6 +53,8 @@ namespace ACE.Server.Managers
             public int? Port { get; set; }
             /// <summary>Session ends only: true if the login got past the handshake. Null on older rows and other kinds.</summary>
             public bool? Connected { get; set; }
+            /// <summary>Whether a character ever entered the world in this session (null on older rows).</summary>
+            public bool? EnteredWorld { get; set; }
 
             /// <summary>Failed inserts so far (writer only).</summary>
             internal int Attempts;
@@ -251,10 +253,14 @@ namespace ACE.Server.Managers
         public static bool ShouldStoreIpOnly(ConcurrentDictionary<string, DateTime> seen, string ip, string kind, DateTime nowUtc, TimeSpan window)
         {
             var key = ip + "|" + kind;
-            if (seen.TryGetValue(key, out var last) && nowUtc - last < window)
-                return false;
-            seen[key] = nowUtc;
-            return true;
+            // check and update as one step: two sessions failing at once must not both get a row
+            lock (seen)
+            {
+                if (seen.TryGetValue(key, out var last) && nowUtc - last < window)
+                    return false;
+                seen[key] = nowUtc;
+                return true;
+            }
         }
 
         // ---------------------------------------------------------------- recording
@@ -284,6 +290,7 @@ namespace ACE.Server.Managers
                             `Detail` varchar(255) DEFAULT NULL,
                             `Port` int DEFAULT NULL,
                             `Connected` tinyint(1) DEFAULT NULL,
+                            `EnteredWorld` tinyint(1) DEFAULT NULL,
                             PRIMARY KEY (`Id`),
                             KEY `IX_connection_event_Account` (`AccountId`, `EventTime`),
                             KEY `IX_connection_event_Ip` (`Ip`, `EventTime`),
@@ -305,7 +312,7 @@ namespace ACE.Server.Managers
                         }
 
                         // tables made before the troubleshooter: add the client port and the handshake flag
-                        foreach (var (column, type) in new[] { ("Port", "int DEFAULT NULL"), ("Connected", "tinyint(1) DEFAULT NULL") })
+                        foreach (var (column, type) in new[] { ("Port", "int DEFAULT NULL"), ("Connected", "tinyint(1) DEFAULT NULL"), ("EnteredWorld", "tinyint(1) DEFAULT NULL") })
                         {
                             cmd.CommandText = $"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'connection_event' AND COLUMN_NAME = '{column}'";
                             if (Convert.ToInt64(cmd.ExecuteScalar()) == 0)
@@ -332,7 +339,7 @@ namespace ACE.Server.Managers
 
         /// <summary>Call when a session ends (Session.DropSession).</summary>
         public static void RecordSessionEnd(uint accountId, string accountName, string characterName, string ip, string reasonName, string extraReason,
-            int? port = null, bool? connected = null)
+            int? port = null, bool? connected = null, bool? enteredWorld = null)
         {
             try
             {
@@ -360,6 +367,7 @@ namespace ACE.Server.Managers
                     Detail = Truncate(extraReason, 255),
                     Port = port,
                     Connected = connected,
+                    EnteredWorld = enteredWorld,
                 });
             }
             catch (Exception ex)
@@ -492,7 +500,7 @@ namespace ACE.Server.Managers
         private static void InsertEvent(DbConnection conn, Event e)
         {
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "INSERT INTO connection_event (EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail, Port, Connected) VALUES (@t, @k, @a, @an, @c, @ip, @d, @p, @cn)";
+            cmd.CommandText = "INSERT INTO connection_event (EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail, Port, Connected, EnteredWorld) VALUES (@t, @k, @a, @an, @c, @ip, @d, @p, @cn, @ew)";
             AddParam(cmd, "@t", e.Utc);
             AddParam(cmd, "@k", Truncate(e.Kind, KindMaxLength));
             AddParam(cmd, "@a", (object)e.AccountId ?? DBNull.Value);
@@ -502,6 +510,7 @@ namespace ACE.Server.Managers
             AddParam(cmd, "@d", (object)e.Detail ?? DBNull.Value);
             AddParam(cmd, "@p", (object)e.Port ?? DBNull.Value);
             AddParam(cmd, "@cn", e.Connected.HasValue ? (e.Connected.Value ? 1 : 0) : DBNull.Value);
+            AddParam(cmd, "@ew", e.EnteredWorld.HasValue ? (e.EnteredWorld.Value ? 1 : 0) : DBNull.Value);
             cmd.ExecuteNonQuery();
         }
 
@@ -532,7 +541,7 @@ namespace ACE.Server.Managers
             return list;
         }
 
-        private const string SelectColumns = "Id, EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail, Port, Connected";
+        private const string SelectColumns = "Id, EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail, Port, Connected, EnteredWorld";
 
         private static Event ReadEvent(DbDataReader reader) => new Event
         {
@@ -546,6 +555,7 @@ namespace ACE.Server.Managers
             Detail = reader.IsDBNull(7) ? null : reader.GetString(7),
             Port = reader.IsDBNull(8) ? null : Convert.ToInt32(reader.GetValue(8)),
             Connected = reader.IsDBNull(9) ? null : Convert.ToInt32(reader.GetValue(9)) != 0,
+            EnteredWorld = reader.IsDBNull(10) ? null : Convert.ToInt32(reader.GetValue(10)) != 0,
         };
 
         /// <summary>

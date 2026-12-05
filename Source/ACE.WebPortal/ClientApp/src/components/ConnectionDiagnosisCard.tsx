@@ -28,7 +28,7 @@ interface DiagnosisResponse {
   stun: { enabled: boolean; host: string; port: number }
 }
 
-type UdpResult = { state: 'ok'; publicIp: string | null } | { state: 'noanswer' } | { state: 'unsupported' }
+type UdpResult = { state: 'ok'; publicIp: string | null } | { state: 'noanswer' } | { state: 'inconclusive' } | { state: 'unsupported' }
 
 const SIDE_STYLE: Record<Finding['side'], string> = {
   connection: 'border-amber-500/30 bg-amber-500/5',
@@ -70,7 +70,9 @@ function udpCheck(host: string, port: number, timeoutMs = 6000): Promise<UdpResu
     pc.onicecandidate = e => {
       const c = e.candidate
       if (c && c.type === 'srflx') finish({ state: 'ok', publicIp: c.address ?? null })
-      else if (!c) finish({ state: 'noanswer' })   // gathering finished without a reply
+      // gathering finished without a reflexive address: a browser leaves it out when it equals the computer's own (public)
+      // address, so this does not prove the reply never came. Only the timeout means no answer.
+      else if (!c) finish({ state: 'inconclusive' })
     }
     pc.createDataChannel('check')
     pc.createOffer().then(o => pc.setLocalDescription(o)).catch(() => finish({ state: 'unsupported' }))
@@ -102,7 +104,12 @@ export default function ConnectionDiagnosisCard() {
           udpCheck(res.stun.host, res.stun.port).then(r => { if (!stale()) setUdp(r) })
         }
       })
-      .catch(err => { if (!stale()) setError(err instanceof Error ? err.message : 'Could not check your connection.') })
+      .catch(err => {
+        if (stale()) return
+        // never show an older result next to the error as if it were current
+        setData(null)
+        setError(err instanceof Error ? err.message : 'Could not check your connection.')
+      })
       .finally(() => { if (!stale()) setLoading(false) })
   }, [])
 
@@ -217,6 +224,7 @@ export default function ConnectionDiagnosisCard() {
                     no answer. That can mean your network blocks game-style traffic, or only that your browser blocks this kind of test (some privacy add-ons and VPNs do). If your game connects at least sometimes, it is probably just the browser.
                   </>
                 )}
+                {udp !== 'running' && udp.state === 'inconclusive' && 'no clear result. Your browser finished the test without saying whether the reply came back, so this says nothing either way.'}
                 {udp !== 'running' && udp.state === 'unsupported' && 'your browser cannot run this test.'}
               </div>
             </div>
