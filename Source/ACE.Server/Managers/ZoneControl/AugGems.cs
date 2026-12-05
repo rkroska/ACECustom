@@ -1079,7 +1079,8 @@ namespace ACE.Server.Managers.ZoneControl
         {
             if (player == null)
                 return;
-            Paying.TryRemove(player.Guid.Full, out _);   // a payout an earlier session never finished: the record read now is what counts
+            lock (OwedLock)
+                Paying.TryRemove(player.Guid.Full, out _);   // a payout an earlier session never finished: the record read now is what counts
             if (string.IsNullOrEmpty(player.GetProperty(PropertyString.AugGemsOwed)))
                 return;
             After(OwedPayDelaySeconds, () => PayOwed(player, 0));
@@ -1087,17 +1088,24 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>
         /// The piles a login payout took off the record and has not given yet, by character (PayOwed to PayOwedSaved: the save
-        /// round trip). They still count as held (HeldPiles, CodeRabbit #665): they are on their way.
+        /// round trip). They still count as held (HeldPiles, CodeRabbit #665): they are on their way. Changed only under OwedLock:
+        /// PayOwed and a failed save's restore move a payout between it and the record in one step, and a delivery takes it off
+        /// inside the one world-queue action that gives the gems (PayOwedSaved) - a reader never sees a pile in both places or in
+        /// neither (CodeRabbit #665, second review).
         /// </summary>
         private static readonly ConcurrentDictionary<uint, List<OwedGems>> Paying = new ConcurrentDictionary<uint, List<OwedGems>>();
 
-        /// <summary>The piles the server holds for a player (any thread): their record (AugGemsOwed) and a payout on its way.</summary>
+        /// <summary>The piles the server holds for a player (any thread): their record (AugGemsOwed) and a payout on its way, read
+        /// together under OwedLock (PayOwed moves a payout from one to the other under it).</summary>
         private static List<OwedGems> HeldPiles(Player player)
         {
-            var held = ParseOwed(player.GetProperty(PropertyString.AugGemsOwed), out _);
-            if (Paying.TryGetValue(player.Guid.Full, out var paying))
-                held.AddRange(paying);
-            return held;
+            lock (OwedLock)
+            {
+                var held = ParseOwed(player.GetProperty(PropertyString.AugGemsOwed), out _);
+                if (Paying.TryGetValue(player.Guid.Full, out var paying))
+                    held.AddRange(paying);
+                return held;
+            }
         }
 
         /// <summary>
@@ -1153,6 +1161,7 @@ namespace ACE.Server.Managers.ZoneControl
                 }
                 catch (Exception ex)
                 {
+                    StopPaying(player.Guid.Full, pay);   // never counted on as on its way after a failure: the log keeps the piles
                     log.Error($"[AugGems] {player.Name}: paying the held gems {OwedText(pay)} failed: {ex}");
                 }
             })));
@@ -1166,9 +1175,6 @@ namespace ACE.Server.Managers.ZoneControl
         private static void PayOwedSaved(Player player, List<OwedGems> pay, bool saved, int tries)
         {
             var earner = player.Guid.Full;
-            // from here on (the world queue: no landblock reads in between) the piles are given, back on the record or held
-            // again - no longer on their way; only this payout's own entry is taken off
-            Paying.TryRemove(new KeyValuePair<uint, List<OwedGems>>(earner, pay));
             var here = ReferenceEquals(PlayerManager.GetOnlinePlayer(earner), player) && !Leaving(player);
             if (!saved)
             {
@@ -1177,14 +1183,17 @@ namespace ACE.Server.Managers.ZoneControl
                 log.Warn($"[AugGems] {player.Name}: the record could not be saved before the payout - {OwedText(pay)} held again");
                 if (!here)
                 {
+                    StopPaying(earner, pay);
                     Owe(earner, "the payout could not start", pay);
                     return;
                 }
                 lock (OwedLock)
                 {
+                    // back on the record and off the way in one step: a reader sees them in exactly one place
                     var text = AddOwed(player.GetProperty(PropertyString.AugGemsOwed), pay, player.Name);
                     if (text != null)
                         player.SetProperty(PropertyString.AugGemsOwed, text);
+                    Paying.TryRemove(new KeyValuePair<uint, List<OwedGems>>(earner, pay));
                 }
                 if (tries < OwedMaxTries)
                     After(OwedRetrySeconds, () => PayOwed(player, tries + 1));
@@ -1193,13 +1202,26 @@ namespace ACE.Server.Managers.ZoneControl
 
             if (!here)
             {
+                StopPaying(earner, pay);
                 Owe(earner, "you logged off before they came", pay);
                 return;
             }
 
+            // given now: into the pack (the reading of the packs is renewed at the end, NoteHeld) or held again (HoldOn, the
+            // record). This whole method is one world-queue action, and the only reads off the player's thread run on landblock
+            // threads, which never run beside the world queue (LandblockManager.RunOnThreadFor): no reader sees the payout
+            // both on its way and arrived, or neither (CodeRabbit #665, second review)
+            StopPaying(earner, pay);
             var specs = pay.Select(o => new GemSpec { Kind = IndexOfGem(o.Wcid), Tier = o.Tier, Earner = earner, EarnerName = player.Name, Count = o.Count }).ToList();
             GiveToPlayer(player, specs.SelectMany(MakeGems), OwedPaidLine);
             TriuneEarning.PushHuntState(player, full: false);
+        }
+
+        /// <summary>This payout is no longer on its way (Paying): only its own entry, under OwedLock.</summary>
+        private static void StopPaying(uint earner, List<OwedGems> pay)
+        {
+            lock (OwedLock)
+                Paying.TryRemove(new KeyValuePair<uint, List<OwedGems>>(earner, pay));
         }
 
         /// <summary>The /aug line for the gems the server holds for this player (OwedTotalLine), or null when it holds none.</summary>
