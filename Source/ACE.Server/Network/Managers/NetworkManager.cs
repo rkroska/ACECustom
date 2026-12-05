@@ -82,6 +82,7 @@ namespace ACE.Server.Network.Managers
                     {
                         session.State = SessionState.AuthConnected;
                         session.HandshakeCompleted = true;
+                        session.HandshakeCompletedUtc ??= DateTime.UtcNow;
                         session.Network.sendResync = true;
                         AuthenticationHandler.HandleConnectResponse(session);
                     }
@@ -420,12 +421,6 @@ namespace ACE.Server.Network.Managers
             }
         }
 
-        /// <summary>
-        /// Returns all active sessions belonging to the given account ID.
-        /// Unlike Find(uint accountId) which uses SingleOrDefault, this handles
-        /// the stuck-character scenario where two sessions share the same AccountId
-        /// (one zombie/stuck, one newly connected). Safe to call with any account.
-        /// </summary>
         /// <summary>All active sessions from one IP address (any port). Read-only snapshot.</summary>
         public static List<Session> FindAllByAddress(IPAddress address)
         {
@@ -440,6 +435,12 @@ namespace ACE.Server.Network.Managers
             }
         }
 
+        /// <summary>
+        /// Returns all active sessions belonging to the given account ID.
+        /// Unlike Find(uint accountId) which uses SingleOrDefault, this handles
+        /// the stuck-character scenario where two sessions share the same AccountId
+        /// (one zombie/stuck, one newly connected). Safe to call with any account.
+        /// </summary>
         public static List<Session> FindAllByAccount(uint accountId)
         {
             sessionLock.EnterReadLock();

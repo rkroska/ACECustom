@@ -32,9 +32,22 @@ namespace ACE.Server.Network
         public const int MaxPerWindow = 30;
         public static readonly TimeSpan RateWindow = TimeSpan.FromMinutes(1);
 
+        /// <summary>Most addresses tracked at once; beyond this, new addresses are refused until old entries expire.</summary>
+        public const int MaxTrackedAddresses = 10000;
+
+        /// <summary>Replies per second across all addresses, so spoofed sources can't turn this into a reflector.</summary>
+        public const int MaxRepliesPerSecond = 50;
+
+        /// <summary>After a failed start, wait this long before Sync tries the port again (and logs again).</summary>
+        public static readonly TimeSpan RetryAfterFailure = TimeSpan.FromMinutes(5);
+
         private static UdpClient udp;
         private static CancellationTokenSource cts;
         private static readonly ConcurrentDictionary<string, (DateTime Start, int Count)> rate = new ConcurrentDictionary<string, (DateTime, int)>();
+        private static DateTime secondStart;
+        private static int repliesThisSecond;
+        private static DateTime lastFailedStartUtc = DateTime.MinValue;
+        private static int lastFailedPort;
 
         public static long Answered;
         public static long Dropped;
@@ -46,21 +59,30 @@ namespace ACE.Server.Network
         {
             if (!ServerConfig.connection_test_stun_enabled.Value)
                 return;
+            var port = (int)ServerConfig.connection_test_stun_port.Value;
+            UdpClient client = null;
             try
             {
-                Port = (int)ServerConfig.connection_test_stun_port.Value;
-                udp = new UdpClient(AddressFamily.InterNetworkV6);
-                udp.Client.DualMode = true;
-                udp.Client.Bind(new IPEndPoint(IPAddress.IPv6Any, Port));
-                cts = new CancellationTokenSource();
-                Task.Run(() => Loop(cts.Token));
-                log.Info($"[CONNECTION TEST] STUN responder listening on UDP {Port}.");
+                client = new UdpClient(AddressFamily.InterNetworkV6);
+                client.Client.DualMode = true;
+                client.Client.Bind(new IPEndPoint(IPAddress.IPv6Any, port));
+                var source = new CancellationTokenSource();
+                // each worker gets its own socket and token, so a restart from Sync can never hand the old worker the new
+                // socket (two receives on one UdpClient would mix up packets)
+                var token = source.Token;
+                udp = client;
+                cts = source;
+                Port = port;
+                Task.Run(() => Loop(client, token));
+                log.Info($"[CONNECTION TEST] STUN responder listening on UDP {port}.");
             }
             catch (Exception ex)
             {
-                log.Error($"[CONNECTION TEST] Could not start the STUN responder on UDP {Port}: {ex.Message}");
-                udp?.Dispose();
+                log.Error($"[CONNECTION TEST] Could not start the STUN responder on UDP {port}: {ex.Message}");
+                client?.Dispose();
                 udp = null;
+                lastFailedStartUtc = DateTime.UtcNow;
+                lastFailedPort = port;
             }
         }
 
@@ -76,7 +98,8 @@ namespace ACE.Server.Network
                 var port = (int)ServerConfig.connection_test_stun_port.Value;
                 if (Running && (!want || port != Port))
                     Stop();
-                if (want && !Running)
+                // a port that just failed to open (in use, no permission) is retried every few minutes, not on every page view
+                if (want && !Running && !(port == lastFailedPort && DateTime.UtcNow - lastFailedStartUtc < RetryAfterFailure))
                     Start();
             }
         }
@@ -92,9 +115,10 @@ namespace ACE.Server.Network
             }
             catch { }
             udp = null;
+            cts = null;
         }
 
-        private static async Task Loop(CancellationToken token)
+        private static async Task Loop(UdpClient client, CancellationToken token)
         {
             var lastPrune = DateTime.UtcNow;
             while (!token.IsCancellationRequested)
@@ -102,7 +126,7 @@ namespace ACE.Server.Network
                 UdpReceiveResult received;
                 try
                 {
-                    received = await udp.ReceiveAsync(token);
+                    received = await client.ReceiveAsync(token);
                 }
                 catch (OperationCanceledException) { return; }
                 catch (ObjectDisposedException) { return; }
@@ -111,25 +135,8 @@ namespace ACE.Server.Network
                 try
                 {
                     var now = DateTime.UtcNow;
-                    var remote = received.RemoteEndPoint;
-                    var address = remote.Address.IsIPv4MappedToIPv6 ? remote.Address.MapToIPv4() : remote.Address;
 
-                    if (!Allow(address.ToString(), now))
-                    {
-                        Interlocked.Increment(ref Dropped);
-                        continue;
-                    }
-
-                    var reply = BuildReply(received.Buffer, new IPEndPoint(address, remote.Port));
-                    if (reply == null)
-                    {
-                        Interlocked.Increment(ref Dropped);
-                        continue;
-                    }
-
-                    await udp.SendAsync(reply, reply.Length, remote);
-                    Interlocked.Increment(ref Answered);
-
+                    // expire old rate entries on any traffic, valid or not
                     if (now - lastPrune > RateWindow)
                     {
                         lastPrune = now;
@@ -137,6 +144,20 @@ namespace ACE.Server.Network
                             if (now - kv.Value.Start > RateWindow)
                                 rate.TryRemove(kv);
                     }
+
+                    var remote = received.RemoteEndPoint;
+                    var address = remote.Address.IsIPv4MappedToIPv6 ? remote.Address.MapToIPv4() : remote.Address;
+
+                    // validate first: junk never gets an entry in the rate table
+                    var reply = BuildReply(received.Buffer, new IPEndPoint(address, remote.Port));
+                    if (reply == null || !Allow(address.ToString(), now) || !AllowGlobal(now))
+                    {
+                        Interlocked.Increment(ref Dropped);
+                        continue;
+                    }
+
+                    await client.SendAsync(reply, reply.Length, remote);
+                    Interlocked.Increment(ref Answered);
                 }
                 catch (Exception ex)
                 {
@@ -148,8 +169,21 @@ namespace ACE.Server.Network
 
         private static bool Allow(string ip, DateTime now)
         {
+            if (!rate.ContainsKey(ip) && rate.Count >= MaxTrackedAddresses)
+                return false;
             var entry = rate.AddOrUpdate(ip, _ => (now, 1), (_, old) => now - old.Start > RateWindow ? (now, 1) : (old.Start, old.Count + 1));
             return entry.Count <= MaxPerWindow;
+        }
+
+        // one receive loop runs at a time, so plain fields are enough here
+        private static bool AllowGlobal(DateTime now)
+        {
+            if (now - secondStart >= TimeSpan.FromSeconds(1))
+            {
+                secondStart = now;
+                repliesThisSecond = 0;
+            }
+            return ++repliesThisSecond <= MaxRepliesPerSecond;
         }
 
         /// <summary>

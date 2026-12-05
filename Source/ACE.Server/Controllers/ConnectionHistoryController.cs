@@ -110,10 +110,13 @@ namespace ACE.Server.Controllers
                 return Forbid();
 
             Network.StunResponder.Sync();
+            // the STUN test must reach the game server itself: when the portal is served through a proxy or CDN, set
+            // connection_test_stun_host to the game server's public name or address
+            var stunHost = ServerConfig.connection_test_stun_host.Value;
             var stun = new
             {
                 enabled = Network.StunResponder.Running,
-                host = Request.Host.Host,
+                host = string.IsNullOrWhiteSpace(stunHost) ? Request.Host.Host : stunHost.Trim(),
                 port = Network.StunResponder.Port,
             };
 
@@ -139,7 +142,7 @@ namespace ACE.Server.Controllers
 
                 // live connections: this account's, and (without names) others from the same addresses
                 var ownLive = Network.Managers.NetworkManager.FindAllByAccount(accountId.Value);
-                var ips = ownRows.Where(r => !string.IsNullOrEmpty(r.Ip)).Select(r => r.Ip)
+                var ips = ownRows.Where(r => !string.IsNullOrEmpty(r.Ip)).Select(r => NormalizeIp(r.Ip))
                     .Concat(ownLive.Where(s => s.EndPoint != null).Select(s => NormalizeIp(s.EndPoint.Address)))
                     .Distinct().Take(5).ToList();
 
@@ -165,6 +168,7 @@ namespace ACE.Server.Controllers
                     Own = true,
                     HasCharacter = !string.IsNullOrEmpty(r.CharacterName),
                     OthersDropped = crowd != null && ConnectionHistory.ConnectionDropKinds.Contains(r.Kind) ? (crowd.TryGetValue(r.Id, out var n) ? n : 0) : null,
+                    Ip = NormalizeIp(r.Ip),
                 }).Concat(otherRows.Select(r => new ConnectionDiagnosis.Attempt
                 {
                     Utc = r.Utc,
@@ -172,15 +176,19 @@ namespace ACE.Server.Controllers
                     Port = r.Port,
                     Connected = r.Connected,
                     Own = false,
+                    Ip = NormalizeIp(r.Ip),
                 })).ToList();
 
-                // other addresses failing the handshake while this player's did: the server-or-route check
-                var otherIps = 0;
-                var failures = attempts.Where(a => a.Kind == ConnectionDiagnosis.KindBadHandshake).ToList();
-                if (failures.Count >= ConnectionDiagnosis.MinHandshakeFailures)
+                var starts = rows.Where(r => r.Kind == ConnectionHistory.KindServerStart).Select(r => r.Utc).ToList();
+
+                // other addresses failing the handshake while this player's did: the server-or-route check. Same failures
+                // and interval as the rule uses (confirmed failures only, away from restarts); null if the count failed.
+                int? otherIps = 0;
+                var failures = ConnectionDiagnosis.QualifyingHandshakeFailures(attempts, starts);
+                if (failures != null)
                 {
-                    try { otherIps = ConnectionHistory.OtherIpsWithKind(ConnectionDiagnosis.KindBadHandshake, failures.Min(f => f.Utc), failures.Max(f => f.Utc), ips); }
-                    catch (Exception ex) { Log.Error($"[CONNECTION HISTORY] Handshake crowd count failed: {ex.Message}"); }
+                    try { otherIps = ConnectionHistory.OtherIpsWithFailedHandshake(failures.First().Utc, failures.Last().Utc, ips, starts, ConnectionDiagnosis.RestartNear); }
+                    catch (Exception ex) { otherIps = null; Log.Error($"[CONNECTION HISTORY] Handshake crowd count failed: {ex.Message}"); }
                 }
 
                 var result = ConnectionDiagnosis.Diagnose(new ConnectionDiagnosis.Input
@@ -188,7 +196,7 @@ namespace ACE.Server.Controllers
                     NowUtc = now,
                     Attempts = attempts,
                     Live = live,
-                    ServerStarts = rows.Where(r => r.Kind == ConnectionHistory.KindServerStart).Select(r => r.Utc).ToList(),
+                    ServerStarts = starts,
                     OtherIpsWithHandshakeFailures = otherIps,
                 });
 
@@ -228,9 +236,13 @@ namespace ACE.Server.Controllers
             Connected = s.HandshakeCompleted,
             InWorld = s.Player != null,
             Character = own ? s.Player?.Name : null,
+            Ip = NormalizeIp(s.EndPoint?.Address),
+            ConnectedSinceUtc = s.HandshakeCompletedUtc,
         };
 
         private static string NormalizeIp(System.Net.IPAddress ip) => ip == null ? null : (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
+
+        private static string NormalizeIp(string ip) => string.IsNullOrEmpty(ip) ? null : System.Net.IPAddress.TryParse(ip, out var a) ? NormalizeIp(a) : ip;
 
         private static string SideName(ConnectionHistory.Side side) => side switch
         {

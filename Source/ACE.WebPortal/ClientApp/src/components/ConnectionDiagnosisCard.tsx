@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Stethoscope, Loader, RefreshCw, CheckCircle2, AlertTriangle, Activity } from 'lucide-react'
 import { api } from '../services/api'
 
@@ -84,27 +84,33 @@ export default function ConnectionDiagnosisCard() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [udp, setUdp] = useState<UdpResult | 'running' | null>(null)
+  // each check gets a number; a slower earlier check that finishes late is ignored
+  const checkId = useRef(0)
 
   const load = useCallback(() => {
-    let cancelled = false
+    const id = ++checkId.current
+    const stale = () => id !== checkId.current
     setLoading(true)
     setError(null)
     setUdp(null)
     api.get<DiagnosisResponse>('/api/connectionhistory/diagnosis')
       .then(res => {
-        if (cancelled || !res) return
+        if (stale() || !res) return
         setData(res)
         if (res.stun?.enabled && res.stun.host && res.stun.port) {
           setUdp('running')
-          udpCheck(res.stun.host, res.stun.port).then(r => { if (!cancelled) setUdp(r) })
+          udpCheck(res.stun.host, res.stun.port).then(r => { if (!stale()) setUdp(r) })
         }
       })
-      .catch(err => { if (!cancelled) setError(err instanceof Error ? err.message : 'Could not check your connection.') })
-      .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
+      .catch(err => { if (!stale()) setError(err instanceof Error ? err.message : 'Could not check your connection.') })
+      .finally(() => { if (!stale()) setLoading(false) })
   }, [])
 
-  useEffect(() => load(), [load])
+  // leaving the page invalidates whatever check is still running
+  useEffect(() => {
+    load()
+    return () => { checkId.current++ }
+  }, [load])
 
   if (data && !data.enabled) return null
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Data.Common;
+using System.Linq;
 using System.Threading;
 
 using log4net;
@@ -342,6 +343,11 @@ namespace ACE.Server.Managers
                 var hasAccount = accountId != 0;
                 if (!hasAccount && (string.IsNullOrEmpty(ip) || !ShouldStoreIpOnly(lastIpOnly, ip, kind, DateTime.UtcNow, IpOnlyRepeatWindow)))
                     return;
+                // wrong-password rows carry the account (Session.RefusedAccountId) but no login cost limits them: one per account
+                // per address per minute, so repeated guessing can't flood the owner's history
+                if (hasAccount && kind == "NotAuthorizedPasswordMismatch"
+                    && !ShouldStoreIpOnly(lastIpOnly, $"acct:{accountId}:{ip}", kind, DateTime.UtcNow, FloodRepeatWindow))
+                    return;
 
                 Enqueue(new Event
                 {
@@ -558,7 +564,7 @@ namespace ACE.Server.Managers
             using var cmd = conn.CreateCommand();
             var ipParams = new List<string>();
             var i = 0;
-            foreach (var ip in ips)
+            foreach (var ip in StoredForms(ips))
             {
                 ipParams.Add("@ip" + i);
                 AddParam(cmd, "@ip" + i, ip);
@@ -583,26 +589,57 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
-        /// How many OTHER addresses had a failed handshake between the two times: many at once means the server or the route
-        /// to it, not one player's router. A count only.
+        /// Rows store EndPoint.Address.ToString(), which on a dual-mode socket is "::ffff:a.b.c.d" for IPv4. The callers pass
+        /// normalized addresses, so match both spellings of each IPv4 address.
         /// </summary>
-        public static int OtherIpsWithKind(string kind, DateTime fromUtc, DateTime toUtc, IReadOnlyCollection<string> excludeIps)
+        public static List<string> StoredForms(IEnumerable<string> ips)
+        {
+            var forms = new List<string>();
+            foreach (var ip in ips ?? Array.Empty<string>())
+            {
+                if (string.IsNullOrEmpty(ip))
+                    continue;
+                forms.Add(ip);
+                if (System.Net.IPAddress.TryParse(ip, out var a) && a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+                    forms.Add("::ffff:" + ip);
+            }
+            return forms.Distinct().ToList();
+        }
+
+        /// <summary>
+        /// How many OTHER addresses had a confirmed failed handshake (Connected = 0: the game's reply never arrived) between
+        /// the two times, leaving out the minutes around server starts, when every reconnecting game logs some. Many at once
+        /// means the server or the route to it, not one player's router. A count only.
+        /// </summary>
+        public static int OtherIpsWithFailedHandshake(DateTime fromUtc, DateTime toUtc, IReadOnlyCollection<string> excludeIps,
+            IReadOnlyCollection<DateTime> serverStarts, TimeSpan restartNear)
         {
             using var context = new ShardDbContext();
             var conn = context.Database.GetDbConnection();
             conn.Open();
             using var cmd = conn.CreateCommand();
+            var sql = new System.Text.StringBuilder(
+                "SELECT COUNT(DISTINCT REPLACE(Ip, '::ffff:', '')) FROM connection_event WHERE Kind = @k AND Connected = 0 AND EventTime BETWEEN @from AND @to AND Ip IS NOT NULL");
             var exclude = new List<string>();
             var i = 0;
-            foreach (var ip in excludeIps ?? Array.Empty<string>())
+            foreach (var ip in StoredForms(excludeIps))
             {
                 exclude.Add("@x" + i);
                 AddParam(cmd, "@x" + i, ip);
                 i++;
             }
-            var notIn = exclude.Count > 0 ? $" AND Ip NOT IN ({string.Join(", ", exclude)})" : "";
-            cmd.CommandText = $"SELECT COUNT(DISTINCT Ip) FROM connection_event WHERE Kind = @k AND EventTime BETWEEN @from AND @to AND Ip IS NOT NULL{notIn}";
-            AddParam(cmd, "@k", kind);
+            if (exclude.Count > 0)
+                sql.Append($" AND Ip NOT IN ({string.Join(", ", exclude)})");
+            i = 0;
+            foreach (var start in serverStarts ?? Array.Empty<DateTime>())
+            {
+                sql.Append($" AND EventTime NOT BETWEEN @s{i}a AND @s{i}b");
+                AddParam(cmd, $"@s{i}a", start - restartNear);
+                AddParam(cmd, $"@s{i}b", start + restartNear);
+                i++;
+            }
+            cmd.CommandText = sql.ToString();
+            AddParam(cmd, "@k", "BadHandshake");
             AddParam(cmd, "@from", fromUtc);
             AddParam(cmd, "@to", toUtc);
             return Convert.ToInt32(cmd.ExecuteScalar());

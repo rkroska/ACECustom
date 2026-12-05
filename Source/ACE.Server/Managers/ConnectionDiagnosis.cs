@@ -64,8 +64,10 @@ namespace ACE.Server.Managers
             public bool Own { get; set; }
             /// <summary>A character was in the world when it ended.</summary>
             public bool HasCharacter { get; set; }
-            /// <summary>Own connection drops: other accounts that dropped within 30 seconds.</summary>
+            /// <summary>Own connection drops: other accounts that dropped within 30 seconds (null: not measured).</summary>
             public int? OthersDropped { get; set; }
+            /// <summary>The public address the game connected from (ports are only compared within one address).</summary>
+            public string Ip { get; set; }
         }
 
         public sealed class LiveSession
@@ -76,6 +78,9 @@ namespace ACE.Server.Managers
             public bool InWorld { get; set; }
             /// <summary>Own sessions only.</summary>
             public string Character { get; set; }
+            public string Ip { get; set; }
+            /// <summary>When the handshake completed (null: not completed or unknown, so it can't prove it overlapped anything).</summary>
+            public DateTime? ConnectedSinceUtc { get; set; }
         }
 
         public sealed class Input
@@ -84,8 +89,11 @@ namespace ACE.Server.Managers
             public List<Attempt> Attempts { get; set; } = new List<Attempt>();
             public List<LiveSession> Live { get; set; } = new List<LiveSession>();
             public List<DateTime> ServerStarts { get; set; } = new List<DateTime>();
-            /// <summary>Other addresses with a failed handshake during this player's failures.</summary>
-            public int OtherIpsWithHandshakeFailures { get; set; }
+            /// <summary>
+            /// Other addresses with a failed handshake during this player's failures (see QualifyingHandshakeFailures for
+            /// the interval). Null when the count couldn't be taken: then neither "many" nor "none" is claimed.
+            /// </summary>
+            public int? OtherIpsWithHandshakeFailures { get; set; } = 0;
         }
 
         public sealed class Finding
@@ -129,7 +137,7 @@ namespace ACE.Server.Managers
             // restarts first: drops around a restart are the server's, whatever else is going on
             foreach (var start in starts)
             {
-                var near = own.Count(a => IsProblem(a) && a.Utc >= start - RestartNear && a.Utc <= start + RestartNear);
+                var near = own.Count(a => RestartCompatible(a) && a.Utc >= start - RestartNear && a.Utc <= start + RestartNear);
                 if (near == 0)
                     continue;
                 findings.Add(new Finding
@@ -203,18 +211,50 @@ namespace ACE.Server.Managers
             return result;
         }
 
-        private static Finding HandshakeFinding(List<Attempt> attempts, List<LiveSession> live, int otherIps, DateTime now, List<DateTime> starts)
+        /// <summary>
+        /// Handshake failures that count: the game's reply never arrived (Connected == false; ACE also ends a session as
+        /// BadHandshake when the reply comes just after a retry, and that one did get through), away from server restarts.
+        /// Rows without the flag are left out: "nothing got through" must never rest on missing data.
+        /// </summary>
+        public static List<Attempt> CountedHandshakeFailures(IEnumerable<Attempt> attempts, IEnumerable<DateTime> starts)
         {
-            // only rows that carry the handshake flag: older rows can't say whether other logins got through, and
-            // "nothing got through" must never rest on missing data
-            // ACE also ends a session as BadHandshake when the game's reply arrives just after a retry (Connected = true):
-            // that reply did get through, so only Connected == false counts as a failure
-            var failures = attempts.Where(a => a.Kind == KindBadHandshake && a.Connected == false).ToList();
-            // failures right around a restart belong to the restart finding
-            failures = failures.Where(f => !starts.Any(s => f.Utc >= s - RestartNear && f.Utc <= s + RestartNear)).ToList();
-            var burst = BestBurst(failures.Select(f => f.Utc).ToList(), BurstWindow);
-            if (burst < MinHandshakeFailures)
+            var startList = (starts ?? Enumerable.Empty<DateTime>()).ToList();
+            return (attempts ?? Enumerable.Empty<Attempt>())
+                .Where(a => a.Kind == KindBadHandshake && a.Connected == false
+                    && !startList.Any(s => a.Utc >= s - RestartNear && a.Utc <= s + RestartNear))
+                .OrderBy(a => a.Utc).ToList();
+        }
+
+        /// <summary>
+        /// The failures of the one address that has a burst (MinHandshakeFailures within BurstWindow) that itself includes
+        /// a failure from the requesting account: other accounts on the address only support it, never diagnose this
+        /// player alone. Null if no address qualifies. The controller takes the crowd-count interval from this same list.
+        /// </summary>
+        public static List<Attempt> QualifyingHandshakeFailures(IEnumerable<Attempt> attempts, IEnumerable<DateTime> starts)
+        {
+            foreach (var group in CountedHandshakeFailures(attempts, starts).GroupBy(f => f.Ip ?? "").OrderByDescending(g => g.Count()))
+            {
+                var list = group.ToList();   // sorted by time
+                for (var i = 0; i < list.Count; i++)
+                {
+                    var window = list.Skip(i).TakeWhile(f => f.Utc - list[i].Utc <= BurstWindow).ToList();
+                    if (window.Count >= MinHandshakeFailures && window.Any(f => f.Own))
+                        return list;
+                }
+            }
+            return null;
+        }
+
+        private static Finding HandshakeFinding(List<Attempt> attempts, List<LiveSession> live, int? otherIps, DateTime now, List<DateTime> starts)
+        {
+            var failures = QualifyingHandshakeFailures(attempts, starts);
+            if (failures == null)
                 return null;
+
+            // everything below compares within the failing address only
+            var ip = failures[0].Ip ?? "";
+            var atIp = attempts.Where(a => (a.Ip ?? "") == ip).ToList();
+            var liveAtIp = live.Where(s => (s.Ip ?? "") == ip).ToList();
 
             var first = failures.First().Utc;
             var last = failures.Last().Utc;
@@ -237,7 +277,7 @@ namespace ACE.Server.Managers
                     Evidence =
                     {
                         $"{Plural(failures.Count, "login")} from your address didn't finish connecting over {Plural(minutes, "minute")}.",
-                        $"{Plural(otherIps, "other address", "other addresses")} had the same failure in that period.",
+                        $"{Plural(otherIps.Value, "other address", "other addresses")} had the same failure in that period.",
                     },
                     LastSeenUtc = last,
                     StillHappening = still,
@@ -248,23 +288,27 @@ namespace ACE.Server.Managers
             var withPort = failures.Where(f => f.Port.HasValue).ToList();
             var topGroup = withPort.GroupBy(f => f.Port.Value).OrderByDescending(g => g.Count()).FirstOrDefault();
             var recoveredOnSamePort = topGroup != null &&
-                (attempts.Any(a => a.Connected == true && a.Port == topGroup.Key && a.Utc > last) || live.Any(s => s.Connected && s.Port == topGroup.Key));
+                (atIp.Any(a => a.Connected == true && a.Port == topGroup.Key && a.Utc > last) || liveAtIp.Any(s => s.Connected && s.Port == topGroup.Key));
             if (recoveredOnSamePort)
                 return null;
 
-            var anyConnectedSince = attempts.Any(a => a.Connected == true && a.Utc >= first) || live.Any(s => s.Connected);
+            var anyConnectedSince = atIp.Any(a => a.Connected == true && a.Utc >= first) || liveAtIp.Any(s => s.Connected);
 
             if (topGroup != null && topGroup.Count() >= MinHandshakeFailures && (double)topGroup.Count() / failures.Count >= OnePortShare)
             {
                 var port = topGroup.Key;
-                // another port of the same address worked while this one failed: an ended session that was still up when the
-                // failures began, or one that is connected right now
-                var otherPortWorked = attempts.Any(a => a.Connected == true && a.Port.HasValue && a.Port != port && a.Utc >= first)
-                    || live.Any(s => s.Connected && s.Port != port);
-                if (otherPortWorked)
+                // another port of the same address was connected WHILE this one failed. An ended row only gives the end
+                // time, so it proves overlap only if it ended inside the failure interval; a live session needs its start
+                // time before the last failure. A connection made after the failures proves nothing about the router.
+                bool EndedDuring(Attempt a) => a.Connected == true && a.Kind != KindBadHandshake && a.Port.HasValue && a.Port != port
+                    && a.Utc >= first && a.Utc <= last;
+                bool LiveDuring(LiveSession s) => s.Connected && s.Port != port && s.ConnectedSinceUtc.HasValue && s.ConnectedSinceUtc.Value <= last;
+
+                var liveOther = liveAtIp.FirstOrDefault(LiveDuring);
+                var endedOther = atIp.LastOrDefault(EndedDuring);
+                if (liveOther != null || endedOther != null)
                 {
-                    var otherPort = live.Where(s => s.Connected && s.Port != port).Select(s => (int?)s.Port).FirstOrDefault()
-                        ?? attempts.Where(a => a.Connected == true && a.Port.HasValue && a.Port != port && a.Utc >= first).Select(a => a.Port).LastOrDefault();
+                    var otherPort = liveOther != null ? liveOther.Port : endedOther.Port.Value;
                     return new Finding
                     {
                         Code = "StaleRouterPort",
@@ -291,6 +335,18 @@ namespace ACE.Server.Managers
 
             if (!anyConnectedSince)
             {
+                var evidence = new List<string>
+                {
+                    $"{Plural(failures.Count, "login")} from your address didn't finish connecting over {Plural(minutes, "minute")}, most recently {Ago(now, last)}.",
+                    "None got through in that time.",
+                    "The account and password were accepted every time, so this is not an account problem.",
+                };
+                // unknown crowd count (query failed): say nothing about other addresses
+                if (otherIps == 0)
+                    evidence.Add("No other address had this problem at the same time.");
+                else if (otherIps > 0)
+                    evidence.Add($"Only {Plural(otherIps.Value, "other address", "other addresses")} had this problem at the same time, which is normal background.");
+
                 return new Finding
                 {
                     Code = "HandshakeBlocked",
@@ -304,15 +360,7 @@ namespace ACE.Server.Managers
                         "If you use a VPN, turn it off and try again.",
                         "If you have a firewall or security program besides Windows' own, check that it isn't blocking acclient.exe.",
                     },
-                    Evidence =
-                    {
-                        $"{Plural(failures.Count, "login")} from your address didn't finish connecting over {Plural(minutes, "minute")}, most recently {Ago(now, last)}.",
-                        "None got through in that time.",
-                        "The account and password were accepted every time, so this is not an account problem.",
-                        otherIps == 0
-                            ? "No other address had this problem at the same time."
-                            : $"Only {Plural(otherIps, "other address", "other addresses")} had this problem at the same time, which is normal background.",
-                    },
+                    Evidence = evidence,
                     LastSeenUtc = last,
                     StillHappening = still,
                 };
@@ -330,8 +378,9 @@ namespace ACE.Server.Managers
             if (drops.Count < MinDrops)
                 return null;
 
-            var shared = drops.Count(d => (d.OthersDropped ?? 0) >= ConnectionHistory.CrowdSharedThreshold);
-            var alone = drops.Count - shared;
+            // a drop whose crowd count wasn't measured (the count query failed) is neither shared nor alone
+            var shared = drops.Count(d => d.OthersDropped.HasValue && d.OthersDropped.Value >= ConnectionHistory.CrowdSharedThreshold);
+            var alone = drops.Count(d => d.OthersDropped.HasValue && d.OthersDropped.Value < ConnectionHistory.CrowdSharedThreshold);
             var last = drops.Last().Utc;
             var still = now - last <= StillHappeningWindow;
 
@@ -341,7 +390,7 @@ namespace ACE.Server.Managers
                 {
                     Code = "SharedDrops",
                     Title = "Many players dropped at the same times as you",
-                    Explanation = "Most of your disconnects happened while many other players disconnected too. That points at the server or the internet route to it, not your home connection.",
+                    Explanation = "At least half of your disconnects happened while many other players disconnected too. That points at the server or the internet route to it, not your home connection.",
                     Side = ConnectionHistory.Side.Server,
                     Steps =
                     {
@@ -439,8 +488,25 @@ namespace ACE.Server.Managers
                 return false;
             if (a.Kind == KindPacketHeaderDisconnect)
                 return a.Connected == true && !a.HasCharacter;   // only the quick closes at character select are odd
+            if (a.Kind == KindBadHandshake && a.Connected == true)
+                return false;   // the game's reply arrived just after a retry: that login got through
             var (_, _, side) = ConnectionHistory.Explain(a.Kind);
             return side != ConnectionHistory.Side.Server || a.Kind == "CharacterSaveFailed" || a.Kind == "BiotaSaveFailed" || a.Kind == "AccountSelectCallbackException";
+        }
+
+        /// <summary>Game-file mismatches: a restart doesn't cause these.</summary>
+        public static readonly string[] GameFilesKinds = { "ClientVersionIncorrect", "DATsPatchingDisabled", "DATsNewerThanServer" };
+
+        /// <summary>
+        /// A problem a server restart can explain (drops, failed handshakes, stuck loading). Account refusals (wrong password,
+        /// ban) and game-file mismatches have their own cause, whenever they happen.
+        /// </summary>
+        public static bool RestartCompatible(Attempt a)
+        {
+            if (!IsProblem(a) || GameFilesKinds.Contains(a.Kind))
+                return false;
+            var (_, _, side) = ConnectionHistory.Explain(a.Kind);
+            return side != ConnectionHistory.Side.YourAccount;
         }
 
         /// <summary>The most timestamps that fit inside any one window of the given length.</summary>
