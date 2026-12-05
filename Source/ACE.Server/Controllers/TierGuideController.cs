@@ -3,10 +3,14 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 
+using ACE.Database;
+using ACE.Entity.Enum.Properties;
+using ACE.Server.Entity;
 using ACE.Server.Managers;
 using ACE.Server.Managers.WeaponScaling;
 using ACE.Server.Managers.ZoneControl;
 using ACE.Server.Web.Controllers;
+using ACE.Server.WorldObjects;
 
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -203,6 +207,55 @@ namespace ACE.Server.Controllers
         [HttpGet("check")]
         [AllowAnonymous]
         public IActionResult Check(long creature = 0, long item = 0, long life = 0, int enlightenment = 0)
+            => Ok(CheckCore(creature, item, life, enlightenment));
+
+        /// <summary>
+        /// The signed-in account's characters with their own counts and the tier checker's answer for each - the drop-down on
+        /// the guide. Online characters are read live; offline ones from their saved properties, through the same
+        /// Creature.EffectiveCilCounts rule. Needs a portal login (BaseController is [Authorize]).
+        /// </summary>
+        [HttpGet("mine")]
+        public IActionResult Mine()
+        {
+            var accountId = CurrentAccountId;
+            if (accountId == null)
+                return Unauthorized();
+
+            var list = new List<object>();
+            foreach (var c in DatabaseManager.Shard.BaseDatabase.GetCharacters(accountId.Value, false).OrderBy(c => c.Name))
+            {
+                long cre, itm, lif;
+                int enl;
+                var online = PlayerManager.GetOnlinePlayer(c.Id);
+                if (online != null)
+                {
+                    (cre, itm, lif) = (online.EffectiveCreatureAugCount, online.EffectiveItemAugCount, online.EffectiveLifeAugCount);
+                    enl = online.Enlightenment;
+                }
+                else if (PlayerManager.FindByGuid(c.Id) is OfflinePlayer off)
+                {
+                    (cre, itm, lif) = Creature.EffectiveCilCounts(off.GetProperty);
+                    enl = off.GetProperty(PropertyInt.Enlightenment) ?? 0;
+                }
+                else
+                    continue;
+
+                list.Add(new
+                {
+                    guid = c.Id,
+                    name = c.Name,
+                    online = online != null,
+                    creature = cre,
+                    item = itm,
+                    life = lif,
+                    enlightenment = enl,
+                    result = CheckCore(cre, itm, lif, enl),
+                });
+            }
+            return Ok(list);
+        }
+
+        private static object CheckCore(long creature, long item, long life, int enlightenment)
         {
             ZoneControlManager.EnsureLoaded();
             var rows = WeaponScalingManager.Current?.Tiers ?? new List<WeaponScalingTier>();
@@ -230,7 +283,7 @@ namespace ACE.Server.Controllers
                 };
             }
 
-            return Ok(new
+            return new
             {
                 hitTier = hit,
                 rewardTier = reward,
@@ -239,7 +292,7 @@ namespace ACE.Server.Controllers
                 nextHit = hit < ZoneRare.MaxTier ? Short(Math.Max(hit, TierHitGate.MinGatedVariation - 1) + 1) : null,
                 // When Enlightenment holds the reward tier below the hit tier: what the next reward tier asks.
                 nextReward = reward < hit ? Short(Math.Max(reward, TierHitGate.MinGatedVariation - 1) + 1) : null,
-            });
+            };
         }
 
         /// <summary>

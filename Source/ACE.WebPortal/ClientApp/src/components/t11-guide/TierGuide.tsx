@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Activity, AlertTriangle, ChevronDown, Crosshair, Gem, HelpCircle, Mountain, Swords, Trophy } from 'lucide-react'
 import { Cmd, Disabled } from '../pet-guide/ui'
+import { api } from '../../services/api'
+import { useAuthStore } from '../../store/useAuthStore'
 import { num, pct } from '../pet-guide/format'
 import { useTierGuide, type AugTier, type TierGuideData, type TierRow } from './tierGuideApi'
 
@@ -109,6 +111,22 @@ function Question({ q, children, numbers }: { q: string; children: ReactNode; nu
 
 interface Shortfall { tier: number; creature: number; item: number; life: number; enlightenment: number }
 interface CheckResult { hitTier: number; rewardTier: number; ownTier: number; nextHit: Shortfall | null; nextReward: Shortfall | null }
+interface MyCharacter { guid: number; name: string; online: boolean; creature: number; item: number; life: number; enlightenment: number; result: CheckResult }
+
+/** The signed-in account's characters with their own counts and tiers (/api/t11-guide/mine). Empty for guests. */
+function useMyCharacters(): MyCharacter[] {
+  const isAuthenticated = useAuthStore(st => st.isAuthenticated)
+  const [chars, setChars] = useState<MyCharacter[]>([])
+  useEffect(() => {
+    if (!isAuthenticated) { setChars([]); return }
+    let cancelled = false
+    api.get<MyCharacter[]>('/api/t11-guide/mine')
+      .then(list => { if (!cancelled) setChars(Array.isArray(list) ? list : []) })
+      .catch(() => { if (!cancelled) setChars([]) })
+    return () => { cancelled = true }
+  }, [isAuthenticated])
+  return chars
+}
 
 function shortList(s: Shortfall, withEnl: boolean): string {
   const parts: string[] = []
@@ -124,6 +142,13 @@ function TierChecker({ data }: { data: TierGuideData }) {
     try { return JSON.parse(localStorage.getItem('t11guide.check') ?? '') as Record<string, string> } catch { return { creature: '', item: '', life: '', enlightenment: '' } }
   })
   const [result, setResult] = useState<CheckResult | null>(null)
+  const myChars = useMyCharacters()
+  const [picked, setPicked] = useState<number | null>(null)
+  const pick = (guid: number | null) => {
+    setPicked(guid)
+    const c = myChars.find(x => x.guid === guid)
+    if (c) setForm({ creature: String(c.creature), item: String(c.item), life: String(c.life), enlightenment: String(c.enlightenment) })
+  }
   const filled = ['creature', 'item', 'life'].some(k => (form[k] ?? '') !== '')
 
   useEffect(() => {
@@ -141,7 +166,7 @@ function TierChecker({ data }: { data: TierGuideData }) {
     <label className="flex flex-col gap-1">
       <span className="text-[10px] font-bold uppercase tracking-widest text-neutral-500">{label}</span>
       <input inputMode="numeric" value={form[key] ?? ''} placeholder="0"
-        onChange={e => setForm(f => ({ ...f, [key]: e.target.value }))}
+        onChange={e => { setPicked(null); setForm(f => ({ ...f, [key]: e.target.value })) }}
         className="bg-neutral-950 border border-neutral-700 focus:border-violet-500 outline-none rounded-lg px-3 py-2 text-white font-bold w-full" />
     </label>
   )
@@ -152,8 +177,22 @@ function TierChecker({ data }: { data: TierGuideData }) {
     <div className="bg-gradient-to-br from-violet-950/60 to-neutral-900/80 border border-violet-500/30 rounded-2xl p-5 md:p-6 space-y-4 shadow-xl">
       <div>
         <h2 className="text-lg font-black text-white flex items-center gap-2"><Crosshair className="w-5 h-5 text-violet-300" /> Check your tier</h2>
-        <p className="text-sm text-neutral-400">Type <Cmd>/aug</Cmd> in game and copy your numbers here.</p>
+        <p className="text-sm text-neutral-400">{myChars.length > 0 ? 'Pick one of your characters, or type numbers in.' : <>Type <Cmd>/aug</Cmd> in game and copy your numbers here. Sign in to pick your characters instead.</>}</p>
       </div>
+      {myChars.length > 0 && (
+        <label className="flex flex-col gap-1">
+          <span className="text-[10px] font-bold uppercase tracking-widest text-neutral-500">Your characters</span>
+          <select value={picked ?? ''} onChange={e => pick(e.target.value ? Number(e.target.value) : null)}
+            className="bg-neutral-950 border border-neutral-700 focus:border-violet-500 outline-none rounded-lg px-3 py-2 text-white font-bold">
+            <option value="">Choose a character...</option>
+            {myChars.map(c => (
+              <option key={c.guid} value={c.guid}>
+                {c.name}{c.result.hitTier > 0 ? ` - T${c.result.hitTier}${c.result.rewardTier !== c.result.hitTier ? ` (paid T${c.result.rewardTier || '-'})` : ''}` : ' - below T11'}{c.online ? ' (online)' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {field('creature', 'Creature augs')}
         {field('item', 'Item augs')}
