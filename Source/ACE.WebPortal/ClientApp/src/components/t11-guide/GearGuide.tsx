@@ -298,6 +298,7 @@ function bountyTask(b: Bounty, where: string): string {
 function Bounties({ data, tier }: { data: GearData; tier: number }) {
   const b = data.bounties
   if (!b.enabled) return <p className="text-sm text-neutral-400">Bounties are switched off right now.</p>
+  if (b.list.length === 0) return <p className="text-sm text-neutral-400">No bounty items are set up to drop right now.</p>
   const here = b.list.filter(x => x.tiers.includes(tier))
   const regional = b.list.filter(x => x.regions.length > 0)
   const tableFor = (name: string) => b.tables.find(t => t.name === `${name}.t${tier}`) ?? b.tables.find(t => t.name === name)

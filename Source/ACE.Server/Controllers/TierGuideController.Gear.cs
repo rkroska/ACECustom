@@ -99,6 +99,11 @@ namespace ACE.Server.Controllers
                 var (lo, hi) = ZoneLootMutator.CleaveSplitBandAt(t);
                 return ZoneLootMutator.RangeBandAt(p, minStat, maxStat, lo, hi, 1, 10, t);
             };
+            Func<EvaluatedProfile, int, (double, double)> Rate(string rateStat) => (p, t) =>
+            {
+                var r = Math.Clamp(p.GetT(rateStat, 0.05, t), 0.0, 1.0);
+                return (r, r);
+            };
 
             var cards = new List<object>
             {
@@ -120,10 +125,12 @@ namespace ACE.Server.Controllers
                     "Each swing also hits this many extra monsters."),
                 Card(tiers, "split", "Split Arrows", "missile", "count", ZoneStat.WeaponSplitChance, Range(ZoneStat.WeaponSplitMin, ZoneStat.WeaponSplitMax),
                     "Each shot splits to hit this many extra monsters."),
-                Card(tiers, "procArc", "Cast on Strike (arc)", "all", "num", ZoneStat.WeaponProcArcChance, Spec(ZoneStatResolver.SpecProcArcDamage),
-                    "Sometimes casts an arc of the weapon's element on hit; the number is the spell's base damage."),
-                Card(tiers, "procRing", "Cast on Strike (ring)", "all", "num", ZoneStat.WeaponProcRingChance, Spec(ZoneStatResolver.SpecProcRingDamage),
-                    "Sometimes casts a ring of the weapon's element on hit; the number is the spell's base damage."),
+                // the proc's base damage is a token 1-2 (ZoneModifiers.WeaponProcArcDamage): its real damage is the wielder's
+                // War / Void augs, so the guide shows how often it fires (the rate the drop stamps, 0.05 when unset)
+                Card(tiers, "procArc", "Cast on Strike (arc)", "all", "pct", ZoneStat.WeaponProcArcChance, Rate(ZoneStat.WeaponProcArcRate),
+                    "Casts an arc of the weapon's element on this share of hits. Its damage comes from your War / Void augs."),
+                Card(tiers, "procRing", "Cast on Strike (ring)", "all", "pct", ZoneStat.WeaponProcRingChance, Rate(ZoneStat.WeaponProcRingRate),
+                    "Casts a ring of the weapon's element on this share of hits. Its damage comes from your War / Void augs."),
             };
 
             List<int?> Bound(string stat) => tiers.Select(x => ZoneLootMutator.BoundAt(x.P, stat, x.Tier)).ToList();
