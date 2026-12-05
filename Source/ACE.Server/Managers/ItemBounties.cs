@@ -3361,8 +3361,9 @@ namespace ACE.Server.Managers
         /// Which carried stacks fold into which (RestackHeldBounties): going through <paramref name="carried"/> in order, a
         /// bounty stack joins the first stack before it with the very same terms (StacksMatch) and room for all of it - a stack
         /// that doesn't fit whole is left as it is - else later ones may join it. Only bounties that can stack: a Stackable with
-        /// a limit above 1 and no Unique carry limit (a merge skips the carry-limit check), not destroyed. Returns the
-        /// (source, target) pairs in the order they apply. Pure, tested.
+        /// a limit above 1, no Unique carry limit (a merge skips the carry-limit check) and no Lifespan (a merge would put the
+        /// joining ones on the target's clock, as GetCarriedStacksWithRoom avoids), not destroyed, and not a broken stack of
+        /// 0 (the merge rules refuse one). Returns the (source, target) pairs in the order they apply. Pure, tested.
         /// </summary>
         internal static List<(WorldObject Source, WorldObject Target)> PlanRestack(IEnumerable<WorldObject> carried)
         {
@@ -3370,21 +3371,25 @@ namespace ACE.Server.Managers
             if (carried == null)
                 return plan;
 
-            // the stacks later ones may join, by weenie (StacksMatch never joins two weenies), so a login with hundreds of
-            // bounties compares each only with its own kind
-            var targets = new Dictionary<uint, List<WorldObject>>();
+            // the stacks later ones may join, by their exact terms (TermsKey), so each login compares a bounty only with stacks
+            // that have its terms, however many different bounties a player carries; StacksMatch still has the last word
+            var targets = new Dictionary<string, List<WorldObject>>(StringComparer.Ordinal);
             var sizes = new Dictionary<WorldObject, int>(ReferenceEqualityComparer.Instance);   // each target's size once its sources join
             var seen = new HashSet<WorldObject>(ReferenceEqualityComparer.Instance);
             foreach (var item in carried)
             {
                 if (item == null || !seen.Add(item) || item.IsDestroyed || !(item is Stackable) || !IsBountyItem(item)
-                    || item.Unique != null || (item.MaxStackSize ?? 1) <= 1)
+                    || item.Unique != null || item.Lifespan != null || (item.MaxStackSize ?? 1) <= 1)
                     continue;
 
-                var size = Math.Max(1, item.StackSize ?? 1);
-                if (!targets.TryGetValue(item.WeenieClassId, out var kind))
-                    targets[item.WeenieClassId] = kind = new List<WorldObject>();
-                var target = kind.FirstOrDefault(t => StacksMatch(item, t) && sizes[t] + size <= (t.MaxStackSize ?? 1));
+                var size = item.StackSize ?? 1;
+                if (size < 1)
+                    continue;
+
+                var key = TermsKey(item);
+                if (!targets.TryGetValue(key, out var alike))
+                    targets[key] = alike = new List<WorldObject>();
+                var target = alike.FirstOrDefault(t => sizes[t] + size <= (t.MaxStackSize ?? 1) && StacksMatch(item, t));
                 if (target != null)
                 {
                     plan.Add((item, target));
@@ -3392,7 +3397,7 @@ namespace ACE.Server.Managers
                 }
                 else
                 {
-                    kind.Add(item);
+                    alike.Add(item);
                     sizes[item] = size;
                 }
             }
@@ -3400,11 +3405,39 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
+        /// A bounty's terms as one string - its weenie, then every TermInts and TermStrings value, a missing one apart from any
+        /// value and each text with its length - so two bounties have the same key exactly when StacksMatch matches them.
+        /// PlanRestack groups by it.
+        /// </summary>
+        private static string TermsKey(WorldObject wo)
+        {
+            var sb = new StringBuilder();
+            sb.Append(wo.WeenieClassId.ToString(CultureInfo.InvariantCulture));
+            foreach (var p in TermInts)
+            {
+                var value = wo.GetProperty(p);
+                sb.Append('|').Append(value.HasValue ? value.Value.ToString(CultureInfo.InvariantCulture) : "-");
+            }
+            foreach (var p in TermStrings)
+            {
+                var value = wo.GetProperty(p);
+                sb.Append('|');
+                if (value == null)
+                    sb.Append('-');
+                else
+                    sb.Append(value.Length.ToString(CultureInfo.InvariantCulture)).Append(':').Append(value);
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
         /// Folds the stacks <paramref name="plan"/> names into their targets, inside <paramref name="root"/>'s packs: each
         /// source is taken out of its pack (Container.TryRemoveFromInventory: that pack's and the root's burden and value),
         /// the target grows by as many as were taken out (GrowStack, as a merge grows one), and the target is
-        /// <paramref name="save"/>d before its sources are <paramref name="destroy"/>ed - one save queue runs both in order,
-        /// so a crash in between can leave a bounty twice but never lose one. A target that no longer has room for all its
+        /// <paramref name="save"/>d before its sources are <paramref name="destroy"/>ed. The shard's one save queue runs
+        /// those in order, so a crash in between leaves a bounty twice rather than losing one - unless the target's save is
+        /// queued again in between, which moves it to the back (UniqueQueue). A fold that throws before anything is destroyed
+        /// is undone (UndoFold); a destroy that throws doesn't stop the others. A target that no longer has room for all its
         /// sources is left alone, with them. Returns how many stacks were folded, and into how many (<paramref name="grown"/>).
         /// </summary>
         internal static int ApplyRestack(Container root, IReadOnlyList<(WorldObject Source, WorldObject Target)> plan,
@@ -3432,24 +3465,66 @@ namespace ACE.Server.Managers
             foreach (var target in targets)
             {
                 var sources = sourcesOf[target];
-                if (target.IsDestroyed || (target.StackSize ?? 1) + sources.Sum(s => Math.Max(1, s.StackSize ?? 1)) > (target.MaxStackSize ?? 1))
+                if (target.IsDestroyed || (target.StackSize ?? 1) + sources.Sum(s => s.StackSize ?? 1) > (target.MaxStackSize ?? 1))
                     continue;
 
+                var size = target.StackSize ?? 1;
                 var taken = new List<WorldObject>();
-                foreach (var source in sources)
-                    if (root.TryRemoveFromInventory(source.Guid, out var item) && item != null)
-                        taken.Add(item);
-                if (taken.Count == 0)
-                    continue;
+                try
+                {
+                    foreach (var source in sources)
+                        if (root.TryRemoveFromInventory(source.Guid, out var item) && item != null)
+                            taken.Add(item);
+                    if (taken.Count == 0)
+                        continue;
 
-                GrowStack(root, target, taken.Sum(i => Math.Max(1, i.StackSize ?? 1)));
-                save(target);
+                    GrowStack(root, target, taken.Sum(i => i.StackSize ?? 1));
+                    save(target);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[ItemBounty] restack: folding into {target.Name} (0x{target.Guid}) failed and was undone: {ex}");
+                    UndoFold(root, target, size, taken);
+                    continue;
+                }
+
                 foreach (var item in taken)
-                    destroy(item);
+                {
+                    try
+                    {
+                        destroy(item);
+                    }
+                    catch (Exception ex)
+                    {
+                        log.Error($"[ItemBounty] restack: destroying {item.Name} (0x{item.Guid}), folded into {target.Name} (0x{target.Guid}): {ex}");
+                    }
+                }
                 folded += taken.Count;
                 grown++;
             }
             return folded;
+        }
+
+        /// <summary>
+        /// ApplyRestack's way back when a fold throws before anything is destroyed: the target back to <paramref name="size"/>
+        /// and the stacks taken out back into the pack (as any item is added: the main pack first), so what the player carries
+        /// is what it was. One that can't be put back is still saved where it was, and comes back at the next login.
+        /// </summary>
+        private static void UndoFold(Container root, WorldObject target, int size, List<WorldObject> taken)
+        {
+            try
+            {
+                var grownBy = (target.StackSize ?? 1) - size;
+                if (grownBy != 0)
+                    GrowStack(root, target, -grownBy);
+                foreach (var item in taken)
+                    if (!root.TryAddToInventory(item, burdenCheck: false))
+                        log.Error($"[ItemBounty] restack: {item.Name} (0x{item.Guid}) could not be put back; its saved copy comes back at the next login");
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[ItemBounty] restack undo: {ex}");
+            }
         }
 
         /// <summary>

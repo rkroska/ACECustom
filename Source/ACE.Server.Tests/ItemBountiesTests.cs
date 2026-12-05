@@ -1927,8 +1927,8 @@ namespace ACE.Server.Tests
         /// <summary>
         /// At login the bounties a player carries are folded into stacks (RestackHeldBounties): going through the pack in the
         /// order the client shows it, a bounty stack joins the first stack before it with the very same terms and room for all
-        /// of it. Other terms, a stack that doesn't fit whole, a carry limit and anything that isn't a stackable bounty stay as
-        /// they are.
+        /// of it. Other terms, a stack that doesn't fit whole, a carry limit, a lifespan, a broken stack of 0 and anything that
+        /// isn't a stackable bounty stay as they are.
         /// </summary>
         [TestMethod]
         public void Stacks_RestackAtLogin_Plan()
@@ -1984,13 +1984,22 @@ namespace ACE.Server.Tests
             var lone = StackBounty(99985148);
             Assert.AreEqual(0, ItemBounties.PlanRestack(new List<WorldObject> { lone, plain, lone, null }).Count, "not with itself");
             Assert.AreEqual(0, ItemBounties.PlanRestack(null).Count);
+            var expiring = StackBounty(99985149);
+            expiring.Lifespan = 3600;
+            var expiringToo = StackBounty(99985149);
+            expiringToo.Lifespan = 3600;
+            Assert.AreEqual(0, ItemBounties.PlanRestack(new List<WorldObject> { expiring, expiringToo }).Count, "a merge would put them on one clock");
+            var whole = StackBounty(99985157);
+            var broken = StackBounty(99985157);
+            broken.SetStackSize(0);
+            Assert.AreEqual(0, ItemBounties.PlanRestack(new List<WorldObject> { whole, broken }).Count, "a broken stack of 0 is left to the merge rules");
         }
 
         /// <summary>
         /// The fold itself, in a pack with a side pack: in the order the client shows them, each bounty stack is taken out of
         /// its pack and the first stack with its terms grows by as many - the grown stack saved BEFORE any is destroyed, the
         /// packs' burden following, and nothing gained or lost in all. A target with no room left for all its sources is left
-        /// alone, with them.
+        /// alone, with them, and a fold that throws before anything is destroyed is undone.
         /// </summary>
         [TestMethod]
         public void Stacks_RestackAtLogin_Folds()
@@ -2052,6 +2061,24 @@ namespace ACE.Server.Tests
             Assert.AreEqual(0, events.Count);
             Assert.IsTrue(pack.Inventory.ContainsKey(c2.Guid));
             Assert.AreEqual(1, c2.StackSize);
+
+            // a fold that throws before anything is destroyed (here the save) is undone: the target back to its size and
+            // the stacks taken out back in the pack, the burden as it was
+            var undo = Pack(99985155, items: 5);
+            var d1 = CraftBounty(99985156);
+            var d2 = CraftBounty(99985156);
+            Assert.IsTrue(undo.TryAddToInventory(d1, 0));
+            Assert.IsTrue(undo.TryAddToInventory(d2, 1));
+            events.Clear();
+            Assert.AreEqual(0, ItemBounties.ApplyRestack(undo, ItemBounties.PlanRestack(ItemBounties.PackOrder(undo)),
+                s => throw new InvalidOperationException("the save failed"), s => events.Add("destroy"), out grown));
+            Assert.AreEqual(0, grown);
+            Assert.AreEqual(0, events.Count, "nothing destroyed");
+            Assert.AreEqual(1, d1.StackSize);
+            Assert.AreEqual(5, d1.EncumbranceVal);
+            Assert.IsTrue(undo.Inventory.ContainsKey(d2.Guid), "put back");
+            Assert.AreSame(undo, d2.Container);
+            Assert.AreEqual(10, undo.EncumbranceVal, "the burden as it was");
         }
 
         // -- the Bounty Ledger (2026-11-12) --
