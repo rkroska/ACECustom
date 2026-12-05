@@ -17,12 +17,19 @@ export default function ConnectionCheckPanel() {
   const [status, setStatus] = useState<CheckStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [loadFailed, setLoadFailed] = useState(false)
   const alive = useRef(true)
+  // each status request gets a number; a slower earlier one that finishes late is ignored
+  const requestId = useRef(0)
 
   const load = useCallback(() => {
+    const id = ++requestId.current
+    const current = () => alive.current && id === requestId.current
+    setLoadFailed(false)
     api.get<CheckStatus>('/api/connectioncheck/status')
-      .then(res => { if (alive.current && res) setStatus(res) })
-      .catch(() => { if (alive.current) setStatus(null) })
+      .then(res => { if (current() && res) setStatus(res) })
+      // keep what we already have: a passing network error must not take the buttons or the report away
+      .catch(() => { if (current()) setLoadFailed(true) })
   }, [])
 
   useEffect(() => {
@@ -45,6 +52,15 @@ export default function ConnectionCheckPanel() {
       see its source code
     </a>
   )
+
+  if (!status && loadFailed) {
+    return (
+      <p className="text-xs text-neutral-500 border-t border-neutral-800 pt-3">
+        Could not load the connection check.{' '}
+        <button onClick={load} className="text-sky-400 hover:text-sky-300 underline">Try again</button>
+      </p>
+    )
+  }
 
   if (!status?.available && !status?.report) {
     return (
@@ -81,6 +97,7 @@ export default function ConnectionCheckPanel() {
         </button>
       </div>
       {error && <p className="text-sm text-red-400">{error}</p>}
+      {loadFailed && <p className="text-sm text-red-400">Could not refresh. Try again in a moment.</p>}
       {status.report && (
         <div>
           <div className="text-xs text-neutral-500">
