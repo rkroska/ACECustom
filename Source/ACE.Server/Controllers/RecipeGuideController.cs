@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 
 using ACE.Database;
 using ACE.Database.Models.World;
@@ -42,7 +43,8 @@ namespace ACE.Server.Controllers
         private static readonly TimeSpan IndexLifetime = TimeSpan.FromMinutes(30);
         private static readonly object indexLock = new();
         private static RecipeIndex index;
-        private static DateTime indexBuiltUtc;
+        private static DateTime indexBuiltUtc, retryAfterUtc;
+        private static bool rebuilding;
 
         private const int DefaultLimit = 40;
         private const int MaxLimit = 500;
@@ -118,7 +120,7 @@ namespace ACE.Server.Controllers
                 var picks = new List<object>();
                 foreach (var name in names)
                 {
-                    var wcids = idx.WcidsByName(name).Where(w => idx.InAnyRecipe(w) && !hidden.Contains(w)).ToArray();
+                    var wcids = idx.WcidsByName(name).Where(w => !hidden.Contains(w) && idx.InAnyRecipe(w) && MadeCount(idx, w, hidden) + UsedCount(idx, w, hidden) > 0).ToArray();
                     if (wcids.Length > 0)
                         picks.Add(new { name, wcids, icon = idx.Icon(wcids[0]) });
                 }
@@ -148,7 +150,9 @@ namespace ACE.Server.Controllers
                 .Where(w => !hidden.Contains(w))
                 .Select(w => (w, name: idx.Name(w)))
                 .Where(x => x.name != null && words.All(word => x.name.Contains(word, StringComparison.OrdinalIgnoreCase)))
-                .Select(x => (x.w, x.name, made: idx.MadeCount(x.w), used: idx.UsedCount(x.w)))
+                .Select(x => (x.w, x.name, made: MadeCount(idx, x.w, hidden), used: UsedCount(idx, x.w, hidden)))
+                // An item only hidden recipes mention is not in any recipe for this caller.
+                .Where(x => x.made + x.used > 0)
                 .OrderBy(x => x.name.Equals(q, StringComparison.OrdinalIgnoreCase) ? 0 : x.name.StartsWith(q, StringComparison.OrdinalIgnoreCase) ? 1 : 2)
                 .ThenByDescending(x => x.made + x.used)
                 .ThenBy(x => x.name)
@@ -288,11 +292,22 @@ namespace ACE.Server.Controllers
 
         /// <summary>A recipe stays when its result is visible and every slot still has a visible item.</summary>
         private static bool Visible(CraftRecipe r, HashSet<uint> hidden) =>
-            hidden.Count == 0 || (!hidden.Contains(r.SuccessWcid) && r.Sources.Any(w => !hidden.Contains(w)) && (r.Targets.Count == 0 || r.Targets.Any(w => !hidden.Contains(w))));
+            hidden.Count == 0 || (!hidden.Contains(r.SuccessWcid) && Fillable(r.Sources, hidden) && Fillable(r.Targets, hidden));
+
+        private static bool Fillable(List<uint> slot, HashSet<uint> hidden) => slot.Count == 0 || slot.Any(w => !hidden.Contains(w));
 
         /// <summary>A turn-in stays when nothing it asks for is hidden and it still hands out a visible item.</summary>
         private static bool Visible(TurnIn t, HashSet<uint> hidden) =>
             hidden.Count == 0 || (t.Inputs.All(i => !hidden.Contains(i.Wcid)) && t.Outputs.Any(o => !hidden.Contains(o.Wcid)));
+
+        private static int MadeCount(RecipeIndex idx, uint wcid, HashSet<uint> hidden) =>
+            CountVisible(idx.CraftByResult, wcid, r => Visible(r, hidden)) + CountVisible(idx.TurnInByResult, wcid, t => Visible(t, hidden));
+
+        private static int UsedCount(RecipeIndex idx, uint wcid, HashSet<uint> hidden) =>
+            CountVisible(idx.CraftByIngredient, wcid, r => Visible(r, hidden)) + CountVisible(idx.TurnInByIngredient, wcid, t => Visible(t, hidden));
+
+        private static int CountVisible<T>(Dictionary<uint, List<T>> map, uint wcid, Func<T, bool> visible) =>
+            map.TryGetValue(wcid, out var list) ? list.Count(visible) : 0;
 
         // ---------------------------------------------------------------- DTOs
 
@@ -303,7 +318,7 @@ namespace ACE.Server.Controllers
             var skill = r.Skill != 0 && Enum.IsDefined(typeof(Skill), (int)r.Skill) ? ((Skill)r.Skill).ToSentence() : null;
             return new
             {
-                id = r.Id,
+                id = r.Key,
                 skill,
                 difficulty = skill != null ? r.Difficulty : (uint?)null,
                 tool = new
@@ -346,37 +361,86 @@ namespace ACE.Server.Controllers
             inputs = t.Inputs.Select(i => new { item = idx.Item(i.Wcid), amount = i.Amount, kept = i.Kept }).ToList(),
             outputs = t.Outputs.Where(o => !hidden.Contains(o.Wcid)).Select(o => new { item = idx.Item(o.Wcid), amount = o.Amount, chance = o.Chance }).ToList(),
             conditional = t.Conditional,
-            // How often the reward can be had: seconds between solves (0 = no wait), solves allowed (null = no limit),
-            // and who shares the timer (character, account, ip, everyone).
-            timer = t.Timer == null ? null : new { seconds = t.Timer.Seconds, maxSolves = t.Timer.MaxSolves, scope = t.Timer.Scope },
+            timer = TimerDto(t.Timer),
         };
+
+        /// <summary>
+        /// How often the reward can be had: seconds between solves (0 = no wait), solves allowed (null = no limit), and
+        /// who shares the timer (character, account, ip, everyone, fellowship). The wait is scaled by the live
+        /// quest_mindelta_rate, as QuestManager does.
+        /// </summary>
+        private static object TimerDto(RewardTimer timer)
+        {
+            if (timer == null)
+                return null;
+            var seconds = timer.Scalable ? (uint)Math.Max(0, timer.Seconds * ServerConfig.quest_mindelta_rate.Value) : timer.Seconds;
+            if (seconds == 0 && timer.MaxSolves == null)
+                return null;
+            return new { seconds, maxSolves = timer.MaxSolves, scope = timer.Scope };
+        }
 
         // ---------------------------------------------------------------- index
 
+        /// <summary>
+        /// The cached index. Only the first request waits for a build; an old index keeps being served while its
+        /// replacement is built, and after a failed build nothing tries again for a minute. Null until a build works.
+        /// </summary>
         private static RecipeIndex GetIndex()
         {
             lock (indexLock)
             {
-                if (index != null && DateTime.UtcNow - indexBuiltUtc < IndexLifetime)
-                    return index;
-                try
+                var now = DateTime.UtcNow;
+                if (index == null)
                 {
-                    index = RecipeIndex.Build();
-                    indexBuiltUtc = DateTime.UtcNow;
+                    if (now >= retryAfterUtc)
+                        Store(TryBuild());
                 }
-                catch (Exception ex)
+                else if (now - indexBuiltUtc >= IndexLifetime && now >= retryAfterUtc && !rebuilding)
                 {
-                    log4net.LogManager.GetLogger(typeof(RecipeGuideController)).Error("[RecipeGuide] building the recipe index failed", ex);
-                    // Keep serving the previous index if there is one; try again in a minute.
-                    indexBuiltUtc = DateTime.UtcNow - IndexLifetime + TimeSpan.FromMinutes(1);
+                    rebuilding = true;
+                    Task.Run(() =>
+                    {
+                        var built = TryBuild();
+                        lock (indexLock)
+                        {
+                            Store(built);
+                            rebuilding = false;
+                        }
+                    });
                 }
                 return index;
             }
         }
 
+        private static RecipeIndex TryBuild()
+        {
+            try
+            {
+                return RecipeIndex.Build();
+            }
+            catch (Exception ex)
+            {
+                log4net.LogManager.GetLogger(typeof(RecipeGuideController)).Error("[RecipeGuide] building the recipe index failed", ex);
+                return null;
+            }
+        }
+
+        private static void Store(RecipeIndex built)
+        {
+            if (built == null)
+            {
+                retryAfterUtc = DateTime.UtcNow.AddMinutes(1);
+                return;
+            }
+            index = built;
+            indexBuiltUtc = DateTime.UtcNow;
+        }
+
         internal sealed class CraftRecipe
         {
-            public uint Id, Skill, Difficulty, SuccessWcid, SuccessAmount, FailWcid, FailAmount, DestroySourceAmount, DestroyTargetAmount;
+            /// <summary>Unique per entry; one database recipe can make several (see LoadCrafting).</summary>
+            public int Key;
+            public uint Skill, Difficulty, SuccessWcid, SuccessAmount, FailWcid, FailAmount, DestroySourceAmount, DestroyTargetAmount;
             public double DestroySourceChance, DestroyTargetChance;
             public List<uint> Sources = new(), Targets = new();
         }
@@ -398,7 +462,9 @@ namespace ACE.Server.Controllers
 
         internal sealed class RewardTimer
         {
+            /// <summary>The quest's own wait; TimerDto applies quest_mindelta_rate when Scalable.</summary>
             public uint Seconds;
+            public bool Scalable;
             public int? MaxSolves;
             public string Scope;
         }
@@ -420,8 +486,6 @@ namespace ACE.Server.Controllers
             public string Icon(uint wcid) => icons.GetValueOrDefault(wcid);
             public IEnumerable<uint> WcidsByName(string name) => byName.GetValueOrDefault(name) ?? new List<uint>();
             public bool InAnyRecipe(uint wcid) => RecipeItems.Contains(wcid);
-            public int MadeCount(uint w) => (CraftByResult.GetValueOrDefault(w)?.Count ?? 0) + (TurnInByResult.GetValueOrDefault(w)?.Count ?? 0);
-            public int UsedCount(uint w) => (CraftByIngredient.GetValueOrDefault(w)?.Count ?? 0) + (TurnInByIngredient.GetValueOrDefault(w)?.Count ?? 0);
             public object Item(uint wcid) => new { wcid, name = Name(wcid) ?? $"Item {wcid}", icon = Icon(wcid) };
 
             public static RecipeIndex Build()
@@ -437,7 +501,7 @@ namespace ACE.Server.Controllers
                 // Quest timers by name: what a turn-in stamps decides how often it pays out.
                 var quests = context.Quest.AsNoTracking().Select(q => new { q.Name, q.MinDelta, q.MaxSolves }).ToList()
                     .Where(q => q.Name != null).GroupBy(q => q.Name, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(g => g.Key, g => (g.First().MinDelta, g.First().MaxSolves), StringComparer.OrdinalIgnoreCase);
+                    .ToDictionary(g => g.Key, g => (g.First().Name, g.First().MinDelta, g.First().MaxSolves), StringComparer.OrdinalIgnoreCase);
                 idx.LoadTurnIns(context, weenieTypes, placed, quests);
 
                 // Only items with a name can be shown or searched.
@@ -537,45 +601,52 @@ namespace ACE.Server.Controllers
             private void LoadCrafting(WorldDbContext context)
             {
                 var recipes = context.Recipe.AsNoTracking().ToDictionary(r => r.Id);
-                var built = new Dictionary<uint, CraftRecipe>();
+                var pairs = new Dictionary<uint, List<(uint Source, uint Target)>>();
                 foreach (var cb in context.CookBook.AsNoTracking().Select(c => new { c.RecipeId, c.SourceWCID, c.TargetWCID }))
                 {
-                    if (!recipes.TryGetValue(cb.RecipeId, out var r))
+                    // Drop pairs naming an item that no longer exists.
+                    if (!recipes.ContainsKey(cb.RecipeId) || (cb.SourceWCID == 0 && cb.TargetWCID == 0)
+                        || (cb.SourceWCID != 0 && !names.ContainsKey(cb.SourceWCID)) || (cb.TargetWCID != 0 && !names.ContainsKey(cb.TargetWCID)))
                         continue;
-                    if (!built.TryGetValue(r.Id, out var cr))
+                    if (!pairs.TryGetValue(cb.RecipeId, out var list))
+                        pairs[cb.RecipeId] = list = new List<(uint, uint)>();
+                    list.Add((cb.SourceWCID, cb.TargetWCID));
+                }
+
+                var key = 0;
+                foreach (var (recipeId, list) in pairs)
+                {
+                    var r = recipes[recipeId];
+                    // A recipe's cook book need not pair every tool with every target: one entry per set of tools
+                    // that work on exactly the same targets, so the page never offers a pair the game refuses.
+                    var groups = list.GroupBy(p => p.Source)
+                        .Select(g => (Source: g.Key, Targets: g.Select(p => p.Target).Where(t => t != 0).Distinct().OrderBy(t => t).ToList()))
+                        .GroupBy(x => string.Join(",", x.Targets));
+                    foreach (var group in groups)
                     {
-                        built[r.Id] = cr = new CraftRecipe
+                        var cr = new CraftRecipe
                         {
-                            Id = r.Id, Skill = r.Skill, Difficulty = r.Difficulty,
+                            Key = ++key, Skill = r.Skill, Difficulty = r.Difficulty,
                             SuccessWcid = r.SuccessWCID, SuccessAmount = r.SuccessAmount, FailWcid = r.FailWCID, FailAmount = r.FailAmount,
                             DestroySourceChance = r.SuccessDestroySourceChance, DestroySourceAmount = r.SuccessDestroySourceAmount,
                             DestroyTargetChance = r.SuccessDestroyTargetChance, DestroyTargetAmount = r.SuccessDestroyTargetAmount,
+                            Sources = group.Select(x => x.Source).Where(s => s != 0).ToList(),
+                            Targets = group.First().Targets,
                         };
+                        if (cr.SuccessWcid != 0 && names.ContainsKey(cr.SuccessWcid))
+                            Add(CraftByResult, cr.SuccessWcid, cr);
+                        foreach (var w in cr.Sources.Concat(cr.Targets).Distinct())
+                            Add(CraftByIngredient, w, cr);
                     }
-                    if (cb.SourceWCID != 0 && !cr.Sources.Contains(cb.SourceWCID)) cr.Sources.Add(cb.SourceWCID);
-                    if (cb.TargetWCID != 0 && !cr.Targets.Contains(cb.TargetWCID)) cr.Targets.Add(cb.TargetWCID);
-                }
-
-                foreach (var cr in built.Values)
-                {
-                    // Drop pairs whose items no longer exist, and recipes left with nothing to show.
-                    cr.Sources.RemoveAll(w => !names.ContainsKey(w));
-                    cr.Targets.RemoveAll(w => !names.ContainsKey(w));
-                    if (cr.Sources.Count == 0 && cr.Targets.Count == 0)
-                        continue;
-                    if (cr.SuccessWcid != 0 && names.ContainsKey(cr.SuccessWcid))
-                        Add(CraftByResult, cr.SuccessWcid, cr);
-                    foreach (var w in cr.Sources.Concat(cr.Targets).Distinct())
-                        Add(CraftByIngredient, w, cr);
                 }
             }
 
             private void LoadTurnIns(WorldDbContext context, Dictionary<uint, int> weenieTypes, HashSet<uint> placed,
-                Dictionary<string, (uint MinDelta, int MaxSolves)> quests)
+                Dictionary<string, (string Name, uint MinDelta, int MaxSolves)> quests)
             {
                 var emotes = context.WeeniePropertiesEmote.AsNoTracking()
                     .Select(e => new EmoteRow { Id = e.Id, ObjectId = e.ObjectId, Category = e.Category, Probability = e.Probability, WeenieClassId = e.WeenieClassId, Quest = e.Quest })
-                    .ToList();
+                    .ToList().OrderBy(e => e.Id).ToList();
                 var actions = context.WeeniePropertiesEmoteAction.AsNoTracking()
                     .Select(a => new ActionRow { EmoteId = a.EmoteId, Order = a.Order, Type = a.Type, Message = a.Message, WeenieClassId = a.WeenieClassId, StackSize = a.StackSize })
                     .ToList()
@@ -585,102 +656,114 @@ namespace ACE.Server.Controllers
                 var eraseTypes = new HashSet<uint> { (uint)EmoteType.EraseQuest, (uint)EmoteType.EraseMyQuest, (uint)EmoteType.DecrementQuest, (uint)EmoteType.DecrementMyQuest };
                 var erased = actions.Values.SelectMany(l => l).Where(a => eraseTypes.Contains(a.Type) && !string.IsNullOrEmpty(a.Message))
                     .Select(a => QuestManager.GetQuestName(a.Message)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                // Branch emotes of each object by name, and how many emotes answer each branch (more than one = random pick).
-                var branches = emotes.Where(e => BranchCategories.Contains(e.Category) && e.Quest != null)
-                    .GroupBy(e => e.ObjectId).ToDictionary(g => g.Key, g => g.ToLookup(e => e.Quest));
-                var siblings = emotes.GroupBy(e => (e.ObjectId, e.Category, e.Quest, e.WeenieClassId)).ToDictionary(g => g.Key, g => g.Count());
+                // Branch emote sets of each object, by category and name.
+                var branches = emotes.Where(e => e.Quest != null).GroupBy(e => e.ObjectId)
+                    .ToDictionary(g => g.Key, g => g.ToLookup(e => (e.Category, e.Quest.ToUpperInvariant())));
 
                 var creatureType = (int)WeenieType.Creature;
                 var notOpenable = new HashSet<int> { creatureType, (int)WeenieType.Chest, (int)WeenieType.Portal, (int)WeenieType.Door, (int)WeenieType.Vendor };
 
+                // The sets the game starts from. Several answering the same action (using the object, or handing it one
+                // particular item) are picked between at random.
+                var starts = emotes
+                    .Where(e => e.Category == (uint)EmoteCategory.Give || e.Category == (uint)EmoteCategory.Refuse || e.Category == (uint)EmoteCategory.Use)
+                    .GroupBy(e => (e.ObjectId, e.Category, Given: e.Category == (uint)EmoteCategory.Use ? null : e.WeenieClassId));
+
                 var turnIns = new Dictionary<string, TurnIn>();
-                foreach (var start in emotes)
+                foreach (var startGroup in starts)
                 {
-                    var cat = (EmoteCategory)start.Category;
-                    if (cat != EmoteCategory.Give && cat != EmoteCategory.Refuse && cat != EmoteCategory.Use)
+                    var (objectId, category, givenWcid) = startGroup.Key;
+                    var cat = (EmoteCategory)category;
+                    if (!names.TryGetValue(objectId, out var npcName))
                         continue;
-                    if (!names.TryGetValue(start.ObjectId, out var npcName))
+                    var objType = weenieTypes.GetValueOrDefault(objectId);
+                    var inWorld = placed.Contains(objectId);
+
+                    var outcomes = new ScriptWalker(branches.GetValueOrDefault(objectId), actions).Pick(startGroup.ToList());
+                    var everyGift = outcomes.SelectMany(o => o.Gives).Select(g => g.Wcid).Distinct().Count();
+                    if (everyGift == 0)
                         continue;
-                    var objType = weenieTypes.GetValueOrDefault(start.ObjectId);
-                    var inWorld = placed.Contains(start.ObjectId);
 
-                    var walk = Walk(start, branches.GetValueOrDefault(start.ObjectId), siblings, actions);
-                    if (walk.Gives.Count == 0)
-                        continue;
-
-                    var t = new TurnIn { NpcName = npcName, Conditional = walk.Conditional, Timer = TimerFor(walk, quests, erased) };
-                    t.NpcWcids.Add(start.ObjectId);
-
-                    if (cat == EmoteCategory.Give || cat == EmoteCategory.Refuse)
+                    // One entry for each way through the script that hands something out, with only what that way takes
+                    // and stamps.
+                    foreach (var walk in outcomes.Where(o => o.Gives.Count > 0))
                     {
-                        if (!inWorld || start.WeenieClassId is not uint given || given == 0 || !names.ContainsKey(given))
-                            continue;
-                        if (cat == EmoteCategory.Give)
+                        var t = new TurnIn { NpcName = npcName, Conditional = walk.Conditional };
+                        t.NpcWcids.Add(objectId);
+
+                        if (cat == EmoteCategory.Give || cat == EmoteCategory.Refuse)
                         {
-                            t.Kind = "give";
-                            t.Inputs.Add(new TurnInInput { Wcid = given, Amount = 1 });
+                            if (!inWorld || givenWcid is not uint given || given == 0 || !names.ContainsKey(given))
+                                continue;
+                            if (cat == EmoteCategory.Give)
+                            {
+                                t.Kind = "give";
+                                t.Inputs.Add(new TurnInInput { Wcid = given, Amount = 1 });
+                            }
+                            else
+                            {
+                                // Refuse: the NPC hands the item back unless it takes it.
+                                t.Kind = "show";
+                                if (!walk.Takes.Any(x => x.Wcid == given))
+                                    t.Inputs.Add(new TurnInInput { Wcid = given, Amount = 1, Kept = true });
+                            }
+                            foreach (var take in walk.Takes)
+                            {
+                                var handed = cat == EmoteCategory.Give && take.Wcid == given;
+                                if (handed)
+                                    // The one handed over is gone already; the script takes these on top of it.
+                                    t.Inputs[0].Amount = take.Amount < 0 ? -1 : take.Amount + 1;
+                                else
+                                    AddInput(t, take);
+                            }
+                        }
+                        else if (walk.Takes.Count > 0 && inWorld)
+                        {
+                            t.Kind = "use";
+                            foreach (var take in walk.Takes)
+                                AddInput(t, take);
+                        }
+                        else if (!inWorld && !notOpenable.Contains(objType))
+                        {
+                            // An item in the pack that gives things when used (boxes, packs, presents).
+                            t.Kind = "open";
+                            t.Inputs.Add(new TurnInInput { Wcid = objectId, Amount = 1 });
+                            foreach (var take in walk.Takes)
+                                AddInput(t, take);
+                        }
+                        else if (inWorld && everyGift <= MaxTalkOutputs)
+                        {
+                            t.Kind = "talk";
+                            t.Conditional = true;
                         }
                         else
-                        {
-                            // Refuse: the NPC hands the item back unless it takes it.
-                            t.Kind = "show";
-                            if (!walk.Takes.Any(x => x.Wcid == given))
-                                t.Inputs.Add(new TurnInInput { Wcid = given, Amount = 1, Kept = true });
-                        }
-                        foreach (var take in walk.Takes)
-                            AddInput(t, take);
-                    }
-                    else if (walk.Takes.Count > 0 && inWorld)
-                    {
-                        t.Kind = "use";
-                        foreach (var take in walk.Takes)
-                            AddInput(t, take);
-                    }
-                    else if (!inWorld && !notOpenable.Contains(objType))
-                    {
-                        // An item in the pack that gives things when used (boxes, packs, presents).
-                        t.Kind = "open";
-                        t.Inputs.Add(new TurnInInput { Wcid = start.ObjectId, Amount = 1 });
-                        foreach (var take in walk.Takes)
-                            AddInput(t, take);
-                    }
-                    else if (inWorld && walk.Gives.Select(g => g.Wcid).Distinct().Count() <= MaxTalkOutputs)
-                    {
-                        t.Kind = "talk";
-                        t.Conditional = true;
-                    }
-                    else
-                        continue;
-
-                    var inputIds = t.Inputs.Select(i => i.Wcid).ToHashSet();
-                    foreach (var g in walk.Gives)
-                    {
-                        // Handing back what was given (a "not now" branch) is not a result.
-                        if (inputIds.Contains(g.Wcid) || !names.ContainsKey(g.Wcid))
                             continue;
-                        var existing = t.Outputs.FirstOrDefault(o => o.Wcid == g.Wcid);
-                        if (existing == null)
-                            t.Outputs.Add(new TurnInOutput { Wcid = g.Wcid, Amount = g.Amount, Chance = g.Chance });
-                        else
-                        {
-                            existing.Amount = Math.Max(existing.Amount, g.Amount);
-                            existing.Chance &= g.Chance;
-                        }
-                    }
-                    if (t.Outputs.Count == 0)
-                        continue;
 
-                    // The same NPC placed under several ids (or several identical scripts) is one recipe.
-                    var key = t.Kind + "|" + t.NpcName + "|" + string.Join(",", t.Inputs.Select(i => $"{i.Wcid}x{i.Amount}{(i.Kept ? "k" : "")}"))
-                        + "|" + string.Join(",", t.Outputs.Select(o => $"{o.Wcid}x{o.Amount}{(o.Chance ? "c" : "")}"))
-                        + "|" + (t.Timer == null ? "" : $"{t.Timer.Seconds}/{t.Timer.MaxSolves}/{t.Timer.Scope}");
-                    if (turnIns.TryGetValue(key, out var same))
-                    {
-                        if (!same.NpcWcids.Contains(start.ObjectId))
-                            same.NpcWcids.Add(start.ObjectId);
-                        continue;
+                        t.Timer = TimerFor(walk, t.Kind, quests, erased);
+
+                        var inputIds = t.Inputs.Select(i => i.Wcid).ToHashSet();
+                        foreach (var g in walk.Gives)
+                        {
+                            // Handing back what was given (a "not now" branch) is not a result.
+                            if (!inputIds.Contains(g.Wcid) && names.ContainsKey(g.Wcid))
+                                t.Outputs.Add(new TurnInOutput { Wcid = g.Wcid, Amount = g.Amount, Chance = g.Chance });
+                        }
+                        if (t.Outputs.Count == 0)
+                            continue;
+
+                        // The same NPC placed under several ids (or several identical scripts) is one recipe.
+                        var key = t.Kind + "|" + t.NpcName + "|" + string.Join(",", t.Inputs.Select(i => $"{i.Wcid}x{i.Amount}{(i.Kept ? "k" : "")}"))
+                            + "|" + string.Join(",", t.Outputs.Select(o => $"{o.Wcid}x{o.Amount}{(o.Chance ? "c" : "")}"))
+                            + "|" + (t.Timer == null ? "" : $"{t.Timer.Seconds}/{t.Timer.Scalable}/{t.Timer.MaxSolves}/{t.Timer.Scope}");
+                        if (turnIns.TryGetValue(key, out var same))
+                        {
+                            same.Conditional &= t.Conditional;
+                            if (!same.NpcWcids.Contains(objectId))
+                                same.NpcWcids.Add(objectId);
+                            continue;
+                        }
+                        turnIns[key] = t;
                     }
-                    turnIns[key] = t;
                 }
 
                 foreach (var t in turnIns.Values)
@@ -696,16 +779,17 @@ namespace ACE.Server.Controllers
             }
 
             /// <summary>
-            /// The timer of the quest the script stamps: the stamped quest with the longest wait (or, without a wait, a
-            /// solve limit). A stamp on the NPC itself (StampMyQuest) is one timer for everyone; a quest the script
-            /// also checks across the account or IP address is shared by those characters.
+            /// The timer of the quest this way through the script stamps: the stamped quest with the longest wait (or,
+            /// without a wait, a solve limit). A stamp on the NPC itself (StampMyQuest and the like) is one timer for
+            /// everyone; on an item in the pack it limits only that one item, so it is not a limit on the reward. A
+            /// quest the script also checks across the account or IP address is shared by those characters.
             /// </summary>
-            private static RewardTimer TimerFor(WalkResult walk, Dictionary<string, (uint MinDelta, int MaxSolves)> quests, HashSet<string> erased)
+            private static RewardTimer TimerFor(Outcome walk, string kind, Dictionary<string, (string Name, uint MinDelta, int MaxSolves)> quests, HashSet<string> erased)
             {
                 RewardTimer best = null;
-                foreach (var (name, npcWide) in walk.Stamped)
+                foreach (var (name, owner) in walk.Stamped.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.Owner))
                 {
-                    if (!quests.TryGetValue(name, out var q))
+                    if ((owner == StampOwner.Self && kind == "open") || !quests.TryGetValue(name, out var q))
                         continue;
                     // A solve limit that a script can reset is not a limit on the reward; only the wait is left.
                     int? maxSolves = q.MaxSolves > 0 && !erased.Contains(name) ? q.MaxSolves : null;
@@ -713,8 +797,10 @@ namespace ACE.Server.Controllers
                         continue;
                     if (best != null && (q.MinDelta < best.Seconds || (q.MinDelta == best.Seconds && (maxSolves ?? int.MaxValue) >= (best.MaxSolves ?? int.MaxValue))))
                         continue;
-                    var scope = npcWide ? "everyone" : walk.AccountChecked.Contains(name) ? "account" : walk.IpChecked.Contains(name) ? "ip" : "character";
-                    best = new RewardTimer { Seconds = q.MinDelta, MaxSolves = maxSolves, Scope = scope };
+                    var scope = owner == StampOwner.Self ? "everyone" : owner == StampOwner.Fellowship ? "fellowship"
+                        : walk.AccountChecked.Contains(name) ? "account" : walk.IpChecked.Contains(name) ? "ip" : "character";
+                    var scalable = QuestManager.CanScaleQuestMinDelta(new Quest { Name = q.Name });
+                    best = new RewardTimer { Seconds = q.MinDelta, Scalable = scalable, MaxSolves = maxSolves, Scope = scope };
                 }
                 return best;
             }
@@ -726,107 +812,6 @@ namespace ACE.Server.Controllers
                     t.Inputs.Add(new TurnInInput { Wcid = take.Wcid, Amount = take.Amount });
                 else if (take.Amount < 0 || (existing.Amount >= 0 && take.Amount > existing.Amount))
                     existing.Amount = take.Amount;
-            }
-
-            private sealed class EmoteRow
-            {
-                public uint Id, ObjectId, Category;
-                public float Probability;
-                public uint? WeenieClassId;
-                public string Quest;
-            }
-
-            private sealed class ActionRow
-            {
-                public uint EmoteId, Order, Type;
-                public string Message;
-                public uint? WeenieClassId;
-                public int? StackSize;
-            }
-
-            private sealed class WalkResult
-            {
-                public List<(uint Wcid, int Amount, bool Chance)> Gives = new();
-                public List<(uint Wcid, int Amount)> Takes = new();
-                public bool Conditional;
-                /// <summary>Quests the script stamps (name without its @comment; true = stamped on the NPC itself).</summary>
-                public HashSet<(string, bool)> Stamped = new();
-                public HashSet<string> AccountChecked = new(StringComparer.OrdinalIgnoreCase), IpChecked = new(StringComparer.OrdinalIgnoreCase);
-            }
-
-            /// <summary>Branch categories an action can jump to by name (quest/test results and goto sets).</summary>
-            private static readonly HashSet<uint> BranchCategories = new()
-            {
-                (uint)EmoteCategory.QuestSuccess, (uint)EmoteCategory.QuestFailure,
-                (uint)EmoteCategory.TestSuccess, (uint)EmoteCategory.TestFailure,
-                (uint)EmoteCategory.GotoSet, (uint)EmoteCategory.TestNoQuality,
-                (uint)EmoteCategory.QuestNoFellow, (uint)EmoteCategory.TestNoFellow,
-                (uint)EmoteCategory.EventSuccess, (uint)EmoteCategory.EventFailure,
-            };
-
-            /// <summary>Actions that check quest or player state before branching.</summary>
-            private static readonly HashSet<uint> ConditionActions = new()
-            {
-                (uint)EmoteType.InqQuest, (uint)EmoteType.InqQuestSolves, (uint)EmoteType.InqMyQuest, (uint)EmoteType.InqMyQuestSolves,
-                (uint)EmoteType.InqFellowQuest, (uint)EmoteType.InqQuestBitsOn, (uint)EmoteType.InqQuestBitsOff,
-                (uint)EmoteType.InqAccountQuest, (uint)EmoteType.InqIPQuest,
-                (uint)EmoteType.InqIntStat, (uint)EmoteType.InqInt64Stat, (uint)EmoteType.InqBoolStat, (uint)EmoteType.InqFloatStat,
-                (uint)EmoteType.InqStringStat, (uint)EmoteType.InqSkillStat, (uint)EmoteType.InqAttributeStat,
-                (uint)EmoteType.InqSkillTrained, (uint)EmoteType.InqSkillSpecialized, (uint)EmoteType.InqEvent,
-            };
-
-            /// <summary>Follow one emote through every branch it can reach on the same object; collect what is handed out and taken.</summary>
-            private static WalkResult Walk(EmoteRow start, ILookup<string, EmoteRow> objectBranches,
-                Dictionary<(uint, uint, string, uint?), int> siblings, Dictionary<uint, List<ActionRow>> actions)
-            {
-                var result = new WalkResult();
-                var seen = new HashSet<uint> { start.Id };
-                var queue = new Queue<EmoteRow>();
-                queue.Enqueue(start);
-                while (queue.Count > 0)
-                {
-                    var e = queue.Dequeue();
-                    // Several emotes answering the same branch: the game picks one of them at random.
-                    var chance = e != start && siblings.GetValueOrDefault((e.ObjectId, e.Category, e.Quest, e.WeenieClassId)) > 1;
-                    foreach (var a in actions.GetValueOrDefault(e.Id) ?? new List<ActionRow>())
-                    {
-                        if (a.Type == (uint)EmoteType.Give && a.WeenieClassId is uint gw && gw != 0)
-                            result.Gives.Add((gw, Math.Max(1, a.StackSize ?? 1), chance));
-                        else if (a.Type == (uint)EmoteType.TakeItems && a.WeenieClassId is uint tw && tw != 0)
-                            result.Takes.Add((tw, a.StackSize is int s && s < 0 ? -1 : Math.Max(1, a.StackSize ?? 1)));
-                        if (!string.IsNullOrEmpty(a.Message))
-                        {
-                            var quest = QuestManager.GetQuestName(a.Message);
-                            switch ((EmoteType)a.Type)
-                            {
-                                case EmoteType.StampQuest:
-                                case EmoteType.IncrementQuest:
-                                case EmoteType.SetQuestCompletions:
-                                    result.Stamped.Add((quest, false));
-                                    break;
-                                case EmoteType.StampMyQuest:
-                                    result.Stamped.Add((quest, true));
-                                    break;
-                                case EmoteType.InqAccountQuest:
-                                    result.AccountChecked.Add(quest);
-                                    break;
-                                case EmoteType.InqIPQuest:
-                                    result.IpChecked.Add(quest);
-                                    break;
-                            }
-                        }
-                        if (ConditionActions.Contains(a.Type) || a.Type == (uint)EmoteType.InqOwnsItems || a.Type == (uint)EmoteType.InqYesNo)
-                            result.Conditional |= a.Type != (uint)EmoteType.InqOwnsItems;
-                        if (string.IsNullOrEmpty(a.Message) || objectBranches == null)
-                            continue;
-                        foreach (var next in objectBranches[a.Message])
-                        {
-                            if (seen.Add(next.Id))
-                                queue.Enqueue(next);
-                        }
-                    }
-                }
-                return result;
             }
 
             private void Add<T>(Dictionary<uint, List<T>> map, uint key, T value)

@@ -26,11 +26,21 @@ export default function RecipeGuide() {
 
   // The url holds the search (back button, quick picks, shared links); the box follows it, and typing writes it
   // back after a short pause.
-  useEffect(() => { setInput(query) }, [query])
+  const written = useRef<string | null>(null)
+  useEffect(() => {
+    // Our own write coming back: the box may already be ahead of it.
+    const own = written.current === query
+    written.current = null
+    if (own) return
+    clearTimeout(typing.current)
+    setInput(query)
+  }, [query])
   useEffect(() => () => clearTimeout(typing.current), [])
   const setQuery = (value: string) => {
     clearTimeout(typing.current)
-    setParams(value.trim() ? { q: value } : {}, { replace: true })
+    const next = value.trim() ? value : ''
+    written.current = next === query ? null : next
+    setParams(next ? { q: next } : {}, { replace: true })
   }
   const onType = (value: string) => {
     setInput(value)
@@ -252,9 +262,12 @@ function ItemView({ wcid, onOpen, admin }: { wcid: number; onOpen: (wcid: number
     })
   }, [data])
 
-  // A new item opens on "how to make it", unless nothing makes it.
+  // A new item opens on "how to make it", unless nothing makes it. Reloading the same item ("Show all") keeps
+  // the tab.
+  const tabFor = useRef<number | null>(null)
   useEffect(() => {
-    if (!data) return
+    if (!data || tabFor.current === data.item.wcid) return
+    tabFor.current = data.item.wcid
     setTab(data.made.craftTotal + data.made.turnInTotal > 0 || data.used.craftTotal + data.used.turnInTotal === 0 ? 'made' : 'used')
   }, [data?.item.wcid]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -462,7 +475,7 @@ function TurnInCard({ turnIn: t, current, onOpen }: { turnIn: TurnIn; current: n
 
 /** "Once every 20h per character", "Up to 10 times per account", "Once only". */
 function timerText(timer: NonNullable<TurnIn['timer']>) {
-  const who = { character: ' per character', account: ' per account', ip: ' per IP address', everyone: ', shared by all players' }[timer.scope]
+  const who = { character: ' per character', account: ' per account', ip: ' per IP address', everyone: ', shared by all players', fellowship: ' per fellowship' }[timer.scope]
   // With a single solve the wait never comes into play.
   if (timer.maxSolves === 1) return `Once only${who}`
   const wait = timer.seconds > 0 ? `Once every ${duration(timer.seconds)}` : null

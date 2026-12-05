@@ -80,7 +80,7 @@ export interface TurnIn {
   /** Depends on quest progress or a timer. */
   conditional: boolean
   /** From the quest the reward stamps: seconds between solves (0 = no wait), solves allowed (null = no limit), who shares it. */
-  timer: { seconds: number; maxSolves: number | null; scope: 'character' | 'account' | 'ip' | 'everyone' } | null
+  timer: { seconds: number; maxSolves: number | null; scope: 'character' | 'account' | 'ip' | 'everyone' | 'fellowship' } | null
 }
 
 export interface RecipeSection {
