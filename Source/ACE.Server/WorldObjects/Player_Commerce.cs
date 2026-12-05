@@ -286,8 +286,9 @@ namespace ACE.Server.WorldObjects
                     continue;
                 }
 
-                // verify wo / vendor / player properties
-                if ((acceptedItemTypes & wo.ItemType) == 0 || !wo.IsSellable || wo.Retained)
+                // verify wo / vendor / player properties - an earned augmentation gem is never bought, whatever its properties say:
+                // it is bound to its earner (owner 2026-12-05, AugGems.Protect)
+                if ((acceptedItemTypes & wo.ItemType) == 0 || !wo.IsSellable || wo.Retained || ACE.Server.Managers.ZoneControl.AugGems.IsEarnedGem(wo))
                 {
                     var itemName = (wo.StackSize ?? 1) > 1 ? wo.GetPluralName() : wo.Name;
                     Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, $"The {itemName} is unsellable.")); // retail message did not include item name, leaving in that for now.

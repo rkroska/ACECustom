@@ -257,18 +257,30 @@ namespace ACE.Server.WorldObjects.Managers
 
         /// <summary>
         /// Checked both when the gem is used and again inside the confirmation callback (before any
-        /// luminance is spent), because the count can change between prompt and confirm.
+        /// luminance is spent), because the count can change between prompt and confirm. Refuses a buy past the cap, and
+        /// (owner 2026-12-05) a buy of an aug the player still carries earned gems for: the gems go first.
         /// </summary>
         private static bool CheckAugmentationCap(Player player, string school, long currentCount, int augCount)
         {
             var cap = AugmentationCaps[school];
             // one stat (owner 2026-11-22): the count already holds everything earned from kills and gems, so luminance buys
             // stop at the cap however the count got there - and nothing ever lowers a count above it
-            if (currentCount + augCount <= cap)
-                return true;
+            if (currentCount + augCount > cap)
+            {
+                player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You cannot use this gem: adding {augCount} would take you past the {school} augmentation cap of {cap:N0}. You currently have {currentCount:N0}.", ChatMessageType.Broadcast));
+                return false;
+            }
 
-            player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You cannot use this gem: adding {augCount} would take you past the {school} augmentation cap of {cap:N0}. You currently have {currentCount:N0}.", ChatMessageType.Broadcast));
-            return false;
+            // earned gems first: the T11-T14 pool valued each carried gem at the slot it fills as if used, so a buy made under them
+            // would push them up into dearer slots (AugGems.UseGemsFirstLine)
+            var gemsFirst = ACE.Server.Managers.ZoneControl.AugGems.UseGemsFirstLine(player, school);
+            if (gemsFirst != null)
+            {
+                player.Session.Network.EnqueueSend(new GameMessageSystemChat(gemsFirst, ChatMessageType.Broadcast));
+                return false;
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -2935,6 +2947,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentCreatureCount = (player.LuminanceAugmentCreatureCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.AugGems.NoteHeldSoon(player);   // off-thread pay reads see the new count (CodeRabbit #665)
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Creature casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Creature spell effects. Are you sure?");
@@ -3040,6 +3053,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentItemCount = (player.LuminanceAugmentItemCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.AugGems.NoteHeldSoon(player);   // off-thread pay reads see the new count (CodeRabbit #665)
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Item casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Item spell effects. Are you sure?");
@@ -3146,6 +3160,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentLifeCount = (player.LuminanceAugmentLifeCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.AugGems.NoteHeldSoon(player);   // off-thread pay reads see the new count (CodeRabbit #665)
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Life casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Life spell effects. Are you sure?");
@@ -3252,6 +3267,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentWarCount = (player.LuminanceAugmentWarCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.AugGems.NoteHeldSoon(player);   // off-thread pay reads see the new count (CodeRabbit #665)
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your War casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your War spell effects. Are you sure?");
@@ -3357,6 +3373,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentVoidCount = (player.LuminanceAugmentVoidCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.AugGems.NoteHeldSoon(player);   // off-thread pay reads see the new count (CodeRabbit #665)
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Void casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Void spell effects. Are you sure?");
@@ -3462,6 +3479,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentMeleeCount = (player.LuminanceAugmentMeleeCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.AugGems.NoteHeldSoon(player);   // off-thread pay reads see the new count (CodeRabbit #665)
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Melee casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Melee spell effects. Are you sure?");
@@ -3567,6 +3585,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentMissileCount = (player.LuminanceAugmentMissileCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.AugGems.NoteHeldSoon(player);   // off-thread pay reads see the new count (CodeRabbit #665)
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Missile casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Missile spell effects. Are you sure?");
