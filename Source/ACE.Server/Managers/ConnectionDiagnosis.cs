@@ -14,7 +14,8 @@ namespace ACE.Server.Managers
     ///   yet" and the plain list, never a guess.
     /// - Every finding lists the evidence it rests on, so a player or staff member can check it.
     /// - Steps are only simple, undoable things on the player's own side (close the game, restart the router, VPN off,
-    ///   plugins off, repair game files). Never router/Windows settings, never deleting files, never passwords.
+    ///   plugins off, repair game files). Never router/Windows settings, never deleting files. Passwords are never asked
+    ///   for or handled here; only the wrong-password finding mentions them (check the saved one, or change your own).
     /// - Never blame the player when the server-side evidence says many players were hit at once.
     /// - Pure and read-only: no database, no sessions, no admin actions. All text is plain ASCII.
     /// </summary>
@@ -49,6 +50,7 @@ namespace ACE.Server.Managers
         public const string KindBadHandshake = "BadHandshake";
         public const string KindPacketHeaderDisconnect = "PacketHeaderDisconnect";
         public const string KindPasswordMismatch = "NotAuthorizedPasswordMismatch";
+        public const string KindNetworkTimeout = "NetworkTimeout";
         public static readonly string[] AccountInUseKinds = { "AccountInUse", "AccountLoggedIn", "AccountBooted" };
 
         // ---------------------------------------------------------------- input / output
@@ -214,15 +216,23 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
-        /// Handshake failures that count: the game's reply never arrived (Connected == false; ACE also ends a session as
-        /// BadHandshake when the reply comes just after a retry, so that reply did get out and back), away from server restarts.
-        /// Rows without the flag are left out: "nothing got through" must never rest on missing data.
+        /// A session that ended before its handshake finished: BadHandshake (the game retried its login while the server
+        /// waited for the answer) or NetworkTimeout (no answer and no retry before the timeout), with Connected == false.
+        /// The same definition is used for the burst, the other-addresses count and the failed ports sent to the download.
+        /// Rows without the flag are not counted: "nothing got through" must never rest on missing data.
+        /// </summary>
+        public static bool IsUnfinishedHandshake(string kind, bool? connected) =>
+            connected == false && (kind == KindBadHandshake || kind == KindNetworkTimeout);
+
+        /// <summary>
+        /// Handshake failures that count (see IsUnfinishedHandshake; ACE also ends a session as BadHandshake when the reply
+        /// comes just after a retry, which is Connected == true, so that reply did get out and back), away from server restarts.
         /// </summary>
         public static List<Attempt> CountedHandshakeFailures(IEnumerable<Attempt> attempts, IEnumerable<DateTime> starts)
         {
             var startList = (starts ?? Enumerable.Empty<DateTime>()).ToList();
             return (attempts ?? Enumerable.Empty<Attempt>())
-                .Where(a => a.Kind == KindBadHandshake && a.Connected == false
+                .Where(a => IsUnfinishedHandshake(a.Kind, a.Connected)
                     && !startList.Any(s => a.Utc >= s - RestartNear && a.Utc <= s + RestartNear))
                 .OrderBy(a => a.Utc).ToList();
         }
@@ -305,26 +315,34 @@ namespace ACE.Server.Managers
 
             var anyConnectedSince = atIp.Any(a => a.Connected == true && a.Utc >= first) || liveAtIp.Any(s => s.Connected);
 
-            if (topGroup != null && topGroup.Count() >= MinHandshakeFailures && (double)topGroup.Count() / failures.Count >= OnePortShare)
+            // the port must have at least one failure of this player's own: other accounts' failures only support it
+            if (topGroup != null && topGroup.Count() >= MinHandshakeFailures && (double)topGroup.Count() / failures.Count >= OnePortShare
+                && topGroup.Any(f => f.Own))
             {
                 var port = topGroup.Key;
+                // the overlap checks use this port's own failure times, not the whole burst
+                var portFirst = topGroup.Min(f => f.Utc);
+                var portLast = topGroup.Max(f => f.Utc);
+                var portMinutes = Math.Max(1, (int)Math.Round((portLast - portFirst).TotalMinutes));
                 // another port of the same address was connected WHILE this one failed. An ended row only gives the end
                 // time, so it proves overlap only if it ended inside the failure interval; a live session needs its start
                 // time before the last failure. A connection made after the failures proves nothing about the router.
                 bool EndedDuring(Attempt a) => a.Connected == true && a.Kind != KindBadHandshake && a.Port.HasValue && a.Port != port
-                    && a.Utc >= first && a.Utc <= last;
-                bool LiveDuring(LiveSession s) => s.Connected && s.Port != port && s.ConnectedSinceUtc.HasValue && s.ConnectedSinceUtc.Value <= last;
+                    && a.Utc >= portFirst && a.Utc <= portLast;
+                bool LiveDuring(LiveSession s) => s.Connected && s.Port != port && s.ConnectedSinceUtc.HasValue && s.ConnectedSinceUtc.Value <= portLast;
 
                 var liveOther = liveAtIp.FirstOrDefault(LiveDuring);
                 var endedOther = atIp.LastOrDefault(EndedDuring);
                 if (liveOther != null || endedOther != null)
                 {
+                    // another account's port is never shown (the history helper gives other accounts as counts only)
+                    var otherIsOwn = liveOther != null ? liveOther.Own : endedOther.Own;
                     var otherPort = liveOther != null ? liveOther.Port : endedOther.Port.Value;
                     return new Finding
                     {
                         Code = "StaleRouterPort",
                         Title = "Your router is stuck on one connection",
-                        Explanation = "Logins that come in on one port of your internet connection never finish connecting, while another game window on the same connection works. The server accepts each login and answers, but the answer never reaches the game. This usually means your router is holding on to an old connection for that port.",
+                        Explanation = "Logins that come in on one port of your internet connection never finish connecting, while another game window on the same connection works. The account and password are accepted, but the connection stops before it is complete. This usually means your router is holding on to an old connection for that port.",
                         Side = ConnectionHistory.Side.YourConnection,
                         Steps =
                         {
@@ -334,12 +352,12 @@ namespace ACE.Server.Managers
                         },
                         Evidence =
                         {
-                            $"{Plural(topGroup.Count(), "login")} on port {port} didn't finish connecting over {Plural(minutes, "minute")}, most recently {Ago(now, last)}.",
-                            $"A connection on port {otherPort} worked during that time.",
+                            $"{Plural(topGroup.Count(), "login")} on port {port} didn't finish connecting over {Plural(portMinutes, "minute")}, most recently {Ago(now, portLast)}.",
+                            otherIsOwn ? $"A connection on port {otherPort} worked during that time." : "Another connection from the same address worked during that time.",
                             "The account and password were accepted every time, so this is not an account problem.",
                         },
-                        LastSeenUtc = last,
-                        StillHappening = still,
+                        LastSeenUtc = portLast,
+                        StillHappening = now - portLast <= StillHappeningWindow,
                     };
                 }
             }
@@ -361,8 +379,8 @@ namespace ACE.Server.Managers
                 return new Finding
                 {
                     Code = "HandshakeBlocked",
-                    Title = "The server's answer isn't reaching your game",
-                    Explanation = "Your game logs in and the server accepts it and answers, but your game never answers back, so the login can't finish. Something between the server and your game is dropping that answer.",
+                    Title = "Your logins aren't finishing connecting",
+                    Explanation = "Your game logs in and the server accepts the account and password, but the connection never finishes, so the login can't complete. Something between your game and the server is interrupting it.",
                     Side = ConnectionHistory.Side.YourConnection,
                     Steps =
                     {
@@ -384,7 +402,9 @@ namespace ACE.Server.Managers
         private static Finding DropsFinding(List<Attempt> own, List<DateTime> starts, DateTime now)
         {
             // drops right around a restart belong to the restart finding
-            var drops = own.Where(a => ConnectionHistory.ConnectionDropKinds.Contains(a.Kind)
+            // (a session that never finished its handshake is a failed login, not a connection that dropped; legacy rows
+            // without the flag stay)
+            var drops = own.Where(a => ConnectionHistory.ConnectionDropKinds.Contains(a.Kind) && a.Connected != false
                 && !starts.Any(s => a.Utc >= s - RestartNear && a.Utc <= s + RestartNear)).ToList();
             if (drops.Count < MinDrops)
                 return null;

@@ -184,13 +184,21 @@ namespace ACE.Server.Controllers
                 })).ToList();
 
                 // starts from just before the window too: a restart at its edge still explains the failures that follow it
-                var starts = fetched.Where(r => r.Kind == ConnectionHistory.KindServerStart && r.Utc >= since - ConnectionDiagnosis.RestartNear)
-                    .Select(r => r.Utc).ToList();
+                // (asked for on its own: the capped account list above may not reach back to the restart)
+                System.Collections.Generic.List<DateTime> starts;
+                try { starts = ConnectionHistory.ServerStartsSince(since - ConnectionDiagnosis.RestartNear); }
+                catch (Exception ex)
+                {
+                    Log.Error($"[CONNECTION HISTORY] Server start lookup failed: {ex.Message}");
+                    starts = fetched.Where(r => r.Kind == ConnectionHistory.KindServerStart && r.Utc >= since - ConnectionDiagnosis.RestartNear)
+                        .Select(r => r.Utc).ToList();
+                }
 
                 // other addresses failing the handshake while this player's did: the server-or-route check. Same failures
                 // and interval as the rule uses (confirmed failures only, away from restarts); null if the count failed.
                 int? otherIps = 0;
-                var failures = ConnectionDiagnosis.QualifyingHandshakeFailures(attempts, starts);
+                // same upper time bound as Diagnose uses, so both pick the same burst
+                var failures = ConnectionDiagnosis.QualifyingHandshakeFailures(attempts.Where(a => a.Utc >= since && a.Utc <= now.AddMinutes(1)), starts);
                 if (failures != null)
                 {
                     try { otherIps = ConnectionHistory.OtherIpsWithFailedHandshake(failures.First().Utc, failures.Last().Utc, allIps, starts, ConnectionDiagnosis.RestartNear); }

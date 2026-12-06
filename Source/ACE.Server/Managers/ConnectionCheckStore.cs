@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 
 namespace ACE.Server.Managers
 {
@@ -15,7 +16,7 @@ namespace ACE.Server.Managers
     /// </summary>
     public sealed class ConnectionCheckStore
     {
-        public static readonly ConnectionCheckStore Instance = new ConnectionCheckStore();
+        public static readonly ConnectionCheckStore Instance = new ConnectionCheckStore(cleanUpEvery: TimeSpan.FromMinutes(10));
 
         public static readonly TimeSpan LinkLifetime = TimeSpan.FromMinutes(30);
         public static readonly TimeSpan ReportLifetime = TimeSpan.FromHours(24);
@@ -42,6 +43,15 @@ namespace ACE.Server.Managers
         private readonly Dictionary<string, Link> links = new Dictionary<string, Link>(StringComparer.Ordinal);
         private readonly Dictionary<uint, StoredReport> reports = new Dictionary<uint, StoredReport>();
         private readonly Dictionary<uint, List<DateTime>> issues = new Dictionary<uint, List<DateTime>>();
+        private readonly Timer cleanUp;
+
+        public ConnectionCheckStore(TimeSpan? cleanUpEvery = null)
+        {
+            // expired links and reports are dropped on a timer, not only when a player asks, so report text never stays in
+            // memory past its lifetime (also while the feature is switched off)
+            if (cleanUpEvery.HasValue)
+                cleanUp = new Timer(_ => { lock (sync) Prune(DateTime.UtcNow); }, null, cleanUpEvery.Value, cleanUpEvery.Value);
+        }
 
         /// <summary>A new link for the account, replacing any earlier one. Null: asked too often, or too many are open.</summary>
         public string Issue(uint accountId, DateTime now)

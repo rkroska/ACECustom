@@ -629,7 +629,7 @@ namespace ACE.Server.Managers
             conn.Open();
             using var cmd = conn.CreateCommand();
             var sql = new System.Text.StringBuilder(
-                "SELECT COUNT(DISTINCT REPLACE(Ip, '::ffff:', '')) FROM connection_event WHERE Kind = @k AND Connected = 0 AND EventTime BETWEEN @from AND @to AND Ip IS NOT NULL");
+                "SELECT COUNT(DISTINCT REPLACE(Ip, '::ffff:', '')) FROM connection_event WHERE (Kind = @k OR (Kind = @t AND AccountId IS NOT NULL)) AND Connected = 0 AND EventTime BETWEEN @from AND @to AND Ip IS NOT NULL");
             var exclude = new List<string>();
             var i = 0;
             foreach (var ip in StoredForms(excludeIps))
@@ -650,9 +650,52 @@ namespace ACE.Server.Managers
             }
             cmd.CommandText = sql.ToString();
             AddParam(cmd, "@k", "BadHandshake");
+            AddParam(cmd, "@t", "NetworkTimeout");   // before the handshake finished (Connected = 0); only from a logged-in account
             AddParam(cmd, "@from", fromUtc);
             AddParam(cmd, "@to", toUtc);
             return Convert.ToInt32(cmd.ExecuteScalar());
+        }
+
+        /// <summary>Server starts since the time, newest first: asked for on their own so a long account history can't push them out.</summary>
+        public static List<DateTime> ServerStartsSince(DateTime sinceUtc)
+        {
+            var list = new List<DateTime>();
+            using var context = new ShardDbContext();
+            var conn = context.Database.GetDbConnection();
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT EventTime FROM connection_event WHERE Kind = @k AND EventTime >= @since ORDER BY EventTime DESC LIMIT 200";
+            AddParam(cmd, "@k", KindServerStart);
+            AddParam(cmd, "@since", sinceUtc);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                list.Add(reader.GetDateTime(0));
+            return list;
+        }
+
+        /// <summary>
+        /// Own unfinished handshakes (BadHandshake, or NetworkTimeout, with Connected = 0) since the time that have a port,
+        /// newest first. Filtered in the query, so newer unrelated rows can't push an older failure out of a row limit.
+        /// </summary>
+        public static List<Event> UnfinishedHandshakes(uint accountId, DateTime sinceUtc, int limit = 200)
+        {
+            var list = new List<Event>();
+            using var context = new ShardDbContext();
+            var conn = context.Database.GetDbConnection();
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = $@"SELECT {SelectColumns} FROM connection_event
+                WHERE AccountId = @acct AND EventTime >= @since AND Connected = 0 AND Port IS NOT NULL AND Kind IN (@k, @t)
+                ORDER BY EventTime DESC LIMIT @limit";
+            AddParam(cmd, "@acct", accountId);
+            AddParam(cmd, "@since", sinceUtc);
+            AddParam(cmd, "@k", "BadHandshake");
+            AddParam(cmd, "@t", "NetworkTimeout");
+            AddParam(cmd, "@limit", limit);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                list.Add(ReadEvent(reader));
+            return list;
         }
 
         /// <summary>

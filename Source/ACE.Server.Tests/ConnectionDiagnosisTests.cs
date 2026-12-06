@@ -191,7 +191,9 @@ namespace ACE.Server.Tests
             Assert.IsTrue(f.StillHappening);
             Assert.AreEqual(ConnectionHistory.Side.YourConnection, f.Side);
             Assert.IsTrue(f.Evidence.Any(e => e.Contains("port 10551")));
-            Assert.IsTrue(f.Evidence.Any(e => e.Contains("port 10807")));
+            // the working window belongs to another account: its port is never shown
+            Assert.IsFalse(f.Evidence.Any(e => e.Contains("10807")));
+            Assert.IsTrue(f.Evidence.Any(e => e.Contains("Another connection from the same address")));
             Assert.IsTrue(f.Steps.Any(s => s.Contains("modem and router")));
         }
 
@@ -575,6 +577,67 @@ namespace ACE.Server.Tests
             var cookie = new byte[] { 0x21, 0x12, 0xA4, 0x42 };
             var addr = Enumerable.Range(0, 4).Select(i => (byte)(reply[28 + i] ^ cookie[i])).ToArray();
             Assert.AreEqual("97.120.140.236", new IPAddress(addr).ToString());
+        }
+
+        [TestMethod]
+        public void OwnWorkingConnection_ShowsItsPort()
+        {
+            var live = new[] { new LiveSession { Own = true, Port = 10807, Connected = true, ConnectedSinceUtc = Now.AddHours(-1), InWorld = true } };
+            var f = Run(Retrying(30, 40, 10551), live).Findings.Single();
+            Assert.IsTrue(f.Evidence.Any(e => e.Contains("A connection on port 10807 worked")));
+        }
+
+        [TestMethod]
+        public void TimeoutBeforeTheHandshakeFinished_CountsAsAHandshakeFailure()
+        {
+            // no answer and no retry: the session ends as NetworkTimeout, still Connected = false
+            var attempts = Enumerable.Range(0, 6).Select(i => new Attempt { Utc = Now.AddMinutes(-40 + i), Kind = KindNetworkTimeout, Port = 10551, Connected = false, Own = true });
+            var live = new[] { new LiveSession { Own = true, Port = 10807, Connected = true, ConnectedSinceUtc = Now.AddHours(-1), InWorld = true } };
+            CollectionAssert.AreEqual(new[] { "StaleRouterPort" }, Codes(Run(attempts, live)));
+            Assert.IsTrue(IsUnfinishedHandshake(KindBadHandshake, false));
+            Assert.IsTrue(IsUnfinishedHandshake(KindNetworkTimeout, false));
+            Assert.IsFalse(IsUnfinishedHandshake(KindNetworkTimeout, true));
+            Assert.IsFalse(IsUnfinishedHandshake(KindNetworkTimeout, null));
+            Assert.IsFalse(IsUnfinishedHandshake(KindPasswordMismatch, false));
+        }
+
+        [TestMethod]
+        public void TimeoutBeforeTheHandshakeFinished_IsNotAConnectionDrop()
+        {
+            var unfinished = Enumerable.Range(0, 3).Select(i => Ended(30 - i, KindNetworkTimeout, 5000, connected: false, enteredWorld: false, othersDropped: 0));
+            CollectionAssert.DoesNotContain(Codes(Run(unfinished)), "UnstableConnection");
+            var established = Enumerable.Range(0, 3).Select(i => Ended(30 - i, KindNetworkTimeout, 5000, connected: true, othersDropped: 0));
+            CollectionAssert.Contains(Codes(Run(established)), "UnstableConnection");
+        }
+
+        [TestMethod]
+        public void StaleRouterPort_NeedsAnOwnFailureOnThatPort()
+        {
+            // one failure of the player's on 41000, five from another account on 42000; 43000 worked
+            var attempts = new[] { Fail(30, 41000, own: true) }.Concat(Retrying(5, 29, 42000, own: false));
+            var live = new[] { new LiveSession { Own = true, Port = 43000, Connected = true, ConnectedSinceUtc = Now.AddHours(-1), InWorld = true } };
+            CollectionAssert.DoesNotContain(Codes(Run(attempts, live)), "StaleRouterPort");
+        }
+
+        [TestMethod]
+        public void StaleRouterPort_OverlapUsesThatPortsOwnFailureTimes()
+        {
+            // port 5000 failed in minutes 40-36 ago, port 5001 once 15 ago; a connection that started 20 minutes ago
+            // did not overlap the port 5000 failures
+            var attempts = Enumerable.Range(0, 5).Select(i => Fail(40 - i, 5000)).Concat(new[] { Fail(15, 5001) });
+            var live = new[] { new LiveSession { Own = true, Port = 5002, Connected = true, ConnectedSinceUtc = Now.AddMinutes(-20), InWorld = true } };
+            CollectionAssert.DoesNotContain(Codes(Run(attempts, live)), "StaleRouterPort");
+        }
+
+        [TestMethod]
+        public void HandshakeFindings_DoNotSayWhichPacketWasLost()
+        {
+            var f = Run(Retrying(6, 20, 10551)).Findings.Single();
+            Assert.AreEqual("HandshakeBlocked", f.Code);
+            Assert.AreEqual("Your logins aren't finishing connecting", f.Title);
+            StringAssert.DoesNotMatch(f.Explanation, new System.Text.RegularExpressions.Regex("never answers back|answer never reaches|isn't reaching"));
+            var stale = Run(Retrying(30, 40, 10551), new[] { new LiveSession { Own = true, Port = 10807, Connected = true, ConnectedSinceUtc = Now.AddHours(-1) } }).Findings.Single();
+            StringAssert.DoesNotMatch(stale.Explanation, new System.Text.RegularExpressions.Regex("never reaches the game|answers"));
         }
 
         [TestMethod]
