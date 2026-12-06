@@ -312,8 +312,15 @@ namespace ACE.Server.Controllers
         /// runs it.
         /// </summary>
         private static bool Visible(TurnIn t, HashSet<uint> hidden) =>
-            hidden.Count == 0 || (t.Inputs.All(i => !hidden.Contains(i.Wcid)) && t.Outputs.Any(o => !hidden.Contains(o.Wcid))
-                && t.NpcWcids.Any(w => !hidden.Contains(w)));
+            t.NpcWcids.Count > 0 && (hidden.Count == 0 || (t.Inputs.All(i => !hidden.Contains(i.Wcid)) && t.Outputs.Any(o => !hidden.Contains(o.Wcid))
+                && t.NpcWcids.Any(w => !hidden.Contains(w))));
+
+        /// <summary>A wait scaled by the live rate; a NaN rate leaves it as is, a huge one stops at the largest wait.</summary>
+        private static uint Scaled(uint seconds, double rate)
+        {
+            var scaled = seconds * rate;
+            return double.IsNaN(scaled) ? seconds : (uint)Math.Clamp(scaled, 0, uint.MaxValue);
+        }
 
         private static int MadeCount(RecipeIndex idx, uint wcid, HashSet<uint> hidden) =>
             CountVisible(idx.CraftByResult, wcid, r => Visible(r, hidden)) + CountVisible(idx.TurnInByResult, wcid, t => Visible(t, hidden));
@@ -401,7 +408,7 @@ namespace ACE.Server.Controllers
         {
             var rate = ServerConfig.quest_mindelta_rate.Value;
             return timers
-                .Select(t => (timer: t, seconds: t.Scalable ? (uint)Math.Max(0, t.Seconds * rate) : t.Seconds))
+                .Select(t => (timer: t, seconds: t.Scalable ? Scaled(t.Seconds, rate) : t.Seconds))
                 .Where(x => x.seconds > 0 || x.timer.MaxSolves != null)
                 .OrderByDescending(x => x.seconds).ThenBy(x => x.timer.MaxSolves ?? int.MaxValue)
                 .Select(x =>
