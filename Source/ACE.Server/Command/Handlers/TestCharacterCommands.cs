@@ -250,6 +250,7 @@ namespace ACE.Server.Command.Handlers
             player.RemoveProperty(PropertyFloat.AugDripFraction);
             player.RemoveProperty(PropertyFloat.TriuneFraction);
             player.RemoveProperty(PropertyFloat.TriuneWeekKills);
+            player.RemoveProperty(PropertyInt64.TriuneWeekTier);
 
             // 8. Reset Retail Augmentations to 0
             foreach (var kvp in AugmentationDevice.MaxAugs)

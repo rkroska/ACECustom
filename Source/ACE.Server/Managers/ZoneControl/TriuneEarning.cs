@@ -620,19 +620,41 @@ namespace ACE.Server.Managers.ZoneControl
             return storedStart <= 0 || weekStart - storedStart >= fullWeek || storedStart - weekStart >= fullWeek;
         }
 
-        /// <summary>This week's own-tier kills for a player, 0 when their stored count belongs to an earlier week.</summary>
-        public static double WeekKills(Player player, Config cfg)
+        /// <summary>This week's own-tier kills for a player, 0 when their stored count belongs to an earlier week or a lower tier.</summary>
+        public static double WeekKills(Player player, Config cfg) => WeekKills(player, cfg, TierRewardScale.OwnTier(player));
+
+        /// <summary>WeekKills at the own tier the caller already read (one read per operation: the count and the tier's bands
+        /// always come from the same own tier).</summary>
+        public static double WeekKills(Player player, Config cfg, int ownTier)
         {
             var weekStart = ToUnix(WeekStartUtc(cfg, DateTime.UtcNow));
-            return IsNewWeek(player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0, weekStart) ? 0 : player.GetProperty(PropertyFloat.TriuneWeekKills) ?? 0;
+            return IsNewWeek(player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0, weekStart) || !WeekCountHolds(player, ownTier) ? 0
+                : player.GetProperty(PropertyFloat.TriuneWeekKills) ?? 0;
         }
 
-        /// <summary>The T11-T14 kill roll's own-tier kills this week (not in WeekKills: they use up no band).</summary>
-        public static double WeekRollKills(Player player, Config cfg)
+        /// <summary>The T11-T14 kill roll's own-tier kills this week (not in WeekKills: they use up no band), at the own tier the
+        /// caller already read.</summary>
+        public static double WeekRollKills(Player player, Config cfg, int ownTier)
         {
             var weekStart = ToUnix(WeekStartUtc(cfg, DateTime.UtcNow));
-            return IsNewWeek(player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0, weekStart) ? 0 : player.GetProperty(PropertyFloat.TriuneWeekRollKills) ?? 0;
+            return IsNewWeek(player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0, weekStart) || !WeekCountHolds(player, ownTier) ? 0
+                : player.GetProperty(PropertyFloat.TriuneWeekRollKills) ?? 0;
         }
+
+        /// <summary>Do the stored week counts count at <paramref name="ownTier"/>? A count with no tier stored (kept from before
+        /// 2026-12-06) is taken as the own tier's.</summary>
+        private static bool WeekCountHolds(Player player, int ownTier)
+        {
+            var weekTier = player.GetProperty(PropertyInt64.TriuneWeekTier);
+            return !weekTier.HasValue || WeekCountCarriesTo(weekTier.Value, ownTier);
+        }
+
+        /// <summary>Does a week count stored for <paramref name="weekTier"/> count at <paramref name="ownTier"/>? The count belongs
+        /// to the highest own tier reached this week: at that tier and below it runs on (one budget - a tier switched off and on
+        /// again gives no second set of bands); a higher tier starts its week at 0 (kills below it use up none of its bands).
+        /// Known, accepted (staff-only): moved up and then a tier switched off the same week, the lower tier runs on from the
+        /// higher tier's count - at most one more set of the lower tier's bands; one count per tier would be needed to close it.</summary>
+        public static bool WeekCountCarriesTo(long weekTier, int ownTier) => ownTier <= weekTier;
 
         /// <summary>What the next kill is worth when <paramref name="killsBefore"/> own-tier kills are already counted this week.</summary>
         public static double KillValue(TriuneTierRow r, double killsBefore)
@@ -820,11 +842,34 @@ namespace ACE.Server.Managers.ZoneControl
                 var full = false;
                 if (IsNewWeek(player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0, weekStart))
                 {
-                    player.SetProperty(PropertyInt64.TriuneWeekStart, weekStart);
+                    // the start LAST: a save between these writes still holds last week's start, so the next kill or read sees
+                    // the new week again and resets everything - never this week's start with last week's counts or tier
+                    player.SetProperty(PropertyFloat.TriuneWeekKills, 0);
                     kills = 0;
                     if (player.GetProperty(PropertyFloat.TriuneWeekRollKills).HasValue)
                         player.SetProperty(PropertyFloat.TriuneWeekRollKills, 0);
+                    player.SetProperty(PropertyInt64.TriuneWeekTier, killTier);   // the new week belongs to this tier
+                    player.SetProperty(PropertyInt64.TriuneWeekStart, weekStart);
                     full = true;   // a new week: the reset time moves on
+                }
+                // the week's counts belong to the highest own tier reached this week (2026-12-06): a kill at a higher own tier (a
+                // gate passed, a zone tier switched on) starts them again at 0, so kills at a lower tier use up none of its bands.
+                // A kill at a lower own tier (a zone tier switched off) runs on in the same count under the higher tier, so a tier
+                // switched off and on again gives no second set of bands (WeekCountCarriesTo). A count stored before this had no
+                // tier: it is taken as this tier's (no reset - nobody gets a fresh week from the update)
+                var weekTier = player.GetProperty(PropertyInt64.TriuneWeekTier);
+                if (!weekTier.HasValue || !WeekCountCarriesTo(weekTier.Value, killTier))
+                {
+                    if (weekTier.HasValue)
+                    {
+                        kills = 0;
+                        // stored with the tier: a save between here and the count below never pairs the new tier with the old count
+                        player.SetProperty(PropertyFloat.TriuneWeekKills, 0);
+                        if (player.GetProperty(PropertyFloat.TriuneWeekRollKills).HasValue)
+                            player.SetProperty(PropertyFloat.TriuneWeekRollKills, 0);
+                    }
+                    player.SetProperty(PropertyInt64.TriuneWeekTier, killTier);
+                    full = true;
                 }
 
                 var value = RewardValue(row, kills);
@@ -1132,7 +1177,7 @@ namespace ACE.Server.Managers.ZoneControl
             var roll = pool && rollAny;
             var rollBands = rollAny && !pool;
             // the T11-T14 kill roll's kills count on their own (they use up no band): the card's count and pace read those
-            var kills = (long)Math.Floor(roll ? WeekRollKills(player, cfg) : WeekKills(player, cfg));
+            var kills = (long)Math.Floor(roll ? WeekRollKills(player, cfg, own) : WeekKills(player, cfg, own));
             var values = new Dictionary<PropertyInt64, long> { [PropertyInt64.AugHuntWeekKills] = kills };
             var schools = row != null && row.Points > 0 && SchoolGems.GemsDropAt(cfg, own) && !AugMove.AwaitsMove(player);
             // the T15+ attack-skill pace: also with C/I/L full (owner 2026-11-30), only while a skill sits from the floor up to
@@ -1423,7 +1468,7 @@ namespace ACE.Server.Managers.ZoneControl
             // rewards for them, the roll for the attack skills only
             if (on && CilOnBands(row))
             {
-                var wkC = WeekKills(player, cfg);
+                var wkC = WeekKills(player, cfg, own);
                 var c1 = Math.Ceiling(Band1Kills(row));   // whole kills (the same ends the card shows)
                 var c2 = Math.Ceiling(Band1Kills(row) + Band2Kills(row));
                 var openC = AugRoll.OpenMask(player, cfg, own);
@@ -1450,7 +1495,7 @@ namespace ACE.Server.Managers.ZoneControl
             // the T15+ kill roll (2026-11-28 step 2): the same roll inside the two weekly bands, no attack-skill floor
             if (on && AugRoll.IsOn(row))
             {
-                var wk = WeekKills(player, cfg);
+                var wk = WeekKills(player, cfg, own);
                 var r1 = Math.Ceiling(Band1Kills(row));   // whole kills (the same ends the card shows)
                 var r2 = Math.Ceiling(Band1Kills(row) + Band2Kills(row));
                 var second = row.RollOdds2 >= 1;
@@ -1483,7 +1528,7 @@ namespace ACE.Server.Managers.ZoneControl
                 : on ? "  Each reward adds 1 to Creature, Item or Life at random."
                 : "  " + schoolLine);
 
-            var kills = WeekKills(player, cfg);
+            var kills = WeekKills(player, cfg, own);
             var b1 = Math.Ceiling(Band1Kills(row));   // whole kills (the same ends the card shows)
             var b2 = Math.Ceiling(Band1Kills(row) + Band2Kills(row));
             lines.Add($"  Kills this week: {kills:N0}");

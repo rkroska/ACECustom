@@ -268,6 +268,18 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Week_Count_Belongs_To_The_Highest_Tier_So_Moving_Up_Starts_The_Bands_Whole()
+        {
+            // 2026-12-06: T15 kills made earlier in the week must not use up any of the T16 bands
+            Assert.IsTrue(TriuneEarning.WeekCountCarriesTo(16, 16), "the same tier: the count runs on");
+            Assert.IsFalse(TriuneEarning.WeekCountCarriesTo(15, 16), "moved up: T16 starts at 0");
+            Assert.IsFalse(TriuneEarning.WeekCountCarriesTo(14, 15), "from the T11-T14 roll into the T15 bands");
+            // a T16 zone switched off and on again mid-week: the T15 kills in between run on in the T16 count, and back at T16
+            // there is no second set of bands
+            Assert.IsTrue(TriuneEarning.WeekCountCarriesTo(16, 15), "moved down: the same count runs on");
+        }
+
+        [TestMethod]
         public void Reset_Hour_In_A_Fall_Back_Overlap_Turns_At_The_First_One_And_Never_In_The_Future()
         {
             var tz = Eastern();
