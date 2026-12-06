@@ -262,7 +262,7 @@ namespace ACE.Server.Controllers
 
         /// <summary>
         /// The luminance one kill is worth at a tier, by monster rank, as the kill code reads it (Creature_Death: the zone's lum_award
-        /// replaces the monster's own value, 0 pays nothing). Null where the zone does not author a positive number, so the page can
+        /// replaces the monster's own value, 0 pays nothing). These are the TIER DEFAULT numbers (a zone or monster override can change the payout). Null where the default has no positive number, so the page can
         /// leave it out. This is the whole pot before damage shares, the tier dip and a player's own bonuses.
         /// </summary>
         private static object KillLum(int tier)

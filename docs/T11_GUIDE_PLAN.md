@@ -50,13 +50,13 @@ feature/t11-guide. Anything not confirmed is marked **unconfirmed**. Numbers tha
 - Zone Control rewrites the monsters there per tier and per rank (regular, leader, boss): health, damage, rewards.
 - **Hit rule:** to hit a tier's monsters you need all of its Creature / Item / Life numbers (live: `features.hitGate`);
   otherwise every attack misses and the game says which aug is short.
-- **Pay tier:** the highest tier where you also meet its Enlightenment. Coins, kill tasks, bounties, hunting augs, rares.
+- **Pay tier:** the highest tier where you also meet its Enlightenment. Coins, kill tasks, bounties, hunting augs, rares. The pay tier is also limited to the highest enabled zone (a T15 player with only T14 zones open is paid as T14, so a T14 kill gets full credit).
 - **Loot:** per-tier bags, charms, essences and rares (the gear section of the page).
 - Monster names and layout inside the zones: **unconfirmed** (not read for this sheet).
 
 ## d) Luminance, coins, tier dip
 
-- Luminance per kill: the zone's `lum_award` by rank, read live as `tiers[].killLum` (null = pays none). Not read from
+- Luminance per kill: the zone's `lum_award` by rank, read live as `tiers[].killLum` (null = no positive tier-default number; a zone or monster override, or the monster's own value, can still pay luminance). Not read from
   the local DB here (the local server runs an older tree), so no values are quoted in this sheet.
   The luminance bank cap (`zc_lum_bank_max_tier`) is on a different branch and not on this one: **not shown**.
 - Coins: `coinsPerKill` by tier, with the coin-hour slowdown (`prestigeCoins.falloff`).

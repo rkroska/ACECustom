@@ -562,13 +562,13 @@ function PayStep({ data }: { data: TierGuideData }) {
       )}
       {lumRows.length > 0 && (
         <>
-          <p><b>Luminance:</b> kills also pay luminance, by tier and kind of monster. Each number is the whole pot for one kill. Everyone who damaged it gets a share, and your own bonuses apply on top.
+          <p><b>Luminance:</b> kills also pay luminance, by tier and kind of monster. These are the tier's standard numbers; a zone or a single monster can be set differently, so the real payout can vary. Each number is the whole pot for one kill. Everyone who damaged it gets a share, and your own bonuses apply on top.
             {data.features.tierDipXp ? ' Hunting below your tier cuts your share.' : ''}</p>
           <Table head={['Zone tier', ...cols.map(k => names[k])]}
             rows={lumRows.map(t => [<b key="t">T{t.tier}</b>, ...cols.map(k => (t.killLum[k] ? num(t.killLum[k] as number) : '-'))])} />
         </>
       )}
-      {data.augs.gemsAsLoot && (
+      {data.augs.gemsAsLoot && data.tiers.some(t => t.augs.mode !== 'off') && (
         <p>
           <b>Aug gems:</b> sometimes the corpse holds an aug gem. This is not a portal gem. It gives +1 to one of your augs, and only the player who earned it can use it
           (it goes to whoever did the most damage). Use it from your pack, or type <Cmd>/usegems</Cmd> to use them all.
@@ -585,7 +585,7 @@ function ClimbStep({ data }: { data: TierGuideData }) {
     <Section id="t11-climb" step={4} title="Moving up">
       {t2 && (
         <p>
-          The envoy for the next tier stands inside the tier you are in: the T{t2.tier} envoy is in the T{data.firstTier} zone, and so on up. Same name, same deal. Reach T{t2.tier}'s numbers
+          The envoy for the next tier stands inside the tier you are in: the T{t2.tier} envoy is in the T{data.firstTier} zone, and the same goes for each tier that has an envoy. Same name, same deal. Reach T{t2.tier}'s numbers
           ({augsOf(t2)}) and you get the T{t2.tier} portal gem. The envoy on the beach island only handles T{data.firstTier}.
         </p>
       )}
