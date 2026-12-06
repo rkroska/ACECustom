@@ -54,7 +54,9 @@ function udpCheck(host: string, port: number, timeoutMs = 6000): Promise<UdpResu
     let settled = false
     let pc: RTCPeerConnection
     try {
-      pc = new RTCPeerConnection({ iceServers: [{ urls: `stun:${host}:${port}` }] })
+      // an IPv6 address needs brackets in a stun: address
+      const stunHost = host.includes(':') && !host.startsWith('[') ? `[${host}]` : host
+      pc = new RTCPeerConnection({ iceServers: [{ urls: `stun:${stunHost}:${port}` }] })
     } catch {
       resolve({ state: 'unsupported' })
       return

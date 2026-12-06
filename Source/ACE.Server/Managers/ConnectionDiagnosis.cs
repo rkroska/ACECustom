@@ -14,7 +14,8 @@ namespace ACE.Server.Managers
     ///   yet" and the plain list, never a guess.
     /// - Every finding lists the evidence it rests on, so a player or staff member can check it.
     /// - Steps are only simple, undoable things on the player's own side (close the game, restart the router, VPN off,
-    ///   plugins off, repair game files). Never router/Windows settings, never deleting files, never passwords.
+    ///   plugins off, repair game files). Never router/Windows settings, never deleting files. Passwords are never asked
+    ///   for or handled here; only the wrong-password finding mentions them (check the saved one, or change your own).
     /// - Never blame the player when the server-side evidence says many players were hit at once.
     /// - Pure and read-only: no database, no sessions, no admin actions. All text is plain ASCII.
     /// </summary>
