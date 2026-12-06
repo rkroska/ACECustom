@@ -519,6 +519,10 @@ namespace ACE.Server.Command.Handlers
             var owedLine = ACE.Server.Managers.ZoneControl.AugGems.OwedLine(player);
             if (owedLine != null)
                 Say(owedLine);
+            // gems that would finish a tier make the player that tier for pay (owner 2026-12-05): say so, and how to fight there
+            var payLine = ACE.Server.Managers.ZoneControl.AugGems.PayTierLine(player);
+            if (payLine != null)
+                Say(payLine);
         }
 
         [CommandHandler("augs", AccessLevel.Player, CommandHandlerFlag.None, "Shows your augmentations and this week's hunting rewards", "")]
