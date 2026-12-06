@@ -485,7 +485,7 @@ function StartHere({ data }: { data: TierGuideData }) {
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        {STEPS.map((s, i) => (
+        {STEPS.filter(s => t1 || (s.id !== 't11-enter' && s.id !== 't11-gem')).map((s, i) => (
           <button key={s.id} type="button" onClick={() => goTo(s.id)}
             className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-[13px] font-bold border border-violet-500/40 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20">
             <span className="w-5 h-5 rounded-full bg-violet-500/30 text-[11px] font-black flex items-center justify-center">{i + 1}</span>
