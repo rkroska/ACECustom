@@ -1152,10 +1152,6 @@ namespace ACE.Server.Managers.ZoneControl
             return weights.Count - 1;                                 // floating-point tail guard
         }
 
-        /// <summary>The floor's top-up gate: every WonT condition EXCEPT the random roll - the
-        /// card is enabled, its chance is authored, and the effective chance at this tier is above
-        /// zero. Forcing on a line that could never have won on its own would turn the floor into
-        /// a silent enable switch.</summary>
         /// <summary>
         /// A modifier count bound (weapon_modifier_cap / _min, armor_modifier_cap / _min) at a tier, null when unset (uncapped /
         /// no floor). AwayFromZero so the half-steps climb early (3->6 anchors: 4 at T14, 5 at T18, 6 at T23) instead of
@@ -1164,6 +1160,10 @@ namespace ACE.Server.Managers.ZoneControl
         internal static int? BoundAt(EvaluatedProfile p, string stat, int tier)
             => p == null || !p.Has(stat) ? null : Math.Max(0, (int)Math.Round(p.GetT(stat, 0.0, tier), MidpointRounding.AwayFromZero));
 
+        /// <summary>The floor's top-up gate: every WonT condition EXCEPT the random roll - the
+        /// card is enabled, its chance is authored, and the effective chance at this tier is above
+        /// zero. Forcing on a line that could never have won on its own would turn the floor into
+        /// a silent enable switch.</summary>
         internal static bool CouldWinT(EvaluatedProfile p, string chanceStat, int tier)
             => p.WeaponCardEnabled(chanceStat) && p.Has(chanceStat)
                 && Math.Clamp(p.GetT(chanceStat, 0.0, tier), 0.0, 1.0) > 0;

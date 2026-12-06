@@ -40,6 +40,9 @@ namespace ACE.Server.Controllers
         /// <summary>A world-DB read per call (vendors, bounty weenies), so the answer is kept for a minute.</summary>
         private static readonly TimeSpan GearCacheFor = TimeSpan.FromMinutes(1);
 
+        /// <summary>The oldest answer still served while rebuilds keep failing; past this the page gets a 503 rather than old numbers.</summary>
+        private static readonly TimeSpan GearStaleFor = TimeSpan.FromMinutes(5);
+
         /// <summary>After a failed build, no new one starts for this long (a stale answer is served, or a 503).</summary>
         private static readonly TimeSpan GearRetryAfter = TimeSpan.FromSeconds(15);
 
@@ -81,7 +84,7 @@ namespace ACE.Server.Controllers
                 var coolingDown = DateTime.UtcNow - gearFailedAt < GearRetryAfter;
                 if (gearBuild == null && !coolingDown)
                     gearBuild = StartGearBuild();
-                if (gearCache != null)
+                if (gearCache != null && DateTime.UtcNow - gearCachedAt <= GearStaleFor)
                     return Ok(gearCache);          // stale beats waiting: the refresh lands for the next request
                 waitFor = gearBuild;
             }
@@ -91,7 +94,7 @@ namespace ACE.Server.Controllers
                 await Task.WhenAny(waitFor, Task.Delay(GearFirstBuildWait));
             lock (GearLock)
             {
-                if (gearCache != null)
+                if (gearCache != null && DateTime.UtcNow - gearCachedAt <= GearStaleFor)
                     return Ok(gearCache);
             }
             return StatusCode(503, new { message = "The guide's numbers are not ready yet. Try again in a moment." });
@@ -114,11 +117,14 @@ namespace ACE.Server.Controllers
 
         private static double? Round(double v, int digits = 3) => double.IsFinite(v) ? Math.Round(v, digits) : null;
 
+        /// <summary>The value unchanged, or null when it is NaN or Infinity (JSON cannot carry those: one bad number would fail every request).</summary>
+        private static double? Finite(double v) => double.IsFinite(v) ? v : null;
+
         /// <summary>A card's chance at each tier, 0 where it is off or unauthored (the drop code's CouldWinT test).</summary>
         private static List<double?> ChanceRow(List<(int Tier, EvaluatedProfile P)> tiers, string chanceStat)
             => tiers.Select(x => ZoneLootMutator.CouldWinT(x.P, chanceStat, x.Tier)
                 // not rounded: a tiny chase chance must not read as never
-                ? (double?)Math.Clamp(x.P.GetT(chanceStat, 0.0, x.Tier), 0.0, 1.0) : 0.0).ToList();
+                ? Finite(Math.Clamp(x.P.GetT(chanceStat, 0.0, x.Tier), 0.0, 1.0)) : 0.0).ToList();
 
         private static object Card(List<(int Tier, EvaluatedProfile P)> tiers, string key, string name, string on, string unit,
             string chanceStat, Func<EvaluatedProfile, int, (double Lo, double Hi)> band, string what, List<string> whatByTier = null)
@@ -247,8 +253,8 @@ namespace ACE.Server.Controllers
                         // Always lines roll on their own, outside the line count; the others share the count below
                         always = d.Class == ZoneModifiers.ModifierClass.Always,
                         chance,
-                        min = bands.Select(b => Math.Min(b.Item1, b.Item2)).ToList(),
-                        max = bands.Select(b => Math.Max(b.Item1, b.Item2)).ToList(),
+                        min = bands.Select(b => Finite(Math.Min(b.Item1, b.Item2))).ToList(),
+                        max = bands.Select(b => Finite(Math.Max(b.Item1, b.Item2))).ToList(),
                     };
                 })
                 .Where(l => l.chance.Any(c => c > 0))
@@ -412,7 +418,7 @@ namespace ACE.Server.Controllers
                     {
                         name = RoomAssignManager.ItemName(b.Wcid),
                         share = b.W / total,
-                        what = BagText.TryGetValue(b.Wcid, out var text) ? Fill(text) : "",
+                        what = BagText.TryGetValue(b.Wcid, out var text) ? Fill(text) : "See the bag's own description in game.",
                     }).ToList()));
                 }
 
