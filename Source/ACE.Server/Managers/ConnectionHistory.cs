@@ -365,15 +365,33 @@ namespace ACE.Server.Managers
 
                 var kind = ClassifyEnd(reasonName, extraReason);
                 var hasAccount = accountId != 0;
-                if (!hasAccount && (string.IsNullOrEmpty(ip) || !ShouldStoreIpOnly(lastIpOnly, ip, kind, DateTime.UtcNow, IpOnlyRepeatWindow)))
-                    return;
+                // the repeat-window stamp is taken before the row is queued: remember it so a dropped row gives it back
+                string stampKey = null;
+                if (!hasAccount)
+                {
+                    if (string.IsNullOrEmpty(ip) || !ShouldStoreIpOnly(lastIpOnly, ip, kind, DateTime.UtcNow, IpOnlyRepeatWindow))
+                        return;
+                    stampKey = ip + "|" + kind;
+                }
+                var detail = Truncate(extraReason, 255);
                 // wrong-password rows carry the account (Session.RefusedAccountId) but no login cost limits them: one per account
-                // per address per minute, so repeated guessing can't flood the owner's history
-                if (hasAccount && kind == "NotAuthorizedPasswordMismatch"
-                    && !ShouldStoreIpOnly(lastIpOnly, $"acct:{accountId}:{ip}", kind, DateTime.UtcNow, FloodRepeatWindow))
-                    return;
+                // per address per minute, and a few per account per minute across all addresses, so repeated guessing (from
+                // one address or many) can't flood the owner's history
+                if (hasAccount && kind == "NotAuthorizedPasswordMismatch")
+                {
+                    if (!ShouldStoreIpOnly(lastIpOnly, $"acct:{accountId}:{ip}", kind, DateTime.UtcNow, FloodRepeatWindow))
+                        return;
+                    stampKey = $"acct:{accountId}:{ip}|{kind}";
+                    if (!AllowPasswordRow(accountId, DateTime.UtcNow, out var suppressed))
+                    {
+                        lastIpOnly.TryRemove(stampKey, out _);
+                        return;
+                    }
+                    if (suppressed > 0)
+                        detail = Truncate($"{extraReason} (+{suppressed} more wrong-password attempts in the previous minute not listed)", 255);
+                }
 
-                Enqueue(new Event
+                if (!Enqueue(new Event
                 {
                     Utc = DateTime.UtcNow,
                     Kind = kind,
@@ -381,11 +399,12 @@ namespace ACE.Server.Managers
                     AccountName = hasAccount ? accountName : null,
                     CharacterName = hasAccount ? characterName : null,
                     Ip = ip,
-                    Detail = Truncate(extraReason, 255),
+                    Detail = detail,
                     Port = port,
                     Connected = connected,
                     EnteredWorld = enteredWorld,
-                });
+                }) && stampKey != null)
+                    lastIpOnly.TryRemove(stampKey, out _);
             }
             catch (Exception ex)
             {
@@ -414,7 +433,8 @@ namespace ACE.Server.Managers
                     return;
                 if (!ShouldStoreIpOnly(lastFlood, accountId.ToString(), KindRetransmitFlood, DateTime.UtcNow, FloodRepeatWindow))
                     return;
-                Enqueue(new Event { Utc = DateTime.UtcNow, Kind = KindRetransmitFlood, AccountId = accountId, AccountName = accountName, CharacterName = characterName, Ip = ip, Detail = Truncate(detail, 255), Port = port, Connected = true });
+                if (!Enqueue(new Event { Utc = DateTime.UtcNow, Kind = KindRetransmitFlood, AccountId = accountId, AccountName = accountName, CharacterName = characterName, Ip = ip, Detail = Truncate(detail, 255), Port = port, Connected = true }))
+                    lastFlood.TryRemove(accountId.ToString() + "|" + KindRetransmitFlood, out _);   // dropped: give the stamp back
             }
             catch (Exception ex)
             {
@@ -442,11 +462,41 @@ namespace ACE.Server.Managers
                 log.Warn($"[CONNECTION HISTORY] {queue.Count} events not written at shutdown.");
         }
 
-        private static void Enqueue(Event e)
+        /// <summary>Queues the event; false if it was dropped (the database is far behind).</summary>
+        private static bool Enqueue(Event e)
         {
             if (queue.Count >= MaxQueue)
-                return;   // the database is far behind: drop rather than grow without bound
+                return false;   // drop rather than grow without bound
             queue.Enqueue(e);
+            return true;
+        }
+
+        private const int PasswordRowsPerAccountPerMinute = 5;
+        private static readonly Dictionary<uint, (DateTime Start, int Stored, int Suppressed)> passwordRows = new Dictionary<uint, (DateTime, int, int)>();
+
+        /// <summary>
+        /// Wrong-password rows per account across all addresses. False once the account has used its rows for the minute;
+        /// <paramref name="suppressedBefore"/> is how many were skipped in the minute that just ended.
+        /// </summary>
+        private static bool AllowPasswordRow(uint accountId, DateTime nowUtc, out int suppressedBefore)
+        {
+            lock (passwordRows)
+            {
+                suppressedBefore = 0;
+                if (!passwordRows.TryGetValue(accountId, out var e) || nowUtc - e.Start >= FloodRepeatWindow)
+                {
+                    suppressedBefore = e.Suppressed;
+                    passwordRows[accountId] = (nowUtc, 1, 0);
+                    return true;
+                }
+                if (e.Stored >= PasswordRowsPerAccountPerMinute)
+                {
+                    passwordRows[accountId] = (e.Start, e.Stored, e.Suppressed + 1);
+                    return false;
+                }
+                passwordRows[accountId] = (e.Start, e.Stored + 1, e.Suppressed);
+                return true;
+            }
         }
 
         private static string Truncate(string s, int max) => s == null ? null : s.Length <= max ? s : s.Substring(0, max);
@@ -493,6 +543,15 @@ namespace ACE.Server.Managers
                 foreach (var kv in lastFlood)
                     if (now - kv.Value > FloodRepeatWindow)
                         lastFlood.TryRemove(kv);
+                lock (passwordRows)
+                {
+                    var old = new List<uint>();
+                    foreach (var kv in passwordRows)
+                        if (now - kv.Value.Start > TimeSpan.FromMinutes(10))
+                            old.Add(kv.Key);
+                    foreach (var id in old)
+                        passwordRows.Remove(id);
+                }
 
                 if (now - lastCleanup > TimeSpan.FromDays(1))
                 {
@@ -645,11 +704,11 @@ namespace ACE.Server.Managers
         /// the two times, leaving out the minutes around server starts, when every reconnecting game logs some. Many at once
         /// means the server or the route to it, not one player's router. A count only.
         /// </summary>
-        public static int OtherIpsWithFailedHandshake(DateTime fromUtc, DateTime toUtc, IReadOnlyCollection<string> excludeIps,
+        public static int? OtherIpsWithFailedHandshake(DateTime fromUtc, DateTime toUtc, IReadOnlyCollection<string> excludeIps,
             IReadOnlyCollection<DateTime> serverStarts, TimeSpan restartNear)
         {
             if (!hasNewColumns)
-                return 0;   // no Connected flag stored: a failed handshake can't be told from any other row
+                return null;   // no Connected flag stored: unavailable, not zero (a zero would read as 'nobody else is failing')
             using var context = new ShardDbContext();
             var conn = context.Database.GetDbConnection();
             conn.Open();
