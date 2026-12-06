@@ -195,9 +195,11 @@ namespace ACE.Server.Mods
                 {
                     DisposeInstance();
                 }
-                catch (TypeInitializationException ex)
+                catch (Exception ex)
                 {
+                    // A mod whose Stop throws is still disabled; it must not stay Active or be disposed twice
                     ModManager.Log($"Failed to dispose {FolderName}: {ex.Message}", ModManager.LogLevel.Error);
+                    Instance = null;
                 }
                 Status = ModStatus.Inactive;
             }

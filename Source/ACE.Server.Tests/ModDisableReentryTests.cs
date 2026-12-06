@@ -34,9 +34,20 @@ namespace ACE.Server.Tests
             }
         }
 
+        private static MasterConfiguration _savedConfig;
+
+        [ClassCleanup]
+        public static void ClassCleanup()
+        {
+            // ConfigManager.Config has no public setter
+            if (_savedConfig != null)
+                ConfigManager.Initialize(_savedConfig);
+        }
+
         [ClassInitialize]
         public static void ClassInit(TestContext context)
         {
+            _savedConfig = ConfigManager.Config;
             // ModManager reads the mods directory from the config when first used
             ConfigManager.Initialize(new MasterConfiguration
             {
@@ -56,7 +67,7 @@ namespace ACE.Server.Tests
             try
             {
                 try { container.Disable(); }
-                catch (InvalidOperationException) { /* the mod's own failure may surface once */ }
+                catch (InvalidOperationException) { /* tolerated if it ever surfaces */ }
 
                 Assert.AreEqual(1, mod.Disposes);
             }
