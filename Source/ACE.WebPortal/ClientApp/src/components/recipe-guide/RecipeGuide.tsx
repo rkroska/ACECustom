@@ -60,8 +60,11 @@ export default function RecipeGuide() {
 
   return (
     <div ref={scroller} className="absolute inset-0 bg-neutral-950 text-neutral-200 overflow-y-auto overflow-x-hidden p-3 sm:p-4 md:p-8 font-sans selection:bg-amber-500/30">
-      <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full bg-amber-500/10 blur-[120px] pointer-events-none" />
-      <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full bg-sky-500/10 blur-[120px] pointer-events-none" />
+      {/* Clipped, so the glow cannot make the page scroll sideways (focus can scroll an overflow-x-hidden box) */}
+      <div className="absolute inset-0 overflow-hidden pointer-events-none">
+        <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full bg-amber-500/10 blur-[120px]" />
+        <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full bg-sky-500/10 blur-[120px]" />
+      </div>
 
       <div className="max-w-5xl mx-auto space-y-5 relative z-10">
         <header className="flex items-center gap-3 sm:gap-4 border-b border-neutral-800/80 pb-4">
