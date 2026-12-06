@@ -185,15 +185,19 @@ namespace ACE.Server.Network
             return entry.Count <= MaxPerWindow;
         }
 
-        // one receive loop runs at a time, so plain fields are enough here
+        // a restarted responder can overlap the old receive loop for a moment, so the shared counter is serialized
+        private static readonly object globalSync = new object();
         private static bool AllowGlobal(DateTime now)
         {
-            if (now - secondStart >= TimeSpan.FromSeconds(1))
+            lock (globalSync)
             {
-                secondStart = now;
-                repliesThisSecond = 0;
+                if (now - secondStart >= TimeSpan.FromSeconds(1))
+                {
+                    secondStart = now;
+                    repliesThisSecond = 0;
+                }
+                return ++repliesThisSecond <= MaxRepliesPerSecond;
             }
-            return ++repliesThisSecond <= MaxRepliesPerSecond;
         }
 
         /// <summary>

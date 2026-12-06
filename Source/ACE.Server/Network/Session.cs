@@ -42,7 +42,13 @@ namespace ACE.Server.Network
         public bool HandshakeCompleted { get; set; }
 
         /// <summary>When the handshake completed (Connection History: was this connection up during another's failures).</summary>
-        public DateTime? HandshakeCompletedUtc { get; set; }
+        public DateTime? HandshakeCompletedUtc
+        {
+            // written by the network thread, read by portal requests: one atomic value, never a half-written date
+            get { var ticks = Volatile.Read(ref handshakeCompletedTicks); return ticks == 0 ? null : new DateTime(ticks, DateTimeKind.Utc); }
+            set { Volatile.Write(ref handshakeCompletedTicks, value.HasValue ? value.Value.ToUniversalTime().Ticks : 0); }
+        }
+        private long handshakeCompletedTicks;
 
         /// <summary>
         /// A login refused for a wrong password never gets SetAccount, so its session-end row would carry no account and the
