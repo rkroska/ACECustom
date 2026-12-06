@@ -13,6 +13,10 @@ feature/t11-guide. Anything not confirmed is marked **unconfirmed**. Numbers tha
   The T11 envoy stands in the normal world (no variation). The T12 envoy stands in variation 11 (inside the T11
   zone), T13 in variation 12, T14 in 13, T15 in 14, T16 in 15, T17 in 16. So you meet each next envoy inside the
   tier below.
+- **Finding it.** Tou-Tou is the beach town on the east coast. Computed from landblock F559 local (170.1, 81.8): about
+  30.5 S, 94.7 E. 15 m from the town Fountain and Pool; the Leather Crafter (30 m), Royal Guards (35-45 m) and a
+  "Portal to Town Network" (32 m) are nearby. How a new player first reaches Tou-Tou: **unconfirmed**, the page gives no route.
+- `/aug` prints three lines: "Creature: N", "Item: N", "Life: N" (PlayerCommands.cs). The chat line for a coin payout: **unconfirmed**.
 - **What the envoy checks.** Creature / Item / Life aug counts (T11 4,000 / 2,000 / 2,000, T12 4,500 / 2,500 /
   2,500, ...). From T13 also Enlightenment (T13 200, T14 250, T15 300, T16 325, the same numbers as
   `TierHitGate.MinEnlightenment`). T11 and T12 ask no Enlightenment. No level requirement and no fee were found on the

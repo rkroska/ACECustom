@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import { Activity, AlertTriangle, ChevronDown, Crosshair, HelpCircle, Mountain } from 'lucide-react'
+import { Activity, AlertTriangle, ChevronDown, Crosshair, HelpCircle, MapPin, Mountain } from 'lucide-react'
 import { Cmd, Disabled } from '../pet-guide/ui'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../store/useAuthStore'
@@ -276,15 +276,20 @@ function Guide({ data }: { data: TierGuideData }) {
   return (
     <>
       <StartHere data={data} />
-      <div id="t11-check" className="scroll-mt-4"><TierChecker data={data} /></div>
-      <GetIn data={data} />
-      <FirstGem data={data} />
-      <PayStep data={data} />
-      <ClimbStep data={data} />
-      <WhereNext data={data} />
+      <StepOne data={data} checker={<TierChecker data={data} />} />
+      <StepTwo data={data} />
+      <StepThree data={data} />
+      <StepFour data={data} />
+      <StepFive data={data} />
+      <ReferenceDivider />
+      <AllTiers data={data} />
 
       <div className="space-y-3">
         <h2 className="text-lg font-black text-white flex items-center gap-2"><HelpCircle className="w-5 h-5 text-violet-300" /> Reference: common questions</h2>
+
+        <Question q="How do I get augs past T10?" numbers={<AugTable data={data} />}>
+          <AugAnswer data={data} />
+        </Question>
 
         <Question q="Why do my attacks keep missing?"
           numbers={<TierTable data={data} />}>
@@ -456,52 +461,68 @@ function AugTable({ data }: { data: TierGuideData }) {
   )
 }
 
-// ---- the journey: one scroll, five steps ---------------------------------------------------------
+// ---- the journey: five steps, then a hard line, then reference ------------------------------------
 
 const STEPS: { id: string; label: string }[] = [
-  { id: 't11-enter', label: 'Get in' },
-  { id: 't11-gem', label: 'Your portal gem' },
-  { id: 't11-pay', label: 'What a kill pays' },
-  { id: 't11-climb', label: 'Moving up' },
-  { id: 't11-next', label: 'Where next' },
+  { id: 't11-s1', label: 'Check your augs' },
+  { id: 't11-s2', label: 'Find the envoy' },
+  { id: 't11-s3', label: 'Use your portal gem' },
+  { id: 't11-s4', label: 'Your first kills' },
+  { id: 't11-s5', label: 'Move up' },
 ]
 
 function goTo(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
-const augsOf = (t: TierRow) => `${num(t.creature)} Creature, ${num(t.item)} Item and ${num(t.life)} Life augs`
+function showAllTiers() {
+  const el = document.getElementById('t11-alltiers') as HTMLDetailsElement | null
+  if (!el) return
+  el.open = true
+  el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
 
-/** The one-sentence answer, then the five steps as jump buttons. */
-function StartHere({ data }: { data: TierGuideData }) {
-  const t1 = data.tiers[0]
+const augsOf = (t: TierRow) => `${num(t.creature)} Creature, ${num(t.item)} Item and ${num(t.life)} Life`
+
+/** What one kill pays in coins. A rate under one a kill reads as "per 100 kills" with the gap between coins beside it. */
+function coinsPerKillText(perKill: number): string {
+  if (!(perKill > 0)) return ''
+  if (perKill >= 1) return `${num(+perKill.toFixed(1))} per kill`
+  return `about ${num(+(perKill * 100).toFixed(1))} per 100 kills (one every ${num(Math.round(1 / perKill))} kills)`
+}
+
+function Do({ children }: { children: ReactNode }) {
   return (
-    <div className="bg-neutral-900/70 border border-neutral-800 rounded-2xl p-5 space-y-3">
-      <h2 className="text-lg font-black text-white">New to T{data.firstTier}? Start here.</h2>
-      {t1 && (
-        <p className="text-[14px] text-neutral-300 leading-relaxed">
-          Get your augs to <b>{augsOf(t1)}</b>, then talk to <b>Watch Envoy Sen Arau</b> on the Tou Tou beach island. That is the whole way in.
-          This page walks you through it, and every number is read from the server right now.
-        </p>
-      )}
-      <div className="flex flex-wrap gap-2">
-        {STEPS.filter(s => t1 || (s.id !== 't11-enter' && s.id !== 't11-gem')).map((s, i) => (
-          <button key={s.id} type="button" onClick={() => goTo(s.id)}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-[13px] font-bold border border-violet-500/40 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20">
-            <span className="w-5 h-5 rounded-full bg-violet-500/30 text-[11px] font-black flex items-center justify-center">{i + 1}</span>
-            {s.label}
-          </button>
-        ))}
-      </div>
+    <div className="flex gap-3 items-start bg-violet-500/10 border border-violet-500/30 rounded-xl px-4 py-3">
+      <span className="text-[10px] font-black uppercase tracking-widest text-violet-300 pt-1 shrink-0 w-14">Do this</span>
+      <div className="text-[14px] text-neutral-100">{children}</div>
+    </div>
+  )
+}
+
+function Worked({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex gap-3 items-start bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-3">
+      <span className="text-[10px] font-black uppercase tracking-widest text-emerald-300 pt-1 shrink-0 w-14">It worked</span>
+      <div className="text-[14px] text-neutral-100">{children}</div>
+    </div>
+  )
+}
+
+function Warning({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex gap-3 items-start bg-rose-500/10 border-2 border-rose-500/60 rounded-xl px-4 py-3">
+      <AlertTriangle className="w-5 h-5 text-rose-300 shrink-0 mt-0.5" />
+      <div className="text-[14px] text-rose-100"><b>Warning.</b> {children}</div>
     </div>
   )
 }
 
 function Section({ id, step, title, children }: { id: string; step: number; title: string; children: ReactNode }) {
   return (
-    <section id={id} className="space-y-3 scroll-mt-4">
+    <section id={id} className="space-y-3 scroll-mt-16">
       <h2 className="text-lg font-black text-white flex items-center gap-2">
-        <span className="w-6 h-6 rounded-full bg-violet-500/20 border border-violet-500/40 text-[11px] font-black flex items-center justify-center">{step}</span>
+        <span className="w-7 h-7 rounded-full bg-violet-500/20 border border-violet-500/40 text-[12px] font-black flex items-center justify-center">{step}</span>
         {title}
       </h2>
       <div className="bg-neutral-900/70 border border-neutral-800 rounded-2xl p-5 space-y-3 text-[14px] text-neutral-300 leading-relaxed">{children}</div>
@@ -509,116 +530,231 @@ function Section({ id, step, title, children }: { id: string; step: number; titl
   )
 }
 
-/** Step 1: how you get in. T11 asks no Enlightenment, so that cell and word only appear when the live number is above 0. */
-function GetIn({ data }: { data: TierGuideData }) {
+/** Title, one promise, the quick start for people who know, the four words, and the progress rail. */
+function StartHere({ data }: { data: TierGuideData }) {
+  const t1 = data.tiers[0]
+  const firstEnl = data.tiers.find(t => t.enlightenment > 0)
+  return (
+    <>
+      <div className="bg-neutral-900/70 border border-neutral-800 rounded-2xl p-5 space-y-3">
+        <h2 className="text-lg font-black text-white">From zero to your first T{data.firstTier} kill in five steps</h2>
+        <p className="text-[14px] text-neutral-300 leading-relaxed">Every number on this page is read from the server right now. You do not need to read the reference at the bottom to get started.</p>
+        {t1 && (
+          <details className="group border border-neutral-800 rounded-xl">
+            <summary className="cursor-pointer list-none px-4 py-2.5 text-[13px] font-bold text-violet-300 flex items-center justify-between">
+              Already know T{data.firstTier}+? Quick start
+              <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
+            </summary>
+            <p className="px-4 pb-3 text-[13px] text-neutral-300 leading-relaxed">
+              You need {augsOf(t1)} augs (<Cmd>/aug</Cmd>). Talk to Watch Envoy Sen Arau in Tou-Tou, about 30.5 S, 94.7 E, by the fountain. Use the portal gem.
+              {data.features.hitGate ? ' Short on any aug for a tier means every attack misses there.' : ''} The next envoy stands inside the tier below it.
+              {firstEnl ? <> Enlightenment is asked from T{firstEnl.tier}.</> : null} <button type="button" className="underline text-violet-300" onClick={showAllTiers}>All tiers</button>.
+            </p>
+          </details>
+        )}
+      </div>
+
+      <div className="bg-neutral-900/70 border border-neutral-800 rounded-2xl p-5 space-y-2">
+        <h2 className="text-[11px] font-black uppercase tracking-widest text-violet-300">Words you need</h2>
+        <ul className="space-y-1.5 text-[13px] text-neutral-300">
+          <li><b className="text-white">Aug:</b> a permanent upgrade to your character. You raise them with luminance and by hunting.</li>
+          <li><b className="text-white">Creature, Item and Life augs:</b> the three kinds that T{data.firstTier}+ counts. Type <Cmd>/aug</Cmd> in game to see how many of each you have.</li>
+          <li><b className="text-white">Tier (T{data.firstTier}, T{data.firstTier + 1}...):</b> a difficulty level of hunting area. A higher number means tougher monsters and better pay.</li>
+          {firstEnl && <li><b className="text-white">Enlightenment:</b> a separate number on your character. It only matters from T{firstEnl.tier}, so ignore it until then.</li>}
+        </ul>
+      </div>
+
+      <div className="sticky top-0 z-20 -mx-1 px-1 py-2 bg-neutral-950/90 backdrop-blur flex flex-wrap items-center gap-2">
+        {STEPS.map((s, i) => (
+          <button key={s.id} type="button" onClick={() => goTo(s.id)}
+            className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-[12px] font-bold border border-violet-500/40 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20">
+            <span className="w-5 h-5 rounded-full bg-violet-500/30 text-[11px] font-black flex items-center justify-center">{i + 1}</span>
+            <span className="hidden sm:inline">{s.label}</span>
+          </button>
+        ))}
+      </div>
+    </>
+  )
+}
+
+/** The one picture: each tier is the same Tou-Tou map; a portal gem moves you down one, and the next envoy is inside it. */
+function Ladder({ data }: { data: TierGuideData }) {
+  const [a, b] = [data.tiers[0], data.tiers[1]]
+  if (!a) return null
+  const box = (x: number, label: string, sub: string, shade: number, dim = false) => (
+    <g key={x} opacity={dim ? 0.45 : 1}>
+      <rect x={x} y={20} width={150} height={92} rx={12} fill={`rgba(139,92,246,${shade})`} stroke="rgb(139,92,246)" strokeOpacity={0.5} />
+      <path d={`M${x + 30} 82 q18 -34 40 -14 q22 -26 48 6 q-4 14 -28 14 h-50 z`} fill="rgba(255,255,255,0.14)" />
+      <text x={x + 75} y={42} textAnchor="middle" fill="#fff" fontSize="13" fontWeight="800">{label}</text>
+      <circle cx={x + 118} cy={62} r={5} fill="rgb(251,191,36)" />
+      <text x={x + 75} y={104} textAnchor="middle" fill="rgb(212,212,212)" fontSize="10">{sub}</text>
+    </g>
+  )
+  const arrow = (x: number, text: string) => (
+    <g key={x}>
+      <line x1={x} y1={66} x2={x + 56} y2={66} stroke="rgb(167,139,250)" strokeWidth={2} />
+      <path d={`M${x + 56} 66 l-8 -5 v10 z`} fill="rgb(167,139,250)" />
+      <text x={x + 28} y={56} textAnchor="middle" fill="rgb(196,181,253)" fontSize="9" fontWeight="700">portal gem</text>
+      <text x={x + 28} y={86} textAnchor="middle" fill="rgb(163,163,163)" fontSize="9">{text}</text>
+    </g>
+  )
+  return (
+    <div className="bg-neutral-900/70 border border-neutral-800 rounded-2xl p-4 space-y-2">
+      <svg viewBox="0 0 680 130" className="w-full h-auto" role="img"
+        aria-label="Each tier is the same Tou-Tou map. A portal gem from the envoy takes you into the next tier, and the envoy after that stands inside it.">
+        {box(4, 'Tou-Tou town', `envoy for T${a.tier}`, 0.12)}
+        {arrow(160, `${num(a.creature)} / ${num(a.item)} / ${num(a.life)}`)}
+        {box(224, `T${a.tier} zone`, b ? `envoy for T${b.tier} (inside)` : 'harder copy', 0.22)}
+        {b ? arrow(380, `${num(b.creature)} / ${num(b.item)} / ${num(b.life)}`) : null}
+        {b ? box(444, `T${b.tier} zone`, 'envoy for the next tier', 0.32) : null}
+      </svg>
+      <p className="text-[12px] text-neutral-400">Each tier is the same map as Tou-Tou, a harder copy. Gold dot: the envoy. Under each arrow: the Creature / Item / Life augs that portal gem asks for.</p>
+    </div>
+  )
+}
+
+/** Step 1: look up your numbers. The checker lives here, folded away, so it is met when someone knows what to type. */
+function StepOne({ data, checker }: { data: TierGuideData; checker: ReactNode }) {
   const t1 = data.tiers[0]
   if (!t1) return null
   return (
-    <Section id="t11-enter" step={1} title="Get in">
-      <p>
-        Go to the Tou Tou beach island and talk to <b>Watch Envoy Sen Arau</b>. The envoy checks your augs
-        {t1.enlightenment > 0 ? ' and your Enlightenment' : ''}. There is no level check and no fee. If you are short, the envoy tells you which aug to work on.
-      </p>
-      <Table head={['Tier', 'Creature augs', 'Item augs', 'Life augs', ...(t1.enlightenment > 0 ? ['Enlightenment'] : [])]}
+    <Section id="t11-s1" step={1} title="Check your augs">
+      <p>T{t1.tier} does not ask for a level. It asks for {t1.enlightenment > 0 ? 'four numbers' : 'three numbers'}.</p>
+      <Do>Type <Cmd>/aug</Cmd> in game. It prints <b>Creature</b>, <b>Item</b> and <b>Life</b>. Compare them with these:</Do>
+      <Table head={['Tier', 'Creature', 'Item', 'Life', ...(t1.enlightenment > 0 ? ['Enlightenment'] : [])]}
         rows={[[<b key="t">T{t1.tier}</b>, num(t1.creature), num(t1.item), num(t1.life), ...(t1.enlightenment > 0 ? [num(t1.enlightenment)] : [])]]} />
-      <p className="text-neutral-400">Type <Cmd>/aug</Cmd> in game to see your aug counts.</p>
+      <Worked>All three of your numbers are at or above these. Short on one? Raise that one first, then come back.</Worked>
+      <details className="group border border-neutral-800 rounded-xl">
+        <summary className="cursor-pointer list-none px-4 py-2.5 text-[13px] font-bold text-violet-300 flex items-center justify-between">
+          Check for me
+          <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
+        </summary>
+        <div className="p-3">{checker}</div>
+      </details>
     </Section>
   )
 }
 
-/** Step 2: the portal gem, kept apart from aug gems. */
-function FirstGem({ data }: { data: TierGuideData }) {
+/** Step 2: find the envoy, with the place to look. No route is given: none is confirmed. */
+function StepTwo({ data }: { data: TierGuideData }) {
   const t1 = data.tiers[0]
   if (!t1) return null
   return (
-    <Section id="t11-gem" step={2} title="Your portal gem">
-      <p>
-        When you pass, the envoy hands you a <b>portal gem</b>. Use it and you land on the Tou Tou beach inside the T{t1.tier} zone. The portal gem is bonded to you:
-        nobody else can use it, and the envoy will not give you a second while you carry one. <b>Portal gems never drop from monsters.</b> Only the envoy gives them.
-        Lost yours, or need another? Talk to the envoy again.
-      </p>
-      <p>
-        The T{t1.tier} zone is the same Tou Tou map you know, with tougher monsters: regular ones, leaders and bosses.
-        {data.features.hitGate ? ' You need all three of its aug numbers to hit them. If one is short, every attack misses, and the game tells you which aug it is.' : ''}
-      </p>
-      <p className="text-neutral-400">Type <Cmd>/tierdip</Cmd> to check your tier and what you are paid.</p>
+    <Section id="t11-s2" step={2} title="Find the envoy">
+      <Do>Go to Tou-Tou and talk to <b>Watch Envoy Sen Arau</b>.</Do>
+      <div className="grid sm:grid-cols-2 gap-3">
+        <div className="bg-neutral-950/50 border border-neutral-800 rounded-xl p-4 space-y-1 text-[13px]">
+          <div className="flex items-center gap-2 text-[11px] font-black uppercase tracking-widest text-amber-300"><MapPin className="w-4 h-4" /> Where to look</div>
+          <div><b className="text-white">Town:</b> Tou-Tou, the beach town on the east coast</div>
+          <div><b className="text-white">Coordinates:</b> about 30.5 S, 94.7 E</div>
+          <div><b className="text-white">Look for:</b> the town fountain and pool. The envoy stands a few steps away.</div>
+          <div className="text-neutral-400">Also close by: a Leather Crafter, Royal Guards, and a Portal to Town Network.</div>
+        </div>
+        <Ladder data={data} />
+      </div>
+      <Worked>The envoy hands you a <b>portal gem</b>. If you are short, the envoy names the aug you still need. There is no fee.</Worked>
     </Section>
   )
 }
 
-/** Step 3: coins, luminance by rank, and aug gems. Anything at 0 or off is left out. */
-function PayStep({ data }: { data: TierGuideData }) {
+/** Step 3: use the gem. The warning sits here, before the first fight. */
+function StepThree({ data }: { data: TierGuideData }) {
+  const t1 = data.tiers[0]
+  if (!t1) return null
+  return (
+    <Section id="t11-s3" step={3} title="Use your portal gem">
+      <p>A portal gem takes you into a tier's hunting area. Only the envoy gives them: they never drop from monsters, and nobody else can use yours. Lost yours? Talk to the envoy again.</p>
+      <Do>Open your pack and use the portal gem.</Do>
+      <Worked>You are standing on the Tou-Tou beach again, but the monsters are much tougher. This is the T{t1.tier} zone: the same map, a harder copy.</Worked>
+      {data.features.hitGate && (
+        <Warning>If even one of your three aug numbers is too low for a tier, every attack you make there misses. The game tells you which aug is short. Leave, raise it, and come back.</Warning>
+      )}
+    </Section>
+  )
+}
+
+/** Step 4: the first kills and what one pays. Anything at 0 or off is left out. */
+function StepFour({ data }: { data: TierGuideData }) {
   const pc = data.prestigeCoins
   const f = pc.falloff
   const t1 = data.tiers[0]
-  const lumRows = data.tiers.filter(t => t.killLum && (t.killLum.regular ?? 0) + (t.killLum.leader ?? 0) + (t.killLum.boss ?? 0) > 0)
-  const cols = (['regular', 'leader', 'boss'] as const).filter(k => lumRows.some(t => (t.killLum[k] ?? 0) > 0))
-  const names = { regular: 'Regular monster', leader: 'Leader', boss: 'Boss' }
+  const lum = t1?.killLum
+  const lumParts = lum ? ([['regular', 'regular'], ['leader', 'leader'], ['boss', 'boss']] as const).filter(([k]) => (lum[k] ?? 0) > 0) : []
   return (
-    <Section id="t11-pay" step={3} title="What a kill pays">
-      {t1 && t1.coinsPerKill > 0 && (
-        <p>Kills in a T{data.firstTier}+ zone pay <b>Prestige Coins</b> to the top damager (a pet's kill pays its owner): T{t1.tier} pays {coinRate(t1.coinsPerKill)}, and each tier up pays {pct(pc.tierStep - 1)} more.
-          {f.on && <> After <b>{num(f.start)} kills</b> in your coin hour (it starts at your first coin kill and lasts {num(pc.coinHourMinutes)} minutes) the pay slows down.</>}</p>
-      )}
-      {lumRows.length > 0 && (
-        <>
-          <p><b>Luminance:</b> kills also pay luminance, by tier and kind of monster. These are the tier's standard numbers; a zone or a single monster can be set differently, so the real payout can vary. Each number is the whole pot for one kill. Everyone who damaged it gets a share, and your own bonuses apply on top.
-            {data.features.tierDipXp ? ' Hunting below your tier cuts your share.' : ''}</p>
-          <Table head={['Zone tier', ...cols.map(k => names[k])]}
-            rows={lumRows.map(t => [<b key="t">T{t.tier}</b>, ...cols.map(k => (t.killLum[k] ? num(t.killLum[k] as number) : '-'))])} />
-        </>
+    <Section id="t11-s4" step={4} title="Your first kills">
+      <Do>Kill a regular monster and open the corpse.</Do>
+      <Worked>Your attacks hit and the monster goes down.</Worked>
+      {t1 && (t1.coinsPerKill > 0 || lumParts.length > 0) && (
+        <div className="bg-neutral-950/50 border border-neutral-800 rounded-xl p-4 space-y-1.5 text-[13px]">
+          <div className="text-[11px] font-black uppercase tracking-widest text-violet-300">Each T{t1.tier} kill pays</div>
+          {t1.coinsPerKill > 0 && <div><b className="text-white">Prestige Coins:</b> {coinsPerKillText(t1.coinsPerKill)}{f.on ? <>. After {num(f.start)} kills in one coin hour ({num(pc.coinHourMinutes)} minutes from your first coin kill) the pay slows down.</> : null}</div>}
+          {lumParts.length > 0 && <div><b className="text-white">Luminance:</b> {lumParts.map(([k, n]) => `${num(lum![k] as number)} for a ${n}`).join(', ')}. These are the tier's standard numbers; a zone or a single monster can differ. In a group it is shared by damage done.</div>}
+          <div className="text-neutral-400">Coins go to the top damager; a pet's kill pays its owner. Each tier up pays {pct(pc.tierStep - 1)} more coins.</div>
+        </div>
       )}
       {data.augs.gemsAsLoot && data.tiers.some(t => t.augs.mode !== 'off') && (
-        <p>
-          <b>Aug gems:</b> sometimes the corpse holds an aug gem. This is not a portal gem. It gives +1 to one of your augs, and only the player who earned it can use it
-          (it goes to whoever did the most damage). Use it from your pack, or type <Cmd>/usegems</Cmd> to use them all.
-        </p>
+        <p><b>Aug gems:</b> sometimes the corpse holds an aug gem. Use it to gain 1 aug, or type <Cmd>/usegems</Cmd> to use every aug gem you carry. It goes to whoever did the most damage, and only that player can use it. It has nothing to do with portal gems.</p>
       )}
     </Section>
   )
 }
 
-/** Step 4: how you climb. */
-function ClimbStep({ data }: { data: TierGuideData }) {
+/** Step 5: climbing. Only T11 and T12 are named here; the full table is in the reference. */
+function StepFive({ data }: { data: TierGuideData }) {
   const t2 = data.tiers[1]
-  return (
-    <Section id="t11-climb" step={4} title="Moving up">
-      {t2 && (
-        <p>
-          The envoy for the next tier stands inside the tier you are in: the T{t2.tier} envoy is in the T{data.firstTier} zone, and the same goes for each tier that has an envoy. Same name, same deal. Reach T{t2.tier}'s numbers
-          ({augsOf(t2)}) and you get the T{t2.tier} portal gem. The envoy on the beach island only handles T{data.firstTier}.
-        </p>
-      )}
-      <p>
-        {data.features.hitGate ? "If you are short on any of a tier's augs, every attack you make there misses. " : ''}
-        Hunt your own tier{data.features.tierDip ? <>: each tier below your own pays {pct(data.tierDip.step)} less{data.tierDip.floor > 0 ? <> (down to {pct(data.tierDip.floor)})</> : null}</> : null}, and hunting augs only come from your own tier.
-      </p>
-      {data.features.t10Dip && (
-        <p>Thaelaryn Island (T10) pays T{data.firstTier}+ characters less kill XP and luminance: {data.t10Dip.table.filter(r => r.tier <= Math.max(data.firstTier, data.t10Dip.maxTier)).map(r => `T${r.tier} keeps ${pct(r.keep)}`).join(', ')}.</p>
-      )}
-      <TierTable data={data} />
-      <Question q="How do I get augs past T10?" numbers={<AugTable data={data} />}>
-        <AugAnswer data={data} />
-      </Question>
-    </Section>
-  )
-}
-
-/** Step 5: Enlightenment and the pay tier, and where the rest of the guide is. */
-function WhereNext({ data }: { data: TierGuideData }) {
   const firstEnl = data.tiers.find(t => t.enlightenment > 0)
   return (
-    <Section id="t11-next" step={5} title="Where next">
+    <Section id="t11-s5" step={5} title="Move up">
+      {t2 && (
+        <>
+          <Do>Keep hunting T{data.firstTier} until <Cmd>/aug</Cmd> shows {augsOf(t2)}. Then find the next envoy: same name, but this one stands inside the T{data.firstTier} zone, not in town.</Do>
+          <Worked>You receive a T{t2.tier} portal gem.</Worked>
+        </>
+      )}
+      <p>
+        Hunt your own tier{data.features.tierDip ? <>: each tier below your own pays {pct(data.tierDip.step)} less{data.tierDip.floor > 0 ? <> (down to {pct(data.tierDip.floor)})</> : null}</> : null}. Hunting augs only come from your own tier.
+        {data.features.t10Dip ? <> Thaelaryn Island (T10) pays T{data.firstTier}+ characters less kill XP and luminance: {data.t10Dip.table.filter(r => r.tier <= Math.max(data.firstTier, data.t10Dip.maxTier)).map(r => `T${r.tier} keeps ${pct(r.keep)}`).join(', ')}.</> : null}
+      </p>
       {firstEnl && (
         <p>
-          From T{firstEnl.tier}, the envoy also checks <b>Enlightenment</b>, starting at {num(firstEnl.enlightenment)}. Enlightenment also sets what you are paid: your pay tier is the highest tier where you have both the augs and its Enlightenment,
+          From T{firstEnl.tier} the envoy also checks Enlightenment ({num(firstEnl.enlightenment)} to start). It also sets what you are paid: your pay tier is the highest tier where you have both the augs and its Enlightenment,
           and coins, kill tasks, bounties, hunting augs and rares all use that pay tier. So you can be fighting in one tier and paid as a lower one.
         </p>
       )}
       {data.features.enlightenmentGateFee && data.enlightenmentGates.length > 0 && (
         <p>Enlightenment {data.enlightenmentGates.map(g => num(g.enlightenment)).join(' and ')} each have a gate. You can pass one by paying a fee (see the questions below).</p>
       )}
-      <p>For gear, charms{data.features.rares ? ', rares' : ''} and the other questions, see the reference below.</p>
+      <button type="button" onClick={showAllTiers} className="text-[13px] font-bold text-violet-300 underline">Show all tiers</button>
     </Section>
+  )
+}
+
+/** A hard line between the walkthrough and the expert material. */
+function ReferenceDivider() {
+  return (
+    <div className="border-t-2 border-neutral-700 pt-6 space-y-1">
+      <h2 className="text-lg font-black text-white">You are done with the basics</h2>
+      <p className="text-[13px] text-neutral-400">Everything below is reference: look things up when you need them.</p>
+    </div>
+  )
+}
+
+/** Every tier, folded away. Kill luminance and coins are per tier here. */
+function AllTiers({ data }: { data: TierGuideData }) {
+  const showLum = data.tiers.some(t => t.killLum && (t.killLum.regular ?? 0) > 0)
+  return (
+    <details id="t11-alltiers" className="group bg-neutral-900/50 border border-neutral-800 rounded-2xl scroll-mt-16">
+      <summary className="cursor-pointer list-none px-5 py-4 flex items-center justify-between font-bold text-white">
+        All tiers
+        <ChevronDown className="w-4 h-4 text-neutral-500 transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="px-5 pb-5 space-y-3">
+        <TierTable data={data} />
+        <Table head={['Zone tier', 'Coins', ...(showLum ? ['Luminance (regular)'] : [])]}
+          rows={data.tiers.filter(t => t.coinsPerKill > 0 || (t.killLum?.regular ?? 0) > 0).map(t => [
+            <b key="t">T{t.tier}</b>, t.coinsPerKill > 0 ? coinsPerKillText(t.coinsPerKill) : '-',
+            ...(showLum ? [t.killLum?.regular ? num(t.killLum.regular) : '-'] : [])])} />
+      </div>
+    </details>
   )
 }
