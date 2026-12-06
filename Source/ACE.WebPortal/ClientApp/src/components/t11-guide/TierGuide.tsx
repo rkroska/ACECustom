@@ -277,10 +277,11 @@ function Guide({ data }: { data: TierGuideData }) {
     <>
       <StartHere data={data} />
       <div id="t11-check" className="scroll-mt-4"><TierChecker data={data} /></div>
-      <Plan data={data} />
-      <GettingIn data={data} />
-      <ClimbStep data={data} />
+      <GetIn data={data} />
+      <FirstGem data={data} />
       <PayStep data={data} />
+      <ClimbStep data={data} />
+      <WhereNext data={data} />
 
       <div className="space-y-3">
         <h2 className="text-lg font-black text-white flex items-center gap-2"><HelpCircle className="w-5 h-5 text-violet-300" /> Reference: common questions</h2>
@@ -455,30 +456,34 @@ function AugTable({ data }: { data: TierGuideData }) {
   )
 }
 
-// ---- the journey: start here, plan, then one section per step -----------------------------------
+// ---- the journey: one scroll, five steps ---------------------------------------------------------
 
 const STEPS: { id: string; label: string }[] = [
-  { id: 't11-check', label: 'Check where you stand' },
-  { id: 't11-plan', label: 'Your plan' },
   { id: 't11-enter', label: 'Get in' },
-  { id: 't11-climb', label: 'Move up' },
+  { id: 't11-gem', label: 'Your portal gem' },
   { id: 't11-pay', label: 'What a kill pays' },
+  { id: 't11-climb', label: 'Moving up' },
+  { id: 't11-next', label: 'Where next' },
 ]
 
 function goTo(id: string) {
   document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
+const augsOf = (t: TierRow) => `${num(t.creature)} Creature, ${num(t.item)} Item and ${num(t.life)} Life augs`
+
+/** The one-sentence answer, then the five steps as jump buttons. */
 function StartHere({ data }: { data: TierGuideData }) {
+  const t1 = data.tiers[0]
   return (
     <div className="bg-neutral-900/70 border border-neutral-800 rounded-2xl p-5 space-y-3">
-      <div>
-        <h2 className="text-lg font-black text-white">New to T{data.firstTier}? Start here.</h2>
+      <h2 className="text-lg font-black text-white">New to T{data.firstTier}? Start here.</h2>
+      {t1 && (
         <p className="text-[14px] text-neutral-300 leading-relaxed">
-          T{data.firstTier} to T{data.maxTier} are the endgame hunting areas. You get in with augs, not levels. This page walks you through it,
-          in order, and every number on it is read from the server right now.
+          Get your augs to <b>{augsOf(t1)}</b>, then talk to <b>Watch Envoy Sen Arau</b> on the Tou Tou beach island. That is the whole way in.
+          This page walks you through it, and every number is read from the server right now.
         </p>
-      </div>
+      )}
       <div className="flex flex-wrap gap-2">
         {STEPS.map((s, i) => (
           <button key={s.id} type="button" onClick={() => goTo(s.id)}
@@ -492,11 +497,11 @@ function StartHere({ data }: { data: TierGuideData }) {
   )
 }
 
-function Section({ id, step, title, children }: { id: string; step?: number; title: string; children: ReactNode }) {
+function Section({ id, step, title, children }: { id: string; step: number; title: string; children: ReactNode }) {
   return (
     <section id={id} className="space-y-3 scroll-mt-4">
       <h2 className="text-lg font-black text-white flex items-center gap-2">
-        {step != null && <span className="w-6 h-6 rounded-full bg-violet-500/20 border border-violet-500/40 text-[11px] font-black flex items-center justify-center">{step}</span>}
+        <span className="w-6 h-6 rounded-full bg-violet-500/20 border border-violet-500/40 text-[11px] font-black flex items-center justify-center">{step}</span>
         {title}
       </h2>
       <div className="bg-neutral-900/70 border border-neutral-800 rounded-2xl p-5 space-y-3 text-[14px] text-neutral-300 leading-relaxed">{children}</div>
@@ -504,87 +509,94 @@ function Section({ id, step, title, children }: { id: string; step?: number; tit
   )
 }
 
-const augLine = (t: TierRow) => `${num(t.creature)} Creature, ${num(t.item)} Item and ${num(t.life)} Life augs`
-
-/** First / Next / Later, written from the live numbers. A line whose feature is off is left out. */
-function Plan({ data }: { data: TierGuideData }) {
-  const t1 = data.tiers[0]
-  const t2 = data.tiers[1]
-  const firstEnl = data.tiers.find(t => t.enlightenment > 0)
-  const pc = data.prestigeCoins
-  const first: ReactNode[] = []
-  const next: ReactNode[] = []
-  const later: ReactNode[] = []
-
-  if (t1) {
-    first.push(<>Raise your augs to {augLine(t1)}. Luminance buys them, and so does hunting.</>)
-    first.push(<>Talk to the Watch Envoy Sen Arau and take your portal gem.</>)
-    first.push(<>Use the portal gem. It lands you by the lifestone of T{t1.tier}; tie to it.</>)
-  }
-  first.push(<>Type <Cmd>/tierdip</Cmd> to see your tier and what you are paid.</>)
-
-  next.push(<>Hunt your own tier. Lower tiers pay less{data.features.tierDip ? <> ({pct(data.tierDip.step)} less for each tier below yours)</> : null}, and hunting augs only come from your own tier.</>)
-  if (data.augs.gemsAsLoot) next.push(<>Pick up the aug gems your kills drop and use them, or type <Cmd>/usegems</Cmd>. They only work for you.</>)
-  if (t1 && t1.coinsPerKill > 0) next.push(<>Collect Prestige Coins: T{t1.tier} pays {coinRate(t1.coinsPerKill)}.{pc.falloff.on ? <> After {num(pc.falloff.start)} kills in an hour the pay slows down.</> : null}</>)
-  if (data.features.itemBounties) next.push(<>Use bounty items on your Bounty Ledger and take kill tasks. They pay at your tier.</>)
-  if (t2) next.push(<>When your augs reach {augLine(t2)}, see the envoy for T{t2.tier}.</>)
-
-  if (firstEnl) later.push(<>From T{firstEnl.tier} you also need Enlightenment ({num(firstEnl.enlightenment)} to start) to be paid as that tier.</>)
-  if (data.features.enlightenmentGateFee && data.enlightenmentGates.length > 0)
-    later.push(<>Enlightenment {data.enlightenmentGates.map(g => num(g.enlightenment)).join(' and ')} each have a gate. You can pass one by paying a fee.</>)
-  later.push(<>Charms, set gear{data.features.rares ? ' and rares' : ''} are in the gear guide near the bottom.</>)
-
-  const col = (title: string, items: ReactNode[]) => (
-    <div className="bg-neutral-950/50 border border-neutral-800 rounded-xl p-4 space-y-2">
-      <div className="text-[11px] font-black uppercase tracking-widest text-violet-300">{title}</div>
-      <ol className="list-decimal pl-5 space-y-1.5 text-[13px] text-neutral-300">{items.map((x, i) => <li key={i}>{x}</li>)}</ol>
-    </div>
-  )
-  return (
-    <Section id="t11-plan" step={2} title="Your plan">
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        {col('First', first)}
-        {col('Next', next)}
-        {col('Later', later)}
-      </div>
-    </Section>
-  )
-}
-
-function GettingIn({ data }: { data: TierGuideData }) {
+/** Step 1: how you get in. T11 asks no Enlightenment, so that cell and word only appear when the live number is above 0. */
+function GetIn({ data }: { data: TierGuideData }) {
   const t1 = data.tiers[0]
   if (!t1) return null
   return (
-    <Section id="t11-enter" step={3} title={`Getting in: the Watch Envoy and your portal gem`}>
-      <p>You enter T{t1.tier} through a Watch Envoy. Talk to <b>Watch Envoy Sen Arau</b>. The envoy checks your augs:</p>
+    <Section id="t11-enter" step={1} title="Get in">
+      <p>
+        Go to the Tou Tou beach island and talk to <b>Watch Envoy Sen Arau</b>. The envoy checks your augs
+        {t1.enlightenment > 0 ? ' and your Enlightenment' : ''}. There is no level check and no fee. If you are short, the envoy tells you which aug to work on.
+      </p>
       <Table head={['Tier', 'Creature augs', 'Item augs', 'Life augs', ...(t1.enlightenment > 0 ? ['Enlightenment'] : [])]}
         rows={[[<b key="t">T{t1.tier}</b>, num(t1.creature), num(t1.item), num(t1.life), ...(t1.enlightenment > 0 ? [num(t1.enlightenment)] : [])]]} />
-      <p>If you have them all, the envoy gives you a <b>portal gem</b>. If you are short, the envoy names which aug is short. Use the portal gem and it sets you down by the lifestone of that tier's hunting area.</p>
-      <ul className="list-disc pl-5 space-y-1">
-        <li><b>Portal gems do not drop from monsters.</b> Only the envoy gives them, so do not hunt for one.</li>
-        <li>A portal gem is yours alone. Nobody else can use it, and you cannot use someone else's.</li>
-        <li>The gem checks your numbers again when you use it.</li>
-        <li>Every tier has its own envoy and its own portal gem, and they work the same way. The requirements for each tier are in the table below.</li>
-      </ul>
-      {data.augs.gemsAsLoot && <p className="text-neutral-400">Portal gems are not the same as aug gems. Aug gems drop from kills and give you augs; see <button type="button" className="underline text-violet-300" onClick={() => goTo('t11-pay')}>what a kill pays</button>.</p>}
+      <p className="text-neutral-400">Type <Cmd>/aug</Cmd> in game to see your aug counts.</p>
     </Section>
   )
 }
 
-function ClimbStep({ data }: { data: TierGuideData }) {
-  const firstEnl = data.tiers.find(t => t.enlightenment > 0)
+/** Step 2: the portal gem, kept apart from aug gems. */
+function FirstGem({ data }: { data: TierGuideData }) {
+  const t1 = data.tiers[0]
+  if (!t1) return null
   return (
-    <Section id="t11-climb" step={4} title="Moving up the tiers">
+    <Section id="t11-gem" step={2} title="Your portal gem">
       <p>
-        {data.features.hitGate
-          ? <><b>Hitting:</b> to hit a tier's monsters you need all three of its aug numbers (Creature, Item and Life). If one is short, every attack misses, and the game tells you which one. You cannot skip a tier on the way up.</>
-          : <><b>Your tier:</b> your Creature, Item and Life augs decide how high your tier is. You cannot skip a tier on the way up.</>}
+        When you pass, the envoy hands you a <b>portal gem</b>. Use it and you land on the Tou Tou beach inside the T{t1.tier} zone. The portal gem is bonded to you:
+        nobody else can use it, and the envoy will not give you a second while you carry one. <b>Portal gems never drop from monsters.</b> Only the envoy gives them.
+        Lost yours, or need another? Talk to the envoy again.
       </p>
-      {firstEnl && (
-        <p><b>Being paid:</b> you are paid as the highest tier where you also have its Enlightenment (from T{firstEnl.tier}: {num(firstEnl.enlightenment)}). Coins, kill tasks, bounties, hunting augs and rares all use that pay tier, so you can be fighting one tier and paid as a lower one.</p>
+      <p>
+        The T{t1.tier} zone is the same Tou Tou map you know, with tougher monsters: regular ones, leaders and bosses.
+        {data.features.hitGate ? ' You need all three of its aug numbers to hit them. If one is short, every attack misses, and the game tells you which aug it is.' : ''}
+      </p>
+      <p className="text-neutral-400">Type <Cmd>/tierdip</Cmd> to check your tier and what you are paid.</p>
+    </Section>
+  )
+}
+
+/** Step 3: coins, luminance by rank, and aug gems. Anything at 0 or off is left out. */
+function PayStep({ data }: { data: TierGuideData }) {
+  const pc = data.prestigeCoins
+  const f = pc.falloff
+  const t1 = data.tiers[0]
+  const lumRows = data.tiers.filter(t => t.killLum && (t.killLum.regular ?? 0) + (t.killLum.leader ?? 0) + (t.killLum.boss ?? 0) > 0)
+  const cols = (['regular', 'leader', 'boss'] as const).filter(k => lumRows.some(t => (t.killLum[k] ?? 0) > 0))
+  const names = { regular: 'Regular monster', leader: 'Leader', boss: 'Boss' }
+  return (
+    <Section id="t11-pay" step={3} title="What a kill pays">
+      {t1 && t1.coinsPerKill > 0 && (
+        <p>Kills in a T{data.firstTier}+ zone pay <b>Prestige Coins</b> to the top damager (a pet's kill pays its owner): T{t1.tier} pays {coinRate(t1.coinsPerKill)}, and each tier up pays {pct(pc.tierStep - 1)} more.
+          {f.on && <> After <b>{num(f.start)} kills</b> in your coin hour (it starts at your first coin kill and lasts {num(pc.coinHourMinutes)} minutes) the pay slows down.</>}</p>
+      )}
+      {lumRows.length > 0 && (
+        <>
+          <p><b>Luminance:</b> kills also pay luminance, by tier and kind of monster. Each number is the whole pot for one kill. Everyone who damaged it gets a share, and your own bonuses apply on top.
+            {data.features.tierDipXp ? ' Hunting below your tier cuts your share.' : ''}</p>
+          <Table head={['Zone tier', ...cols.map(k => names[k])]}
+            rows={lumRows.map(t => [<b key="t">T{t.tier}</b>, ...cols.map(k => (t.killLum[k] ? num(t.killLum[k] as number) : '-'))])} />
+        </>
+      )}
+      {data.augs.gemsAsLoot && (
+        <p>
+          <b>Aug gems:</b> sometimes the corpse holds an aug gem. This is not a portal gem. It gives +1 to one of your augs, and only the player who earned it can use it
+          (it goes to whoever did the most damage). Use it from your pack, or type <Cmd>/usegems</Cmd> to use them all.
+        </p>
+      )}
+    </Section>
+  )
+}
+
+/** Step 4: how you climb. */
+function ClimbStep({ data }: { data: TierGuideData }) {
+  const t2 = data.tiers[1]
+  return (
+    <Section id="t11-climb" step={4} title="Moving up">
+      {t2 && (
+        <p>
+          The envoy for the next tier stands inside the tier you are in: the T{t2.tier} envoy is in the T{data.firstTier} zone, and so on up. Same name, same deal. Reach T{t2.tier}'s numbers
+          ({augsOf(t2)}) and you get the T{t2.tier} portal gem. The envoy on the beach island only handles T{data.firstTier}.
+        </p>
+      )}
+      <p>
+        {data.features.hitGate ? "If you are short on any of a tier's augs, every attack you make there misses. " : ''}
+        Hunt your own tier{data.features.tierDip ? <>: each tier below your own pays {pct(data.tierDip.step)} less{data.tierDip.floor > 0 ? <> (down to {pct(data.tierDip.floor)})</> : null}</> : null}, and hunting augs only come from your own tier.
+      </p>
+      {data.features.t10Dip && (
+        <p>Thaelaryn Island (T10) pays T{data.firstTier}+ characters less kill XP and luminance: {data.t10Dip.table.filter(r => r.tier <= Math.max(data.firstTier, data.t10Dip.maxTier)).map(r => `T${r.tier} keeps ${pct(r.keep)}`).join(', ')}.</p>
       )}
       <TierTable data={data} />
-      <p>You move up by hunting your own tier and raising your augs to the next row. The details of how augs come in are below.</p>
       <Question q="How do I get augs past T10?" numbers={<AugTable data={data} />}>
         <AugAnswer data={data} />
       </Question>
@@ -592,34 +604,21 @@ function ClimbStep({ data }: { data: TierGuideData }) {
   )
 }
 
-function PayStep({ data }: { data: TierGuideData }) {
-  const pc = data.prestigeCoins
-  const f = pc.falloff
-  const lumRows = data.tiers.filter(t => t.killLum && (t.killLum.regular ?? 0) + (t.killLum.leader ?? 0) + (t.killLum.boss ?? 0) > 0)
-  const cols = (['regular', 'leader', 'boss'] as const).filter(k => lumRows.some(t => (t.killLum[k] ?? 0) > 0))
-  const names = { regular: 'Regular monster', leader: 'Leader', boss: 'Boss' }
+/** Step 5: Enlightenment and the pay tier, and where the rest of the guide is. */
+function WhereNext({ data }: { data: TierGuideData }) {
+  const firstEnl = data.tiers.find(t => t.enlightenment > 0)
   return (
-    <Section id="t11-pay" step={5} title="What a kill pays">
-      <p><b>Prestige Coins:</b> every kill in a T{data.firstTier}+ zone pays the top damager (a pet's kill pays its owner). T{data.firstTier} pays {coinRate(pc.baseAtFirstTier)}, and each tier up pays {pct(pc.tierStep - 1)} more.
-        {f.on && <> The pay slows down after <b>{num(f.start)} kills</b> in your coin hour, which starts at your first coin kill and lasts {num(pc.coinHourMinutes)} minutes.</>}</p>
-      {lumRows.length > 0 ? (
-        <>
-          <p><b>Luminance:</b> kills in these zones pay luminance, set by tier and by the kind of monster. The number is the whole pot for one kill: everyone who damaged it gets a share of it, and your own bonuses apply on top.{data.features.tierDipXp ? <> Hunting below your tier cuts your share (the tier-dip table below).</> : null}</p>
-          <Table head={['Zone tier', ...cols.map(k => names[k])]}
-            rows={lumRows.map(t => [<b key="t">T{t.tier}</b>, ...cols.map(k => (t.killLum[k] ? num(t.killLum[k] as number) : '-'))])} />
-        </>
-      ) : (
-        <p><b>Luminance:</b> T{data.firstTier}+ zone kills do not pay luminance right now.</p>
+    <Section id="t11-next" step={5} title="Where next">
+      {firstEnl && (
+        <p>
+          From T{firstEnl.tier}, the envoy also checks <b>Enlightenment</b>, starting at {num(firstEnl.enlightenment)}. Enlightenment also sets what you are paid: your pay tier is the highest tier where you have both the augs and its Enlightenment,
+          and coins, kill tasks, bounties, hunting augs and rares all use that pay tier. So you can be fighting in one tier and paid as a lower one.
+        </p>
       )}
-      {data.features.t10Dip && (
-        <p>Thaelaryn Island (T10) pays T{data.firstTier}+ characters less kill XP and luminance: {data.t10Dip.table.filter(r => r.tier <= Math.max(data.firstTier, data.t10Dip.maxTier)).map(r => `T${r.tier} keeps ${pct(r.keep)}`).join(', ')}.</p>
+      {data.features.enlightenmentGateFee && data.enlightenmentGates.length > 0 && (
+        <p>Enlightenment {data.enlightenmentGates.map(g => num(g.enlightenment)).join(' and ')} each have a gate. You can pass one by paying a fee (see the questions below).</p>
       )}
-      {data.features.tierDip && (
-        <p>Hunting below your own tier pays {pct(data.tierDip.step)} less per tier in Prestige Coins, kill-task credit and bounty kills{data.features.tierDipXp ? ', XP and luminance' : ''}{data.tierDip.floor > 0 ? <>, down to {pct(data.tierDip.floor)}</> : null}.</p>
-      )}
-      {data.augs.gemsAsLoot && (
-        <p><b>Aug gems:</b> your hunting augs drop as gems in the corpse. They only work for you. Use them, or type <Cmd>/usegems</Cmd>. This is not the same as a portal gem.</p>
-      )}
+      <p>For gear, charms{data.features.rares ? ', rares' : ''} and the other questions, see the reference below.</p>
     </Section>
   )
 }
