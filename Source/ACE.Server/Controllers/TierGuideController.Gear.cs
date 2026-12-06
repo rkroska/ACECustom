@@ -434,6 +434,8 @@ namespace ACE.Server.Controllers
                 // a mystery count is rolled when the bounty starts; any other range is rolled when the item drops (OnNewItem)
                 var atStart = kills <= 0 && !hasRange || (mystery & ItemBounties.MysteryKills) != 0;
                 var fixedCount = !atStart && !hasRange;
+                // a mystery range with one possible value would give the hidden count away
+                var showRange = hasRange && !(atStart && lo == hi);
                 var rewardHidden = (mystery & ItemBounties.MysteryReward) != 0;
                 var rewardWcid = (uint)Math.Max(0, w.GetProperty(PropertyInt.ItemBountyRewardWcid) ?? 0);
                 var rewardAmount = Math.Max(1, w.GetProperty(PropertyInt.ItemBountyRewardAmount) ?? 1);
@@ -452,8 +454,8 @@ namespace ACE.Server.Controllers
                         ? (w.GetProperty(PropertyString.ItemBountyTargetName) ?? Entity.GearEssences.SpeciesName((CreatureType)target))
                         : null,
                     kills = fixedCount ? kills : (int?)null,
-                    killsMin = hasRange ? lo : (int?)null,
-                    killsMax = hasRange ? hi : (int?)null,
+                    killsMin = showRange ? lo : (int?)null,
+                    killsMax = showRange ? hi : (int?)null,
                     killsAtStart = atStart,
                     reward = rewardHidden || rewardWcid == 0 ? null : (rewardAmount > 1 ? $"{rewardAmount:N0} {RoomAssignManager.ItemName(rewardWcid)}" : RoomAssignManager.ItemName(rewardWcid)),
                     rewardTable = rewardHidden ? (w.GetProperty(PropertyString.ItemBountyRewardTable) ?? "").Trim().ToLowerInvariant() : null,
