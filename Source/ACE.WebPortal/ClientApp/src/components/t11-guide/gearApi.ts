@@ -108,17 +108,27 @@ export function useGearGuide() {
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/t11-guide/gear')
-      .then(res => {
-        if (!res.ok) throw new Error(`The server answered ${res.status}.`)
-        return res.json()
-      })
-      .then(json => {
-        if (!isGearData(json)) throw new Error('The server sent incomplete gear data. It may need a restart after an update.')
-        if (!cancelled) setData(json)
-      })
-      .catch(e => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)) })
-    return () => { cancelled = true }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // a 503 means the server is still building its first answer: ask again a few times before giving up
+    const load = (attempt: number) => {
+      fetch('/api/t11-guide/gear')
+        .then(res => {
+          if (res.status === 503 && attempt < 4) {
+            timer = setTimeout(() => { if (!cancelled) load(attempt + 1) }, 4000)
+            return null
+          }
+          if (!res.ok) throw new Error(`The server answered ${res.status}.`)
+          return res.json()
+        })
+        .then(json => {
+          if (json == null) return
+          if (!isGearData(json)) throw new Error('The server sent incomplete gear data. It may need a restart after an update.')
+          if (!cancelled) setData(json)
+        })
+        .catch(e => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)) })
+    }
+    load(0)
+    return () => { cancelled = true; if (timer) clearTimeout(timer) }
   }, [])
 
   return { data, error }
