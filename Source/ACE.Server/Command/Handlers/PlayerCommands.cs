@@ -337,7 +337,12 @@ namespace ACE.Server.Command.Handlers
                                         // Check if this player is the leader
                                         bool isLeader = fellowship.FellowshipLeaderGuid == player.Guid.Full;
                                         
-                                        if (!fellowshipsInLandblock.TryGetValue(fellowshipGuid, out (Fellowship fellowship, Player leader, bool leaderInRange) current))
+                                        if (fellowship.IsServerLed)
+                                        {
+                                            // an Auto Fellow area fellowship: the server leads it, there is no leader player to find
+                                            fellowshipsInLandblock.TryAdd(fellowshipGuid, (fellowship, null, true));
+                                        }
+                                        else if (!fellowshipsInLandblock.TryGetValue(fellowshipGuid, out (Fellowship fellowship, Player leader, bool leaderInRange) current))
                                         {
                                             // Find the leader (might not be in the candidate set)
                                             if (PlayerManager.FindByGuid(fellowshipGuid) is not Player leader)
@@ -377,7 +382,7 @@ namespace ACE.Server.Command.Handlers
                                     var statusText = isFull ? " (FULL)" : "";
                                     var leaderStatus = leaderInRange ? "" : " (Leader not in area)";
                                     
-                                    var leaderName = leader?.Name ?? "Unknown";
+                                    var leaderName = fellowship.IsServerLed ? "the server" : leader?.Name ?? "Unknown";
                                     session.Network.EnqueueSend(new GameMessageSystemChat($"  '{fellowship.FellowshipName}' led by {leaderName}{statusText}{leaderStatus}", ChatMessageType.Broadcast));
                                 }
                                 catch (Exception ex)
@@ -3980,6 +3985,15 @@ namespace ACE.Server.Command.Handlers
                  }
 
                  var fellowship = session.Player.Fellowship;
+
+                 // an Auto Fellow area fellowship: the game deals only once every member has bet, which a crowd of strangers coming and
+                 // going never does, and the bet is taken at once - refused before any luminance moves (review 2026-12-06)
+                 if (fellowship.IsServerLed)
+                 {
+                     session.Network.EnqueueSend(new GameMessageSystemChat($"Fellowship blackjack cannot be played in the {fellowship.FellowshipName} area fellowship. Leave it (or type /autofellow off) and make your own fellowship to play.", ChatMessageType.Broadcast));
+                     return;
+                 }
+
                  uint fellowshipId = fellowship.FellowshipLeaderGuid;
 
                  // Check if the game has already started (cards dealt and gameplay is ongoing)
