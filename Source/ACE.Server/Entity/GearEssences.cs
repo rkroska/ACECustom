@@ -615,7 +615,7 @@ namespace ACE.Server.Entity
         /// does not cover it (review 2026-11-28).</summary>
         private static string TraitsStayNote(WorldObject target)
             => IsWeapon(target) && WeaponTraits.On(target).Count > 0
-                ? " Its traits and banes have no value to reroll and stay as they are."
+                ? " Its traits and flaws have no value to reroll and stay as they are."
                 : "";
 
         /// <summary>The prompt's warning that a weapon's new property may be a bane, with the live chance
@@ -638,7 +638,7 @@ namespace ACE.Server.Entity
                 return "";
             if (!replacing && WeaponTraits.All.All(t => !t.IsBane || WeaponTraits.Has(target, t)))
                 return "";   // nothing left to give
-            return FormattableString.Invariant($" Each new property has a {chance * 100:0.#}% chance to be a bane.");
+            return FormattableString.Invariant($" Each new property has a {chance * 100:0.#}% chance to be a flaw.");
         }
 
         /// <summary>The Madness prompt's warning for a weapon that carries a bane: Madness never touches a trait and Taints
@@ -651,8 +651,8 @@ namespace ACE.Server.Entity
             if (banes.Count == 0)
                 return "";
             return banes.Count == 1
-                ? $"\n\nIt carries a bane ({banes[0]}). Once it is Tainted, no bag can take the bane off."
-                : $"\n\nIt carries banes ({string.Join(", ", banes)}). Once it is Tainted, no bag can take them off.";
+                ? $"\n\nIt carries a flaw ({banes[0]}). Once it is Tainted, no bag can take the flaw off."
+                : $"\n\nIt carries flaws ({string.Join(", ", banes)}). Once it is Tainted, no bag can take them off.";
         }
 
         private static string HuntSpeciesText(WorldObject essence)

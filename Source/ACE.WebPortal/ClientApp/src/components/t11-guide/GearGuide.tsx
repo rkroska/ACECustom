@@ -269,11 +269,11 @@ function Salvage({ data, tier }: { data: GearData; tier: number }) {
           <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">Weapon traits that only bags add</h3>
           <p>
             A bag that adds a property to a weapon can add one of these.
-            {banes.length > 0 && <> {pct(at.baneChance)} of the time it adds a <b className="text-rose-300">drawback</b> instead, which works against you; another bag can remove it.</>}
+            {banes.length > 0 && <> {pct(at.baneChance)} of the time it adds a <b className="text-rose-300">flaw</b> instead, which works against you; another bag can remove it.</>}
           </p>
           <Rows head={['Trait', 'Effect']}
             rows={[...good, ...banes].map(t => [
-              <b className={t.bane ? 'text-rose-300' : 'text-white'}>{t.name}{t.bane ? ' (drawback)' : ''}</b>,
+              <b className={t.bane ? 'text-rose-300' : 'text-white'}>{t.name}{t.bane ? ' (flaw)' : ''}</b>,
               <span className="text-neutral-400">{t.effect}</span>,
             ])} />
         </>

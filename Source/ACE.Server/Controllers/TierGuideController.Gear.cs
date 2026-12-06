@@ -296,7 +296,7 @@ namespace ACE.Server.Controllers
         private static readonly Dictionary<uint, string> BagText = new()
         {
             { GearEssences.LossWcid, "Removes one random property a bag can change. Never the last one, never a key property." },
-            { GearEssences.GainWcid, "Adds one random property. On a weapon it can be a drawback (see below)." },
+            { GearEssences.GainWcid, "Adds one random property. On a weapon it can be a flaw (see below)." },
             { GearEssences.ChangeWcid, "Rerolls the item's lowest property within its range. It can go up or down." },
             { GearEssences.EdgeWcid, "Moves a weapon's grade one step: {up} up, {stay} no change, {down} down. Never above {top}." },
             { GearEssences.FortuneWcid, "Rerolls one random property, keeping the old value if the new roll is no better." },
@@ -372,7 +372,7 @@ namespace ACE.Server.Controllers
                 }
 
                 // what an adding bag can put on a weapon: the bag-only traits (by their pick weight) and the banes (by the bane chance).
-                // The page calls a bane a "drawback": players read "bane" as the item spells (Blade Bane and the rest)
+                // Players see a bane as a "flaw": "bane" reads as the item spells (Blade Bane and the rest)
                 var settings = WeaponTraits.SettingsFrom(p, t);
                 var baneChance = GearEssences.BaneChance(p, t);
                 var traits = WeaponTraits.All
