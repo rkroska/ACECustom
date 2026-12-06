@@ -39,7 +39,8 @@ namespace ACE.Server.Network
         /// True once the client answered the server's connect request (the three-way handshake finished). Connection History
         /// uses it to tell "this port can connect" from "logins on this port never finish".
         /// </summary>
-        public bool HandshakeCompleted { get; set; }
+        public bool HandshakeCompleted { get => Volatile.Read(ref handshakeCompletedFlag) != 0; set => Volatile.Write(ref handshakeCompletedFlag, value ? 1 : 0); }
+        private int handshakeCompletedFlag;
 
         /// <summary>When the handshake completed (Connection History: was this connection up during another's failures).</summary>
         public DateTime? HandshakeCompletedUtc

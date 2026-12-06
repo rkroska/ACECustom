@@ -117,6 +117,13 @@ namespace ACE.Server.Network
 
         private static readonly object syncLock = new object();
 
+        /// <summary>Whether the responder is on and its port, read together under the lock (Sync may be changing them).</summary>
+        public static (bool Running, int Port) Snapshot()
+        {
+            lock (syncLock)
+                return (Running, Port);
+        }
+
         public static void Stop()
         {
             try

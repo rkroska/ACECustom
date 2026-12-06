@@ -111,14 +111,15 @@ namespace ACE.Server.Controllers
                 return Forbid();
 
             Network.StunResponder.Sync();
+            var stunNow = Network.StunResponder.Snapshot();
             // the STUN test must reach the game server itself: when the portal is served through a proxy or CDN, set
             // connection_test_stun_host to the game server's public name or address
             var stunHost = ServerConfig.connection_test_stun_host.Value;
             var stun = new
             {
-                enabled = Network.StunResponder.Running,
+                enabled = stunNow.Running,
                 host = string.IsNullOrWhiteSpace(stunHost) ? Request.Host.Host : stunHost.Trim(),
-                port = Network.StunResponder.Port,
+                port = stunNow.Port,
             };
 
             if (!ServerConfig.connection_history_enabled.Value)
