@@ -245,6 +245,16 @@ function Salvage({ data, tier }: { data: GearData; tier: number }) {
   const banes = at.traits.filter(t => t.bane)
   const dropping = all.filter(x => x.oneIn != null && x.tables.length > 0)
 
+  // the key-property rule and its exceptions, naming only bags that drop at this tier
+  const drops = (bag: string) => at.tables.some(t => t.bags.some(b => b.name === bag))
+  const exceptions = [
+    drops('Bag of Vengeance') && 'a Bag of Vengeance sets a Slayer',
+    drops('Bag of Sundering') && "a Bag of Sundering adds a weapon's armor rend",
+    drops('Bag of Madness') && 'a Bag of Madness can remove a Rending or a Slayer',
+  ].filter(Boolean)
+  const keyRules = 'Most bags never add or remove a key property (Rending, Slayer and the armor rends), though one that adds a property can put back a missing Rending.'
+    + (exceptions.length > 0 ? ` Exceptions: ${exceptions.join('; ')}.` : '') + ' A locked property is skipped.'
+
   return (
     <div className="space-y-4 text-[14px] text-neutral-300 leading-relaxed">
       <p>
@@ -252,8 +262,7 @@ function Salvage({ data, tier }: { data: GearData; tier: number }) {
         {' '}{at.byRank.length > 0
           ? at.byRank.map((r, i) => <span key={r.rank}>{i > 0 && (i === at.byRank.length - 1 ? ' and ' : ', ')}{r.rank.toLowerCase()} drop one about <b>1 kill in {num(r.oneIn)}</b></span>)
           : <>about <b>1 kill in {num(at.oneIn)}</b> drops one</>}
-        {at.byRank.length > 0 && at.byRank.length < 4 && <>; other monsters drop none</>}. Key properties (the ones a weapon is built around) are never added or removed by a
-        bag, and a locked property is skipped.
+        {at.byRank.length > 0 && at.byRank.length < 4 && <>; other monsters drop none</>}. {keyRules}
       </p>
 
       {at.tables.map(table => (
