@@ -663,6 +663,9 @@ function StepThree({ data }: { data: TierGuideData }) {
   if (!t1) return null
   return (
     <Section id="t11-s3" step={3} title="Use your portal gem">
+      {!t1.hasZone && (
+        <p className="text-amber-200">The T{t1.tier} hunting zone is not open yet, so a portal gem has nowhere to take you. Check back here when it opens.</p>
+      )}
       <p>A portal gem takes you into a tier's hunting area. Only the envoy gives them: they never drop from monsters, and nobody else can use yours. Lost yours? Talk to the envoy again.</p>
       <Do>Open your pack and use the portal gem.</Do>
       <Worked>You are standing on the Tou-Tou beach again, but the monsters are much tougher. This is the T{t1.tier} zone: the same map, a harder copy.</Worked>
@@ -692,7 +695,7 @@ function StepFour({ data }: { data: TierGuideData }) {
           <div className="text-neutral-400">Coins go to the top damager; a pet's kill pays its owner. Each tier up pays {pct(pc.tierStep - 1)} more coins.</div>
         </div>
       )}
-      {data.augs.gemsAsLoot && data.tiers.some(t => t.augs.mode !== 'off') && (
+      {data.augs.gemsAsLoot && t1 && t1.augs.mode !== 'off' && (
         <p><b>Aug gems:</b> sometimes the corpse holds an aug gem. Use it to gain 1 aug, or type <Cmd>/usegems</Cmd> to use every aug gem you carry. It goes to whoever did the most damage, and only that player can use it. It has nothing to do with portal gems.</p>
       )}
     </Section>
