@@ -2868,6 +2868,21 @@ namespace ACE.Server.Managers.ZoneControl
         internal static string RegionKey(ushort landblock, int effectiveVariation)
             => effectiveVariation >= VariationManager.EndgameMinVariation ? null : RegionOfLandblock(landblock);
 
+        /// <summary>
+        /// Whether a kill at <paramref name="variation"/> can roll a tier bounty at all: some rank of the variation's Default,
+        /// or of an enabled zone at that variation (or one of its per-monster buckets), has bounty odds above zero.
+        /// </summary>
+        public static bool TierBountyCanDrop(int variation)
+        {
+            EnsureInitialized();
+            bool On(EvaluatedProfile p) => p != null && ZoneStatResolver.OddsToInt(p.Get(ZoneStat.BountyOdds, 0.0)) > 0;
+            foreach (ZcRank rank in Enum.GetValues(typeof(ZcRank)))
+                if (On(EvaluateDefaultForDisplay(variation, rank)))
+                    return true;
+            return _snapshot.ByLandblock.Values.SelectMany(l => l).Where(z => z.Variation == variation).Distinct()
+                .Any(z => (z.ByRank?.Any(On) ?? false) || (z.Wcid?.Values.Any(r => r.Any(On)) ?? false));
+        }
+
         /// <summary>ITEM BOUNTIES: a region's item bounty drop odds (1 in N kills; 0 = none drop), from the snapshot.</summary>
         public static int RegionItemBountyOdds(string key)
             => key != null && _regionBountySnapshot.TryGetValue(key, out var cfg) ? cfg.ItemBountyOdds : 0;

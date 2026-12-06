@@ -407,7 +407,7 @@ namespace ACE.Server.Controllers
             var bounties = new List<object>();
             // the drop roll's own gates: a region with no item bounty odds, or a tier where no rank has bounty odds, drops none
             var dropping = ItemBounties.AllPlaces.Where(p => ItemBounties.TryPlaceTier(p, out var t)
-                ? RankOrder.Any(r => ZoneStatResolver.OddsToInt(ZoneControlManager.EvaluateDefaultForDisplay(t, r)?.Get(ZoneStat.BountyOdds, 0.0) ?? 0.0) > 0)
+                ? ZoneControlManager.TierBountyCanDrop(t)
                 : ZoneControlManager.RegionItemBountyOdds(p) > 0).ToList();
             foreach (var e in table)
             {
@@ -429,8 +429,12 @@ namespace ACE.Server.Controllers
                 var min = w.GetProperty(PropertyInt.ItemBountyKillsMin) ?? 0;
                 var max = w.GetProperty(PropertyInt.ItemBountyKillsMax) ?? 0;
                 var hasRange = min > 0 || max > 0;
-                var lo = Math.Min(min > 0 ? min : max, max > 0 ? max : min);
-                var hi = Math.Max(min, max);
+                // the range as the roll holds it (ItemBounties.RollKills): ends swapped if backwards, 1..MaxKills
+                var a = min > 0 ? min : max;
+                var b = max > 0 ? max : min;
+                if (a > b) (a, b) = (b, a);
+                var lo = Math.Clamp(a, 1, BountyManager.MaxKills);
+                var hi = Math.Clamp(b, lo, BountyManager.MaxKills);
                 // a mystery count is rolled when the bounty starts; any other range is rolled when the item drops (OnNewItem)
                 var atStart = kills <= 0 && !hasRange || (mystery & ItemBounties.MysteryKills) != 0;
                 var fixedCount = !atStart && !hasRange;
