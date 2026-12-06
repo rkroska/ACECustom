@@ -103,11 +103,9 @@ namespace ACE.Server.Controllers
             var historyPorts = Array.Empty<int>();
             try
             {
-                // filtered in the query (newest first), so newer unrelated rows can't hide an older failed port; the same
-                // "handshake didn't finish" definition the diagnosis uses
-                historyPorts = ConnectionHistory.UnfinishedHandshakes(accountId.Value, now - TimeSpan.FromHours(24))
-                    .Where(r => ConnectionDiagnosis.IsUnfinishedHandshake(r.Kind, r.Connected) && r.Port.HasValue)
-                    .Select(r => r.Port.Value).Distinct().Take(3).ToArray();
+                // one row per failed port, picked in the query (most recent failure first), so many failures on one port
+                // can't hide another port; the same "handshake didn't finish" definition the diagnosis uses
+                historyPorts = ConnectionHistory.UnfinishedHandshakePorts(accountId.Value, now - TimeSpan.FromHours(24), 3).ToArray();
             }
             catch (Exception ex) { Log.Error($"[CONNECTION CHECK] Failed-port lookup failed: {ex.Message}"); }
 
