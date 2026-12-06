@@ -188,14 +188,14 @@ namespace ACE.Server.Controllers
                 item = idx.Item(wcid),
                 made = new
                 {
-                    craft = madeCraft.OrderBy(r => r.Sources.Count * Math.Max(1, r.Targets.Count)).Take(take).Select(r => CraftDto(idx, r, hidden)).ToList(),
+                    craft = madeCraft.OrderBy(r => r.Sources.Count * Math.Max(1, r.Targets.Count)).Take(take).Select(r => CraftDto(idx, r, hidden, wcid)).ToList(),
                     craftTotal = madeCraft.Count,
                     turnIns = OrderTurnIns(madeTurn).Take(take).Select(t => TurnInDto(idx, t, hidden)).ToList(),
                     turnInTotal = madeTurn.Count,
                 },
                 used = new
                 {
-                    craft = usedCraft.OrderBy(r => r.SuccessWcid == 0 ? 1 : 0).ThenBy(r => r.Sources.Count * Math.Max(1, r.Targets.Count)).Take(take).Select(r => CraftDto(idx, r, hidden)).ToList(),
+                    craft = usedCraft.OrderBy(r => r.SuccessWcid == 0 ? 1 : 0).ThenBy(r => r.Sources.Count * Math.Max(1, r.Targets.Count)).Take(take).Select(r => CraftDto(idx, r, hidden, wcid)).ToList(),
                     craftTotal = usedCraft.Count,
                     turnIns = OrderTurnIns(usedTurn).Take(take).Select(t => TurnInDto(idx, t, hidden)).ToList(),
                     turnInTotal = usedTurn.Count,
@@ -301,9 +301,13 @@ namespace ACE.Server.Controllers
 
         private static bool Fillable(List<uint> slot, HashSet<uint> hidden) => slot.Count == 0 || slot.Any(w => !hidden.Contains(w));
 
-        /// <summary>A turn-in stays when nothing it asks for is hidden and it still hands out a visible item.</summary>
+        /// <summary>
+        /// A turn-in stays when nothing it asks for is hidden, it still hands out a visible item and someone visible
+        /// runs it.
+        /// </summary>
         private static bool Visible(TurnIn t, HashSet<uint> hidden) =>
-            hidden.Count == 0 || (t.Inputs.All(i => !hidden.Contains(i.Wcid)) && t.Outputs.Any(o => !hidden.Contains(o.Wcid)));
+            hidden.Count == 0 || (t.Inputs.All(i => !hidden.Contains(i.Wcid)) && t.Outputs.Any(o => !hidden.Contains(o.Wcid))
+                && t.NpcWcids.Any(w => !hidden.Contains(w)));
 
         private static int MadeCount(RecipeIndex idx, uint wcid, HashSet<uint> hidden) =>
             CountVisible(idx.CraftByResult, wcid, r => Visible(r, hidden)) + CountVisible(idx.TurnInByResult, wcid, t => Visible(t, hidden));
@@ -316,10 +320,11 @@ namespace ACE.Server.Controllers
 
         // ---------------------------------------------------------------- DTOs
 
-        private static object CraftDto(RecipeIndex idx, CraftRecipe r, HashSet<uint> hidden)
+        private static object CraftDto(RecipeIndex idx, CraftRecipe r, HashSet<uint> hidden, uint viewed)
         {
-            var sources = r.Sources.Where(w => !hidden.Contains(w)).ToList();
-            var targets = r.Targets.Where(w => !hidden.Contains(w)).ToList();
+            // The item being viewed goes first, so a capped list never leaves it out.
+            var sources = r.Sources.Where(w => !hidden.Contains(w)).OrderBy(w => w == viewed ? 0 : 1).ToList();
+            var targets = r.Targets.Where(w => !hidden.Contains(w)).OrderBy(w => w == viewed ? 0 : 1).ToList();
             var skill = r.Skill != 0 && Enum.IsDefined(typeof(Skill), (int)r.Skill) ? ((Skill)r.Skill).ToSentence() : null;
             return new
             {
@@ -351,23 +356,27 @@ namespace ACE.Server.Controllers
             };
         }
 
-        private static object TurnInDto(RecipeIndex idx, TurnIn t, HashSet<uint> hidden) => new
+        private static object TurnInDto(RecipeIndex idx, TurnIn t, HashSet<uint> hidden)
         {
-            kind = t.Kind,
-            npc = new
+            var npcs = t.NpcWcids.Where(w => !hidden.Contains(w)).ToList();
+            return new
             {
-                name = t.NpcName,
-                wcid = t.NpcWcids[0],
-                icon = idx.Icon(t.NpcWcids[0]),
-                spots = t.NpcWcids.SelectMany(w => idx.Spots.GetValueOrDefault(w) ?? new List<Spot>())
-                    .GroupBy(s => (s.Coords, s.Place)).Select(g => g.First()).Take(MaxSpotsPerNpc)
-                    .Select(s => new { coords = s.Coords, indoors = s.Indoors, place = s.Place }).ToList(),
-            },
-            inputs = t.Inputs.Select(i => new { item = idx.Item(i.Wcid), amount = i.Amount, kept = i.Kept }).ToList(),
-            outputs = t.Outputs.Where(o => !hidden.Contains(o.Wcid)).Select(o => new { item = idx.Item(o.Wcid), amount = o.Amount, chance = o.Chance }).ToList(),
-            conditional = t.Conditional,
-            timer = TimerDto(t.Timer),
-        };
+                kind = t.Kind,
+                npc = new
+                {
+                    name = t.NpcName,
+                    wcid = npcs[0],
+                    icon = idx.Icon(npcs[0]),
+                    spots = npcs.SelectMany(w => idx.Spots.GetValueOrDefault(w) ?? new List<Spot>())
+                        .GroupBy(s => (s.Coords, s.Place)).Select(g => g.First()).Take(MaxSpotsPerNpc)
+                        .Select(s => new { coords = s.Coords, indoors = s.Indoors, place = s.Place }).ToList(),
+                },
+                inputs = t.Inputs.Select(i => new { item = idx.Item(i.Wcid), amount = i.Amount, kept = i.Kept }).ToList(),
+                outputs = t.Outputs.Where(o => !hidden.Contains(o.Wcid)).Select(o => new { item = idx.Item(o.Wcid), amount = o.Amount, chance = o.Chance }).ToList(),
+                conditional = t.Conditional,
+                timer = TimerDto(t.Timer),
+            };
+        }
 
         /// <summary>
         /// How often the reward can be had: seconds between solves (0 = no wait), solves allowed (null = no limit), and
@@ -658,9 +667,12 @@ namespace ACE.Server.Controllers
                     .GroupBy(a => a.EmoteId).ToDictionary(g => g.Key, g => g.OrderBy(a => a.Order).ToList());
                 // Quests some script takes back. A solve limit on one of these is a step flag that gets reset, not a
                 // limit on the reward, so it is not shown unless the quest also has a wait.
-                var eraseTypes = new HashSet<uint> { (uint)EmoteType.EraseQuest, (uint)EmoteType.EraseMyQuest, (uint)EmoteType.DecrementQuest, (uint)EmoteType.DecrementMyQuest };
-                var erased = actions.Values.SelectMany(l => l).Where(a => eraseTypes.Contains(a.Type) && !string.IsNullOrEmpty(a.Message))
+                // A script takes back either the player's stamp or the one on the object itself.
+                HashSet<string> Erased(EmoteType erase, EmoteType decrement) => actions.Values.SelectMany(l => l)
+                    .Where(a => (a.Type == (uint)erase || a.Type == (uint)decrement) && !string.IsNullOrEmpty(a.Message))
                     .Select(a => QuestManager.GetQuestName(a.Message)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var erased = Erased(EmoteType.EraseQuest, EmoteType.DecrementQuest);
+                var erasedSelf = Erased(EmoteType.EraseMyQuest, EmoteType.DecrementMyQuest);
                 // Branch emote sets of each object, by category and name.
                 var branches = emotes.Where(e => e.Quest != null).GroupBy(e => e.ObjectId)
                     .ToDictionary(g => g.Key, g => g.ToLookup(e => (e.Category, e.Quest.ToUpperInvariant())));
@@ -722,7 +734,7 @@ namespace ACE.Server.Controllers
                                     AddInput(t, take);
                             }
                         }
-                        else if (walk.Takes.Count > 0 && inWorld)
+                        else if ((walk.Takes.Count > 0 || walk.Owns.Count > 0) && inWorld)
                         {
                             t.Kind = "use";
                             foreach (var take in walk.Takes)
@@ -744,14 +756,15 @@ namespace ACE.Server.Controllers
                         else
                             continue;
 
-                        t.Timer = TimerFor(walk, t.Kind, quests, erased);
+                        AddOwned(t, walk, givenWcid);
+                        t.Timer = TimerFor(walk, t.Kind, quests, erased, erasedSelf);
 
                         foreach (var g in walk.Gives)
                         {
                             // Handing back what was given (a "not now" branch) is not a result; getting more back than
                             // the script used up is.
-                            var input = t.Inputs.FirstOrDefault(i => i.Wcid == g.Wcid);
-                            var returned = input != null && (input.Amount < 0 || g.Amount <= (input.Kept ? 0 : input.Amount));
+                            var inputs = t.Inputs.Where(i => i.Wcid == g.Wcid).ToList();
+                            var returned = inputs.Count > 0 && (inputs.Any(i => !i.Kept && i.Amount < 0) || g.Amount <= inputs.Where(i => !i.Kept).Sum(i => i.Amount));
                             if (!returned && names.ContainsKey(g.Wcid))
                                 t.Outputs.Add(new TurnInOutput { Wcid = g.Wcid, Amount = g.Amount, Chance = g.Chance });
                         }
@@ -791,7 +804,8 @@ namespace ACE.Server.Controllers
             /// everyone; on an item in the pack it limits only that one item, so it is not a limit on the reward. A
             /// quest the script also checks across the account or IP address is shared by those characters.
             /// </summary>
-            private static RewardTimer TimerFor(Outcome walk, string kind, Dictionary<string, (string Name, uint MinDelta, int MaxSolves)> quests, HashSet<string> erased)
+            private static RewardTimer TimerFor(Outcome walk, string kind, Dictionary<string, (string Name, uint MinDelta, int MaxSolves)> quests,
+                HashSet<string> erased, HashSet<string> erasedSelf)
             {
                 RewardTimer best = null;
                 foreach (var (name, owner) in walk.Stamped.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.Owner))
@@ -799,7 +813,7 @@ namespace ACE.Server.Controllers
                     if ((owner == StampOwner.Self && kind == "open") || !quests.TryGetValue(name, out var q))
                         continue;
                     // A solve limit that a script can reset is not a limit on the reward; only the wait is left.
-                    int? maxSolves = q.MaxSolves > 0 && !erased.Contains(name) ? q.MaxSolves : null;
+                    int? maxSolves = q.MaxSolves > 0 && !(owner == StampOwner.Self ? erasedSelf : erased).Contains(name) ? q.MaxSolves : null;
                     if (q.MinDelta == 0 && maxSolves == null)
                         continue;
                     if (best != null && (q.MinDelta < best.Seconds || (q.MinDelta == best.Seconds && (maxSolves ?? int.MaxValue) >= (best.MaxSolves ?? int.MaxValue))))
@@ -810,6 +824,33 @@ namespace ACE.Server.Controllers
                     best = new RewardTimer { Seconds = q.MinDelta, Scalable = scalable, MaxSolves = maxSolves, Scope = scope };
                 }
                 return best;
+            }
+
+            /// <summary>
+            /// Items the script checks for beyond the ones it uses up: the player has to have them but keeps them.
+            /// </summary>
+            private static void AddOwned(TurnIn t, Outcome walk, uint? given)
+            {
+                foreach (var (wcid, amount) in walk.Owns)
+                {
+                    int used;
+                    if (t.Kind == "give" && wcid == given)
+                    {
+                        // The one handed over has left the pack before the check.
+                        var take = walk.Takes.FirstOrDefault(x => x.Wcid == wcid);
+                        used = take.Amount;
+                    }
+                    else
+                        used = t.Inputs.FirstOrDefault(i => i.Wcid == wcid && !i.Kept)?.Amount ?? 0;
+                    var left = used < 0 ? 0 : amount - used;
+                    if (left <= 0)
+                        continue;
+                    var kept = t.Inputs.FirstOrDefault(i => i.Wcid == wcid && i.Kept);
+                    if (kept == null)
+                        t.Inputs.Add(new TurnInInput { Wcid = wcid, Amount = left, Kept = true });
+                    else
+                        kept.Amount = Math.Max(kept.Amount, left);
+                }
             }
 
             private static void AddInput(TurnIn t, (uint Wcid, int Amount) take)

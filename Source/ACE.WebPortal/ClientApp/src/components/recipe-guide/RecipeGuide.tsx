@@ -92,7 +92,7 @@ export default function RecipeGuide() {
 
         {query.trim().length >= 2 && <SearchResults query={query} onOpen={openItem} />}
 
-        {wcid ? <ItemView wcid={wcid} onOpen={openItem} admin={admin} /> : !query.trim() && <Landing onPick={openPick} onOpen={openItem} admin={admin} />}
+        {wcid ? <ItemView wcid={wcid} onOpen={openItem} admin={admin} /> : query.trim().length < 2 && <Landing onPick={openPick} onOpen={openItem} admin={admin} />}
       </div>
     </div>
   )
@@ -335,6 +335,7 @@ function TabButton({ active, onClick, label, count }: { active: boolean; onClick
   return (
     <button
       onClick={onClick}
+      aria-pressed={active}
       className={cn(
         'flex-1 px-2 py-2 rounded-lg text-xs sm:text-sm font-black transition-all cursor-pointer',
         active ? 'bg-amber-600 text-white shadow' : 'text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800/50'
@@ -453,7 +454,7 @@ function TurnInCard({ turnIn: t, current, onOpen }: { turnIn: TurnIn; current: n
         <div className="flex-1 min-w-0 flex flex-col gap-1">
           {t.inputs.length === 0 && <span className="text-xs text-neutral-400">Nothing to bring</span>}
           {t.inputs.map(i => (
-            <ItemChip key={i.item.wcid} item={i.item} amount={i.amount} current={current} onOpen={onOpen} note={i.kept ? 'shown, not taken' : undefined} />
+            <ItemChip key={`${i.item.wcid}:${i.kept}`} item={i.item} amount={i.amount} current={current} onOpen={onOpen} note={i.kept ? 'shown, not taken' : undefined} />
           ))}
         </div>
         <ArrowRight className="w-5 h-5 text-amber-400 self-center rotate-90 md:rotate-0 shrink-0" />

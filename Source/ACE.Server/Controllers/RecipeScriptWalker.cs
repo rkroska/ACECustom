@@ -105,6 +105,10 @@ namespace ACE.Server.Controllers
                     {
                         var branch = result.Copy();
                         branch.Conditional |= IsCondition(type, category);
+                        // Passing an item check means the player has to bring those items, taken or not.
+                        if (type == EmoteType.InqOwnsItems && category == EmoteCategory.TestSuccess
+                            && a.WeenieClassId is uint owned && owned != 0 && (a.StackSize ?? 1) > 0)
+                            branch.Own(owned, a.StackSize ?? 1);
                         // UpdateQuest and its variants stamp on the way to success only.
                         if (category == EmoteCategory.QuestSuccess && UpdateOwner(type) is StampOwner owner)
                             branch.Stamped.Add((QuestManager.GetQuestName(a.Message), owner));
@@ -216,6 +220,8 @@ namespace ACE.Server.Controllers
     {
         public List<(uint Wcid, int Amount, bool Chance)> Gives = new();
         public List<(uint Wcid, int Amount)> Takes = new();
+        /// <summary>Items the player is checked for having on this way.</summary>
+        public List<(uint Wcid, int Amount)> Owns = new();
         public bool Conditional;
         /// <summary>Quests stamped (names without their @comment).</summary>
         public HashSet<(string Name, StampOwner Owner)> Stamped = new();
@@ -241,10 +247,21 @@ namespace ACE.Server.Controllers
                 Takes[at] = (wcid, amount < 0 || Takes[at].Amount < 0 ? -1 : Takes[at].Amount + amount);
         }
 
+        /// <summary>Two checks for the same item need the larger number, not the sum.</summary>
+        public void Own(uint wcid, int amount)
+        {
+            var at = Owns.FindIndex(o => o.Wcid == wcid);
+            if (at < 0)
+                Owns.Add((wcid, amount));
+            else
+                Owns[at] = (wcid, Math.Max(Owns[at].Amount, amount));
+        }
+
         public Outcome Copy() => new()
         {
             Gives = new(Gives),
             Takes = new(Takes),
+            Owns = new(Owns),
             Conditional = Conditional,
             Stamped = new(Stamped),
             AccountChecked = new(AccountChecked, StringComparer.OrdinalIgnoreCase),
@@ -259,6 +276,8 @@ namespace ACE.Server.Controllers
                 both.Give(g.Wcid, g.Amount, g.Chance);
             foreach (var t in branch.Takes)
                 both.Take(t.Wcid, t.Amount);
+            foreach (var o in branch.Owns)
+                both.Own(o.Wcid, o.Amount);
             both.Conditional |= branch.Conditional;
             both.Stamped.UnionWith(branch.Stamped);
             both.AccountChecked.UnionWith(branch.AccountChecked);
@@ -269,6 +288,7 @@ namespace ACE.Server.Controllers
         /// <summary>Everything but the rewards.</summary>
         public string CostKey() =>
             string.Join(",", Takes.OrderBy(t => t.Wcid).Select(t => $"{t.Wcid}x{t.Amount}"))
+            + "|" + string.Join(",", Owns.OrderBy(o => o.Wcid).Select(o => $"{o.Wcid}x{o.Amount}"))
             + "|" + Conditional
             + "|" + string.Join(",", Stamped.Select(s => $"{s.Name.ToUpperInvariant()}:{s.Owner}").OrderBy(s => s, StringComparer.Ordinal))
             + "|" + string.Join(",", AccountChecked.Select(s => s.ToUpperInvariant()).OrderBy(s => s, StringComparer.Ordinal))
