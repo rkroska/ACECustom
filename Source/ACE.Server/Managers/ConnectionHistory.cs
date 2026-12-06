@@ -328,7 +328,7 @@ namespace ACE.Server.Managers
             }
             catch (Exception ex)
             {
-                log.Error($"[CONNECTION HISTORY] Could not create or upgrade connection_event (the shard database account needs CREATE rights; without ALTER rights, add Port int NULL, Connected tinyint(1) NULL and EnteredWorld tinyint(1) NULL by hand and widen Kind to varchar(64), but CREATE is still required): {ex.Message}");
+                log.Error($"[CONNECTION HISTORY] Could not create or upgrade connection_event (the shard database account needs CREATE rights; without ALTER rights, add Port int NULL, Connected tinyint(1) NULL and EnteredWorld tinyint(1) NULL by hand and widen Kind to varchar(64), but CREATE is still required; recording stays off until the server is restarted): {ex.Message}");
                 return;
             }
 
