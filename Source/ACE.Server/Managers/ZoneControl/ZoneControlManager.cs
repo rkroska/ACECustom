@@ -2869,19 +2869,21 @@ namespace ACE.Server.Managers.ZoneControl
             => effectiveVariation >= VariationManager.EndgameMinVariation ? null : RegionOfLandblock(landblock);
 
         /// <summary>
-        /// Whether a kill at <paramref name="variation"/> can roll a tier bounty at all: some rank of the variation's Default,
-        /// or of an enabled zone at that variation (or one of its per-monster buckets), has bounty odds above zero.
+        /// Whether a kill at <paramref name="variation"/> can roll a tier bounty at all. A kill's profile comes from the enabled
+        /// zone that governs it (the Default is already merged into it), so only those zones count - each rank, and each
+        /// per-monster bucket - and a Default alone, overridden to zero everywhere, drops nothing.
         /// </summary>
         public static bool TierBountyCanDrop(int variation)
         {
             EnsureInitialized();
-            bool On(EvaluatedProfile p) => p != null && ZoneStatResolver.OddsToInt(p.Get(ZoneStat.BountyOdds, 0.0)) > 0;
-            foreach (ZcRank rank in Enum.GetValues(typeof(ZcRank)))
-                if (On(EvaluateDefaultForDisplay(variation, rank)))
-                    return true;
-            return _snapshot.ByLandblock.Values.SelectMany(l => l).Where(z => z.Variation == variation).Distinct()
-                .Any(z => (z.ByRank?.Any(On) ?? false) || (z.Wcid?.Values.Any(r => r.Any(On)) ?? false));
+            return AnyBountyOdds(_snapshot.ByLandblock.Values.SelectMany(l => l).Where(z => z.Variation == variation).Distinct()
+                .SelectMany(z => (z.ByRank ?? Array.Empty<EvaluatedProfile>())
+                    .Concat((z.Wcid?.Values ?? Enumerable.Empty<EvaluatedProfile[]>()).SelectMany(r => r))));
         }
+
+        /// <summary>True when any of the profiles has item bounty odds of 1 in N kills or better (N at least 1).</summary>
+        internal static bool AnyBountyOdds(IEnumerable<EvaluatedProfile> profiles)
+            => profiles.Any(p => p != null && ZoneStatResolver.OddsToInt(p.Get(ZoneStat.BountyOdds, 0.0)) > 0);
 
         /// <summary>ITEM BOUNTIES: a region's item bounty drop odds (1 in N kills; 0 = none drop), from the snapshot.</summary>
         public static int RegionItemBountyOdds(string key)
