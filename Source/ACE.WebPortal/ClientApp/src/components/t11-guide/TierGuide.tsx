@@ -148,6 +148,8 @@ function TierChecker({ data }: { data: TierGuideData }) {
     try { return JSON.parse(localStorage.getItem('t11guide.check') ?? '') as Record<string, string> } catch { return { creature: '', item: '', life: '', enlightenment: '' } }
   })
   const [result, setResult] = useState<CheckResult | null>(null)
+  const [status, setStatus] = useState<'idle' | 'loading' | 'error'>('idle')
+  const [attempt, setAttempt] = useState(0)
   const myChars = useMyCharacters()
   const [picked, setPicked] = useState<number | null>(null)
   const pick = (guid: number | null) => {
@@ -161,17 +163,18 @@ function TierChecker({ data }: { data: TierGuideData }) {
     // saved even when cleared, so an emptied form stays empty
     try { localStorage.setItem('t11guide.check', JSON.stringify(form)) } catch { /* private mode */ }
     setResult(null)
+    setStatus(filled ? 'loading' : 'idle')
     if (!filled) return
     let cancelled = false
     const clean = (k: string) => String(Math.max(0, Math.floor(Number((form[k] ?? '').replace(/[,\s]/g, '')) || 0)))
     const qs = new URLSearchParams({ creature: clean('creature'), item: clean('item'), life: clean('life'), enlightenment: clean('enlightenment') })
     const t = setTimeout(() => {
-      fetch(`/api/t11-guide/check?${qs}`).then(r => (r.ok ? r.json() : null))
-        .then(j => { if (!cancelled) setResult(j) })
-        .catch(() => { if (!cancelled) setResult(null) })
+      fetch(`/api/t11-guide/check?${qs}`).then(r => { if (!r.ok) throw new Error(String(r.status)); return r.json() })
+        .then(j => { if (!cancelled) { setResult(j); setStatus('idle') } })
+        .catch(() => { if (!cancelled) setStatus('error') })
     }, 250)
     return () => { cancelled = true; clearTimeout(t) }
-  }, [form, filled])
+  }, [form, filled, attempt])
 
   const field = (key: string, label: string) => (
     <label className="flex flex-col gap-1">
@@ -212,6 +215,13 @@ function TierChecker({ data }: { data: TierGuideData }) {
         {field('enlightenment', 'Enlightenment')}
       </div>
 
+      {status === 'loading' && <p className="text-sm text-neutral-400">Checking...</p>}
+      {status === 'error' && (
+        <p className="text-sm text-rose-300">
+          The server didn't answer.{' '}
+          <button type="button" onClick={() => setAttempt(n => n + 1)} className="font-bold underline hover:text-rose-200">Try again</button>
+        </p>
+      )}
       {r && (
         <div className="space-y-2 text-[15px]">
           {r.hitTier === 0 ? (
@@ -229,7 +239,7 @@ function TierChecker({ data }: { data: TierGuideData }) {
               {r.nextHit && (
                 <p className="text-neutral-300 text-sm">Next tier, T{r.nextHit.tier}: to {reach} it you still need {shortList(r.nextHit, false)}.{r.nextHit.enlightenment > 0 && <> To be paid as it you also need {num(r.nextHit.enlightenment)} Enlightenment.</>}</p>
               )}
-              {!r.nextHit && <p className="text-neutral-300 text-sm">That is the top tier.</p>}
+              {!r.nextHit && <p className="text-neutral-300 text-sm">{r.hitTier >= data.maxTier ? 'That is the top tier.' : "The next tier isn't set up right now."}</p>}
             </>
           )}
         </div>
