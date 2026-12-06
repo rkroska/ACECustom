@@ -372,12 +372,18 @@ namespace ACE.Server.Controllers
                         .Select(s => new { coords = s.Coords, indoors = s.Indoors, place = s.Place }).ToList(),
                 },
                 inputs = t.Inputs.Select(i => new { item = idx.Item(i.Wcid), amount = i.Amount, kept = i.Kept }).ToList(),
-                // The amount as the Give emote pays it now (coin_reward_mult).
-                outputs = t.Outputs.Where(o => !hidden.Contains(o.Wcid)).Select(o => new { item = idx.Item(o.Wcid), amount = ACE.Server.WorldObjects.Managers.EmoteManager.RewardGiveAmount(o.Wcid, o.Amount, null, null, false), chance = o.Chance }).ToList(),
+                outputs = t.Outputs.Where(o => !hidden.Contains(o.Wcid)).Select(o => new { item = idx.Item(o.Wcid), amount = PaidNow(o), chance = o.Chance }).ToList(),
                 conditional = t.Conditional,
                 timer = TimerDto(t.Timers),
             };
         }
+
+        /// <summary>
+        /// The amount as the Give emotes pay it now: each is scaled on its own (coin_reward_mult), and a Give that
+        /// scales to nothing still hands out one.
+        /// </summary>
+        private static int PaidNow(TurnInOutput o) =>
+            o.Parts.Sum(part => Math.Max(1, ACE.Server.WorldObjects.Managers.EmoteManager.RewardGiveAmount(o.Wcid, part, null, null, false)));
 
         /// <summary>
         /// How often the reward can be had: seconds between solves (0 = no wait), solves allowed (null = no limit), who
@@ -396,7 +402,7 @@ namespace ACE.Server.Controllers
                 {
                     // An address limit only counts stamps inside the wait, so without a wait it never applies.
                     var byIp = x.timer.PerIp != null && x.seconds > 0;
-                    var scope = x.timer.PerIp != null && !byIp ? "character" : x.timer.Scope;
+                    var scope = x.timer.Scope == "ip" && !byIp ? "character" : x.timer.Scope;
                     return new { x.seconds, maxSolves = x.timer.MaxSolves, scope, perIp = byIp ? x.timer.PerIp : null };
                 })
                 .FirstOrDefault();
@@ -469,7 +475,7 @@ namespace ACE.Server.Controllers
         }
 
         internal sealed class TurnInInput { public uint Wcid; public int Amount; public bool Kept; }
-        internal sealed class TurnInOutput { public uint Wcid; public int Amount; public bool Chance; }
+        internal sealed class TurnInOutput { public uint Wcid; public int[] Parts; public bool Chance; public int Amount => Parts.Sum(); }
 
         internal sealed class TurnIn
         {
@@ -686,9 +692,18 @@ namespace ACE.Server.Controllers
 
                 // Quests some script takes back. A solve limit on one of these is a step flag that gets reset, not a
                 // limit on the reward, so it is not shown unless the quest also has a wait. Only scripts a player can
-                // reach count: placed objects, and items. A script takes back either the player's stamp or, for the
-                // object running it, that object's own.
-                var resets = emotes.Where(e => placed.Contains(e.ObjectId) || !notOpenable.Contains(weenieTypes.GetValueOrDefault(e.ObjectId)))
+                // reach count: objects in the world, and items some script, recipe or create list can hand out. A
+                // script takes back either the player's stamp or, for the object running it, that object's own.
+                var obtainable = actions.Values.SelectMany(l => l)
+                    .Where(a => a.Type == (uint)EmoteType.Give && a.WeenieClassId != null).Select(a => a.WeenieClassId.Value).ToHashSet();
+                obtainable.UnionWith(context.WeeniePropertiesCreateList.AsNoTracking().Select(c => c.WeenieClassId).Distinct().ToList());
+                foreach (var made in context.Recipe.AsNoTracking().Select(r => new { r.SuccessWCID, r.FailWCID }).ToList())
+                {
+                    obtainable.Add(made.SuccessWCID);
+                    obtainable.Add(made.FailWCID);
+                }
+                var resets = emotes.Where(e => placed.Contains(e.ObjectId)
+                        || (obtainable.Contains(e.ObjectId) && !notOpenable.Contains(weenieTypes.GetValueOrDefault(e.ObjectId))))
                     .SelectMany(e => (actions.GetValueOrDefault(e.Id) ?? new List<ActionRow>()).Select(a => (e.ObjectId, Type: (EmoteType)a.Type, a.Message)))
                     .Where(a => !string.IsNullOrEmpty(a.Message))
                     .ToList();
@@ -793,14 +808,14 @@ namespace ACE.Server.Controllers
                             var returned = inputs.Count > 0 && (inputs.Any(i => !i.Kept && i.Amount < 0) || g.Amount <= inputs.Where(i => !i.Kept).Sum(i => i.Amount));
                             if (!returned && names.ContainsKey(g.Wcid))
                                 // A Give set behind a Refuse set that can miss only runs some of the time.
-                                t.Outputs.Add(new TurnInOutput { Wcid = g.Wcid, Amount = g.Amount, Chance = g.Chance || refuseReach > 0 });
+                                t.Outputs.Add(new TurnInOutput { Wcid = g.Wcid, Parts = g.Parts, Chance = g.Chance || refuseReach > 0 });
                         }
                         if (t.Outputs.Count == 0)
                             continue;
 
                         // The same NPC placed under several ids (or several identical scripts) is one recipe.
                         var key = t.Kind + "|" + t.NpcName + "|" + string.Join(",", t.Inputs.Select(i => $"{i.Wcid}x{i.Amount}{(i.Kept ? "k" : "")}"))
-                            + "|" + string.Join(",", t.Outputs.Select(o => $"{o.Wcid}x{o.Amount}{(o.Chance ? "c" : "")}"))
+                            + "|" + string.Join(",", t.Outputs.Select(o => $"{o.Wcid}x{string.Join("+", o.Parts)}{(o.Chance ? "c" : "")}"))
                             + "|" + t.Conditional
                             + "|" + string.Join(",", t.Timers.Select(x => $"{x.Seconds}/{x.Scalable}/{x.MaxSolves}/{x.Scope}/{x.PerIp}"));
                         if (turnIns.TryGetValue(key, out var same))
@@ -848,13 +863,14 @@ namespace ACE.Server.Controllers
                     var scope = owner == StampOwner.Self ? "everyone" : owner == StampOwner.Fellowship ? "fellowship" : "character";
                     if (owner == StampOwner.Player)
                     {
-                        if (walk.AccountChecked.Contains(name))
-                            scope = "account";
-                        else if (walk.IpChecked.TryGetValue(name, out var limit))
+                        if (walk.IpChecked.TryGetValue(name, out var limit))
                         {
                             scope = "ip";
                             perIp = limit;
                         }
+                        // A script can gate on both; the address limit is then shown beside the account one.
+                        if (walk.AccountChecked.Contains(name))
+                            scope = "account";
                     }
                     var scalable = QuestManager.CanScaleQuestMinDelta(new Quest { Name = q.Name });
                     timers.Add(new RewardTimer { Seconds = q.MinDelta, Scalable = scalable, MaxSolves = maxSolves, Scope = scope, PerIp = perIp });

@@ -57,14 +57,14 @@ namespace ACE.Server.Controllers
                 drawn.Add(new Outcome());
 
             // A reward is certain only when every possible draw hands out the same number of it.
-            bool Certain(uint wcid, int amount) => drawn.All(o => o.Gives.Any(g => g.Wcid == wcid && g.Amount == amount && !g.Chance));
+            bool Certain(Reward reward) => drawn.All(o => o.Gives.Any(g => g.Wcid == reward.Wcid && g.Parts.SequenceEqual(reward.Parts) && !g.Chance));
 
             // Draws that cost and stamp the same are one entry listing everything it can pay.
             return Limit(drawn.GroupBy(o => o.CostKey()).Select(group =>
             {
                 var merged = group.First().Copy();
                 merged.Gives = group.SelectMany(o => o.Gives).GroupBy(g => g.Wcid)
-                    .Select(g => { var amount = g.Max(x => x.Amount); return (g.Key, amount, !Certain(g.Key, amount)); })
+                    .Select(g => { var most = g.MaxBy(x => x.Amount); return most with { Chance = !Certain(most) }; })
                     .ToList();
                 return merged;
             }));
@@ -224,13 +224,21 @@ namespace ACE.Server.Controllers
                 .OrderBy(o => o.Gives.Count > 0 ? 0 : 1).Take(MaxOutcomes).ToList();
     }
 
+    /// <summary>
+    /// An item handed out. Parts are the amounts of the separate Give actions: the game scales each on its own.
+    /// </summary>
+    internal readonly record struct Reward(uint Wcid, int[] Parts, bool Chance)
+    {
+        public int Amount => Parts.Sum();
+    }
+
     /// <summary>Whose quest registry a stamp goes into.</summary>
     internal enum StampOwner { Player, Self, Fellowship }
 
     /// <summary>One way through a script: what it hands out, takes and stamps.</summary>
     internal sealed class Outcome
     {
-        public List<(uint Wcid, int Amount, bool Chance)> Gives = new();
+        public List<Reward> Gives = new();
         public List<(uint Wcid, int Amount)> Takes = new();
         /// <summary>Items the player is checked for having on this way.</summary>
         public List<(uint Wcid, int Amount)> Owns = new();
@@ -244,14 +252,16 @@ namespace ACE.Server.Controllers
         public void CheckIp(string quest, int limit) =>
             IpChecked[quest] = IpChecked.TryGetValue(quest, out var other) ? Math.Min(other, limit) : limit;
 
-        public void Give(uint wcid, int amount, bool chance = false)
+        public void Give(uint wcid, int amount, bool chance = false) => Give(new Reward(wcid, new[] { amount }, chance));
+
+        public void Give(Reward reward)
         {
-            var at = Gives.FindIndex(g => g.Wcid == wcid);
+            var at = Gives.FindIndex(g => g.Wcid == reward.Wcid);
             if (at < 0)
-                Gives.Add((wcid, amount, chance));
+                Gives.Add(reward);
             else
                 // An amount that is partly down to a draw is not certain.
-                Gives[at] = (wcid, Gives[at].Amount + amount, Gives[at].Chance || chance);
+                Gives[at] = new Reward(reward.Wcid, Gives[at].Parts.Concat(reward.Parts).OrderBy(x => x).ToArray(), Gives[at].Chance || reward.Chance);
         }
 
         /// <summary>Takes add up; -1 (take all) stays.</summary>
@@ -300,7 +310,7 @@ namespace ACE.Server.Controllers
         {
             var both = Copy();
             foreach (var g in branch.Gives)
-                both.Give(g.Wcid, g.Amount, g.Chance);
+                both.Give(g);
             foreach (var t in branch.Takes)
                 both.Take(t.Wcid, t.Amount);
             foreach (var o in branch.Owns)
@@ -322,7 +332,7 @@ namespace ACE.Server.Controllers
             + "|" + string.Join(",", AccountChecked.Select(s => s.ToUpperInvariant()).OrderBy(s => s, StringComparer.Ordinal))
             + "|" + string.Join(",", IpChecked.Select(s => $"{s.Key.ToUpperInvariant()}:{s.Value}").OrderBy(s => s, StringComparer.Ordinal));
 
-        public string Key() => string.Join(",", Gives.OrderBy(g => g.Wcid).Select(g => $"{g.Wcid}x{g.Amount}{(g.Chance ? "c" : "")}")) + "|" + CostKey();
+        public string Key() => string.Join(",", Gives.OrderBy(g => g.Wcid).Select(g => $"{g.Wcid}x{string.Join("+", g.Parts)}{(g.Chance ? "c" : "")}")) + "|" + CostKey();
     }
 
     internal sealed class EmoteRow

@@ -494,11 +494,14 @@ function TurnInCard({ turnIn: t, current, onOpen }: { turnIn: TurnIn; current: n
 }
 
 /** "Once every 20h per character", "Up to 10 times per account", "Once only". */
-function timerText(timer: NonNullable<TurnIn['timer']>) {
+function timerText(timer: NonNullable<TurnIn['timer']>): string {
   const who = { character: ' per character', account: ' per account', ip: ' per IP address', everyone: ', shared by all players', fellowship: ' per fellowship' }[timer.scope]
-  if (timer.perIp !== null && timer.maxSolves !== 1) {
-    const each = timer.maxSolves === null ? '' : `, up to ${timer.maxSolves.toLocaleString()} times per character`
-    return `${timer.perIp.toLocaleString()} per IP address every ${duration(timer.seconds)}${each}`
+  if (timer.perIp !== null) {
+    const address = `${timer.perIp.toLocaleString()} per IP address every ${duration(timer.seconds)}`
+    // The quest's own limit: per account when the script checks that too, otherwise per character.
+    if (timer.scope === 'account') return `${timerText({ ...timer, perIp: null })}; ${address}`
+    if (timer.maxSolves === null) return address
+    return `${address}, ${timer.maxSolves === 1 ? 'once only' : `up to ${timer.maxSolves.toLocaleString()} times`} per character`
   }
   // With a single solve the wait never comes into play.
   if (timer.maxSolves === 1) return `Once only${who}`
