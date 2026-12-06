@@ -641,6 +641,32 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Stun_UnknownRequiredAttribute_IsIgnored_OptionalOneIsFine()
+        {
+            byte[] WithAttribute(ushort attr)
+            {
+                var r = new byte[24];
+                Array.Copy(BindingRequest(new byte[12]), r, 20);
+                r[3] = 4;
+                r[20] = (byte)(attr >> 8); r[21] = (byte)(attr & 0xFF);   // zero-length attribute
+                return r;
+            }
+            var ep = new IPEndPoint(IPAddress.Loopback, 1);
+            Assert.IsNull(StunResponder.BuildReply(WithAttribute(0x7FFE), ep));
+            Assert.IsNotNull(StunResponder.BuildReply(WithAttribute(0x8022), ep));
+            Assert.IsNotNull(StunResponder.BuildReply(BindingRequest(new byte[12]), ep));
+        }
+
+        [TestMethod]
+        public void StaleRouterPort_RecoveryOnThePortIsJudgedAgainstThatPortsLastFailure()
+        {
+            // port A failed in minutes 40-36 ago, then connected and closed 30 minutes ago; one failure on port B 20 minutes ago
+            var attempts = Enumerable.Range(0, 5).Select(i => Fail(40 - i, 5000)).Concat(new[] { Fail(20, 5001), Ended(30, KindPacketHeaderDisconnect, 5000) });
+            var live = new[] { new LiveSession { Own = true, Port = 5002, Connected = true, ConnectedSinceUtc = Now.AddMinutes(-60), InWorld = true } };
+            CollectionAssert.DoesNotContain(Codes(Run(attempts, live)), "StaleRouterPort");
+        }
+
+        [TestMethod]
         public void Stun_IgnoresAnythingElse()
         {
             var tx = new byte[12];

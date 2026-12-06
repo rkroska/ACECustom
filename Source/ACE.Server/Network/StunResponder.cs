@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.Collections.Concurrent;
 using System.Net;
@@ -204,6 +205,8 @@ namespace ACE.Server.Network
         /// The Binding success response for a request, or null if the packet is not a well-formed Binding request. Pure, so
         /// it can be unit tested. Only the XOR-MAPPED-ADDRESS attribute is sent back.
         /// </summary>
+        private static readonly HashSet<int> KnownRequiredAttributes = new HashSet<int> { 0x0006, 0x0008, 0x0014, 0x0015, 0x0024, 0x0025 };
+
         public static byte[] BuildReply(byte[] request, IPEndPoint mapped)
         {
             if (request == null || request.Length < 20 || request.Length > 1024)
@@ -218,7 +221,11 @@ namespace ACE.Server.Network
             {
                 if (a + 4 > request.Length)
                     return null;
+                var attrType = (request[a] << 8) | request[a + 1];
                 var attrLength = (request[a + 2] << 8) | request[a + 3];
+                // an attribute below 0x8000 must be understood or the request ignored; these are the ones a Binding request may carry
+                if (attrType < 0x8000 && !KnownRequiredAttributes.Contains(attrType))
+                    return null;
                 a += 4 + ((attrLength + 3) & ~3);
                 if (a > request.Length)
                     return null;

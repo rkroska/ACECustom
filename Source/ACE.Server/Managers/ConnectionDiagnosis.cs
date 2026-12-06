@@ -183,7 +183,8 @@ namespace ACE.Server.Managers
                         "Check the password saved in your launcher.",
                         "If you didn't try to log in at these times, change your password.",
                     },
-                    Evidence = { $"{Plural(wrong.Count, "wrong password")} in the last 3 hours, most recently {Ago(now, wrong.Last().Utc)}." },
+                    // (at most one refusal is recorded per address per minute, so this is a minimum)
+                    Evidence = { $"At least {Plural(wrong.Count, "wrong password")} in the last 3 hours (one is recorded per minute), most recently {Ago(now, wrong.Last().Utc)}." },
                     LastSeenUtc = wrong.Last().Utc,
                     StillHappening = now - wrong.Last().Utc <= StillHappeningWindow,
                 });
@@ -308,8 +309,10 @@ namespace ACE.Server.Managers
             // a login that got through on the same port after the failures: it fixed itself, nothing to say
             var withPort = failures.Where(f => f.Port.HasValue).ToList();
             var topGroup = withPort.GroupBy(f => f.Port.Value).OrderByDescending(g => g.Count()).FirstOrDefault();
+            // (recovery is judged against the last failure ON that port; a later failure on another port doesn't undo it)
+            var topLast = topGroup?.Max(f => f.Utc);
             var recoveredOnSamePort = topGroup != null &&
-                (atIp.Any(a => a.Connected == true && a.Port == topGroup.Key && a.Utc > last) || liveAtIp.Any(s => s.Connected && s.Port == topGroup.Key));
+                (atIp.Any(a => a.Connected == true && a.Port == topGroup.Key && a.Utc > topLast) || liveAtIp.Any(s => s.Connected && s.Port == topGroup.Key));
             if (recoveredOnSamePort)
                 return null;
 

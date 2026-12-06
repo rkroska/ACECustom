@@ -101,7 +101,8 @@ namespace ACE.Server.Controllers
         /// <summary>
         /// The "What's going on" card: a diagnosis over the last few hours (see ConnectionDiagnosis for the rules and the
         /// guardrails), the account's live connection status, and where the browser check should send its UDP test.
-        /// Read-only: nothing here changes a session, an account or the server.
+        /// Read-only for players: nothing here changes a session, an account or the game. The one side effect is that a page
+        /// load applies the connection_test_stun_* settings (starts or stops the answer-only STUN responder).
         /// </summary>
         [HttpGet("diagnosis")]
         public IActionResult Diagnosis()
