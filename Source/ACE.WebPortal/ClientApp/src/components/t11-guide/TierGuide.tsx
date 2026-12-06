@@ -710,7 +710,7 @@ function StepFive({ data }: { data: TierGuideData }) {
     <Section id="t11-s5" step={5} title="Move up">
       {t2 && (
         <>
-          <Do>Keep hunting T{data.firstTier} until <Cmd>/aug</Cmd> shows {augsOf(t2)}. Then find the next envoy: same name, but this one stands inside the T{data.firstTier} zone, not in town.</Do>
+          <Do>{data.tiers[0]?.augs.mode === 'off' ? <>Buy augs with luminance</> : <>Keep hunting T{data.firstTier}</>} until <Cmd>/aug</Cmd> shows {augsOf(t2)}. Then find the next envoy: same name, but this one stands inside the T{data.firstTier} zone, not in town.</Do>
           <Worked>You receive a T{t2.tier} portal gem.</Worked>
         </>
       )}
@@ -721,7 +721,7 @@ function StepFive({ data }: { data: TierGuideData }) {
       {firstEnl && (
         <p>
           From T{firstEnl.tier} the envoy also checks Enlightenment ({num(firstEnl.enlightenment)} to start). It also sets what you are paid: your pay tier is the highest tier where you have both the augs and its Enlightenment,
-          and coins, kill tasks, bounties, hunting augs and rares all use that pay tier. So you can be fighting in one tier and paid as a lower one.
+          and coins, kill tasks, bounties, hunting augs and rares all use that pay tier. So you can be fighting in one tier and paid as a lower one. Pay is also limited to the highest tier whose hunting zone is open.
         </p>
       )}
       {data.features.enlightenmentGateFee && data.enlightenmentGates.length > 0 && (
@@ -744,7 +744,8 @@ function ReferenceDivider() {
 
 /** Every tier, folded away. Kill luminance and coins are per tier here. */
 function AllTiers({ data }: { data: TierGuideData }) {
-  const showLum = data.tiers.some(t => t.killLum && (t.killLum.regular ?? 0) > 0)
+  const lumCols = (['regular', 'leader', 'boss'] as const).filter(k => data.tiers.some(t => (t.killLum?.[k] ?? 0) > 0))
+  const lumNames = { regular: 'Luminance (regular)', leader: 'Luminance (leader)', boss: 'Luminance (boss)' }
   return (
     <details id="t11-alltiers" className="group bg-neutral-900/50 border border-neutral-800 rounded-2xl scroll-mt-16">
       <summary className="cursor-pointer list-none px-5 py-4 flex items-center justify-between font-bold text-white">
@@ -753,10 +754,10 @@ function AllTiers({ data }: { data: TierGuideData }) {
       </summary>
       <div className="px-5 pb-5 space-y-3">
         <TierTable data={data} />
-        <Table head={['Zone tier', 'Coins', ...(showLum ? ['Luminance (regular)'] : [])]}
-          rows={data.tiers.filter(t => t.coinsPerKill > 0 || (t.killLum?.regular ?? 0) > 0).map(t => [
+        <Table head={['Zone tier', 'Coins', ...lumCols.map(k => lumNames[k])]}
+          rows={data.tiers.filter(t => t.coinsPerKill > 0 || lumCols.some(k => (t.killLum?.[k] ?? 0) > 0)).map(t => [
             <b key="t">T{t.tier}</b>, t.coinsPerKill > 0 ? coinsPerKillText(t.coinsPerKill) : '-',
-            ...(showLum ? [t.killLum?.regular ? num(t.killLum.regular) : '-'] : [])])} />
+            ...lumCols.map(k => ((t.killLum?.[k] ?? 0) > 0 ? num(t.killLum![k] as number) : '-'))])} />
       </div>
     </details>
   )
