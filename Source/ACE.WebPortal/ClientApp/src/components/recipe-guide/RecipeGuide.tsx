@@ -65,7 +65,7 @@ export default function RecipeGuide() {
 
       <div className="max-w-5xl mx-auto space-y-5 relative z-10">
         <header className="flex items-center gap-3 sm:gap-4 border-b border-neutral-800/80 pb-4">
-          <Link to="/recipes" className="w-11 h-11 sm:w-12 sm:h-12 shrink-0 rounded-xl bg-gradient-to-tr from-amber-600 to-sky-500 flex items-center justify-center shadow-lg shadow-amber-500/20">
+          <Link to="/recipes" aria-label="Recipe guide home" className="w-11 h-11 sm:w-12 sm:h-12 shrink-0 rounded-xl bg-gradient-to-tr from-amber-600 to-sky-500 flex items-center justify-center shadow-lg shadow-amber-500/20">
             <FlaskConical className="w-6 h-6 text-white" />
           </Link>
           <div className="min-w-0">

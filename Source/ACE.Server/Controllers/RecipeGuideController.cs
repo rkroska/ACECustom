@@ -746,11 +746,13 @@ namespace ACE.Server.Controllers
 
                         t.Timer = TimerFor(walk, t.Kind, quests, erased);
 
-                        var inputIds = t.Inputs.Select(i => i.Wcid).ToHashSet();
                         foreach (var g in walk.Gives)
                         {
-                            // Handing back what was given (a "not now" branch) is not a result.
-                            if (!inputIds.Contains(g.Wcid) && names.ContainsKey(g.Wcid))
+                            // Handing back what was given (a "not now" branch) is not a result; getting more back than
+                            // the script used up is.
+                            var input = t.Inputs.FirstOrDefault(i => i.Wcid == g.Wcid);
+                            var returned = input != null && (input.Amount < 0 || g.Amount <= (input.Kept ? 0 : input.Amount));
+                            if (!returned && names.ContainsKey(g.Wcid))
                                 t.Outputs.Add(new TurnInOutput { Wcid = g.Wcid, Amount = g.Amount, Chance = g.Chance });
                         }
                         if (t.Outputs.Count == 0)
