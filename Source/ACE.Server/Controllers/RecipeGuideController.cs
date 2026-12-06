@@ -47,6 +47,12 @@ namespace ACE.Server.Controllers
         private static DateTime indexBuiltUtc, retryAfterUtc;
         private static Task<RecipeIndex> building;
 
+        /// <summary>Past this age (a failed rebuild keeps the old index) the page gets a 503 rather than old recipes.</summary>
+        private static readonly TimeSpan IndexMaxAge = TimeSpan.FromHours(2);
+        private const int MaxQueryLength = 60;
+        private const int MaxQueryWords = 6;
+        private const int MaxHiddenItems = 500;
+
         private const int DefaultLimit = 40;
         private const int MaxLimit = 500;
         private const int MaxItemsPerSide = 24;
@@ -144,9 +150,11 @@ namespace ACE.Server.Controllers
             q = (q ?? "").Trim();
             if (q.Length < 2)
                 return Ok(new { results = Array.Empty<object>() });
+            if (q.Length > MaxQueryLength)
+                q = q.Substring(0, MaxQueryLength);
 
             var hidden = HiddenForCaller();
-            var words = q.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var words = q.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(MaxQueryWords).ToArray();
             var results = idx.RecipeItems
                 .Where(w => !hidden.Contains(w))
                 .Select(w => (w, name: idx.Name(w)))
@@ -231,21 +239,35 @@ namespace ACE.Server.Controllers
             if (req == null || req.Wcid == 0)
                 return BadRequest(new { message = "No item given." });
 
+            // Only a named item can be hidden (unhiding any id is always allowed, so a stray entry can be removed).
+            if (req.Hidden)
+            {
+                var known = await GetIndex();
+                if (known == null)
+                    return StatusCode(503, new { message = "Recipe data is not available right now." });
+                if (known.Name(req.Wcid) == null)
+                    return BadRequest(new { message = "No such item." });
+            }
+
             const string key = nameof(ServerConfig.recipe_guide_hidden_wcids);
             var changed = false;
+            var full = false;
             // Not while a settings reload runs: it could put the old list back over this change.
             var free = ServerConfig.TryChange(() =>
             {
                 lock (hiddenLock)
                 {
                     var set = ParseHidden(ServerConfig.recipe_guide_hidden_wcids.Value);
-                    changed = req.Hidden ? set.Add(req.Wcid) : set.Remove(req.Wcid);
+                    full = req.Hidden && set.Count >= MaxHiddenItems && !set.Contains(req.Wcid);
+                    changed = !full && (req.Hidden ? set.Add(req.Wcid) : set.Remove(req.Wcid));
                     if (changed)
                         ServerConfig.SetValue(key, string.Join(",", set.OrderBy(w => w)));
                 }
             });
             if (!free)
                 return StatusCode(503, new { message = "The server is saving its settings. Try again in a moment." });
+            if (full)
+                return BadRequest(new { message = $"At most {MaxHiddenItems} items can be hidden." });
             // Outside the lock: a slow database must not hold up players reading the page.
             var saved = ServerConfig.SaveNow(key);
             var index = await GetIndex();
@@ -442,10 +464,13 @@ namespace ACE.Server.Controllers
                         {
                             Store(built);
                             building = null;
-                            return index;
+                            return index != null && DateTime.UtcNow - indexBuiltUtc > IndexMaxAge ? null : index;
                         }
                     });
                 }
+                // A failed rebuild keeps the old index only so long; past IndexMaxAge nothing is served.
+                if (index != null && now - indexBuiltUtc > IndexMaxAge)
+                    return building ?? Task.FromResult<RecipeIndex>(null);
                 return index != null || building == null ? Task.FromResult(index) : building;
             }
         }
