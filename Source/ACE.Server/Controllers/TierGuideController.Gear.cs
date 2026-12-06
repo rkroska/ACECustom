@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 
 using ACE.Database;
 using ACE.Entity.Enum;
@@ -31,26 +32,69 @@ namespace ACE.Server.Controllers
     public partial class TierGuideController
     {
         private static readonly object GearLock = new object();
-        private static object gearCache;
+        private static object gearCache;                       // the last good answer, kept while a newer one builds
         private static DateTime gearCachedAt = DateTime.MinValue;
+        private static Task gearBuild;                         // the one shared background build, null when none runs
+        private static DateTime gearFailedAt = DateTime.MinValue;
 
         /// <summary>A world-DB read per call (vendors, bounty weenies), so the answer is kept for a minute.</summary>
         private static readonly TimeSpan GearCacheFor = TimeSpan.FromMinutes(1);
 
+        /// <summary>After a failed build, no new one starts for this long (a stale answer is served, or a 503).</summary>
+        private static readonly TimeSpan GearRetryAfter = TimeSpan.FromSeconds(15);
+
+        /// <summary>How long a request with no answer to serve yet waits for the first build.</summary>
+        private static readonly TimeSpan GearFirstBuildWait = TimeSpan.FromSeconds(20);
+
+        private static readonly log4net.ILog GearLog = log4net.LogManager.GetLogger(typeof(TierGuideController));
+
+        /// <summary>The build, run once at a time off the request threads; a throw is logged and kept out of the cache.</summary>
+        private static Task StartGearBuild() => Task.Run(() =>
+        {
+            try
+            {
+                ZoneControlManager.EnsureLoaded();
+                var built = new { weapons = WeaponBlock(), armor = ArmorBlock(), charms = CharmBlock(), bounties = BountyBlock(), salvage = SalvageBlock() };
+                lock (GearLock) { gearCache = built; gearCachedAt = DateTime.UtcNow; gearFailedAt = DateTime.MinValue; }
+            }
+            catch (Exception ex)
+            {
+                GearLog.Error($"[T11 guide] gear build failed: {ex}");
+                lock (GearLock) gearFailedAt = DateTime.UtcNow;
+            }
+            finally
+            {
+                lock (GearLock) gearBuild = null;
+            }
+        });
+
         [HttpGet("gear")]
         [AllowAnonymous]
-        public IActionResult Gear()
+        public async Task<IActionResult> Gear()
         {
+            Task waitFor = null;
             lock (GearLock)
             {
-                if (gearCache == null || DateTime.UtcNow - gearCachedAt > GearCacheFor)
-                {
-                    ZoneControlManager.EnsureLoaded();
-                    gearCache = new { weapons = WeaponBlock(), armor = ArmorBlock(), charms = CharmBlock(), bounties = BountyBlock(), salvage = SalvageBlock() };
-                    gearCachedAt = DateTime.UtcNow;
-                }
-                return Ok(gearCache);
+                var fresh = gearCache != null && DateTime.UtcNow - gearCachedAt <= GearCacheFor;
+                if (fresh)
+                    return Ok(gearCache);
+                var coolingDown = DateTime.UtcNow - gearFailedAt < GearRetryAfter;
+                if (gearBuild == null && !coolingDown)
+                    gearBuild = StartGearBuild();
+                if (gearCache != null)
+                    return Ok(gearCache);          // stale beats waiting: the refresh lands for the next request
+                waitFor = gearBuild;
             }
+
+            // nothing built yet: wait (bounded) for the first build, never holding a lock
+            if (waitFor != null)
+                await Task.WhenAny(waitFor, Task.Delay(GearFirstBuildWait));
+            lock (GearLock)
+            {
+                if (gearCache != null)
+                    return Ok(gearCache);
+            }
+            return StatusCode(503, new { message = "The guide's numbers are not ready yet. Try again in a moment." });
         }
 
         // ---- weapons and armour ------------------------------------------------------------------------------------------
@@ -335,11 +379,12 @@ namespace ACE.Server.Controllers
                 var (up, down, topIndex) = GearEssences.TemperingSettings(p, t);
                 var mad = GearEssences.MadnessScaled(GearEssences.MadnessSettingsFrom(p, t));
                 var madTotal = mad.Nothing + mad.OverMax + mad.Shift + mad.Remove;
+                double Share(double part) => madTotal > 0 ? part / madTotal : 0.0;   // all four weights 0: no NaN%
                 string Fill(string text) => text
                     .Replace("{up}", P(up)).Replace("{down}", P(down)).Replace("{stay}", P(Math.Max(0.0, 1 - up - down)))
                     .Replace("{top}", WeaponScalingManager.SubGradeBands[Math.Clamp(topIndex, 0, WeaponScalingManager.SubGradeBands.Length - 1)].Grade)
-                    .Replace("{nothing}", P(mad.Nothing / madTotal)).Replace("{over}", P(mad.OverMax / madTotal))
-                    .Replace("{shift}", P(mad.Shift / madTotal)).Replace("{remove}", P(mad.Remove / madTotal));
+                    .Replace("{nothing}", P(Share(mad.Nothing))).Replace("{over}", P(Share(mad.OverMax)))
+                    .Replace("{shift}", P(Share(mad.Shift))).Replace("{remove}", P(Share(mad.Remove)));
 
                 // the per-kill bag roll: 1 in bag_odds, unset or below 1 = bags never drop (GearEssences.TryRollDrop). Both the odds
                 // and the bag weights are read from the killed monster's rank row, so each rank is worked out on its own; ranks with
