@@ -480,12 +480,14 @@ function AugTable({ data }: { data: TierGuideData }) {
 
 // ---- the journey: five steps, then a hard line, then reference ------------------------------------
 
-const STEPS: { id: string; label: string }[] = [
-  { id: 't11-s1', label: 'Check your augs' },
-  { id: 't11-s2', label: 'Find the envoy' },
-  { id: 't11-s3', label: 'Use your portal gem' },
-  { id: 't11-s4', label: 'Your first kills' },
-  { id: 't11-s5', label: 'Move up' },
+const ART = { envoy: 100667446, portalGem: 100668362, augGem: 100686475, coin: 100675573 } as const
+
+const STEPS: { id: string; label: string; art: number }[] = [
+  { id: 't11-s1', label: 'Know your numbers', art: ART.augGem },
+  { id: 't11-s2', label: 'The envoy', art: ART.envoy },
+  { id: 't11-s3', label: 'Through the gem', art: ART.portalGem },
+  { id: 't11-s4', label: 'First blood', art: ART.coin },
+  { id: 't11-s5', label: 'Deeper in', art: ART.envoy },
 ]
 
 type Page = 'start' | 0 | 1 | 2 | 3 | 4 | 'tiers' | 'faq'
@@ -508,8 +510,8 @@ function Stepper({ page, go }: { page: Page; go: (p: Page) => void }) {
       {tab('start', 'Start', 'start')}
       {STEPS.map((s, i) => tab(i as Page, (
         <>
-          <span className="w-5 h-5 rounded-full bg-violet-500/30 text-[11px] font-black flex items-center justify-center">{i + 1}</span>
-          <span className="hidden sm:inline">{s.label}</span>
+          <img src={`/api/icon/${s.art}`} alt="" className="w-6 h-6" style={{ imageRendering: 'pixelated' }} onError={e => { e.currentTarget.style.display = 'none' }} />
+          <span className="hidden lg:inline">{i + 1}. {s.label}</span><span className="lg:hidden text-[11px] font-black">{i + 1}</span>
         </>
       ), s.id, s.label))}
       <span className="hidden md:block w-px h-5 bg-neutral-700 mx-1" />
@@ -581,14 +583,40 @@ function Warning({ children }: { children: ReactNode }) {
   )
 }
 
-function Section({ id, step, title, children }: { id: string; step: number; title: string; children: ReactNode }) {
+/** In-game art, drawn by the server from the client's own icon files. Art ids only; no numbers on this page come from here. */
+
+function GameIcon({ id, label, size = 44 }: { id: number; label: string; size?: number }) {
+  const [ok, setOk] = useState(true)
+  if (!ok) return null
+  return (
+    <div className="flex flex-col items-center gap-1 w-[72px]" title={label}>
+      <div className="rounded-lg bg-neutral-950/70 border border-neutral-700 shadow-inner p-1.5">
+        <img src={`/api/icon/${id}`} alt="" width={size} height={size} style={{ width: size, height: size, imageRendering: 'pixelated' }} onError={() => setOk(false)} />
+      </div>
+      <span className="text-[10px] leading-tight text-center text-neutral-400">{label}</span>
+    </div>
+  )
+}
+
+/** One chapter of the story: a scene line in the story's voice, what to do, and what is in your pack at this point. */
+function Section({ id, step, title, story, pack, children }: { id: string; step: number; title: string; story: string; pack?: { id: number; label: string }[]; children: ReactNode }) {
   return (
     <section id={id} className="space-y-3 scroll-mt-16">
-      <h2 className="text-lg font-black text-white flex items-center gap-2">
-        <span className="w-7 h-7 rounded-full bg-violet-500/20 border border-violet-500/40 text-[12px] font-black flex items-center justify-center">{step}</span>
-        {title}
-      </h2>
+      <div className="rounded-2xl border border-violet-500/30 bg-gradient-to-br from-violet-950/60 via-neutral-900/80 to-amber-950/30 p-5 flex items-start gap-4">
+        <div className="shrink-0 w-14 h-14 rounded-2xl bg-violet-500/20 border border-violet-400/50 flex items-center justify-center text-2xl font-black text-white">{step}</div>
+        <div className="space-y-1">
+          <div className="text-[10px] font-black uppercase tracking-[0.2em] text-violet-300">Chapter {step}</div>
+          <h2 className="text-xl font-black text-white">{title}</h2>
+          <p className="text-[14px] italic text-neutral-300 leading-relaxed">{story}</p>
+        </div>
+      </div>
       <div className="bg-neutral-900/70 border border-neutral-800 rounded-2xl p-5 space-y-3 text-[14px] text-neutral-300 leading-relaxed">{children}</div>
+      {pack && pack.length > 0 && (
+        <div className="flex items-center gap-4 rounded-2xl border border-neutral-800 bg-neutral-900/50 px-5 py-3">
+          <span className="text-[10px] font-black uppercase tracking-widest text-neutral-500 shrink-0">In your pack</span>
+          <div className="flex flex-wrap gap-3">{pack.map(p => <GameIcon key={p.label} id={p.id} label={p.label} />)}</div>
+        </div>
+      )}
     </section>
   )
 }
@@ -601,8 +629,16 @@ function StartHere({ data }: { data: TierGuideData }) {
   return (
     <>
       <div className="bg-neutral-900/70 border border-neutral-800 rounded-2xl p-5 space-y-3">
-        <h2 className="text-lg font-black text-white">From zero to your first T{data.firstTier} kill in five steps</h2>
-        <p className="text-[14px] text-neutral-300 leading-relaxed">Every number on this page is read from the server right now. You do not need to read the reference at the bottom to get started.</p>
+        <div className="text-[10px] font-black uppercase tracking-[0.2em] text-amber-300">The story so far</div>
+        <h2 className="text-2xl font-black text-white">A beach town, a stranger with a gem, and a harder copy of the world.</h2>
+        <p className="text-[14px] italic text-neutral-300 leading-relaxed">You have outgrown everything the world offers. Somewhere on the east coast a watch envoy keeps a gate to something tougher, and richer. This is how you get through it, in five short chapters.</p>
+        <div className="flex flex-wrap items-center gap-3 pt-1">
+          <GameIcon id={ART.augGem} label="Your augs" /><span className="text-neutral-600">&rarr;</span>
+          <GameIcon id={ART.envoy} label="The envoy" /><span className="text-neutral-600">&rarr;</span>
+          <GameIcon id={ART.portalGem} label="The gem" /><span className="text-neutral-600">&rarr;</span>
+          <GameIcon id={ART.coin} label="The reward" />
+        </div>
+        <p className="text-[13px] text-neutral-400">Every number here is read from the server right now. Use the bar above to jump around, or press Begin.</p>
         {t1 && (
           <details className="group border border-neutral-800 rounded-xl">
             <summary className="cursor-pointer list-none px-4 py-2.5 text-[13px] font-bold text-violet-300 flex items-center justify-between">
@@ -672,7 +708,7 @@ function StepOne({ data, checker }: { data: TierGuideData; checker: ReactNode })
   const t1 = data.tiers[0]
   if (!t1) return null
   return (
-    <Section id="t11-s1" step={1} title="Check your augs">
+    <Section id="t11-s1" step={1} title="Know your numbers" story="Before you set out, you take stock of yourself. The gate ahead does not care about your level, only about three numbers.">
       <p>T{t1.tier} does not ask for a level. It asks for {t1.enlightenment > 0 ? 'four numbers' : 'three numbers'}.</p>
       <Do>Type <Cmd>/aug</Cmd> in game. It prints <b>Creature</b>, <b>Item</b> and <b>Life</b>. Compare them with these:</Do>
       <Table head={['Tier', 'Creature', 'Item', 'Life', ...(t1.enlightenment > 0 ? ['Enlightenment'] : [])]}
@@ -694,7 +730,7 @@ function StepTwo({ data }: { data: TierGuideData }) {
   const t1 = data.tiers[0]
   if (!t1) return null
   return (
-    <Section id="t11-s2" step={2} title="Find the envoy">
+    <Section id="t11-s2" step={2} title="The envoy on the beach" story="Far down the east coast, in a quiet beach town, a watch envoy waits by the fountain. He is the only one who can open the way." pack={[{ id: ART.envoy, label: 'Watch Envoy' }]}>
       <Do>Go to Tou-Tou and talk to <b>Watch Envoy Sen Arau</b>.</Do>
       <div className="grid sm:grid-cols-2 gap-3">
         <div className="bg-neutral-950/50 border border-neutral-800 rounded-xl p-4 space-y-1 text-[13px]">
@@ -716,7 +752,7 @@ function StepThree({ data }: { data: TierGuideData }) {
   const t1 = data.tiers[0]
   if (!t1) return null
   return (
-    <Section id="t11-s3" step={3} title="Use your portal gem">
+    <Section id="t11-s3" step={3} title="Through the gem" story="The envoy presses a glowing gem into your hand. The world around you folds, and the same beach looks suddenly hostile." pack={[{ id: ART.portalGem, label: 'Portal gem' }]}>
       {!t1.hasZone && (
         <p className="text-amber-200">The T{t1.tier} hunting zone is not open yet, so a portal gem has nowhere to take you. Check back here when it opens.</p>
       )}
@@ -738,7 +774,7 @@ function StepFour({ data }: { data: TierGuideData }) {
   const lum = t1?.killLum
   const lumParts = lum ? ([['regular', 'regular'], ['leader', 'leader'], ['boss', 'boss']] as const).filter(([k]) => (lum[k] ?? 0) > 0) : []
   return (
-    <Section id="t11-s4" step={4} title="Your first kills">
+    <Section id="t11-s4" step={4} title="First blood" story="The creatures here are tougher, but your augs hold. You cut one down and kneel at the corpse." pack={[{ id: ART.coin, label: 'Prestige Coin' }, { id: ART.augGem, label: 'Aug gem' }]}>
       <Do>Kill a regular monster and open the corpse.</Do>
       <Worked>Your attacks hit and the monster goes down.</Worked>
       {t1 && (t1.coinsPerKill > 0 || lumParts.length > 0) && (
@@ -762,7 +798,7 @@ function StepFive({ data }: { data: TierGuideData }) {
   const t2 = data.tiers[1]
   const firstEnl = data.tiers.find(t => t.enlightenment > 0)
   return (
-    <Section id="t11-s5" step={5} title="Move up">
+    <Section id="t11-s5" step={5} title="Deeper in" story="You are not the same hunter who walked in. Somewhere inside this zone, another envoy waits with the next gem." pack={[{ id: ART.envoy, label: 'Next envoy' }, { id: ART.portalGem, label: 'Next portal gem' }]}>
       {t2 && (
         <>
           <Do>{data.tiers[0]?.augs.mode === 'off' ? <>Buy augs with luminance</> : <>Keep hunting T{data.firstTier}</>} until <Cmd>/aug</Cmd> shows {augsOf(t2)}. Then find the next envoy: same name, but this one stands inside the T{data.firstTier} zone, not in town.</Do>
