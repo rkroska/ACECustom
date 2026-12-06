@@ -299,6 +299,9 @@ function Salvage({ data, tier }: { data: GearData; tier: number }) {
           rows={[...new Set(dropping.flatMap(x => x.byRank.map(r => r.rank)))].map(rank =>
             [rank, ...dropping.map(x => { const r = x.byRank.find(y => y.rank === rank); return r ? `1 in ${num(r.oneIn)}` : 'none' })])} />
       )}
+      {dropping.length > 1 && dropping.some(x => x.tables.some(t => t.bags.length === 1 && t.bags[0].name === 'Bag of Vengeance')) && (
+        <p className="text-sm text-neutral-400">Where a Bag of Vengeance is the only bag a monster rank drops at a tier, those odds apply only to monsters with a creature type.</p>
+      )}
     </div>
   )
 }
