@@ -65,7 +65,7 @@ export default function RecipeGuide() {
 
       <div className="max-w-5xl mx-auto space-y-5 relative z-10">
         <header className="flex items-center gap-3 sm:gap-4 border-b border-neutral-800/80 pb-4">
-          <Link to="/recipes" aria-label="Recipe guide home" className="w-11 h-11 sm:w-12 sm:h-12 shrink-0 rounded-xl bg-gradient-to-tr from-amber-600 to-sky-500 flex items-center justify-center shadow-lg shadow-amber-500/20">
+          <Link to="/recipes" aria-label="Recipe guide home" onClick={() => { clearTimeout(typing.current); setInput('') }} className="w-11 h-11 sm:w-12 sm:h-12 shrink-0 rounded-xl bg-gradient-to-tr from-amber-600 to-sky-500 flex items-center justify-center shadow-lg shadow-amber-500/20">
             <FlaskConical className="w-6 h-6 text-white" />
           </Link>
           <div className="min-w-0">
@@ -250,7 +250,12 @@ function SearchResults({ query, onOpen }: { query: string; onOpen: (wcid: number
 function ItemView({ wcid, onOpen, admin }: { wcid: number; onOpen: (wcid: number) => void; admin: RecipeAdmin }) {
   const [allFor, setAllFor] = useState<number | null>(null)
   const all = allFor === wcid
-  const { data, error, loading } = useItem(wcid, all)
+  // "Show all" is a second request; the item stays on screen while it runs, and if it fails.
+  const first = useItem(wcid, false)
+  const full = useItem(all ? wcid : null, true)
+  const data = full.data ?? first.data
+  const error = first.error
+  const loading = first.loading || full.loading
   const [tab, setTab] = useState<'made' | 'used'>('made')
   const [trail, setTrail] = useState<ItemRef[]>([])
 
@@ -319,12 +324,19 @@ function ItemView({ wcid, onOpen, admin }: { wcid: number; onOpen: (wcid: number
           : 'This item is not an ingredient in any crafting recipe or NPC turn-in.'}
       />
 
+      {full.error && (
+        <div className="space-y-2">
+          <ErrorBox message={full.error} />
+          <button onClick={() => setAllFor(null)} className="text-xs font-bold text-amber-400 hover:text-amber-300 cursor-pointer">Dismiss and try again</button>
+        </div>
+      )}
+
       {!all && listed < total && (
         <button onClick={() => setAllFor(wcid)} className="w-full py-2.5 rounded-xl bg-neutral-900 border border-neutral-800 hover:bg-neutral-800 text-sm font-bold text-neutral-300 cursor-pointer">
           {overCap ? `Show more (up to ${MAX_LIST} per list, ${total.toLocaleString()} in all)` : `Show all (${total})`}
         </button>
       )}
-      {all && listed < total && (
+      {full.data && listed < total && (
         <p className="text-center text-xs text-neutral-500">Showing {listed.toLocaleString()} of {total.toLocaleString()}. Open a related item to narrow the list.</p>
       )}
     </div>
@@ -454,7 +466,7 @@ function TurnInCard({ turnIn: t, current, onOpen }: { turnIn: TurnIn; current: n
         <div className="flex-1 min-w-0 flex flex-col gap-1">
           {t.inputs.length === 0 && <span className="text-xs text-neutral-400">Nothing to bring</span>}
           {t.inputs.map(i => (
-            <ItemChip key={`${i.item.wcid}:${i.kept}`} item={i.item} amount={i.amount} current={current} onOpen={onOpen} note={i.kept ? 'shown, not taken' : undefined} />
+            <ItemChip key={`${i.item.wcid}:${i.kept}`} item={i.item} amount={i.amount} current={current} onOpen={onOpen} note={i.kept ? 'required, not taken' : undefined} />
           ))}
         </div>
         <ArrowRight className="w-5 h-5 text-amber-400 self-center rotate-90 md:rotate-0 shrink-0" />
@@ -484,6 +496,10 @@ function TurnInCard({ turnIn: t, current, onOpen }: { turnIn: TurnIn; current: n
 /** "Once every 20h per character", "Up to 10 times per account", "Once only". */
 function timerText(timer: NonNullable<TurnIn['timer']>) {
   const who = { character: ' per character', account: ' per account', ip: ' per IP address', everyone: ', shared by all players', fellowship: ' per fellowship' }[timer.scope]
+  if (timer.perIp !== null && timer.maxSolves !== 1) {
+    const each = timer.maxSolves === null ? '' : `, up to ${timer.maxSolves.toLocaleString()} times per character`
+    return `${timer.perIp.toLocaleString()} per IP address every ${duration(timer.seconds)}${each}`
+  }
   // With a single solve the wait never comes into play.
   if (timer.maxSolves === 1) return `Once only${who}`
   const wait = timer.seconds > 0 ? `Once every ${duration(timer.seconds)}` : null

@@ -277,7 +277,7 @@ namespace ACE.Server.Controllers
         }
 
         /// <summary>Editors see everything (hidden items are marked on the page); everyone else gets the list applied.</summary>
-        private HashSet<uint> HiddenForCaller() => CurrentAccessLevel >= MinEditLevel ? NothingHidden : CurrentHidden();
+        private HashSet<uint> HiddenForCaller() => CanEditNow() ? NothingHidden : CurrentHidden();
 
         private bool CanEditNow()
         {
@@ -372,25 +372,34 @@ namespace ACE.Server.Controllers
                         .Select(s => new { coords = s.Coords, indoors = s.Indoors, place = s.Place }).ToList(),
                 },
                 inputs = t.Inputs.Select(i => new { item = idx.Item(i.Wcid), amount = i.Amount, kept = i.Kept }).ToList(),
-                outputs = t.Outputs.Where(o => !hidden.Contains(o.Wcid)).Select(o => new { item = idx.Item(o.Wcid), amount = o.Amount, chance = o.Chance }).ToList(),
+                // The amount as the Give emote pays it now (coin_reward_mult).
+                outputs = t.Outputs.Where(o => !hidden.Contains(o.Wcid)).Select(o => new { item = idx.Item(o.Wcid), amount = ACE.Server.WorldObjects.Managers.EmoteManager.RewardGiveAmount(o.Wcid, o.Amount, null, null, false), chance = o.Chance }).ToList(),
                 conditional = t.Conditional,
-                timer = TimerDto(t.Timer),
+                timer = TimerDto(t.Timers),
             };
         }
 
         /// <summary>
-        /// How often the reward can be had: seconds between solves (0 = no wait), solves allowed (null = no limit), and
-        /// who shares the timer (character, account, ip, everyone, fellowship). The wait is scaled by the live
-        /// quest_mindelta_rate, as QuestManager does.
+        /// How often the reward can be had: seconds between solves (0 = no wait), solves allowed (null = no limit), who
+        /// shares the timer (character, account, ip, everyone, fellowship) and, for ip, how many per address. Of the
+        /// stamped quests the one with the longest wait now is shown; waits are scaled by the live quest_mindelta_rate,
+        /// as QuestManager does.
         /// </summary>
-        private static object TimerDto(RewardTimer timer)
+        private static object TimerDto(List<RewardTimer> timers)
         {
-            if (timer == null)
-                return null;
-            var seconds = timer.Scalable ? (uint)Math.Max(0, timer.Seconds * ServerConfig.quest_mindelta_rate.Value) : timer.Seconds;
-            if (seconds == 0 && timer.MaxSolves == null)
-                return null;
-            return new { seconds, maxSolves = timer.MaxSolves, scope = timer.Scope };
+            var rate = ServerConfig.quest_mindelta_rate.Value;
+            return timers
+                .Select(t => (timer: t, seconds: t.Scalable ? (uint)Math.Max(0, t.Seconds * rate) : t.Seconds))
+                .Where(x => x.seconds > 0 || x.timer.MaxSolves != null)
+                .OrderByDescending(x => x.seconds).ThenBy(x => x.timer.MaxSolves ?? int.MaxValue)
+                .Select(x =>
+                {
+                    // An address limit only counts stamps inside the wait, so without a wait it never applies.
+                    var byIp = x.timer.PerIp != null && x.seconds > 0;
+                    var scope = x.timer.PerIp != null && !byIp ? "character" : x.timer.Scope;
+                    return new { x.seconds, maxSolves = x.timer.MaxSolves, scope, perIp = byIp ? x.timer.PerIp : null };
+                })
+                .FirstOrDefault();
         }
 
         // ---------------------------------------------------------------- index
@@ -471,7 +480,8 @@ namespace ACE.Server.Controllers
             public List<TurnInInput> Inputs = new();
             public List<TurnInOutput> Outputs = new();
             public bool Conditional;
-            public RewardTimer Timer;
+            /// <summary>Every limit the stamped quests put on the reward; TimerDto picks the one to show.</summary>
+            public List<RewardTimer> Timers = new();
         }
 
         internal sealed class RewardTimer
@@ -481,6 +491,8 @@ namespace ACE.Server.Controllers
             public bool Scalable;
             public int? MaxSolves;
             public string Scope;
+            /// <summary>For the ip scope: how many per address in the wait.</summary>
+            public int? PerIp;
         }
 
         internal sealed class Spot { public string Coords; public bool Indoors; public string Place; }
@@ -662,23 +674,33 @@ namespace ACE.Server.Controllers
                     .Select(e => new EmoteRow { Id = e.Id, ObjectId = e.ObjectId, Category = e.Category, Probability = e.Probability, WeenieClassId = e.WeenieClassId, Quest = e.Quest })
                     .ToList().OrderBy(e => e.Id).ToList();
                 var actions = context.WeeniePropertiesEmoteAction.AsNoTracking()
-                    .Select(a => new ActionRow { EmoteId = a.EmoteId, Order = a.Order, Type = a.Type, Message = a.Message, WeenieClassId = a.WeenieClassId, StackSize = a.StackSize })
+                    .Select(a => new ActionRow { EmoteId = a.EmoteId, Order = a.Order, Type = a.Type, Message = a.Message, WeenieClassId = a.WeenieClassId, StackSize = a.StackSize, Amount = a.Amount })
                     .ToList()
                     .GroupBy(a => a.EmoteId).ToDictionary(g => g.Key, g => g.OrderBy(a => a.Order).ToList());
-                // Quests some script takes back. A solve limit on one of these is a step flag that gets reset, not a
-                // limit on the reward, so it is not shown unless the quest also has a wait.
-                // A script takes back either the player's stamp or the one on the object itself.
-                HashSet<string> Erased(EmoteType erase, EmoteType decrement) => actions.Values.SelectMany(l => l)
-                    .Where(a => (a.Type == (uint)erase || a.Type == (uint)decrement) && !string.IsNullOrEmpty(a.Message))
-                    .Select(a => QuestManager.GetQuestName(a.Message)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                var erased = Erased(EmoteType.EraseQuest, EmoteType.DecrementQuest);
-                var erasedSelf = Erased(EmoteType.EraseMyQuest, EmoteType.DecrementMyQuest);
                 // Branch emote sets of each object, by category and name.
                 var branches = emotes.Where(e => e.Quest != null).GroupBy(e => e.ObjectId)
                     .ToDictionary(g => g.Key, g => g.ToLookup(e => (e.Category, e.Quest.ToUpperInvariant())));
 
                 var creatureType = (int)WeenieType.Creature;
                 var notOpenable = new HashSet<int> { creatureType, (int)WeenieType.Chest, (int)WeenieType.Portal, (int)WeenieType.Door, (int)WeenieType.Vendor };
+
+                // Quests some script takes back. A solve limit on one of these is a step flag that gets reset, not a
+                // limit on the reward, so it is not shown unless the quest also has a wait. Only scripts a player can
+                // reach count: placed objects, and items. A script takes back either the player's stamp or, for the
+                // object running it, that object's own.
+                var resets = emotes.Where(e => placed.Contains(e.ObjectId) || !notOpenable.Contains(weenieTypes.GetValueOrDefault(e.ObjectId)))
+                    .SelectMany(e => (actions.GetValueOrDefault(e.Id) ?? new List<ActionRow>()).Select(a => (e.ObjectId, Type: (EmoteType)a.Type, a.Message)))
+                    .Where(a => !string.IsNullOrEmpty(a.Message))
+                    .ToList();
+                var erased = resets.Where(a => a.Type == EmoteType.EraseQuest || a.Type == EmoteType.DecrementQuest)
+                    .Select(a => QuestManager.GetQuestName(a.Message)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var erasedSelf = resets.Where(a => a.Type == EmoteType.EraseMyQuest || a.Type == EmoteType.DecrementMyQuest)
+                    .Select(a => (a.ObjectId, QuestManager.GetQuestName(a.Message).ToUpperInvariant())).ToHashSet();
+
+                // How far Refuse sets reach for an object and item: GivenItem tries them before the Give sets.
+                var refused = emotes.Where(e => e.Category == (uint)EmoteCategory.Refuse && e.WeenieClassId != null)
+                    .GroupBy(e => (e.ObjectId, Wcid: e.WeenieClassId.Value))
+                    .ToDictionary(g => g.Key, g => g.Max(e => e.Probability));
 
                 // The sets the game starts from. Several answering the same action (using the object, or handing it one
                 // particular item) are picked between at random.
@@ -695,6 +717,10 @@ namespace ACE.Server.Controllers
                         continue;
                     var objType = weenieTypes.GetValueOrDefault(objectId);
                     var inWorld = placed.Contains(objectId);
+
+                    var refuseReach = cat == EmoteCategory.Give && givenWcid is uint item ? refused.GetValueOrDefault((objectId, item)) : 0f;
+                    if (refuseReach >= 1f)
+                        continue;
 
                     var outcomes = new ScriptWalker(branches.GetValueOrDefault(objectId), actions).Pick(startGroup.ToList());
                     var everyGift = outcomes.SelectMany(o => o.Gives).Select(g => g.Wcid).Distinct().Count();
@@ -757,7 +783,7 @@ namespace ACE.Server.Controllers
                             continue;
 
                         AddOwned(t, walk, givenWcid);
-                        t.Timer = TimerFor(walk, t.Kind, quests, erased, erasedSelf);
+                        t.Timers = TimersFor(walk, t.Kind, objectId, quests, erased, erasedSelf);
 
                         foreach (var g in walk.Gives)
                         {
@@ -766,7 +792,8 @@ namespace ACE.Server.Controllers
                             var inputs = t.Inputs.Where(i => i.Wcid == g.Wcid).ToList();
                             var returned = inputs.Count > 0 && (inputs.Any(i => !i.Kept && i.Amount < 0) || g.Amount <= inputs.Where(i => !i.Kept).Sum(i => i.Amount));
                             if (!returned && names.ContainsKey(g.Wcid))
-                                t.Outputs.Add(new TurnInOutput { Wcid = g.Wcid, Amount = g.Amount, Chance = g.Chance });
+                                // A Give set behind a Refuse set that can miss only runs some of the time.
+                                t.Outputs.Add(new TurnInOutput { Wcid = g.Wcid, Amount = g.Amount, Chance = g.Chance || refuseReach > 0 });
                         }
                         if (t.Outputs.Count == 0)
                             continue;
@@ -774,10 +801,10 @@ namespace ACE.Server.Controllers
                         // The same NPC placed under several ids (or several identical scripts) is one recipe.
                         var key = t.Kind + "|" + t.NpcName + "|" + string.Join(",", t.Inputs.Select(i => $"{i.Wcid}x{i.Amount}{(i.Kept ? "k" : "")}"))
                             + "|" + string.Join(",", t.Outputs.Select(o => $"{o.Wcid}x{o.Amount}{(o.Chance ? "c" : "")}"))
-                            + "|" + (t.Timer == null ? "" : $"{t.Timer.Seconds}/{t.Timer.Scalable}/{t.Timer.MaxSolves}/{t.Timer.Scope}");
+                            + "|" + t.Conditional
+                            + "|" + string.Join(",", t.Timers.Select(x => $"{x.Seconds}/{x.Scalable}/{x.MaxSolves}/{x.Scope}/{x.PerIp}"));
                         if (turnIns.TryGetValue(key, out var same))
                         {
-                            same.Conditional &= t.Conditional;
                             if (!same.NpcWcids.Contains(objectId))
                                 same.NpcWcids.Add(objectId);
                             continue;
@@ -799,31 +826,40 @@ namespace ACE.Server.Controllers
             }
 
             /// <summary>
-            /// The timer of the quest this way through the script stamps: the stamped quest with the longest wait (or,
-            /// without a wait, a solve limit). A stamp on the NPC itself (StampMyQuest and the like) is one timer for
-            /// everyone; on an item in the pack it limits only that one item, so it is not a limit on the reward. A
-            /// quest the script also checks across the account or IP address is shared by those characters.
+            /// The limits of the quests this way through the script stamps: a wait, or without one a solve limit. A
+            /// stamp on the NPC itself (StampMyQuest and the like) is one timer for everyone; on an item in the pack it
+            /// limits only that one item, so it is not a limit on the reward. A quest the script also checks across the
+            /// account or IP address is shared by those characters.
             /// </summary>
-            private static RewardTimer TimerFor(Outcome walk, string kind, Dictionary<string, (string Name, uint MinDelta, int MaxSolves)> quests,
-                HashSet<string> erased, HashSet<string> erasedSelf)
+            private static List<RewardTimer> TimersFor(Outcome walk, string kind, uint objectId, Dictionary<string, (string Name, uint MinDelta, int MaxSolves)> quests,
+                HashSet<string> erased, HashSet<(uint ObjectId, string Quest)> erasedSelf)
             {
-                RewardTimer best = null;
+                var timers = new List<RewardTimer>();
                 foreach (var (name, owner) in walk.Stamped.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.Owner))
                 {
                     if ((owner == StampOwner.Self && kind == "open") || !quests.TryGetValue(name, out var q))
                         continue;
                     // A solve limit that a script can reset is not a limit on the reward; only the wait is left.
-                    int? maxSolves = q.MaxSolves > 0 && !(owner == StampOwner.Self ? erasedSelf : erased).Contains(name) ? q.MaxSolves : null;
+                    var reset = owner == StampOwner.Self ? erasedSelf.Contains((objectId, name.ToUpperInvariant())) : erased.Contains(name);
+                    int? maxSolves = q.MaxSolves > 0 && !reset ? q.MaxSolves : null;
                     if (q.MinDelta == 0 && maxSolves == null)
                         continue;
-                    if (best != null && (q.MinDelta < best.Seconds || (q.MinDelta == best.Seconds && (maxSolves ?? int.MaxValue) >= (best.MaxSolves ?? int.MaxValue))))
-                        continue;
-                    var scope = owner == StampOwner.Self ? "everyone" : owner == StampOwner.Fellowship ? "fellowship"
-                        : walk.AccountChecked.Contains(name) ? "account" : walk.IpChecked.Contains(name) ? "ip" : "character";
+                    int? perIp = null;
+                    var scope = owner == StampOwner.Self ? "everyone" : owner == StampOwner.Fellowship ? "fellowship" : "character";
+                    if (owner == StampOwner.Player)
+                    {
+                        if (walk.AccountChecked.Contains(name))
+                            scope = "account";
+                        else if (walk.IpChecked.TryGetValue(name, out var limit))
+                        {
+                            scope = "ip";
+                            perIp = limit;
+                        }
+                    }
                     var scalable = QuestManager.CanScaleQuestMinDelta(new Quest { Name = q.Name });
-                    best = new RewardTimer { Seconds = q.MinDelta, Scalable = scalable, MaxSolves = maxSolves, Scope = scope };
+                    timers.Add(new RewardTimer { Seconds = q.MinDelta, Scalable = scalable, MaxSolves = maxSolves, Scope = scope, PerIp = perIp });
                 }
-                return best;
+                return timers;
             }
 
             /// <summary>

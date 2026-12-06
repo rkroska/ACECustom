@@ -80,7 +80,7 @@ export interface TurnIn {
   /** Depends on quest progress or a timer. */
   conditional: boolean
   /** From the quest the reward stamps: seconds between solves (0 = no wait), solves allowed (null = no limit), who shares it. */
-  timer: { seconds: number; maxSolves: number | null; scope: 'character' | 'account' | 'ip' | 'everyone' | 'fellowship' } | null
+  timer: { seconds: number; maxSolves: number | null; scope: 'character' | 'account' | 'ip' | 'everyone' | 'fellowship'; perIp: number | null } | null
 }
 
 export interface RecipeSection {
@@ -118,7 +118,11 @@ function useFetch<T>(url: string | null, check: (v: unknown) => v is T) {
         if (!cancelled) setState({ url, data: json, error: null })
       })
       .catch(err => { if (!cancelled) setState({ url, data: null, error: err instanceof Error ? err.message : String(err) }) })
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+      // Don't show an old error when this url is asked for again.
+      setState(s => s.error ? { url: null, data: null, error: null } : s)
+    }
   }, [url, check])
 
   const current = state.url === url

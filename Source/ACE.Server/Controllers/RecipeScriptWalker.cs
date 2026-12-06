@@ -85,9 +85,18 @@ namespace ACE.Server.Controllers
             var loopsBefore = loops;
 
             var ways = Nothing();
-            foreach (var a in actions.GetValueOrDefault(set.Id) ?? new List<ActionRow>())
+            var rows = actions.GetValueOrDefault(set.Id) ?? new List<ActionRow>();
+            // Everything this set takes itself, and what it has taken so far.
+            var allTaken = new Outcome();
+            foreach (var a in rows)
+                if ((EmoteType)a.Type == EmoteType.TakeItems)
+                    Apply(allTaken, EmoteType.TakeItems, a);
+            var taken = new Outcome();
+            foreach (var a in rows)
             {
                 var type = (EmoteType)a.Type;
+                if (type == EmoteType.TakeItems)
+                    Apply(taken, type, a);
                 foreach (var way in ways)
                     Apply(way, type, a);
 
@@ -104,11 +113,13 @@ namespace ACE.Server.Controllers
                     foreach (var result in results)
                     {
                         var branch = result.Copy();
+                        // A branch runs after this whole set, so its item checks come after everything taken here.
+                        branch.CheckedAfter(allTaken);
                         branch.Conditional |= IsCondition(type, category);
                         // Passing an item check means the player has to bring those items, taken or not.
                         if (type == EmoteType.InqOwnsItems && category == EmoteCategory.TestSuccess
                             && a.WeenieClassId is uint owned && owned != 0 && (a.StackSize ?? 1) > 0)
-                            branch.Own(owned, a.StackSize ?? 1);
+                            branch.Own(owned, (a.StackSize ?? 1) + taken.Taken(owned));
                         // UpdateQuest and its variants stamp on the way to success only.
                         if (category == EmoteCategory.QuestSuccess && UpdateOwner(type) is StampOwner owner)
                             branch.Stamped.Add((QuestManager.GetQuestName(a.Message), owner));
@@ -155,7 +166,8 @@ namespace ACE.Server.Controllers
                     way.AccountChecked.Add(quest);
                     break;
                 case EmoteType.InqIPQuest:
-                    way.IpChecked.Add(quest);
+                    // As EmoteManager: at most Amount per address in the quest's wait.
+                    way.CheckIp(quest, a.Amount ?? 2);
                     break;
             }
         }
@@ -225,7 +237,12 @@ namespace ACE.Server.Controllers
         public bool Conditional;
         /// <summary>Quests stamped (names without their @comment).</summary>
         public HashSet<(string Name, StampOwner Owner)> Stamped = new();
-        public HashSet<string> AccountChecked = new(StringComparer.OrdinalIgnoreCase), IpChecked = new(StringComparer.OrdinalIgnoreCase);
+        public HashSet<string> AccountChecked = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>Quests limited per IP address, with how many are allowed.</summary>
+        public Dictionary<string, int> IpChecked = new(StringComparer.OrdinalIgnoreCase);
+
+        public void CheckIp(string quest, int limit) =>
+            IpChecked[quest] = IpChecked.TryGetValue(quest, out var other) ? Math.Min(other, limit) : limit;
 
         public void Give(uint wcid, int amount, bool chance = false)
         {
@@ -257,6 +274,16 @@ namespace ACE.Server.Controllers
                 Owns[at] = (wcid, Math.Max(Owns[at].Amount, amount));
         }
 
+        /// <summary>How many of an item are taken; 0 when none or all of them.</summary>
+        public int Taken(uint wcid) => Math.Max(0, Takes.FirstOrDefault(t => t.Wcid == wcid).Amount);
+
+        /// <summary>Adds what was taken before these checks ran to what the player has to start with.</summary>
+        public void CheckedAfter(Outcome earlier)
+        {
+            for (var i = 0; i < Owns.Count; i++)
+                Owns[i] = (Owns[i].Wcid, Owns[i].Amount + earlier.Taken(Owns[i].Wcid));
+        }
+
         public Outcome Copy() => new()
         {
             Gives = new(Gives),
@@ -281,7 +308,8 @@ namespace ACE.Server.Controllers
             both.Conditional |= branch.Conditional;
             both.Stamped.UnionWith(branch.Stamped);
             both.AccountChecked.UnionWith(branch.AccountChecked);
-            both.IpChecked.UnionWith(branch.IpChecked);
+            foreach (var ip in branch.IpChecked)
+                both.CheckIp(ip.Key, ip.Value);
             return both;
         }
 
@@ -292,7 +320,7 @@ namespace ACE.Server.Controllers
             + "|" + Conditional
             + "|" + string.Join(",", Stamped.Select(s => $"{s.Name.ToUpperInvariant()}:{s.Owner}").OrderBy(s => s, StringComparer.Ordinal))
             + "|" + string.Join(",", AccountChecked.Select(s => s.ToUpperInvariant()).OrderBy(s => s, StringComparer.Ordinal))
-            + "|" + string.Join(",", IpChecked.Select(s => s.ToUpperInvariant()).OrderBy(s => s, StringComparer.Ordinal));
+            + "|" + string.Join(",", IpChecked.Select(s => $"{s.Key.ToUpperInvariant()}:{s.Value}").OrderBy(s => s, StringComparer.Ordinal));
 
         public string Key() => string.Join(",", Gives.OrderBy(g => g.Wcid).Select(g => $"{g.Wcid}x{g.Amount}{(g.Chance ? "c" : "")}")) + "|" + CostKey();
     }
@@ -311,5 +339,6 @@ namespace ACE.Server.Controllers
         public string Message;
         public uint? WeenieClassId;
         public int? StackSize;
+        public int? Amount;
     }
 }
