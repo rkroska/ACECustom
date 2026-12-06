@@ -62,7 +62,12 @@ export default function ConnectionCheckPanel() {
     )
   }
 
-  if (!status?.available && !status?.report) {
+  // not known yet: say so, rather than claiming it isn't released
+  if (!status) {
+    return <p className="text-xs text-neutral-500 border-t border-neutral-800 pt-3">Loading the connection check...</p>
+  }
+
+  if (!status.available && !status.report) {
     return (
       <p className="text-xs text-neutral-500 border-t border-neutral-800 pt-3">
         Our downloadable connection check (coming soon) is open source: {source}.
