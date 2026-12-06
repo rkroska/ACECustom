@@ -695,8 +695,8 @@ namespace ACE.Server.Controllers
                 // limit on the reward, so it is not shown unless the quest also has a wait. Only scripts a player can
                 // reach count: objects in the world, and items some script, recipe or create list can hand out. A
                 // script takes back either the player's stamp or, for the object running it, that object's own.
-                // What a player can come across: everything placed or in an encounter, loot and recipe results, and then whatever those
-                // hand out, drop, sell or spawn. An unplaced giver nothing leads to adds nothing.
+                // What a player can come across: everything placed, in an encounter or wielded as loot, then whatever
+                // those hand out, drop, sell or spawn, and what can be made from them.
                 var leadsTo = emotes
                     .SelectMany(e => (actions.GetValueOrDefault(e.Id) ?? new List<ActionRow>())
                         .Where(a => a.Type == (uint)EmoteType.Give && a.WeenieClassId != null)
@@ -709,16 +709,12 @@ namespace ACE.Server.Controllers
                 var obtainable = new HashSet<uint>(placed);
                 obtainable.UnionWith(context.Encounter.AsNoTracking().Select(e => e.WeenieClassId).Distinct().ToList());
                 obtainable.UnionWith(context.TreasureWielded.AsNoTracking().Select(t => t.WeenieClassId).Distinct().ToList());
-                foreach (var made in context.Recipe.AsNoTracking().Select(r => new { r.SuccessWCID, r.FailWCID }).ToList())
-                {
-                    obtainable.Add(made.SuccessWCID);
-                    obtainable.Add(made.FailWCID);
-                }
-                var found = new Queue<uint>(obtainable);
-                while (found.Count > 0)
-                    foreach (var next in leadsTo[found.Dequeue()])
-                        if (obtainable.Add(next))
-                            found.Enqueue(next);
+                var crafts = context.CookBook.AsNoTracking()
+                    .Join(context.Recipe.AsNoTracking(), c => c.RecipeId, r => r.Id, (c, r) => new { c.SourceWCID, c.TargetWCID, r.SuccessWCID, r.FailWCID })
+                    .ToList()
+                    .Select(c => (Source: c.SourceWCID, Target: c.TargetWCID, Success: c.SuccessWCID, Fail: c.FailWCID))
+                    .ToList();
+                obtainable = Reachable(obtainable, leadsTo, crafts);
                 // A set with no probability never runs.
                 var resets = emotes.Where(e => (e.Category != (uint)EmoteCategory.Use || e.Probability > 0)
                         && (placed.Contains(e.ObjectId)
@@ -895,6 +891,37 @@ namespace ACE.Server.Controllers
                     timers.Add(new RewardTimer { Seconds = q.MinDelta, Scalable = scalable, MaxSolves = maxSolves, Scope = scope, PerIp = perIp });
                 }
                 return timers;
+            }
+
+            /// <summary>
+            /// Everything that follows from the seeds: what an obtainable object leads to, and what a recipe makes
+            /// once both of its ingredients are obtainable.
+            /// </summary>
+            internal static HashSet<uint> Reachable(IEnumerable<uint> seeds, ILookup<uint, uint> leadsTo,
+                IReadOnlyCollection<(uint Source, uint Target, uint Success, uint Fail)> crafts)
+            {
+                var uses = crafts.SelectMany(c => new[] { (Item: c.Source, Craft: c), (Item: c.Target, Craft: c) })
+                    .ToLookup(x => x.Item, x => x.Craft);
+                var reached = new HashSet<uint>(seeds);
+                var found = new Queue<uint>(reached);
+                void Add(uint wcid)
+                {
+                    if (wcid != 0 && reached.Add(wcid))
+                        found.Enqueue(wcid);
+                }
+                while (found.Count > 0)
+                {
+                    var next = found.Dequeue();
+                    foreach (var to in leadsTo[next])
+                        Add(to);
+                    foreach (var craft in uses[next])
+                        if (reached.Contains(craft.Source) && reached.Contains(craft.Target))
+                        {
+                            Add(craft.Success);
+                            Add(craft.Fail);
+                        }
+                }
+                return reached;
             }
 
             /// <summary>
