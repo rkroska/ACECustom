@@ -231,6 +231,7 @@ function TierChecker({ data }: { data: TierGuideData }) {
               <p className="text-white">{data.features.hitGate ? 'You can fight up to' : 'Your augs reach'} <b className="text-violet-300">T{r.hitTier}</b>.</p>
               <p className="text-white">
                 You are paid as <b className="text-amber-300">T{r.rewardTier || '-'}</b>
+                {r.ownTier > 0 && r.ownTier < r.rewardTier && <> by your augs and Enlightenment, but only up to T{r.ownTier} has an open hunting zone, so kill credit and rares use T{r.ownTier}</>}
                 {r.ownTier > 0 && <>, so hunt <b className="text-emerald-300">T{r.ownTier}</b> for full rewards and hunting augs</>}.
               </p>
               {r.nextReward && (
