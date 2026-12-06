@@ -2876,14 +2876,30 @@ namespace ACE.Server.Managers.ZoneControl
         public static bool TierBountyCanDrop(int variation)
         {
             EnsureInitialized();
-            return TierBountyCanDrop(variation, _snapshot.ByLandblock.Values.SelectMany(l => l));
+            return TierBountyCanDrop(variation, _snapshot.ByLandblock.Values);
         }
 
-        /// <summary>The gate over a given set of enabled zones (the test seam): a zone's Default alone never counts.</summary>
-        internal static bool TierBountyCanDrop(int variation, IEnumerable<ZoneRef> enabledZones)
-            => AnyBountyOdds(enabledZones.Where(z => z.Variation == variation).Distinct()
-                .SelectMany(z => (z.ByRank ?? Array.Empty<EvaluatedProfile>())
-                    .Concat((z.Wcid?.Values ?? Enumerable.Empty<EvaluatedProfile[]>()).SelectMany(r => r))));
+        /// <summary>
+        /// The gate over the enabled zones of each landblock (the test seam). Only the zone that WINS a landblock counts (fewest
+        /// landblocks, as FindZoneRef picks it), a zone's Default alone never counts, and a per-monster bucket of a monster the
+        /// zone exempts is skipped (that monster is ungoverned).
+        /// </summary>
+        internal static bool TierBountyCanDrop(int variation, IEnumerable<IEnumerable<ZoneRef>> zonesByLandblock)
+        {
+            var winners = new HashSet<ZoneRef>();
+            foreach (var list in zonesByLandblock)
+            {
+                ZoneRef best = null;
+                foreach (var z in list)
+                    if (z.Variation == variation && (best == null || z.LandblockCount < best.LandblockCount))
+                        best = z;
+                if (best != null)
+                    winners.Add(best);
+            }
+            return AnyBountyOdds(winners.SelectMany(z => (z.ByRank ?? Array.Empty<EvaluatedProfile>())
+                .Concat((z.Wcid ?? new Dictionary<uint, EvaluatedProfile[]>()).Where(kv => z.ExemptWcids == null || !z.ExemptWcids.Contains(kv.Key))
+                    .SelectMany(kv => kv.Value))));
+        }
 
         /// <summary>True when any of the profiles has item bounty odds of 1 in N kills or better (N at least 1).</summary>
         internal static bool AnyBountyOdds(IEnumerable<EvaluatedProfile> profiles)
