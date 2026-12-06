@@ -111,8 +111,9 @@ namespace ACE.Server.Controllers
                 if (categories == null || string.IsNullOrEmpty(a.Message))
                     continue;
 
-                // A jump, a question to the player and an update are answered afresh each time.
-                var repeatable = type != EmoteType.Goto && type != EmoteType.InqYesNo && UpdateOwner(type) == null;
+                // Only inquiries whose whole question is in the key; everything else is answered afresh each time.
+                var repeatable = type is EmoteType.InqQuest or EmoteType.InqMyQuest or EmoteType.InqAccountQuest
+                    or EmoteType.InqIPQuest or EmoteType.InqFellowQuest or EmoteType.InqOwnsItems or EmoteType.InqEvent;
                 var key = (type, a.Message.ToUpperInvariant(), a.WeenieClassId, a.StackSize, a.Amount, changes);
                 Dictionary<EmoteCategory, List<Outcome>> answers = null;
                 var again = repeatable && answered.TryGetValue(key, out answers);
@@ -233,7 +234,8 @@ namespace ACE.Server.Controllers
                 or EmoteType.UpdateQuest or EmoteType.UpdateMyQuest
                 or EmoteType.InqPetRegistryCount or EmoteType.InqPetRegistryCreatureType => Quest,
             EmoteType.InqFellowQuest or EmoteType.UpdateFellowQuest => FellowQuest,
-            EmoteType.InqOwnsItems or EmoteType.InqPackSpace or EmoteType.InqNumCharacterTitles or EmoteType.InqContractsFull
+            // InqNumCharacterTitles does nothing in EmoteManager, so it has no branches here.
+            EmoteType.InqOwnsItems or EmoteType.InqPackSpace or EmoteType.InqContractsFull
                 or EmoteType.InqYesNo => Test,
             EmoteType.InqBoolStat or EmoteType.InqIntStat or EmoteType.InqInt64Stat or EmoteType.InqFloatStat or EmoteType.InqStringStat
                 or EmoteType.InqAttributeStat or EmoteType.InqRawAttributeStat or EmoteType.InqSecondaryAttributeStat

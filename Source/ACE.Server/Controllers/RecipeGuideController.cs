@@ -45,7 +45,7 @@ namespace ACE.Server.Controllers
         private static readonly object indexLock = new();
         private static RecipeIndex index;
         private static DateTime indexBuiltUtc, retryAfterUtc;
-        private static bool rebuilding;
+        private static Task<RecipeIndex> building;
 
         private const int DefaultLimit = 40;
         private const int MaxLimit = 500;
@@ -84,9 +84,9 @@ namespace ACE.Server.Controllers
         /// <summary>Quick picks and the enlightenment item ladder.</summary>
         [HttpGet("goals")]
         [AllowAnonymous]
-        public IActionResult Goals()
+        public async Task<IActionResult> Goals()
         {
-            var idx = GetIndex();
+            var idx = await GetIndex();
             if (idx == null)
                 return StatusCode(503, new { error = "Recipe data is not available right now." });
             var hidden = HiddenForCaller();
@@ -135,9 +135,9 @@ namespace ACE.Server.Controllers
         /// <summary>Items whose name matches, among items that are made by or used in any recipe.</summary>
         [HttpGet("search")]
         [AllowAnonymous]
-        public IActionResult Search([FromQuery] string q)
+        public async Task<IActionResult> Search([FromQuery] string q)
         {
-            var idx = GetIndex();
+            var idx = await GetIndex();
             if (idx == null)
                 return StatusCode(503, new { error = "Recipe data is not available right now." });
 
@@ -167,9 +167,9 @@ namespace ACE.Server.Controllers
         /// <summary>How to make one item, and what it is used for.</summary>
         [HttpGet("item/{wcid}")]
         [AllowAnonymous]
-        public IActionResult Item(uint wcid, [FromQuery] int? limit = null)
+        public async Task<IActionResult> Item(uint wcid, [FromQuery] int? limit = null)
         {
-            var idx = GetIndex();
+            var idx = await GetIndex();
             if (idx == null)
                 return StatusCode(503, new { error = "Recipe data is not available right now." });
             var hidden = HiddenForCaller();
@@ -209,11 +209,11 @@ namespace ACE.Server.Controllers
         /// <summary>The hide editor: whether the caller may use it, and what is hidden now.</summary>
         [HttpGet("admin")]
         [AllowAnonymous]
-        public IActionResult Admin()
+        public async Task<IActionResult> Admin()
         {
             if (!CanEditNow())
                 return Ok(new { canEdit = false, hidden = Array.Empty<object>() });
-            return Ok(new { canEdit = true, hidden = HiddenList() });
+            return Ok(new { canEdit = true, hidden = HiddenList(await GetIndex()) });
         }
 
         public sealed class HideRequest
@@ -224,7 +224,7 @@ namespace ACE.Server.Controllers
 
         /// <summary>Hide one item from players, or show it again. Developer+ only.</summary>
         [HttpPost("hidden")]
-        public IActionResult SetHidden([FromBody] HideRequest req)
+        public async Task<IActionResult> SetHidden([FromBody] HideRequest req)
         {
             if (!CanEditNow())
                 return StatusCode(403, new { message = "Hiding recipe items needs Developer access or higher." });
@@ -248,12 +248,13 @@ namespace ACE.Server.Controllers
                 return StatusCode(503, new { message = "The server is saving its settings. Try again in a moment." });
             // Outside the lock: a slow database must not hold up players reading the page.
             var saved = ServerConfig.SaveNow(key);
+            var index = await GetIndex();
             if (changed)
             {
                 var who = User?.Identity?.Name ?? $"account {CurrentAccountId}";
-                log4net.LogManager.GetLogger(typeof(RecipeGuideController)).Info($"[RecipeGuide] {who} {(req.Hidden ? "hid" : "unhid")} {req.Wcid} ({GetIndex()?.Name(req.Wcid) ?? "?"}) on the Recipes page{(saved ? "" : " (not saved to the database yet)")}");
+                log4net.LogManager.GetLogger(typeof(RecipeGuideController)).Info($"[RecipeGuide] {who} {(req.Hidden ? "hid" : "unhid")} {req.Wcid} ({index?.Name(req.Wcid) ?? "?"}) on the Recipes page{(saved ? "" : " (not saved to the database yet)")}");
             }
-            return Ok(new { canEdit = true, hidden = HiddenList(), saved });
+            return Ok(new { canEdit = true, hidden = HiddenList(index), saved });
         }
 
         // ---------------------------------------------------------------- hide list
@@ -294,9 +295,8 @@ namespace ACE.Server.Controllers
             return account != null && (AccessLevel)account.AccessLevel >= MinEditLevel;
         }
 
-        private static List<object> HiddenList()
+        private static List<object> HiddenList(RecipeIndex idx)
         {
-            var idx = GetIndex();
             return CurrentHidden().OrderBy(w => w)
                 .Select(w => idx?.Item(w) ?? new { wcid = w, name = $"Item {w}", icon = (string)null }).ToList();
         }
@@ -417,33 +417,29 @@ namespace ACE.Server.Controllers
         // ---------------------------------------------------------------- index
 
         /// <summary>
-        /// The cached index. Only the first request waits for a build; an old index keeps being served while its
-        /// replacement is built, and after a failed build nothing tries again for a minute. Null until a build works.
+        /// The cached index. Requests made before the first one exists wait for the same build, without holding the
+        /// lock or a thread; an old index keeps being served while its replacement is built, and after a failed build
+        /// nothing tries again for a minute. Null until a build works.
         /// </summary>
-        private static RecipeIndex GetIndex()
+        private static Task<RecipeIndex> GetIndex()
         {
             lock (indexLock)
             {
                 var now = DateTime.UtcNow;
-                if (index == null)
+                if (building == null && now >= retryAfterUtc && (index == null || now - indexBuiltUtc >= IndexLifetime))
                 {
-                    if (now >= retryAfterUtc)
-                        Store(TryBuild());
-                }
-                else if (now - indexBuiltUtc >= IndexLifetime && now >= retryAfterUtc && !rebuilding)
-                {
-                    rebuilding = true;
-                    Task.Run(() =>
+                    building = Task.Run(() =>
                     {
                         var built = TryBuild();
                         lock (indexLock)
                         {
                             Store(built);
-                            rebuilding = false;
+                            building = null;
+                            return index;
                         }
                     });
                 }
-                return index;
+                return index != null || building == null ? Task.FromResult(index) : building;
             }
         }
 
@@ -699,16 +695,30 @@ namespace ACE.Server.Controllers
                 // limit on the reward, so it is not shown unless the quest also has a wait. Only scripts a player can
                 // reach count: objects in the world, and items some script, recipe or create list can hand out. A
                 // script takes back either the player's stamp or, for the object running it, that object's own.
-                var obtainable = actions.Values.SelectMany(l => l)
-                    .Where(a => a.Type == (uint)EmoteType.Give && a.WeenieClassId != null).Select(a => a.WeenieClassId.Value).ToHashSet();
-                obtainable.UnionWith(context.WeeniePropertiesCreateList.AsNoTracking().Select(c => c.WeenieClassId).Distinct().ToList());
+                // What a player can come across: everything placed or in an encounter, loot and recipe results, and then whatever those
+                // hand out, drop, sell or spawn. An unplaced giver nothing leads to adds nothing.
+                var leadsTo = emotes
+                    .SelectMany(e => (actions.GetValueOrDefault(e.Id) ?? new List<ActionRow>())
+                        .Where(a => a.Type == (uint)EmoteType.Give && a.WeenieClassId != null)
+                        .Select(a => (From: e.ObjectId, To: a.WeenieClassId.Value)))
+                    .Concat(context.WeeniePropertiesCreateList.AsNoTracking().Select(c => new { c.ObjectId, c.WeenieClassId }).ToList()
+                        .Select(c => (From: c.ObjectId, To: c.WeenieClassId)))
+                    .Concat(context.WeeniePropertiesGenerator.AsNoTracking().Select(g => new { g.ObjectId, g.WeenieClassId }).ToList()
+                        .Select(g => (From: g.ObjectId, To: g.WeenieClassId)))
+                    .ToLookup(x => x.From, x => x.To);
+                var obtainable = new HashSet<uint>(placed);
+                obtainable.UnionWith(context.Encounter.AsNoTracking().Select(e => e.WeenieClassId).Distinct().ToList());
+                obtainable.UnionWith(context.TreasureWielded.AsNoTracking().Select(t => t.WeenieClassId).Distinct().ToList());
                 foreach (var made in context.Recipe.AsNoTracking().Select(r => new { r.SuccessWCID, r.FailWCID }).ToList())
                 {
                     obtainable.Add(made.SuccessWCID);
                     obtainable.Add(made.FailWCID);
                 }
-                obtainable.UnionWith(context.TreasureWielded.AsNoTracking().Select(t => t.WeenieClassId).Distinct().ToList());
-                obtainable.UnionWith(context.WeeniePropertiesGenerator.AsNoTracking().Select(g => g.WeenieClassId).Distinct().ToList());
+                var found = new Queue<uint>(obtainable);
+                while (found.Count > 0)
+                    foreach (var next in leadsTo[found.Dequeue()])
+                        if (obtainable.Add(next))
+                            found.Enqueue(next);
                 // A set with no probability never runs.
                 var resets = emotes.Where(e => (e.Category != (uint)EmoteCategory.Use || e.Probability > 0)
                         && (placed.Contains(e.ObjectId)
