@@ -139,6 +139,7 @@ namespace ACE.Server.Network
         private static async Task Loop(UdpClient client, CancellationToken token)
         {
             var lastPrune = DateTime.UtcNow;
+            var consecutiveErrors = 0;
             while (!token.IsCancellationRequested)
             {
                 UdpReceiveResult received;
@@ -148,7 +149,18 @@ namespace ACE.Server.Network
                 }
                 catch (OperationCanceledException) { return; }
                 catch (ObjectDisposedException) { return; }
-                catch (SocketException) { continue; }   // e.g. ICMP port unreachable from an earlier reply
+                catch (SocketException)
+                {
+                    // one-off errors (an ICMP port unreachable from an earlier reply) are skipped; a socket that keeps failing
+                    // (network down) is retried once a second instead of spinning
+                    if (++consecutiveErrors >= 10)
+                    {
+                        try { await Task.Delay(1000, token); }
+                        catch (OperationCanceledException) { return; }
+                    }
+                    continue;
+                }
+                consecutiveErrors = 0;
 
                 try
                 {

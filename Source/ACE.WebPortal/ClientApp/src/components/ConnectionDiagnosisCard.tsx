@@ -223,7 +223,7 @@ export default function ConnectionDiagnosisCard() {
                 )}
                 {udp !== 'running' && udp.state === 'noanswer' && (
                   <>
-                    no answer. That can mean your network blocks game-style traffic, or only that your browser blocks this kind of test (some privacy add-ons and VPNs do). If your game connects at least sometimes, it is probably just the browser.
+                    no answer. That can mean your network blocks game-style traffic, or only that your browser blocks this kind of test (some privacy add-ons and VPNs do), or that our test server was too busy to answer. If your game connects at least sometimes, it is probably just the browser.
                   </>
                 )}
                 {udp !== 'running' && udp.state === 'inconclusive' && 'no clear result. Your browser finished the test without saying whether the reply came back, so this says nothing either way.'}
