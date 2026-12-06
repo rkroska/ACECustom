@@ -70,6 +70,12 @@ namespace ACE.Server.Tests
                 catch (InvalidOperationException) { /* tolerated if it ever surfaces */ }
 
                 Assert.AreEqual(1, mod.Disposes);
+                Assert.AreEqual(ModStatus.Inactive, container.Status);
+                Assert.IsNull(container.Instance);
+
+                // a failed dispose must not be followed by a second instance
+                container.Enable();
+                Assert.AreNotEqual(ModStatus.Active, container.Status);
             }
             finally
             {

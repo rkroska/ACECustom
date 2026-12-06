@@ -121,6 +121,12 @@ namespace ACE.Server.Mods
                 log.Info($"Mod is already enabled: {Meta.Name}");
                 return;
             }
+            // A failed Dispose may have left handlers installed; a second instance would run beside them
+            if (_disposeFailed)
+            {
+                log.Error($"Not enabling {FolderName}: its previous instance failed to dispose. Use /mod find to load a fresh copy, or restart the server.");
+                return;
+            }
             if (Status == ModStatus.LoadFailure)
             {
                 log.Info($"Unable to activate mod that failed to load: {Meta.Name}");
@@ -198,7 +204,7 @@ namespace ACE.Server.Mods
                 catch (Exception ex)
                 {
                     // A mod whose Stop throws is still disabled; it must not stay Active or be disposed twice
-                    ModManager.Log($"Failed to dispose {FolderName}: {ex.Message}", ModManager.LogLevel.Error);
+                    ModManager.Log($"Failed to dispose {FolderName}: {ex}", ModManager.LogLevel.Error);
                     Instance = null;
                 }
                 Status = ModStatus.Inactive;
