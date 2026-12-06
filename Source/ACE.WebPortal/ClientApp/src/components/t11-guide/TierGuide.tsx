@@ -418,7 +418,7 @@ function AugAnswer({ data }: { data: TierGuideData }) {
       {(modes.has('bands') || modes.has('gems') || data.tiers.some(t => t.augs.mode === 'roll' && t.augs.weeklyBands)) && (
         <p><b>Weekly pace:</b> most tiers pay best on your first kills each week, slower after that, then {a.skillsStopWeekly ? 'stop' : 'stop for Creature, Item and Life (the attack skills keep going slowly from T15)'} until the reset on {a.weekReset.day} at {String(a.weekReset.hour).padStart(2, '0')}:00 {a.weekReset.timeZone}.</p>
       )}
-      {a.gemsAsLoot && (
+      {a.gemsAsLoot && data.tiers.some(t => t.augs.mode !== 'off') && (
         <p><b>Aug gems:</b> your hunting augs drop as gems in the corpse. They only work for you. Use them, or <Cmd>/usegems</Cmd>, and the confirm box shows the luminance it saved you.</p>
       )}
     </>
