@@ -232,14 +232,20 @@ namespace ACE.Server.Controllers
                 return BadRequest(new { message = "No item given." });
 
             const string key = nameof(ServerConfig.recipe_guide_hidden_wcids);
-            bool changed;
-            lock (hiddenLock)
+            var changed = false;
+            // Not while a settings reload runs: it could put the old list back over this change.
+            var free = ServerConfig.TryChange(() =>
             {
-                var set = ParseHidden(ServerConfig.recipe_guide_hidden_wcids.Value);
-                changed = req.Hidden ? set.Add(req.Wcid) : set.Remove(req.Wcid);
-                if (changed)
-                    ServerConfig.SetValue(key, string.Join(",", set.OrderBy(w => w)));
-            }
+                lock (hiddenLock)
+                {
+                    var set = ParseHidden(ServerConfig.recipe_guide_hidden_wcids.Value);
+                    changed = req.Hidden ? set.Add(req.Wcid) : set.Remove(req.Wcid);
+                    if (changed)
+                        ServerConfig.SetValue(key, string.Join(",", set.OrderBy(w => w)));
+                }
+            });
+            if (!free)
+                return StatusCode(503, new { message = "The server is saving its settings. Try again in a moment." });
             // Outside the lock: a slow database must not hold up players reading the page.
             var saved = ServerConfig.SaveNow(key);
             if (changed)
@@ -528,13 +534,13 @@ namespace ACE.Server.Controllers
 
                 idx.LoadNamesAndIcons(context);
                 var weenieTypes = context.Weenie.AsNoTracking().Select(w => new { w.ClassId, w.Type }).ToDictionary(w => w.ClassId, w => w.Type);
-                var placed = idx.LoadPlacements(context, weenieTypes);
+                var (placed, spotsFor) = idx.LoadPlacements(context, weenieTypes);
                 idx.LoadCrafting(context);
                 // Quest timers by name: what a turn-in stamps decides how often it pays out.
                 var quests = context.Quest.AsNoTracking().Select(q => new { q.Name, q.MinDelta, q.MaxSolves }).ToList()
                     .Where(q => q.Name != null).GroupBy(q => q.Name, StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(g => g.Key, g => (g.First().Name, g.First().MinDelta, g.First().MaxSolves), StringComparer.OrdinalIgnoreCase);
-                idx.LoadTurnIns(context, weenieTypes, placed, quests);
+                idx.LoadTurnIns(context, weenieTypes, placed, spotsFor, quests);
 
                 // Only items with a name can be shown or searched.
                 idx.RecipeItems.RemoveWhere(w => idx.Name(w) == null);
@@ -579,7 +585,7 @@ namespace ACE.Server.Controllers
             /// Where each world object stands: placed directly in a landblock, or made by a generator that is placed.
             /// Returns every wcid that exists in the world.
             /// </summary>
-            private HashSet<uint> LoadPlacements(WorldDbContext context, Dictionary<uint, int> weenieTypes)
+            private (HashSet<uint> Placed, Func<uint, List<Spot>> SpotsFor) LoadPlacements(WorldDbContext context, Dictionary<uint, int> weenieTypes)
             {
                 var instances = context.LandblockInstance.AsNoTracking().ToList();
                 var byWcid = instances.GroupBy(i => i.WeenieClassId).ToDictionary(g => g.Key, g => g.ToList());
@@ -602,17 +608,15 @@ namespace ACE.Server.Controllers
                     if (parents.Any(byWcid.ContainsKey))
                         placed.Add(child);
 
-                SpotsFor = wcid =>
+                Func<uint, List<Spot>> spotsFor = wcid =>
                 {
                     var list = byWcid.GetValueOrDefault(wcid);
                     if (list == null && parentsOf.TryGetValue(wcid, out var parents))
                         list = parents.SelectMany(p => byWcid.GetValueOrDefault(p) ?? new List<LandblockInstance>()).ToList();
                     return (list ?? new List<LandblockInstance>()).Take(MaxSpotsPerNpc * 4).Select(i => ToSpot(i, placeNames)).ToList();
                 };
-                return placed;
+                return (placed, spotsFor);
             }
-
-            private Func<uint, List<Spot>> SpotsFor;
 
             private static Spot ToSpot(LandblockInstance spawn, Dictionary<uint, string> placeNames)
             {
@@ -674,6 +678,7 @@ namespace ACE.Server.Controllers
             }
 
             private void LoadTurnIns(WorldDbContext context, Dictionary<uint, int> weenieTypes, HashSet<uint> placed,
+                Func<uint, List<Spot>> spotsFor,
                 Dictionary<string, (string Name, uint MinDelta, int MaxSolves)> quests)
             {
                 var emotes = context.WeeniePropertiesEmote.AsNoTracking()
@@ -702,8 +707,12 @@ namespace ACE.Server.Controllers
                     obtainable.Add(made.SuccessWCID);
                     obtainable.Add(made.FailWCID);
                 }
-                var resets = emotes.Where(e => placed.Contains(e.ObjectId)
-                        || (obtainable.Contains(e.ObjectId) && !notOpenable.Contains(weenieTypes.GetValueOrDefault(e.ObjectId))))
+                obtainable.UnionWith(context.TreasureWielded.AsNoTracking().Select(t => t.WeenieClassId).Distinct().ToList());
+                obtainable.UnionWith(context.WeeniePropertiesGenerator.AsNoTracking().Select(g => g.WeenieClassId).Distinct().ToList());
+                // A set with no probability never runs.
+                var resets = emotes.Where(e => (e.Category != (uint)EmoteCategory.Use || e.Probability > 0)
+                        && (placed.Contains(e.ObjectId)
+                            || (obtainable.Contains(e.ObjectId) && !notOpenable.Contains(weenieTypes.GetValueOrDefault(e.ObjectId)))))
                     .SelectMany(e => (actions.GetValueOrDefault(e.Id) ?? new List<ActionRow>()).Select(a => (e.ObjectId, Type: (EmoteType)a.Type, a.Message)))
                     .Where(a => !string.IsNullOrEmpty(a.Message))
                     .ToList();
@@ -781,7 +790,7 @@ namespace ACE.Server.Controllers
                             foreach (var take in walk.Takes)
                                 AddInput(t, take);
                         }
-                        else if (!inWorld && !notOpenable.Contains(objType))
+                        else if (!inWorld && !notOpenable.Contains(objType) && obtainable.Contains(objectId))
                         {
                             // An item in the pack that gives things when used (boxes, packs, presents).
                             t.Kind = "open";
@@ -832,7 +841,7 @@ namespace ACE.Server.Controllers
                 {
                     foreach (var w in t.NpcWcids)
                         if (!Spots.ContainsKey(w))
-                            Spots[w] = SpotsFor(w);
+                            Spots[w] = spotsFor(w);
                     foreach (var o in t.Outputs.Select(o => o.Wcid).Distinct())
                         Add(TurnInByResult, o, t);
                     foreach (var i in t.Inputs.Select(i => i.Wcid).Distinct())

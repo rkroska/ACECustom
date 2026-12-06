@@ -51,7 +51,7 @@ export default function RecipeGuide() {
   const { clearError } = admin
   useEffect(() => { scroller.current?.scrollTo({ top: 0 }); clearError() }, [wcid, clearError])
 
-  const openItem = (id: number) => { clearTimeout(typing.current); navigate(`/recipes/${id}`) }
+  const openItem = (id: number) => { clearTimeout(typing.current); setInput(''); navigate(`/recipes/${id}`) }
   const openPick = (pick: QuickPick) => {
     if (pick.wcids.length === 1) openItem(pick.wcids[0])
     else navigate(`/recipes?q=${encodeURIComponent(pick.name)}`)

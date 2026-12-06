@@ -230,6 +230,22 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
+        /// Runs a read-modify-write of a setting while no save or reload pass is running, so a reload that read the
+        /// database earlier can't put the old value back. False, without running it, when a pass holds on for 2 s.
+        /// </summary>
+        public static bool TryChange(Action change)
+        {
+            if (!System.Threading.Monitor.TryEnter(FlushLock, TimeSpan.FromSeconds(2)))
+                return false;
+            try
+            {
+                change();
+                return true;
+            }
+            finally { System.Threading.Monitor.Exit(FlushLock); }
+        }
+
+        /// <summary>
         /// For an admin command (often on the world thread): write the queued rows now. It waits at most 2 s for a pass that is
         /// already running (the property worker's) instead of queueing behind it; its own write is synchronous, as it always
         /// was. Returns true only when THIS key has really been written; false = not saved yet (the write failed, or the

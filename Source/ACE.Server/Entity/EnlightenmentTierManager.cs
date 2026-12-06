@@ -349,7 +349,7 @@ WHERE NOT EXISTS (SELECT 1 FROM `config_enlightenment_tier` LIMIT 1)";
             QuestStamp = string.IsNullOrWhiteSpace(questStamp) ? null : questStamp.Trim();
             QuestStamps = QuestStamp == null
                 ? Array.Empty<string>()
-                : QuestStamp.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                : Array.AsReadOnly(QuestStamp.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
             QuestFailureMessage = string.IsNullOrWhiteSpace(questFailureMessage) ? null : questFailureMessage.Trim();
         }
 

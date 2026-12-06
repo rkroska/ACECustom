@@ -160,6 +160,7 @@ function App() {
       <BeyondRetailPublicShell>
         <Routes>
           <Route path="/recipes/:wcid?" element={<RecipeGuide />} />
+          <Route path="*" element={<Navigate to="/recipes" replace />} />
         </Routes>
       </BeyondRetailPublicShell>
     );

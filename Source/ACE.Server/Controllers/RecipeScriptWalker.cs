@@ -92,6 +92,11 @@ namespace ACE.Server.Controllers
                 if ((EmoteType)a.Type == EmoteType.TakeItems)
                     Apply(allTaken, EmoteType.TakeItems, a);
             var taken = new Outcome();
+            // The branches to add, per question asked. The same inquiry repeated with nothing changed in between gets
+            // the same answer, so its branches are kept per answer rather than combined across answers.
+            var asked = new List<Dictionary<EmoteCategory, List<Outcome>>>();
+            var answered = new Dictionary<(EmoteType, string, uint?, int?, int?, int), Dictionary<EmoteCategory, List<Outcome>>>();
+            var changes = 0;
             foreach (var a in rows)
             {
                 var type = (EmoteType)a.Type;
@@ -101,13 +106,28 @@ namespace ACE.Server.Controllers
                     Apply(way, type, a);
 
                 var categories = BranchesOf(type);
+                if (ChangesState(type))
+                    changes++;
                 if (categories == null || string.IsNullOrEmpty(a.Message))
                     continue;
 
+                // A jump, a question to the player and an update are answered afresh each time.
+                var repeatable = type != EmoteType.Goto && type != EmoteType.InqYesNo && UpdateOwner(type) == null;
+                var key = (type, a.Message.ToUpperInvariant(), a.WeenieClassId, a.StackSize, a.Amount, changes);
+                Dictionary<EmoteCategory, List<Outcome>> answers = null;
+                var again = repeatable && answered.TryGetValue(key, out answers);
+                if (!again)
+                {
+                    answers = new Dictionary<EmoteCategory, List<Outcome>>();
+                    asked.Add(answers);
+                    if (repeatable)
+                        answered[key] = answers;
+                }
+
                 // The branch runs after this set; the rest of this set runs whichever branch is taken.
-                var next = new List<Outcome>();
                 foreach (var category in categories)
                 {
+                    var next = new List<Outcome>();
                     var targets = branches?[((uint)category, a.Message.ToUpperInvariant())].ToList();
                     var results = targets == null || targets.Count == 0 ? Nothing() : Pick(targets);
                     foreach (var result in results)
@@ -125,8 +145,13 @@ namespace ACE.Server.Controllers
                             branch.Stamped.Add((QuestManager.GetQuestName(a.Message), owner));
                         next.Add(branch);
                     }
+                    answers[category] = again ? Limit(answers[category].SelectMany(first => next.Select(first.Then))) : Limit(next);
                 }
-                next = Limit(next);
+            }
+
+            foreach (var answers in asked)
+            {
+                var next = Limit(answers.Values.SelectMany(l => l));
                 ways = Limit(ways.SelectMany(way => next.Select(way.Then)));
             }
 
@@ -142,7 +167,12 @@ namespace ACE.Server.Controllers
             if (type == EmoteType.Give && a.WeenieClassId is uint gw && gw != 0)
                 way.Give(gw, Math.Max(1, a.StackSize ?? 1));
             else if (type == EmoteType.TakeItems && a.WeenieClassId is uint tw && tw != 0)
-                way.Take(tw, a.StackSize is int s && s < 0 ? -1 : Math.Max(1, a.StackSize ?? 1));
+            {
+                // -1 takes all; EmoteManager ignores 0 and anything below -1.
+                var amount = a.StackSize ?? 1;
+                if (amount > 0 || amount == -1)
+                    way.Take(tw, amount);
+            }
 
             if (string.IsNullOrEmpty(a.Message))
                 return;
@@ -171,6 +201,11 @@ namespace ACE.Server.Controllers
                     break;
             }
         }
+
+        /// <summary>Whether an action can change what a later inquiry in the same set answers.</summary>
+        private static bool ChangesState(EmoteType type) =>
+            type == EmoteType.Give || type == EmoteType.TakeItems || UpdateOwner(type) != null
+            || (BranchesOf(type) == null && type.ToString().Contains("Quest"));
 
         private static StampOwner? UpdateOwner(EmoteType type) => type switch
         {
