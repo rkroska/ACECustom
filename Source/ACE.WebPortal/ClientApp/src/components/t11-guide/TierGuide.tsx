@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { Activity, AlertTriangle, ChevronDown, Crosshair, HelpCircle, MapPin, Mountain } from 'lucide-react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { Activity, AlertTriangle, ArrowLeft, ArrowRight, ChevronDown, Crosshair, HelpCircle, MapPin, Mountain } from 'lucide-react'
 import { Cmd, Disabled } from '../pet-guide/ui'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../store/useAuthStore'
@@ -273,121 +273,137 @@ function Guide({ data }: { data: TierGuideData }) {
   const firstEnl = data.tiers.find(t => t.enlightenment > 0)
   const pc = data.prestigeCoins
   const f = pc.falloff
+  const [page, setPage] = useState<Page>('start')
+  const top = useRef<HTMLDivElement>(null)
+  const go = (p: Page) => {
+    setPage(p)
+    // the page scrolls inside its own container, so bring the step bar back into view
+    requestAnimationFrame(() => top.current?.scrollIntoView({ block: 'start' }))
+  }
+  const stepIndex = typeof page === 'number' ? page : -1
 
   return (
-    <>
-      <StartHere data={data} />
-      <StepOne data={data} checker={<TierChecker data={data} />} />
-      <StepTwo data={data} />
-      <StepThree data={data} />
-      <StepFour data={data} />
-      <StepFive data={data} />
-      <ReferenceDivider />
-      <AllTiers data={data} />
+    <NavContext.Provider value={go}>
+      <div ref={top} className="scroll-mt-4" />
+      <Stepper page={page} go={go} />
 
-      <div className="space-y-3">
-        <h2 className="text-lg font-black text-white flex items-center gap-2"><HelpCircle className="w-5 h-5 text-violet-300" /> Reference: common questions</h2>
+      {page === 'start' && <StartHere data={data} />}
+      {page === 0 && <StepOne data={data} checker={<TierChecker data={data} />} />}
+      {page === 1 && <StepTwo data={data} />}
+      {page === 2 && <StepThree data={data} />}
+      {page === 3 && <StepFour data={data} />}
+      {page === 4 && <StepFive data={data} />}
+      {page === 'tiers' && <AllTiers data={data} />}
+      {page === 'faq' && (
+        <>
+          <div className="space-y-3">
+            <h2 className="text-lg font-black text-white flex items-center gap-2"><HelpCircle className="w-5 h-5 text-violet-300" /> Reference: common questions</h2>
 
-        <Question q="How do I get augs past T10?" numbers={<AugTable data={data} />}>
-          <AugAnswer data={data} />
-        </Question>
+            <Question q="How do I get augs past T10?" numbers={<AugTable data={data} />}>
+              <AugAnswer data={data} />
+            </Question>
 
-        <Question q="Why do my attacks keep missing?"
-          numbers={<TierTable data={data} />}>
-          <Disabled when={!data.features.hitGate} what="The tier hit gate" />
-          <p>Your Creature, Item or Life augs are below that tier's numbers. Melee, missile and spells all miss until you have all three, and the game tells you which one is short. Your attack skills don't matter for this.</p>
-          <p>You have to meet every tier on the way up; you can't skip one.</p>
-        </Question>
+            <Question q="Why do my attacks keep missing?"
+              numbers={<TierTable data={data} />}>
+              <Disabled when={!data.features.hitGate} what="The tier hit gate" />
+              <p>Your Creature, Item or Life augs are below that tier's numbers. Melee, missile and spells all miss until you have all three, and the game tells you which one is short. Your attack skills don't matter for this.</p>
+              <p>You have to meet every tier on the way up; you can't skip one.</p>
+            </Question>
 
-        <Question q="Why am I paid as a lower tier than my augs?">
-          <p>Your pay tier also needs that tier's Enlightenment{firstEnl ? <>, starting at {num(firstEnl.enlightenment)} for T{firstEnl.tier}</> : null}. Prestige Coins, kill tasks, bounties, hunting augs and rares all use your pay tier.</p>
-          {firstEnl && <p>For example, with T{firstEnl.tier} augs but less than {num(firstEnl.enlightenment)} Enlightenment you {data.features.hitGate ? 'can fight' : 'have the augs for'} T{firstEnl.tier}, but you're paid as T{firstEnl.tier - 1}. Enlighten to fix it. The checker above shows how much you need.</p>}
-        </Question>
+            <Question q="Why am I paid as a lower tier than my augs?">
+              <p>Your pay tier also needs that tier's Enlightenment{firstEnl ? <>, starting at {num(firstEnl.enlightenment)} for T{firstEnl.tier}</> : null}. Prestige Coins, kill tasks, bounties, hunting augs and rares all use your pay tier.</p>
+              {firstEnl && <p>For example, with T{firstEnl.tier} augs but less than {num(firstEnl.enlightenment)} Enlightenment you {data.features.hitGate ? 'can fight' : 'have the augs for'} T{firstEnl.tier}, but you're paid as T{firstEnl.tier - 1}. Enlighten to fix it. The checker above shows how much you need.</p>}
+            </Question>
 
-        <Question q="Is it worth hunting a lower tier?"
-          numbers={data.features.tierDip ? (
-            <Table head={['Tiers below yours', 'You get']}
-              rows={data.tierDip.table.map(r => [r.tiersBelow === 0 ? 'Your own tier' : `${r.tiersBelow} below`, pct(r.credit)])} />
-          ) : undefined}>
-          {data.features.tierDip ? (
-            <p>Usually not. Each tier below your own pays {pct(data.tierDip.step)} less in Prestige Coins, kill-task credit and bounty kills{data.features.tierDipXp ? ', XP and luminance' : ''}{data.tierDip.floor > 0 ? <>, down to {pct(data.tierDip.floor)}</> : null}. Hunting augs only come from your own tier.</p>
-          ) : (
-            <p>Lower tiers pay the same coins right now, but hunting augs still only come from your own tier.</p>
-          )}
-          {data.features.t10Dip && (
-            <p>Thaelaryn Island (T10) also gives T11+ characters less kill XP and luminance: {data.t10Dip.table.filter(r => r.tier <= Math.max(11, data.t10Dip.maxTier)).map(r => `T${r.tier} keeps ${pct(r.keep)}`).join(', ')}.</p>
-          )}
-        </Question>
-
-        <Question q="How do Prestige Coins work, and why did mine slow down?"
-          numbers={
-            <>
-              <Table head={['Zone tier', 'Coins']} rows={data.tiers.map(t => [`T${t.tier}`, coinRate(t.coinsPerKill)])} />
-              {f.on && (
-                <Table head={['Kills in your coin hour', 'Pay']}
-                  rows={shortBands(f.bands).map(({ b, i }) => {
-                    const from = i === 0 ? 1 : (f.bands[i - 1].upTo ?? 0) + 1
-                    return [b.upTo == null ? `${num(from)}+` : `${num(from)} - ${num(b.upTo)}`, pct(b.share)]
-                  })} />
+            <Question q="Is it worth hunting a lower tier?"
+              numbers={data.features.tierDip ? (
+                <Table head={['Tiers below yours', 'You get']}
+                  rows={data.tierDip.table.map(r => [r.tiersBelow === 0 ? 'Your own tier' : `${r.tiersBelow} below`, pct(r.credit)])} />
+              ) : undefined}>
+              {data.features.tierDip ? (
+                <p>Usually not. Each tier below your own pays {pct(data.tierDip.step)} less in Prestige Coins, kill-task credit and bounty kills{data.features.tierDipXp ? ', XP and luminance' : ''}{data.tierDip.floor > 0 ? <>, down to {pct(data.tierDip.floor)}</> : null}. Hunting augs only come from your own tier.</p>
+              ) : (
+                <p>Lower tiers pay the same coins right now, but hunting augs still only come from your own tier.</p>
               )}
-            </>
-          }>
-          <p>Every T11+ zone kill pays the top damager (a pet's kill pays its owner). T{data.firstTier} pays {coinRate(pc.baseAtFirstTier)}, and each tier up pays {pct(pc.tierStep - 1)} more.</p>
-          {f.on ? (
-            <p>Coins slow down after <b>{num(f.start)} kills</b> in an hour: the hour starts at your first coin kill and lasts {num(pc.coinHourMinutes)} minutes. After that the pay {f.reduction === 0.5 ? 'halves' : `drops to ${pct(1 - f.reduction)} of what it was`}{f.interval > 0 ? ` every ${num(f.interval)} kills` : ''}.{f.max > 0 ? ` Coins stop after ${num(f.max)} kills in the hour.` : ''} Only coins slow down; XP, loot, kill tasks and bounties don't. Some zones have their own limit: <Cmd>/tierdip</Cmd> shows yours.</p>
-          ) : (
-            <p>There is no hourly coin limit right now.</p>
-          )}
-        </Question>
+              {data.features.t10Dip && (
+                <p>Thaelaryn Island (T10) also gives T11+ characters less kill XP and luminance: {data.t10Dip.table.filter(r => r.tier <= Math.max(11, data.t10Dip.maxTier)).map(r => `T${r.tier} keeps ${pct(r.keep)}`).join(', ')}.</p>
+              )}
+            </Question>
 
-        <Question q="What does it cost to get past Enlightenment 150 and 300?">
-          <Disabled when={!data.features.enlightenmentGateFee} what="The gate fee" />
-          {data.enlightenmentGates.map(g => (
-            <p key={g.enlightenment}><b>{g.enlightenment}:</b> the {g.skippedBy}, or {num(g.pyreals)} pyreals, {num(g.enlightenedCoins)} Enlightened Coins and {num(g.prestigeCoins)} Prestige Coins.</p>
-          ))}
-          <p className="text-neutral-400">You're offered the fee when the gate refuses you. Pyreals come from your pack first, then your bank. Paying doesn't enlighten you, so enlighten again after paying.</p>
-        </Question>
+            <Question q="How do Prestige Coins work, and why did mine slow down?"
+              numbers={
+                <>
+                  <Table head={['Zone tier', 'Coins']} rows={data.tiers.map(t => [`T${t.tier}`, coinRate(t.coinsPerKill)])} />
+                  {f.on && (
+                    <Table head={['Kills in your coin hour', 'Pay']}
+                      rows={shortBands(f.bands).map(({ b, i }) => {
+                        const from = i === 0 ? 1 : (f.bands[i - 1].upTo ?? 0) + 1
+                        return [b.upTo == null ? `${num(from)}+` : `${num(from)} - ${num(b.upTo)}`, pct(b.share)]
+                      })} />
+                  )}
+                </>
+              }>
+              <p>Every T11+ zone kill pays the top damager (a pet's kill pays its owner). T{data.firstTier} pays {coinRate(pc.baseAtFirstTier)}, and each tier up pays {pct(pc.tierStep - 1)} more.</p>
+              {f.on ? (
+                <p>Coins slow down after <b>{num(f.start)} kills</b> in an hour: the hour starts at your first coin kill and lasts {num(pc.coinHourMinutes)} minutes. After that the pay {f.reduction === 0.5 ? 'halves' : `drops to ${pct(1 - f.reduction)} of what it was`}{f.interval > 0 ? ` every ${num(f.interval)} kills` : ''}.{f.max > 0 ? ` Coins stop after ${num(f.max)} kills in the hour.` : ''} Only coins slow down; XP, loot, kill tasks and bounties don't. Some zones have their own limit: <Cmd>/tierdip</Cmd> shows yours.</p>
+              ) : (
+                <p>There is no hourly coin limit right now.</p>
+              )}
+            </Question>
 
-        <Question q="How do bounties and kill tasks count?">
-          {data.features.itemBounties && (
-            <p><b>Bounties:</b> use a bounty item on your Bounty Ledger. Only your own kills in the bounty's tier count. You start with {num(data.bounties.startingSlots)} slots{data.bounties.ledgerGrowth.length > 0 && <>, and the Projection of Silas adds more as you complete bounties, up to {num(data.bounties.startingSlots + data.bounties.ledgerGrowth.length)}</>}.</p>
-          )}
-          {data.features.killTaskDecimals ? (
-            <p><b>Kill tasks:</b> T11+ monsters give part-credit. You get full credit if you hit it, or your fellowship share if a fellow killed it, reduced if it's below your tier.</p>
-          ) : (
-            <p><b>Kill tasks</b> use the normal rules.</p>
-          )}
-        </Question>
+            <Question q="What does it cost to get past Enlightenment 150 and 300?">
+              <Disabled when={!data.features.enlightenmentGateFee} what="The gate fee" />
+              {data.enlightenmentGates.map(g => (
+                <p key={g.enlightenment}><b>{g.enlightenment}:</b> the {g.skippedBy}, or {num(g.pyreals)} pyreals, {num(g.enlightenedCoins)} Enlightened Coins and {num(g.prestigeCoins)} Prestige Coins.</p>
+              ))}
+              <p className="text-neutral-400">You're offered the fee when the gate refuses you. Pyreals come from your pack first, then your bank. Paying doesn't enlighten you, so enlighten again after paying.</p>
+            </Question>
 
-        <Question q="What drops at T11+?">
-          <p>Every weapon property, armour line, charm and bounty, tier by tier, is in <b>What drops, charms and bounties</b> below.</p>
-          {data.loot.setPieceChance > 0 && <p>Dropped armour is a set piece {pct(data.loot.setPieceChance)} of the time.</p>}
-          {extraDrops(data).length > 0 && <p>Kills can also drop {extraDrops(data).join(', ')}.</p>}
-          {data.features.rares ? (
-            <p><b>Rares:</b> a kill can turn one item into a rare.{data.loot.rares.pristine && ' Pristine has the best rolls for its tier.'}{data.loot.rares.ascendant && ` Ascendant, rarer still, has the best rolls for ${data.loot.rares.ascendantTierBonus === 1 ? 'the tier above' : `${data.loot.rares.ascendantTierBonus} tiers up`}.`} Your best chance is at your own tier; it drops to {pct(data.loot.rares.oneTierBelowShare)} one tier below, {pct(data.loot.rares.twoTiersBelowShare)} two below, and none further down.</p>
-          ) : (
-            <p className="text-neutral-400">T11+ rares aren't dropping yet.</p>
-          )}
-          {(data.features.weaponZoneLock || data.features.armorZoneLock) && (
-            <p><b>Zone-locked gear:</b> T11+ {data.features.weaponZoneLock && data.features.armorZoneLock ? 'weapons and armour' : data.features.weaponZoneLock ? 'weapons' : 'armour'} only have full power inside T11+ zones. Outside them, they count as top T10 gear.</p>
-          )}
-        </Question>
+            <Question q="How do bounties and kill tasks count?">
+              {data.features.itemBounties && (
+                <p><b>Bounties:</b> use a bounty item on your Bounty Ledger. Only your own kills in the bounty's tier count. You start with {num(data.bounties.startingSlots)} slots{data.bounties.ledgerGrowth.length > 0 && <>, and the Projection of Silas adds more as you complete bounties, up to {num(data.bounties.startingSlots + data.bounties.ledgerGrowth.length)}</>}.</p>
+              )}
+              {data.features.killTaskDecimals ? (
+                <p><b>Kill tasks:</b> T11+ monsters give part-credit. You get full credit if you hit it, or your fellowship share if a fellow killed it, reduced if it's below your tier.</p>
+              ) : (
+                <p><b>Kill tasks</b> use the normal rules.</p>
+              )}
+            </Question>
 
-        <Question q="Which commands help?">
-          <ul className="space-y-1.5">
-            <li><Cmd>/tierdip</Cmd> your tiers, your pay where you stand, and your coin hour.</li>
-            <li><Cmd>/aug</Cmd> your aug counts and this week's hunting progress.</li>
-            {data.augs.gemsAsLoot && <li><Cmd>/usegems</Cmd> use all your aug gems at once.</li>}
-            <li><Cmd>/bounty</Cmd> your bounties and slots.</li>
-            <li><Cmd>/top pcoins</Cmd> and <Cmd>/top augs</Cmd> leaderboards.</li>
-          </ul>
-        </Question>
-      </div>
+            <Question q="What drops at T11+?">
+              <p>Every weapon property, armour line, charm and bounty, tier by tier, is in <b>What drops, charms and bounties</b> below.</p>
+              {data.loot.setPieceChance > 0 && <p>Dropped armour is a set piece {pct(data.loot.setPieceChance)} of the time.</p>}
+              {extraDrops(data).length > 0 && <p>Kills can also drop {extraDrops(data).join(', ')}.</p>}
+              {data.features.rares ? (
+                <p><b>Rares:</b> a kill can turn one item into a rare.{data.loot.rares.pristine && ' Pristine has the best rolls for its tier.'}{data.loot.rares.ascendant && ` Ascendant, rarer still, has the best rolls for ${data.loot.rares.ascendantTierBonus === 1 ? 'the tier above' : `${data.loot.rares.ascendantTierBonus} tiers up`}.`} Your best chance is at your own tier; it drops to {pct(data.loot.rares.oneTierBelowShare)} one tier below, {pct(data.loot.rares.twoTiersBelowShare)} two below, and none further down.</p>
+              ) : (
+                <p className="text-neutral-400">T11+ rares aren't dropping yet.</p>
+              )}
+              {(data.features.weaponZoneLock || data.features.armorZoneLock) && (
+                <p><b>Zone-locked gear:</b> T11+ {data.features.weaponZoneLock && data.features.armorZoneLock ? 'weapons and armour' : data.features.weaponZoneLock ? 'weapons' : 'armour'} only have full power inside T11+ zones. Outside them, they count as top T10 gear.</p>
+              )}
+            </Question>
 
-      <GearGuide firstTier={data.firstTier} />
+            <Question q="Which commands help?">
+              <ul className="space-y-1.5">
+                <li><Cmd>/tierdip</Cmd> your tiers, your pay where you stand, and your coin hour.</li>
+                <li><Cmd>/aug</Cmd> your aug counts and this week's hunting progress.</li>
+                {data.augs.gemsAsLoot && <li><Cmd>/usegems</Cmd> use all your aug gems at once.</li>}
+                <li><Cmd>/bounty</Cmd> your bounties and slots.</li>
+                <li><Cmd>/top pcoins</Cmd> and <Cmd>/top augs</Cmd> leaderboards.</li>
+              </ul>
+            </Question>
+          </div>
 
-      <p className="text-[11px] text-neutral-600">Numbers are live from the server, as of {new Date(data.generatedUtc).toLocaleString()}, and are liable to change.</p>
-    </>
+
+          <GearGuide firstTier={data.firstTier} />
+
+          <p className="text-[11px] text-neutral-600">Numbers are live from the server, as of {new Date(data.generatedUtc).toLocaleString()}, and are liable to change.</p>
+        </>
+      )}
+
+      {(page === 'start' || stepIndex >= 0) && <StepNav page={page} go={go} />}
+    </NavContext.Provider>
   )
 }
 
@@ -472,15 +488,61 @@ const STEPS: { id: string; label: string }[] = [
   { id: 't11-s5', label: 'Move up' },
 ]
 
-function goTo(id: string) {
-  document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+type Page = 'start' | 0 | 1 | 2 | 3 | 4 | 'tiers' | 'faq'
+const NavContext = createContext<(p: Page) => void>(() => {})
+const useGo = () => useContext(NavContext)
+
+/** One bar: the five steps, then the two reference pages. Only the chosen page is on screen. */
+function Stepper({ page, go }: { page: Page; go: (p: Page) => void }) {
+  const tab = (p: Page, label: ReactNode, key: string, title?: string) => {
+    const on = page === p
+    return (
+      <button key={key} type="button" onClick={() => go(p)} aria-current={on ? 'page' : undefined} title={title}
+        className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-[12px] font-bold border ${on ? 'border-violet-400 bg-violet-500/30 text-white' : 'border-neutral-700 bg-neutral-900/70 text-neutral-300 hover:bg-neutral-800'}`}>
+        {label}
+      </button>
+    )
+  }
+  return (
+    <div className="sticky top-0 z-20 -mx-1 px-1 py-2 bg-neutral-950/90 backdrop-blur flex flex-wrap items-center gap-2">
+      {tab('start', 'Start', 'start')}
+      {STEPS.map((s, i) => tab(i as Page, (
+        <>
+          <span className="w-5 h-5 rounded-full bg-violet-500/30 text-[11px] font-black flex items-center justify-center">{i + 1}</span>
+          <span className="hidden sm:inline">{s.label}</span>
+        </>
+      ), s.id, s.label))}
+      <span className="hidden md:block w-px h-5 bg-neutral-700 mx-1" />
+      {tab('tiers', 'All tiers', 'tiers')}
+      {tab('faq', 'Questions', 'faq')}
+    </div>
+  )
 }
 
-function showAllTiers() {
-  const el = document.getElementById('t11-alltiers') as HTMLDetailsElement | null
-  if (!el) return
-  el.open = true
-  el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+/** Back and Next under each journey page. The last step ends at the reference pages. */
+function StepNav({ page, go }: { page: Page; go: (p: Page) => void }) {
+  const order: Page[] = ['start', 0, 1, 2, 3, 4]
+  const i = order.indexOf(page)
+  const prev = i > 0 ? order[i - 1] : null
+  const next = i >= 0 && i < order.length - 1 ? order[i + 1] : null
+  const btn = 'flex items-center gap-2 px-4 py-2.5 rounded-xl text-[13px] font-bold border'
+  return (
+    <div className="flex items-center justify-between gap-3 pt-2">
+      {prev !== null ? (
+        <button type="button" onClick={() => go(prev)} className={`${btn} border-neutral-700 text-neutral-300 hover:bg-neutral-800`}><ArrowLeft className="w-4 h-4" /> Back</button>
+      ) : <span />}
+      {next !== null ? (
+        <button type="button" onClick={() => go(next)} className={`${btn} border-violet-400 bg-violet-500/30 text-white hover:bg-violet-500/40`}>
+          {page === 'start' ? 'Begin step 1' : `Next: ${STEPS[next as number].label}`} <ArrowRight className="w-4 h-4" />
+        </button>
+      ) : (
+        <div className="flex gap-2">
+          <button type="button" onClick={() => go('tiers')} className={`${btn} border-violet-400 bg-violet-500/30 text-white hover:bg-violet-500/40`}>All tiers</button>
+          <button type="button" onClick={() => go('faq')} className={`${btn} border-neutral-700 text-neutral-300 hover:bg-neutral-800`}>Questions</button>
+        </div>
+      )}
+    </div>
+  )
 }
 
 const augsOf = (t: TierRow) => `${num(t.creature)} Creature, ${num(t.item)} Item and ${num(t.life)} Life`
@@ -533,6 +595,7 @@ function Section({ id, step, title, children }: { id: string; step: number; titl
 
 /** Title, one promise, the quick start for people who know, the four words, and the progress rail. */
 function StartHere({ data }: { data: TierGuideData }) {
+  const go = useGo()
   const t1 = data.tiers[0]
   const firstEnl = data.tiers.find(t => t.enlightenment > 0)
   return (
@@ -549,7 +612,7 @@ function StartHere({ data }: { data: TierGuideData }) {
             <p className="px-4 pb-3 text-[13px] text-neutral-300 leading-relaxed">
               You need {augsOf(t1)} augs (<Cmd>/aug</Cmd>). Talk to Watch Envoy Sen Arau in Tou-Tou, about 30.5 S, 94.7 E, by the fountain. Use the portal gem.
               {data.features.hitGate ? ' Short on any aug for a tier means every attack misses there.' : ''} The next envoy stands inside the tier below it.
-              {firstEnl ? <> Enlightenment is asked from T{firstEnl.tier}.</> : null} <button type="button" className="underline text-violet-300" onClick={showAllTiers}>All tiers</button>.
+              {firstEnl ? <> Enlightenment is asked from T{firstEnl.tier}.</> : null} <button type="button" className="underline text-violet-300" onClick={() => go('tiers')}>All tiers</button>.
             </p>
           </details>
         )}
@@ -563,16 +626,6 @@ function StartHere({ data }: { data: TierGuideData }) {
           <li><b className="text-white">Tier (T{data.firstTier}, T{data.firstTier + 1}...):</b> a difficulty level of hunting area. A higher number means tougher monsters and better pay.</li>
           {firstEnl && <li><b className="text-white">Enlightenment:</b> a separate number on your character. It only matters from T{firstEnl.tier}, so ignore it until then.</li>}
         </ul>
-      </div>
-
-      <div className="sticky top-0 z-20 -mx-1 px-1 py-2 bg-neutral-950/90 backdrop-blur flex flex-wrap items-center gap-2">
-        {STEPS.map((s, i) => (
-          <button key={s.id} type="button" onClick={() => goTo(s.id)}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-[12px] font-bold border border-violet-500/40 bg-violet-500/10 text-violet-200 hover:bg-violet-500/20">
-            <span className="w-5 h-5 rounded-full bg-violet-500/30 text-[11px] font-black flex items-center justify-center">{i + 1}</span>
-            <span className="hidden sm:inline">{s.label}</span>
-          </button>
-        ))}
       </div>
     </>
   )
@@ -705,6 +758,7 @@ function StepFour({ data }: { data: TierGuideData }) {
 
 /** Step 5: climbing. Only T11 and T12 are named here; the full table is in the reference. */
 function StepFive({ data }: { data: TierGuideData }) {
+  const go = useGo()
   const t2 = data.tiers[1]
   const firstEnl = data.tiers.find(t => t.enlightenment > 0)
   return (
@@ -728,18 +782,8 @@ function StepFive({ data }: { data: TierGuideData }) {
       {data.features.enlightenmentGateFee && data.enlightenmentGates.length > 0 && (
         <p>Enlightenment {data.enlightenmentGates.map(g => num(g.enlightenment)).join(' and ')} each have a gate. You can pass one by paying a fee (see the questions below).</p>
       )}
-      <button type="button" onClick={showAllTiers} className="text-[13px] font-bold text-violet-300 underline">Show all tiers</button>
+      <button type="button" onClick={() => go('tiers')} className="text-[13px] font-bold text-violet-300 underline">Show all tiers</button>
     </Section>
-  )
-}
-
-/** A hard line between the walkthrough and the expert material. */
-function ReferenceDivider() {
-  return (
-    <div className="border-t-2 border-neutral-700 pt-6 space-y-1">
-      <h2 className="text-lg font-black text-white">You are done with the basics</h2>
-      <p className="text-[13px] text-neutral-400">Everything below is reference: look things up when you need them.</p>
-    </div>
   )
 }
 
@@ -748,18 +792,15 @@ function AllTiers({ data }: { data: TierGuideData }) {
   const lumCols = (['regular', 'leader', 'boss'] as const).filter(k => data.tiers.some(t => (t.killLum?.[k] ?? 0) > 0))
   const lumNames = { regular: 'Luminance (regular)', leader: 'Luminance (leader)', boss: 'Luminance (boss)' }
   return (
-    <details id="t11-alltiers" className="group bg-neutral-900/50 border border-neutral-800 rounded-2xl scroll-mt-16">
-      <summary className="cursor-pointer list-none px-5 py-4 flex items-center justify-between font-bold text-white">
-        All tiers
-        <ChevronDown className="w-4 h-4 text-neutral-500 transition-transform group-open:rotate-180" />
-      </summary>
-      <div className="px-5 pb-5 space-y-3">
+    <div className="bg-neutral-900/50 border border-neutral-800 rounded-2xl">
+      <h2 className="px-5 pt-4 text-lg font-black text-white">All tiers</h2>
+      <div className="px-5 py-4 space-y-3">
         <TierTable data={data} />
         <Table head={['Zone tier', 'Coins', ...lumCols.map(k => lumNames[k])]}
           rows={data.tiers.filter(t => t.coinsPerKill > 0 || lumCols.some(k => (t.killLum?.[k] ?? 0) > 0)).map(t => [
             <b key="t">T{t.tier}</b>, t.coinsPerKill > 0 ? coinsPerKillText(t.coinsPerKill) : '-',
             ...lumCols.map(k => ((t.killLum?.[k] ?? 0) > 0 ? num(t.killLum![k] as number) : '-'))])} />
       </div>
-    </details>
+    </div>
   )
 }
