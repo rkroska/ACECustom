@@ -704,7 +704,9 @@ namespace ACE.Server.Controllers
                 // script takes back either the player's stamp or, for the object running it, that object's own.
                 // What a player can come across: everything placed, in an encounter or wielded as loot, then whatever
                 // those hand out, drop, sell or spawn, and what can be made from them.
+                // Sets that never run (no probability) hand nothing out.
                 var leadsTo = emotes
+                    .Where(e => e.Category != (uint)EmoteCategory.Use || e.Probability > 0)
                     .SelectMany(e => (actions.GetValueOrDefault(e.Id) ?? new List<ActionRow>())
                         .Where(a => a.Type == (uint)EmoteType.Give && a.WeenieClassId != null)
                         .Select(a => (From: e.ObjectId, To: a.WeenieClassId.Value)))

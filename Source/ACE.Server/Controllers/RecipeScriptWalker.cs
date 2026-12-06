@@ -141,19 +141,23 @@ namespace ACE.Server.Controllers
                         if (type == EmoteType.InqOwnsItems && category == EmoteCategory.TestSuccess
                             && a.WeenieClassId is uint owned && owned != 0 && (a.StackSize ?? 1) > 0)
                             branch.Own(owned, (a.StackSize ?? 1) + taken.Taken(owned));
+                        // Failing it means having fewer; two checks that cannot both hold never happen on one way.
+                        if (type == EmoteType.InqOwnsItems && category == EmoteCategory.TestFailure
+                            && a.WeenieClassId is uint fewer && fewer != 0 && (a.StackSize ?? 1) > 0)
+                            branch.Fewer(fewer, (a.StackSize ?? 1) + taken.Taken(fewer));
                         // UpdateQuest and its variants stamp on the way to success only.
                         if (category == EmoteCategory.QuestSuccess && UpdateOwner(type) is StampOwner owner)
                             branch.Stamped.Add((QuestManager.GetQuestName(a.Message), owner));
                         next.Add(branch);
                     }
-                    answers[category] = again ? Limit(answers[category].SelectMany(first => next.Select(first.Then))) : Limit(next);
+                    answers[category] = again ? Limit(answers[category].SelectMany(first => next.Select(first.Then)).Where(w => !w.Contradicts())) : Limit(next);
                 }
             }
 
             foreach (var answers in asked)
             {
                 var next = Limit(answers.Values.SelectMany(l => l));
-                ways = Limit(ways.SelectMany(way => next.Select(way.Then)));
+                ways = Limit(ways.SelectMany(way => next.Select(way.Then)).Where(w => !w.Contradicts()));
             }
 
             running.Remove(set.Id);
@@ -279,6 +283,8 @@ namespace ACE.Server.Controllers
         public List<(uint Wcid, int Amount)> Takes = new();
         /// <summary>Items the player is checked for having on this way.</summary>
         public List<(uint Wcid, int Amount)> Owns = new();
+        /// <summary>Items the player is checked for having fewer than this many of (same count basis as Owns).</summary>
+        public List<(uint Wcid, int Below)> Lacks = new();
         public bool Conditional;
         /// <summary>Quests stamped (names without their @comment).</summary>
         public HashSet<(string Name, StampOwner Owner)> Stamped = new();
@@ -321,6 +327,18 @@ namespace ACE.Server.Controllers
                 Owns[at] = (wcid, Math.Max(Owns[at].Amount, amount));
         }
 
+        public void Fewer(uint wcid, int below)
+        {
+            var at = Lacks.FindIndex(o => o.Wcid == wcid);
+            if (at < 0)
+                Lacks.Add((wcid, below));
+            else
+                Lacks[at] = (wcid, Math.Min(Lacks[at].Below, below));
+        }
+
+        /// <summary>Whether one way asks for at least as many of an item as another says the player lacks.</summary>
+        public bool Contradicts() => Lacks.Any(l => Owns.Any(o => o.Wcid == l.Wcid && o.Amount >= l.Below));
+
         /// <summary>How many of an item are taken; 0 when none or all of them.</summary>
         public int Taken(uint wcid) => Math.Max(0, Takes.FirstOrDefault(t => t.Wcid == wcid).Amount);
 
@@ -329,6 +347,8 @@ namespace ACE.Server.Controllers
         {
             for (var i = 0; i < Owns.Count; i++)
                 Owns[i] = (Owns[i].Wcid, Owns[i].Amount + earlier.Taken(Owns[i].Wcid));
+            for (var i = 0; i < Lacks.Count; i++)
+                Lacks[i] = (Lacks[i].Wcid, Lacks[i].Below + earlier.Taken(Lacks[i].Wcid));
         }
 
         public Outcome Copy() => new()
@@ -336,6 +356,7 @@ namespace ACE.Server.Controllers
             Gives = new(Gives),
             Takes = new(Takes),
             Owns = new(Owns),
+            Lacks = new(Lacks),
             Conditional = Conditional,
             Stamped = new(Stamped),
             AccountChecked = new(AccountChecked, StringComparer.OrdinalIgnoreCase),
@@ -352,6 +373,8 @@ namespace ACE.Server.Controllers
                 both.Take(t.Wcid, t.Amount);
             foreach (var o in branch.Owns)
                 both.Own(o.Wcid, o.Amount);
+            foreach (var l in branch.Lacks)
+                both.Fewer(l.Wcid, l.Below);
             both.Conditional |= branch.Conditional;
             both.Stamped.UnionWith(branch.Stamped);
             both.AccountChecked.UnionWith(branch.AccountChecked);
