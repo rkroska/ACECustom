@@ -174,24 +174,37 @@ namespace ACE.Server.Mods
         /// </summary>
         public void Disable() => WithLock("disable", DisableLocked);
 
+        // The container lock is re-entrant.  A mod whose Stop throws can call back into ModManager.DisableModByPath
+        // (ACE.Shared BasicMod does), which lands here while Status is still Active and would recurse until the
+        // stack overflows.  A disable already in progress on this thread ignores further ones.
+        private bool _disabling;
+
         private void DisableLocked()
         {
-            if (Status != ModStatus.Active)
+            if (Status != ModStatus.Active || _disabling)
                 return;
 
-            log.Info($"{FolderName} shutting down @ {DateTime.Now}");
-
-            this.UnregisterAllCommands();
-
+            _disabling = true;
             try
             {
-                DisposeInstance();
+                log.Info($"{FolderName} shutting down @ {DateTime.Now}");
+
+                this.UnregisterAllCommands();
+
+                try
+                {
+                    DisposeInstance();
+                }
+                catch (TypeInitializationException ex)
+                {
+                    ModManager.Log($"Failed to dispose {FolderName}: {ex.Message}", ModManager.LogLevel.Error);
+                }
+                Status = ModStatus.Inactive;
             }
-            catch (TypeInitializationException ex)
+            finally
             {
-                ModManager.Log($"Failed to dispose {FolderName}: {ex.Message}", ModManager.LogLevel.Error);
+                _disabling = false;
             }
-            Status = ModStatus.Inactive;
         }
 
         private void DisposeInstance()
