@@ -231,19 +231,23 @@ namespace ACE.Server.Controllers
             if (req == null || req.Wcid == 0)
                 return BadRequest(new { message = "No item given." });
 
+            const string key = nameof(ServerConfig.recipe_guide_hidden_wcids);
+            bool changed;
             lock (hiddenLock)
             {
                 var set = ParseHidden(ServerConfig.recipe_guide_hidden_wcids.Value);
-                var changed = req.Hidden ? set.Add(req.Wcid) : set.Remove(req.Wcid);
+                changed = req.Hidden ? set.Add(req.Wcid) : set.Remove(req.Wcid);
                 if (changed)
-                {
-                    ServerConfig.SetValue(nameof(ServerConfig.recipe_guide_hidden_wcids), string.Join(",", set.OrderBy(w => w)));
-                    ServerConfig.WriteUpdatesToDb();
-                    var who = User?.Identity?.Name ?? $"account {CurrentAccountId}";
-                    log4net.LogManager.GetLogger(typeof(RecipeGuideController)).Info($"[RecipeGuide] {who} {(req.Hidden ? "hid" : "unhid")} {req.Wcid} ({GetIndex()?.Name(req.Wcid) ?? "?"}) on the Recipes page");
-                }
+                    ServerConfig.SetValue(key, string.Join(",", set.OrderBy(w => w)));
             }
-            return Ok(new { canEdit = true, hidden = HiddenList() });
+            // Outside the lock: a slow database must not hold up players reading the page.
+            var saved = ServerConfig.SaveNow(key);
+            if (changed)
+            {
+                var who = User?.Identity?.Name ?? $"account {CurrentAccountId}";
+                log4net.LogManager.GetLogger(typeof(RecipeGuideController)).Info($"[RecipeGuide] {who} {(req.Hidden ? "hid" : "unhid")} {req.Wcid} ({GetIndex()?.Name(req.Wcid) ?? "?"}) on the Recipes page{(saved ? "" : " (not saved to the database yet)")}");
+            }
+            return Ok(new { canEdit = true, hidden = HiddenList(), saved });
         }
 
         // ---------------------------------------------------------------- hide list

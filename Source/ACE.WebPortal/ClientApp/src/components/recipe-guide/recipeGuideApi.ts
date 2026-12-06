@@ -170,6 +170,7 @@ export function useRecipeAdmin() {
     try {
       const v = await api.post<unknown>('/api/recipe-guide/hidden', { wcid, hidden })
       if (isAdmin(v)) setState(v)
+      if (isObject(v) && v.saved === false) setError('Applied, but not saved to the database yet. The server will try again; check it is saved before a restart.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'The change was refused.')
     } finally {
@@ -177,8 +178,9 @@ export function useRecipeAdmin() {
     }
   }, [])
 
+  const clearError = useCallback(() => setError(null), [])
   const isHidden = useCallback((wcid: number) => state.hidden.some(h => h.wcid === wcid), [state.hidden])
-  return { ...state, isHidden, setHidden, error, busy }
+  return { ...state, isHidden, setHidden, error, clearError, busy }
 }
 
 export type RecipeAdmin = ReturnType<typeof useRecipeAdmin>

@@ -48,7 +48,8 @@ export default function RecipeGuide() {
     typing.current = setTimeout(() => setQuery(value), 250)
   }
 
-  useEffect(() => { scroller.current?.scrollTo({ top: 0 }) }, [wcid])
+  const { clearError } = admin
+  useEffect(() => { scroller.current?.scrollTo({ top: 0 }); clearError() }, [wcid, clearError])
 
   const openItem = (id: number) => { clearTimeout(typing.current); navigate(`/recipes/${id}`) }
   const openPick = (pick: QuickPick) => {
@@ -197,7 +198,7 @@ function HiddenList({ admin, onOpen }: { admin: RecipeAdmin; onOpen: (wcid: numb
       </div>
       <p className="text-xs text-neutral-400">
         Open an item and tick "Hide from players" to hide it, for example while it can't be found in game yet.
-        Players don't see a hidden item in search, quick picks or the enlightenment list, or any recipe that makes or needs it.
+        Players don't see a hidden item in search, quick picks or the enlightenment list, or any recipe that needs it or makes only it.
       </p>
       {admin.error && <ErrorBox message={admin.error} />}
       {admin.hidden.length === 0
