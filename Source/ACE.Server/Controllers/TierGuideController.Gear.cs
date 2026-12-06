@@ -405,13 +405,17 @@ namespace ACE.Server.Controllers
             var table = ItemBounties.DropTable();
             var sets = ZoneControlManager.BountyPlaceWeightSnapshot();
             var bounties = new List<object>();
+            // the drop roll's own gates: a region with no item bounty odds, or a tier where no rank has bounty odds, drops none
+            var dropping = ItemBounties.AllPlaces.Where(p => ItemBounties.TryPlaceTier(p, out var t)
+                ? RankOrder.Any(r => ZoneStatResolver.OddsToInt(ZoneControlManager.EvaluateDefaultForDisplay(t, r)?.Get(ZoneStat.BountyOdds, 0.0) ?? 0.0) > 0)
+                : ZoneControlManager.RegionItemBountyOdds(p) > 0).ToList();
             foreach (var e in table)
             {
                 sets.TryGetValue(e.Wcid, out var set);
                 if (set?.Off == true)
                     continue;
                 // where it can drop right now: a place it can work in with a weight above zero there (the drop pool's rule)
-                var places = ItemBounties.AllPlaces.Where(p => ItemBounties.CanDropAt(e, p) && ItemBounties.WeightAt(e, p, set) > 0).ToList();
+                var places = dropping.Where(p => ItemBounties.CanDropAt(e, p) && ItemBounties.WeightAt(e, p, set) > 0).ToList();
                 if (places.Count == 0)
                     continue;
                 var w = DatabaseManager.World.GetCachedWeenie(e.Wcid);
@@ -422,7 +426,14 @@ namespace ACE.Server.Controllers
                 var target = w.GetProperty(PropertyInt.ItemBountyTarget) ?? 0;
                 var mystery = w.GetProperty(PropertyInt.ItemBountyMystery) ?? 0;
                 var kills = w.GetProperty(PropertyInt.ItemBountyKills) ?? 0;
-                var killsHidden = kills <= 0 || (mystery & ItemBounties.MysteryKills) != 0;
+                var min = w.GetProperty(PropertyInt.ItemBountyKillsMin) ?? 0;
+                var max = w.GetProperty(PropertyInt.ItemBountyKillsMax) ?? 0;
+                var hasRange = min > 0 || max > 0;
+                var lo = Math.Min(min > 0 ? min : max, max > 0 ? max : min);
+                var hi = Math.Max(min, max);
+                // a mystery count is rolled when the bounty starts; any other range is rolled when the item drops (OnNewItem)
+                var atStart = kills <= 0 && !hasRange || (mystery & ItemBounties.MysteryKills) != 0;
+                var fixedCount = !atStart && !hasRange;
                 var rewardHidden = (mystery & ItemBounties.MysteryReward) != 0;
                 var rewardWcid = (uint)Math.Max(0, w.GetProperty(PropertyInt.ItemBountyRewardWcid) ?? 0);
                 var rewardAmount = Math.Max(1, w.GetProperty(PropertyInt.ItemBountyRewardAmount) ?? 1);
@@ -440,9 +451,10 @@ namespace ACE.Server.Controllers
                     target = kind == ItemBounties.KindSpecies
                         ? (w.GetProperty(PropertyString.ItemBountyTargetName) ?? Entity.GearEssences.SpeciesName((CreatureType)target))
                         : null,
-                    kills = killsHidden ? (int?)null : kills,
-                    killsMin = killsHidden ? w.GetProperty(PropertyInt.ItemBountyKillsMin) : null,
-                    killsMax = killsHidden ? w.GetProperty(PropertyInt.ItemBountyKillsMax) : null,
+                    kills = fixedCount ? kills : (int?)null,
+                    killsMin = hasRange ? lo : (int?)null,
+                    killsMax = hasRange ? hi : (int?)null,
+                    killsAtStart = atStart,
                     reward = rewardHidden || rewardWcid == 0 ? null : (rewardAmount > 1 ? $"{rewardAmount:N0} {RoomAssignManager.ItemName(rewardWcid)}" : RoomAssignManager.ItemName(rewardWcid)),
                     rewardTable = rewardHidden ? (w.GetProperty(PropertyString.ItemBountyRewardTable) ?? "").Trim().ToLowerInvariant() : null,
                 });

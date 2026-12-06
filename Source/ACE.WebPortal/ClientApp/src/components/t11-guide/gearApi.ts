@@ -55,6 +55,8 @@ export interface Bounty {
   kills: number | null
   killsMin: number | null
   killsMax: number | null
+  /** the count is a mystery until the bounty is started; else a range is rolled when the item drops */
+  killsAtStart: boolean
   reward: string | null
   rewardTable: string | null
 }

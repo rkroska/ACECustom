@@ -252,6 +252,10 @@ function Salvage({ data, tier }: { data: GearData; tier: number }) {
     drops('Bag of Sundering') && "a Bag of Sundering adds a weapon's armor rend",
     drops('Bag of Madness') && 'a Bag of Madness can remove a Rending or a Slayer',
   ].filter(Boolean)
+  // a Bag of Vengeance needs a monster with a creature type: without one the other bags take its place, and where it is
+  // the only bag nothing drops (GearEssences.TryRollDrop)
+  const onlyVengeance = at.tables.some(t => t.bags.length === 1 && t.bags[0].name === 'Bag of Vengeance')
+  const mixedVengeance = at.tables.some(t => t.bags.length > 1 && t.bags.some(b => b.name === 'Bag of Vengeance'))
   const keyRules = 'Most bags never add or remove a key property (Rending, Slayer and the armor rends), though one that adds a property can put back a missing Rending.'
     + (exceptions.length > 0 ? ` Exceptions: ${exceptions.join('; ')}.` : '') + ' A locked property is skipped.'
 
@@ -263,6 +267,8 @@ function Salvage({ data, tier }: { data: GearData; tier: number }) {
           ? at.byRank.map((r, i) => <span key={r.rank}>{i > 0 && (i === at.byRank.length - 1 ? ' and ' : ', ')}{r.rank.toLowerCase()} drop one about <b>1 kill in {num(r.oneIn)}</b></span>)
           : <>about <b>1 kill in {num(at.oneIn)}</b> drops one</>}
         {at.byRank.length > 0 && at.byRank.length < 4 && <>; other monsters drop none</>}. {keyRules}
+        {mixedVengeance && ' A monster with no creature type never drops a Bag of Vengeance; the other bags take its place.'}
+        {onlyVengeance && ' Where Vengeance is the only bag listed, only monsters with a creature type drop it.'}
       </p>
 
       {at.tables.map(table => (
@@ -366,8 +372,13 @@ function Charms({ data, tier }: { data: GearData; tier: number }) {
 function bountyTask(b: Bounty, where: string): string {
   const what = b.target ?? 'creatures'
   if (b.kills != null) return `Kill ${num(b.kills)} ${what} in ${where}`
-  if (b.killsMin && b.killsMax) return `Kill ${num(b.killsMin)} - ${num(b.killsMax)} ${what} in ${where} (revealed when you start it)`
-  return `Kill a hidden number of ${what} in ${where}`
+  const when = b.killsAtStart ? 'revealed when you start it' : 'set when it drops'
+  if (b.killsMin && b.killsMax) {
+    return b.killsMin === b.killsMax && !b.killsAtStart
+      ? `Kill ${num(b.killsMin)} ${what} in ${where}`
+      : `Kill ${num(b.killsMin)} - ${num(b.killsMax)} ${what} in ${where} (${when})`
+  }
+  return `Kill a hidden number of ${what} in ${where} (${when})`
 }
 
 function Bounties({ data, tier }: { data: GearData; tier: number }) {
