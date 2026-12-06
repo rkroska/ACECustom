@@ -257,7 +257,8 @@ function ItemView({ wcid, onOpen, admin }: { wcid: number; onOpen: (wcid: number
   const first = useItem(wcid, false)
   const full = useItem(all ? wcid : null, true)
   const data = full.data ?? first.data
-  const error = first.error
+  // A failed default request is fatal only when the full one has not given usable data either.
+  const error = data ? null : first.error
   const loading = first.loading || full.loading
   const [tab, setTab] = useState<'made' | 'used'>('made')
   const [trail, setTrail] = useState<ItemRef[]>([])

@@ -75,5 +75,21 @@ namespace ACE.Server.Tests
             var both = RecipeGuideController.RecipeIndex.Reachable(new uint[] { 1, 3 }, leads, crafts);
             Assert.IsTrue(both.Contains(4u), "a recipe makes its result once both ingredients are obtainable");
         }
+
+        [TestMethod]
+        public void Reachable_ZeroSlotCountsAsSatisfied()
+        {
+            var crafts = new List<(uint Source, uint Target, uint Success, uint Fail)> { (2u, 0u, 4u, 0u) };
+            var reached = RecipeGuideController.RecipeIndex.Reachable(new uint[] { 2 }, new[] { (From: 9u, To: 9u) }.ToLookup(x => x.From, x => x.To), crafts);
+            Assert.IsTrue(reached.Contains(4u));
+        }
+
+        [TestMethod]
+        public void CostKey_DiffersByLacks()
+        {
+            var a = new Outcome(); a.Fewer(7, 1);
+            var b = new Outcome(); b.Fewer(7, 2);
+            Assert.AreNotEqual(a.CostKey(), b.CostKey());
+        }
     }
 }

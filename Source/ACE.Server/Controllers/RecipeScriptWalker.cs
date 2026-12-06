@@ -209,7 +209,7 @@ namespace ACE.Server.Controllers
 
         /// <summary>Whether an action can change what a later inquiry in the same set answers.</summary>
         private static bool ChangesState(EmoteType type) =>
-            type == EmoteType.Give || type == EmoteType.TakeItems || UpdateOwner(type) != null
+            type == EmoteType.Give || type == EmoteType.TakeItems || type == EmoteType.StartEvent || type == EmoteType.StopEvent || UpdateOwner(type) != null
             || (BranchesOf(type) == null && type.ToString().Contains("Quest"));
 
         private static StampOwner? UpdateOwner(EmoteType type) => type switch
@@ -387,6 +387,7 @@ namespace ACE.Server.Controllers
         public string CostKey() =>
             string.Join(",", Takes.OrderBy(t => t.Wcid).Select(t => $"{t.Wcid}x{t.Amount}"))
             + "|" + string.Join(",", Owns.OrderBy(o => o.Wcid).Select(o => $"{o.Wcid}x{o.Amount}"))
+            + "|" + string.Join(",", Lacks.OrderBy(l => l.Wcid).Select(l => $"{l.Wcid}<{l.Below}"))
             + "|" + Conditional
             + "|" + string.Join(",", Stamped.Select(s => $"{s.Name.ToUpperInvariant()}:{s.Owner}").OrderBy(s => s, StringComparer.Ordinal))
             + "|" + string.Join(",", AccountChecked.Select(s => s.ToUpperInvariant()).OrderBy(s => s, StringComparer.Ordinal))

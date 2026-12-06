@@ -429,6 +429,8 @@ namespace ACE.Server.Controllers
         private static object TimerDto(List<RewardTimer> timers)
         {
             var rate = ServerConfig.quest_mindelta_rate.Value;
+            // A once-only (solve) limit holds whichever quest has the longest wait.
+            var tightest = timers.Where(t => t.MaxSolves != null).Select(t => t.MaxSolves).Min();
             return timers
                 .Select(t => (timer: t, seconds: t.Scalable ? Scaled(t.Seconds, rate) : t.Seconds))
                 .Where(x => x.seconds > 0 || x.timer.MaxSolves != null)
@@ -438,7 +440,7 @@ namespace ACE.Server.Controllers
                     // An address limit only counts stamps inside the wait, so without a wait it never applies.
                     var byIp = x.timer.PerIp != null && x.seconds > 0;
                     var scope = x.timer.Scope == "ip" && !byIp ? "character" : x.timer.Scope;
-                    return new { x.seconds, maxSolves = x.timer.MaxSolves, scope, perIp = byIp ? x.timer.PerIp : null };
+                    return new { x.seconds, maxSolves = x.timer.MaxSolves ?? tightest, scope, perIp = byIp ? x.timer.PerIp : null };
                 })
                 .FirstOrDefault();
         }
@@ -949,7 +951,7 @@ namespace ACE.Server.Controllers
                     foreach (var to in leadsTo[next])
                         Add(to);
                     foreach (var craft in uses[next])
-                        if (reached.Contains(craft.Source) && reached.Contains(craft.Target))
+                        if ((craft.Source == 0 || reached.Contains(craft.Source)) && (craft.Target == 0 || reached.Contains(craft.Target)))
                         {
                             Add(craft.Success);
                             Add(craft.Fail);
