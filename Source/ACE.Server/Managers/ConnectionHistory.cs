@@ -68,6 +68,8 @@ namespace ACE.Server.Managers
         private static readonly TimeSpan FloodRepeatWindow = TimeSpan.FromMinutes(1);
         private static Timer flushTimer;
         private static int ready;
+        // false when the shard account could not add Port/Connected/EnteredWorld (no ALTER rights): recording continues without them
+        private static volatile bool hasNewColumns = true;
         private static int flushing;
         private static DateTime lastCleanup = DateTime.MinValue;
 
@@ -306,9 +308,16 @@ namespace ACE.Server.Managers
                         var len = cmd.ExecuteScalar();
                         if (len != null && len != DBNull.Value && Convert.ToInt64(len) < KindMaxLength)
                         {
-                            cmd.CommandText = $"ALTER TABLE `connection_event` MODIFY `Kind` varchar({KindMaxLength}) NOT NULL";
-                            cmd.ExecuteNonQuery();
-                            log.Info($"[CONNECTION HISTORY] Widened connection_event.Kind to {KindMaxLength}.");
+                            try
+                            {
+                                cmd.CommandText = $"ALTER TABLE `connection_event` MODIFY `Kind` varchar({KindMaxLength}) NOT NULL";
+                                cmd.ExecuteNonQuery();
+                                log.Info($"[CONNECTION HISTORY] Widened connection_event.Kind to {KindMaxLength}.");
+                            }
+                            catch (Exception ex)
+                            {
+                                log.Error($"[CONNECTION HISTORY] Could not widen connection_event.Kind (needs ALTER rights; long kind names are cut off until it is widened by hand to varchar({KindMaxLength})): {ex.Message}");
+                            }
                         }
 
                         // tables made before the troubleshooter: add the client port and the handshake flag
@@ -317,9 +326,17 @@ namespace ACE.Server.Managers
                             cmd.CommandText = $"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'connection_event' AND COLUMN_NAME = '{column}'";
                             if (Convert.ToInt64(cmd.ExecuteScalar()) == 0)
                             {
-                                cmd.CommandText = $"ALTER TABLE `connection_event` ADD COLUMN `{column}` {type}";
-                                cmd.ExecuteNonQuery();
-                                log.Info($"[CONNECTION HISTORY] Added connection_event.{column}.");
+                                try
+                                {
+                                    cmd.CommandText = $"ALTER TABLE `connection_event` ADD COLUMN `{column}` {type}";
+                                    cmd.ExecuteNonQuery();
+                                    log.Info($"[CONNECTION HISTORY] Added connection_event.{column}.");
+                                }
+                                catch (Exception ex)
+                                {
+                                    hasNewColumns = false;
+                                    log.Error($"[CONNECTION HISTORY] Could not add connection_event.{column} (needs ALTER rights; connection history keeps recording without the port and handshake details until the columns are added by hand and the server restarted): {ex.Message}");
+                                }
                             }
                         }
                     }
@@ -328,7 +345,7 @@ namespace ACE.Server.Managers
             }
             catch (Exception ex)
             {
-                log.Error($"[CONNECTION HISTORY] Could not create or upgrade connection_event (the shard database account needs CREATE and ALTER rights; if it has none, add Port int NULL, Connected tinyint(1) NULL and EnteredWorld tinyint(1) NULL by hand, and widen Kind to varchar(64)): {ex.Message}");
+                log.Error($"[CONNECTION HISTORY] Could not create or upgrade connection_event (the shard database account needs CREATE rights; without ALTER rights, add Port int NULL, Connected tinyint(1) NULL and EnteredWorld tinyint(1) NULL by hand and widen Kind to varchar(64), but CREATE is still required; recording stays off until the server is restarted): {ex.Message}");
                 return;
             }
 
@@ -500,7 +517,9 @@ namespace ACE.Server.Managers
         private static void InsertEvent(DbConnection conn, Event e)
         {
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "INSERT INTO connection_event (EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail, Port, Connected, EnteredWorld) VALUES (@t, @k, @a, @an, @c, @ip, @d, @p, @cn, @ew)";
+            cmd.CommandText = hasNewColumns
+                ? "INSERT INTO connection_event (EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail, Port, Connected, EnteredWorld) VALUES (@t, @k, @a, @an, @c, @ip, @d, @p, @cn, @ew)"
+                : "INSERT INTO connection_event (EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail) VALUES (@t, @k, @a, @an, @c, @ip, @d)";
             AddParam(cmd, "@t", e.Utc);
             AddParam(cmd, "@k", Truncate(e.Kind, KindMaxLength));
             AddParam(cmd, "@a", (object)e.AccountId ?? DBNull.Value);
@@ -508,9 +527,12 @@ namespace ACE.Server.Managers
             AddParam(cmd, "@c", (object)e.CharacterName ?? DBNull.Value);
             AddParam(cmd, "@ip", (object)e.Ip ?? DBNull.Value);
             AddParam(cmd, "@d", (object)e.Detail ?? DBNull.Value);
-            AddParam(cmd, "@p", (object)e.Port ?? DBNull.Value);
-            AddParam(cmd, "@cn", e.Connected.HasValue ? (e.Connected.Value ? 1 : 0) : DBNull.Value);
-            AddParam(cmd, "@ew", e.EnteredWorld.HasValue ? (e.EnteredWorld.Value ? 1 : 0) : DBNull.Value);
+            if (hasNewColumns)
+            {
+                AddParam(cmd, "@p", (object)e.Port ?? DBNull.Value);
+                AddParam(cmd, "@cn", e.Connected.HasValue ? (e.Connected.Value ? 1 : 0) : DBNull.Value);
+                AddParam(cmd, "@ew", e.EnteredWorld.HasValue ? (e.EnteredWorld.Value ? 1 : 0) : DBNull.Value);
+            }
             cmd.ExecuteNonQuery();
         }
 
@@ -541,7 +563,9 @@ namespace ACE.Server.Managers
             return list;
         }
 
-        private const string SelectColumns = "Id, EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail, Port, Connected, EnteredWorld";
+        private static string SelectColumns => hasNewColumns
+            ? "Id, EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail, Port, Connected, EnteredWorld"
+            : "Id, EventTime, Kind, AccountId, AccountName, CharacterName, Ip, Detail, NULL AS Port, NULL AS Connected, NULL AS EnteredWorld";
 
         private static Event ReadEvent(DbDataReader reader) => new Event
         {
@@ -624,12 +648,14 @@ namespace ACE.Server.Managers
         public static int OtherIpsWithFailedHandshake(DateTime fromUtc, DateTime toUtc, IReadOnlyCollection<string> excludeIps,
             IReadOnlyCollection<DateTime> serverStarts, TimeSpan restartNear)
         {
+            if (!hasNewColumns)
+                return 0;   // no Connected flag stored: a failed handshake can't be told from any other row
             using var context = new ShardDbContext();
             var conn = context.Database.GetDbConnection();
             conn.Open();
             using var cmd = conn.CreateCommand();
             var sql = new System.Text.StringBuilder(
-                "SELECT COUNT(DISTINCT REPLACE(Ip, '::ffff:', '')) FROM connection_event WHERE (Kind = @k OR (Kind = @t AND AccountId IS NOT NULL)) AND Connected = 0 AND EventTime BETWEEN @from AND @to AND Ip IS NOT NULL");
+                "SELECT COUNT(DISTINCT REPLACE(Ip, '::ffff:', '')) FROM connection_event WHERE Kind IN (@k, @t) AND AccountId IS NOT NULL AND Connected = 0 AND EventTime BETWEEN @from AND @to AND Ip IS NOT NULL");
             var exclude = new List<string>();
             var i = 0;
             foreach (var ip in StoredForms(excludeIps))
@@ -650,7 +676,7 @@ namespace ACE.Server.Managers
             }
             cmd.CommandText = sql.ToString();
             AddParam(cmd, "@k", "BadHandshake");
-            AddParam(cmd, "@t", "NetworkTimeout");   // before the handshake finished (Connected = 0); only from a logged-in account
+            AddParam(cmd, "@t", "NetworkTimeout");   // before the handshake finished (Connected = 0)
             AddParam(cmd, "@from", fromUtc);
             AddParam(cmd, "@to", toUtc);
             return Convert.ToInt32(cmd.ExecuteScalar());
@@ -680,6 +706,8 @@ namespace ACE.Server.Managers
         public static List<Event> UnfinishedHandshakes(uint accountId, DateTime sinceUtc, int limit = 200)
         {
             var list = new List<Event>();
+            if (!hasNewColumns)
+                return list;
             using var context = new ShardDbContext();
             var conn = context.Database.GetDbConnection();
             conn.Open();

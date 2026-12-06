@@ -24,6 +24,9 @@ namespace ACE.Server.Managers
         /// <summary>How far back the card looks.</summary>
         public static readonly TimeSpan Window = TimeSpan.FromHours(3);
 
+        /// <summary>The window as the texts say it, e.g. "3 hours".</summary>
+        private static string WindowText => Window.TotalHours == 1 ? "hour" : $"{Window.TotalHours:0.##} hours";
+
         /// <summary>A finding whose last evidence is newer than this is "still happening".</summary>
         public static readonly TimeSpan StillHappeningWindow = TimeSpan.FromMinutes(30);
 
@@ -184,7 +187,7 @@ namespace ACE.Server.Managers
                         "If you didn't try to log in at these times, change your password.",
                     },
                     // (at most one refusal is recorded per address per minute, so this is a minimum)
-                    Evidence = { $"At least {Plural(wrong.Count, "wrong password")} in the last 3 hours (one is recorded per minute), most recently {Ago(now, wrong.Last().Utc)}." },
+                    Evidence = { $"At least {Plural(wrong.Count, "wrong password")} in the last {WindowText} (one is recorded per minute), most recently {Ago(now, wrong.Last().Utc)}." },
                     LastSeenUtc = wrong.Last().Utc,
                     StillHappening = now - wrong.Last().Utc <= StillHappeningWindow,
                 });
@@ -204,10 +207,10 @@ namespace ACE.Server.Managers
                 {
                     Code = "Unclear",
                     Title = "No clear cause yet",
-                    Explanation = "We saw connection problems in the last 3 hours, but not enough of a pattern to say what is causing them. Each one is listed below with what it means.",
+                    Explanation = $"We saw connection problems in the last {WindowText}, but not enough of a pattern to say what is causing them. Each one is listed below with what it means.",
                     Side = ConnectionHistory.Side.Unknown,
                     Steps = { "If it keeps happening, tell staff the times shown below." },
-                    Evidence = { $"{Plural(result.ProblemCount, "problem")} in the last 3 hours, most recently {Ago(now, last.Utc)}." },
+                    Evidence = { $"{Plural(result.ProblemCount, "problem")} in the last {WindowText}, most recently {Ago(now, last.Utc)}." },
                     LastSeenUtc = last.Utc,
                     StillHappening = now - last.Utc <= StillHappeningWindow,
                 });
@@ -433,7 +436,7 @@ namespace ACE.Server.Managers
                         "Nothing to do on your side.",
                         "If it keeps happening, tell staff the times shown below.",
                     },
-                    Evidence = { $"{shared} of your {drops.Count} disconnects in the last 3 hours happened while 5 or more other players dropped within 30 seconds." },
+                    Evidence = { $"{shared} of your {drops.Count} disconnects in the last {WindowText} happened while 5 or more other players dropped within 30 seconds." },
                     LastSeenUtc = lastShared,
                     StillHappening = now - lastShared <= StillHappeningWindow,
                 };
@@ -458,7 +461,7 @@ namespace ACE.Server.Managers
                 },
                 Evidence =
                 {
-                    $"{Plural(drops.Count, "disconnect")} in the last 3 hours.",
+                    $"{Plural(drops.Count, "disconnect")} in the last {WindowText}.",
                     $"{Plural(alone, "of them", "of them")} happened while almost no one else dropped, most recently {Ago(now, last)}.",
                 },
                 LastSeenUtc = last,
@@ -487,7 +490,7 @@ namespace ACE.Server.Managers
                     "Otherwise, try once with all plugins turned off (untick them in Decal), then turn them back on one at a time.",
                     "If it still happens with plugins off, repair or update your game files.",
                 },
-                Evidence = { $"{Plural(closes.Count, "time")} in the last 3 hours ({burst} within 30 minutes), most recently {Ago(now, last)}." },
+                Evidence = { $"{Plural(closes.Count, "time")} in the last {WindowText} ({burst} within 30 minutes), most recently {Ago(now, last)}." },
                 LastSeenUtc = last,
                 StillHappening = now - last <= StillHappeningWindow,
             };
