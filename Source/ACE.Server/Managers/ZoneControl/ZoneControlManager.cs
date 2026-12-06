@@ -129,7 +129,7 @@ namespace ACE.Server.Managers.ZoneControl
         // The hot combat/effect resolve paths read this immutable snapshot with NO lock. It is rebuilt (copy-on-write)
         // under _lock on every mutation and atomically swapped in. Readers may briefly observe the previous snapshot
         // after an edit (same eventual-consistency the ~2s plugin sync already has) — never a torn/partial state.
-        private sealed class ZoneRef
+        internal sealed class ZoneRef
         {
             public string Name;
             public int Variation;
@@ -2876,10 +2876,14 @@ namespace ACE.Server.Managers.ZoneControl
         public static bool TierBountyCanDrop(int variation)
         {
             EnsureInitialized();
-            return AnyBountyOdds(_snapshot.ByLandblock.Values.SelectMany(l => l).Where(z => z.Variation == variation).Distinct()
+            return TierBountyCanDrop(variation, _snapshot.ByLandblock.Values.SelectMany(l => l));
+        }
+
+        /// <summary>The gate over a given set of enabled zones (the test seam): a zone's Default alone never counts.</summary>
+        internal static bool TierBountyCanDrop(int variation, IEnumerable<ZoneRef> enabledZones)
+            => AnyBountyOdds(enabledZones.Where(z => z.Variation == variation).Distinct()
                 .SelectMany(z => (z.ByRank ?? Array.Empty<EvaluatedProfile>())
                     .Concat((z.Wcid?.Values ?? Enumerable.Empty<EvaluatedProfile[]>()).SelectMany(r => r))));
-        }
 
         /// <summary>True when any of the profiles has item bounty odds of 1 in N kills or better (N at least 1).</summary>
         internal static bool AnyBountyOdds(IEnumerable<EvaluatedProfile> profiles)
