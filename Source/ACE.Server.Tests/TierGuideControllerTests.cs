@@ -84,5 +84,13 @@ namespace ACE.Server.Tests
             CollectionAssert.AreEqual(new long[] { 100, 500, 1500 }, TierGuideController.ParseSteps(" 100, 500 ,x,-4,0,1500").ToArray());
             Assert.AreEqual(0, TierGuideController.ParseSteps(null).Count);
         }
+
+        [TestMethod]
+        public void CharmLevelsFor_StopsAtMaxLevelAndIncludesIt()
+        {
+            CollectionAssert.AreEqual(new[] { 1, 10, 25, 50, 60 }, TierGuideController.CharmLevelsFor(60));
+            CollectionAssert.AreEqual(new[] { 1, 10, 25, 50, 75, 100 }, TierGuideController.CharmLevelsFor(100));
+            CollectionAssert.AreEqual(new[] { 1 }, TierGuideController.CharmLevelsFor(1));
+        }
     }
 }

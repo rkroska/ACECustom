@@ -274,6 +274,10 @@ namespace ACE.Server.Controllers
 
         private static readonly int[] CharmLevelsShown = { 1, 10, 25, 50, 75, 100 };
 
+        /// <summary>The sample charm levels the guide lists: only those up to the live max level, and always the max level itself.</summary>
+        internal static List<int> CharmLevelsFor(int maxLevel) =>
+            CharmLevelsShown.Where(l => l <= maxLevel).Append(maxLevel).Where(l => l >= 1).Distinct().OrderBy(l => l).ToList();
+
         private static object CharmBlock()
         {
             var charms = CharmSettingsManager.LeveledBlocks.Values.Select(b =>
@@ -284,7 +288,7 @@ namespace ACE.Server.Controllers
                     name = b.DisplayName,
                     summary = b.Summary,
                     enabled = b.Enabled,
-                    levels = CharmLevelsShown.Select(l => new { level = l, text = b.PlayerText(l), coins = b.CoinsToReach(l) }).ToList(),
+                    levels = CharmLevelsFor(CharmSettingsManager.LeveledCharmBlock.MaxLevel).Select(l => new { level = l, text = b.PlayerText(l), coins = b.CoinsToReach(l) }).ToList(),
                     maxCoins = b.MaxCoins,
                     soldBy = SellersOf(wcids),
                 };
