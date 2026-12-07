@@ -371,6 +371,10 @@ namespace ACE.Server.WorldObjects
             if (luminanceAward.HasValue)
                 luminanceAward = CloneZones.ScaleLuminance(luminanceAward.Value, Location);
 
+            // Owner ruling 2026-12-07: Tiered Colosseum kills pay XP only, whatever lum_award the zone has or inherits.
+            if (ACE.Server.Managers.TieredDungeons.TieredDungeonRegistry.TierAt(Location) != 0)
+                luminanceAward = null;
+
             // One EarnXP / EarnLuminance per player: combine direct hits + all of that player's combat pets.
             // Avoids duplicate fellowship splits and matches "your kill bonuses apply to the full credit you earned on the mob."
             var xpCreditByPlayer = new Dictionary<uint, float>();
