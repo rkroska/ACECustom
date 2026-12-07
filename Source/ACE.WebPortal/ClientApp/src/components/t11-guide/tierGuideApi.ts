@@ -38,7 +38,6 @@ export interface TierRow {
   hasZone: boolean
   coinsPerKill: number
   /** Luminance one kill pays at this tier by monster rank (the whole pot, before shares and bonuses); null where it pays none. */
-  killLum: { regular: number | null; leader: number | null; boss: number | null }
   augs: AugTier
 }
 

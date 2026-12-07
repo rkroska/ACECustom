@@ -1,5 +1,5 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, AlertTriangle, ArrowLeft, ArrowRight, ChevronDown, Compass, Crosshair, Gem, HelpCircle, Layers, MapPin, Mountain } from 'lucide-react'
+import { Children, createContext, isValidElement, useContext, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { Activity, AlertTriangle, ArrowLeft, ArrowRight, ChevronDown, Compass, Crosshair, Gem, HelpCircle, Layers, MapPin, Mountain, Search, Terminal, Coins, DoorOpen } from 'lucide-react'
 import { Cmd, Disabled } from '../pet-guide/ui'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../store/useAuthStore'
@@ -88,14 +88,17 @@ function Table({ head, rows }: { head: ReactNode[]; rows: ReactNode[][] }) {
   )
 }
 
-/** A question that folds open. Answer first, numbers behind "Show the numbers". */
-function Question({ q, children, numbers }: { q: string; children: ReactNode; numbers?: ReactNode }) {
+/** A question that folds open: the one-line answer shows on the closed card, the full answer and the numbers open up. */
+function Question({ q, teaser, children, numbers }: { q: string; topic?: string; teaser?: string; children: ReactNode; numbers?: ReactNode }) {
   const [showNumbers, setShowNumbers] = useState(false)
   return (
     <details className="group bg-neutral-900/70 border border-neutral-800 rounded-2xl open:border-violet-500/40">
-      <summary className="flex items-center justify-between gap-3 cursor-pointer list-none px-5 py-4">
-        <span className="font-bold text-white">{q}</span>
-        <ChevronDown className="w-4 h-4 text-neutral-500 transition-transform group-open:rotate-180 shrink-0" />
+      <summary className="flex items-start justify-between gap-3 cursor-pointer list-none px-5 py-4">
+        <span>
+          <span className="block font-bold text-white">{q}</span>
+          {teaser && <span className="block text-[13px] text-neutral-400 mt-0.5 group-open:hidden">{teaser}</span>}
+        </span>
+        <ChevronDown className="w-4 h-4 mt-1 text-neutral-500 transition-transform group-open:rotate-180 shrink-0" />
       </summary>
       <div className="px-5 pb-5 space-y-3 text-[14px] text-neutral-300 leading-relaxed">
         {children}
@@ -110,6 +113,61 @@ function Question({ q, children, numbers }: { q: string; children: ReactNode; nu
         )}
       </div>
     </details>
+  )
+}
+
+const FAQ_TOPICS: { key: string; label: string; blurb: string; icon: ReactNode }[] = [
+  { key: 'in', label: 'Getting in and fighting', blurb: 'Augs, the envoy, why you miss.', icon: <DoorOpen className="w-4 h-4" /> },
+  { key: 'pay', label: 'Getting paid', blurb: 'Coins, pay tier, bounties and kill tasks.', icon: <Coins className="w-4 h-4" /> },
+  { key: 'loot', label: 'Loot', blurb: 'What drops and what is rare.', icon: <Gem className="w-4 h-4" /> },
+  { key: 'cmd', label: 'Commands', blurb: 'What to type in game.', icon: <Terminal className="w-4 h-4" /> },
+]
+
+/** The questions page: a search box, topic filters, then the questions grouped by topic. Reads topic and teaser off each Question child. */
+function FaqList({ children, onStart }: { children: ReactNode; onStart: () => void }) {
+  const [query, setQuery] = useState('')
+  const [topic, setTopic] = useState<string | null>(null)
+  const items = Children.toArray(children).filter(isValidElement) as ReactElement<{ q: string; topic?: string; teaser?: string }>[]
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const matches = (e: ReactElement<{ q: string; teaser?: string }>) => {
+    const hay = `${e.props.q} ${e.props.teaser ?? ''}`.toLowerCase()
+    return words.every(w => hay.includes(w))
+  }
+  const shown = items.filter(e => matches(e) && (topic == null || (e.props.topic ?? 'in') === topic))
+  return (
+    <div className="space-y-4">
+      <div className="space-y-1">
+        <h2 className="text-lg font-black text-white flex items-center gap-2"><HelpCircle className="w-5 h-5 text-violet-300" /> Questions</h2>
+        <p className="text-[14px] text-neutral-400">Quick answers. Open one for the detail, and "Show the numbers" for the live figures. New here? <button type="button" onClick={onStart} className="underline text-violet-300">Start with the walkthrough</button>.</p>
+      </div>
+      <div className="relative">
+        <Search className="w-4 h-4 text-neutral-500 absolute left-3 top-1/2 -translate-y-1/2" />
+        <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search the questions, e.g. coins, miss, gate" aria-label="Search the questions"
+          className="w-full bg-neutral-900/70 border border-neutral-700 focus:border-violet-500 outline-none rounded-xl pl-9 pr-3 py-2.5 text-[14px] text-white placeholder:text-neutral-500" />
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {[{ key: null as string | null, label: 'All', icon: null as ReactNode }, ...FAQ_TOPICS].map(t => (
+          <button key={t.key ?? 'all'} type="button" onClick={() => setTopic(t.key)} aria-pressed={topic === t.key}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-bold border ${topic === t.key ? 'border-violet-400 bg-violet-500/30 text-white' : 'border-neutral-700 bg-neutral-900/70 text-neutral-300 hover:bg-neutral-800'}`}>
+            {t.icon}{t.label}
+          </button>
+        ))}
+      </div>
+      {shown.length === 0 && <p role="status" className="text-[14px] text-neutral-400">Nothing matches that. Try one word, or clear the search.</p>}
+      {FAQ_TOPICS.map(t => {
+        const inTopic = shown.filter(e => (e.props.topic ?? 'in') === t.key)
+        if (inTopic.length === 0) return null
+        return (
+          <section key={t.key} className="space-y-2">
+            <div className="flex items-baseline gap-2 pt-1">
+              <h3 className="text-[11px] font-black uppercase tracking-widest text-violet-300 flex items-center gap-1.5">{t.icon}{t.label}</h3>
+              <span className="text-[12px] text-neutral-500">{t.blurb}</span>
+            </div>
+            {inTopic}
+          </section>
+        )
+      })}
+    </div>
   )
 }
 
@@ -312,26 +370,24 @@ function Guide({ data }: { data: TierGuideData }) {
       )}
       {page === 'faq' && (
         <>
-          <div className="space-y-3">
-            <h2 className="text-lg font-black text-white flex items-center gap-2"><HelpCircle className="w-5 h-5 text-violet-300" /> Reference: common questions</h2>
-
-            <Question q="How do I get augs past T10?" numbers={<AugTable data={data} />}>
+          <FaqList onStart={() => go('start')}>
+            <Question q="How do I get augs past T10?" topic="in" teaser="Where augs past T10 come from, and how fast." numbers={<AugTable data={data} />}>
               <AugAnswer data={data} />
             </Question>
 
-            <Question q="Why do my attacks keep missing?"
+            <Question q="Why do my attacks keep missing?" topic="in" teaser={data.features.hitGate ? "You are below a tier's Creature, Item or Life numbers." : "The tier hit gate is off right now, so aug numbers do not stop your hits."}
               numbers={<TierTable data={data} />}>
               <Disabled when={!data.features.hitGate} what="The tier hit gate" />
               <p>Your Creature, Item or Life augs are below that tier's numbers. Melee, missile and spells all miss until you have all three, and the game tells you which one is short. Your attack skills don't matter for this.</p>
               <p>You have to meet every tier on the way up; you can't skip one.</p>
             </Question>
 
-            <Question q="Why am I paid as a lower tier than my augs?">
+            <Question q="Why am I paid as a lower tier than my augs?" topic="pay" teaser="Your pay tier also needs that tier's Enlightenment.">
               <p>Your pay tier also needs that tier's Enlightenment{firstEnl ? <>, starting at {num(firstEnl.enlightenment)} for T{firstEnl.tier}</> : null}. Prestige Coins, kill tasks, bounties, hunting augs and rares all use your pay tier.</p>
-              {firstEnl && <p>For example, with T{firstEnl.tier} augs but less than {num(firstEnl.enlightenment)} Enlightenment you {data.features.hitGate ? 'can fight' : 'have the augs for'} T{firstEnl.tier}, but you're paid as T{firstEnl.tier - 1}. Enlighten to fix it. The checker above shows how much you need.</p>}
+              {firstEnl && <p>For example, with T{firstEnl.tier} augs but less than {num(firstEnl.enlightenment)} Enlightenment you {data.features.hitGate ? 'can fight' : 'have the augs for'} T{firstEnl.tier}, but you're paid as T{firstEnl.tier - 1}. Enlighten to fix it. The tier checker on step 1 of the walkthrough shows how much you need.</p>}
             </Question>
 
-            <Question q="Is it worth hunting a lower tier?"
+            <Question q="Is it worth hunting a lower tier?" topic="pay" teaser="What hunting below your tier does to your pay."
               numbers={data.features.tierDip ? (
                 <Table head={['Tiers below yours', 'You get']}
                   rows={data.tierDip.table.map(r => [r.tiersBelow === 0 ? 'Your own tier' : `${r.tiersBelow} below`, pct(r.credit)])} />
@@ -346,7 +402,7 @@ function Guide({ data }: { data: TierGuideData }) {
               )}
             </Question>
 
-            <Question q="How do Prestige Coins work, and why did mine slow down?"
+            <Question q="How do Prestige Coins work, and why did mine slow down?" topic="pay" teaser="Who gets coins, and what limits them."
               numbers={
                 <>
                   <Table head={['Zone tier', 'Coins']} rows={data.tiers.map(t => [`T${t.tier}`, coinRate(t.coinsPerKill)])} />
@@ -367,7 +423,7 @@ function Guide({ data }: { data: TierGuideData }) {
               )}
             </Question>
 
-            <Question q="What does it cost to get past Enlightenment 150 and 300?">
+            <Question q={data.enlightenmentGates.length > 0 ? `What does it cost to get past Enlightenment ${data.enlightenmentGates.map(g => g.enlightenment).join(' and ')}?` : 'What does the Enlightenment gate fee cost?'} topic="in" teaser="What the gate asks of you, and the fee to pass it.">
               <Disabled when={!data.features.enlightenmentGateFee} what="The gate fee" />
               {data.enlightenmentGates.map(g => (
                 <p key={g.enlightenment}><b>{g.enlightenment}:</b> the {g.skippedBy}, or {num(g.pyreals)} pyreals, {num(g.enlightenedCoins)} Enlightened Coins and {num(g.prestigeCoins)} Prestige Coins.</p>
@@ -375,7 +431,7 @@ function Guide({ data }: { data: TierGuideData }) {
               <p className="text-neutral-400">You're offered the fee when the gate refuses you. Pyreals come from your pack first, then your bank. Paying doesn't enlighten you, so enlighten again after paying.</p>
             </Question>
 
-            <Question q="How do bounties and kill tasks count?">
+            <Question q="How do bounties and kill tasks count?" topic="pay" teaser="How bounty items and kill tasks earn credit.">
               {data.features.itemBounties && (
                 <p><b>Bounties:</b> use a bounty item on your Bounty Ledger. Only your own kills in the bounty's tier count. You start with {num(data.bounties.startingSlots)} slots{data.bounties.ledgerGrowth.length > 0 && <>, and the Projection of Silas adds more as you complete bounties, up to {num(data.bounties.startingSlots + data.bounties.ledgerGrowth.length)}</>}.</p>
               )}
@@ -386,7 +442,7 @@ function Guide({ data }: { data: TierGuideData }) {
               )}
             </Question>
 
-            <Question q="What drops at T11+?">
+            <Question q="What drops at T11+?" topic="loot" teaser="What can drop and how it works: see the Loot and drops tab.">
               <p>Every weapon property, armour line, charm and bounty, tier by tier, is on the <button type="button" className="underline text-violet-300" onClick={() => go('loot')}>Loot and drops</button> tab.</p>
               {data.loot.setPieceChance > 0 && <p>Dropped armour is a set piece {pct(data.loot.setPieceChance)} of the time.</p>}
               {extraDrops(data).length > 0 && <p>Kills can also drop {extraDrops(data).join(', ')}.</p>}
@@ -400,7 +456,7 @@ function Guide({ data }: { data: TierGuideData }) {
               )}
             </Question>
 
-            <Question q="Which commands help?">
+            <Question q="Which commands help?" topic="cmd" teaser="/tierdip, /aug, /bounty and the leaderboards.">
               <ul className="space-y-1.5">
                 <li><Cmd>/tierdip</Cmd> your tiers, your pay where you stand, and your coin hour.</li>
                 <li><Cmd>/aug</Cmd> your aug counts and this week's hunting progress.</li>
@@ -409,8 +465,7 @@ function Guide({ data }: { data: TierGuideData }) {
                 <li><Cmd>/top pcoins</Cmd> and <Cmd>/top augs</Cmd> leaderboards.</li>
               </ul>
             </Question>
-          </div>
-
+          </FaqList>
 
           <p className="text-[11px] text-neutral-600">Numbers are live from the server, as of {new Date(data.generatedUtc).toLocaleString()}, and are liable to change.</p>
         </>
@@ -672,7 +727,7 @@ function StartHere({ data }: { data: TierGuideData }) {
               <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
             </summary>
             <p className="px-4 pb-3 text-[13px] text-neutral-300 leading-relaxed">
-              You need {augsOf(t1)} augs (<Cmd>/aug</Cmd>). Talk to Watch Envoy Sen Arau in Tou-Tou, about 30.5 S, 94.7 E, by the fountain. Use the portal gem.
+              You need {augsOf(t1)} augs (<Cmd>/aug</Cmd>). Talk to Watch Envoy Sen Arau in Tou-Tou. Use the portal gem.
               {data.features.hitGate ? ' Short on any aug for a tier means every attack misses there.' : ''} The next envoy stands inside the tier below it.
               {firstEnl ? <> Enlightenment is asked from T{firstEnl.tier}.</> : null} <button type="button" className="underline text-violet-300" onClick={() => go('tiers')}>All tiers</button>.
             </p>
@@ -756,15 +811,12 @@ function StepTwo({ data }: { data: TierGuideData }) {
   const t1 = data.tiers[0]
   if (!t1) return null
   return (
-    <Section id="t11-s2" step={2} title="The envoy on the beach" story="Far down the east coast, in a quiet beach town, a watch envoy waits by the fountain. He is the only one who can open the way." pack={[{ id: ART.envoy, label: 'Watch Envoy' }]}>
+    <Section id="t11-s2" step={2} title="The envoy on the beach" story="Far down the east coast, in a quiet beach town, a watch envoy waits. He is the only one who can open the way." pack={[{ id: ART.envoy, label: 'Watch Envoy' }]}>
       <Do>Go to Tou-Tou and talk to <b>Watch Envoy Sen Arau</b>.</Do>
       <div className="grid sm:grid-cols-2 gap-3">
         <div className="bg-neutral-950/50 border border-neutral-800 rounded-xl p-4 space-y-1 text-[13px]">
-          <div className="flex items-center gap-2 text-[11px] font-black uppercase tracking-widest text-amber-300"><MapPin className="w-4 h-4" /> Where to look</div>
+          <div className="flex items-center gap-2 text-[11px] font-black uppercase tracking-widest text-amber-300"><MapPin className="w-4 h-4" /> Where</div>
           <div><b className="text-white">Town:</b> Tou-Tou, the beach town on the east coast</div>
-          <div><b className="text-white">Coordinates:</b> about 30.5 S, 94.7 E</div>
-          <div><b className="text-white">Look for:</b> the town fountain and pool. The envoy stands a few steps away.</div>
-          <div className="text-neutral-400">Also close by: a Leather Crafter, Royal Guards, and a Portal to Town Network.</div>
         </div>
         <Ladder data={data} />
       </div>
@@ -797,17 +849,14 @@ function StepFour({ data }: { data: TierGuideData }) {
   const pc = data.prestigeCoins
   const f = pc.falloff
   const t1 = data.tiers[0]
-  const lum = t1?.killLum
-  const lumParts = lum ? ([['regular', 'regular'], ['leader', 'leader'], ['boss', 'boss']] as const).filter(([k]) => (lum[k] ?? 0) > 0) : []
   return (
     <Section id="t11-s4" step={4} title="First blood" story="The creatures here are tougher, but your augs hold. You cut one down and kneel at the corpse." pack={[{ id: ART.coin, label: 'Prestige Coin' }, { id: ART.augGem, label: 'Aug gem' }]}>
       <Do>Kill a regular monster and open the corpse.</Do>
       <Worked>Your attacks hit and the monster goes down.</Worked>
-      {t1 && (t1.coinsPerKill > 0 || lumParts.length > 0) && (
+      {t1 && t1.coinsPerKill > 0 && (
         <div className="bg-neutral-950/50 border border-neutral-800 rounded-xl p-4 space-y-1.5 text-[13px]">
           <div className="text-[11px] font-black uppercase tracking-widest text-violet-300">Each T{t1.tier} kill pays</div>
           {t1.coinsPerKill > 0 && <div><b className="text-white">Prestige Coins:</b> {coinsPerKillText(t1.coinsPerKill)}{f.on ? <>. After {num(f.start)} kills in one coin hour ({num(pc.coinHourMinutes)} minutes from your first coin kill) the pay slows down.</> : null}</div>}
-          {lumParts.length > 0 && <div><b className="text-white">Luminance:</b> {lumParts.map(([k, n]) => `${num(lum![k] as number)} for a ${n}`).join(', ')}. These are the tier's standard numbers; a zone or a single monster can differ. In a group it is shared by damage done.</div>}
           <div className="text-neutral-400">Coins go to the top damager; a pet's kill pays its owner. Each tier up pays {pct(pc.tierStep - 1)} more coins.</div>
         </div>
       )}
@@ -849,19 +898,15 @@ function StepFive({ data }: { data: TierGuideData }) {
   )
 }
 
-/** Every tier, folded away. Kill luminance and coins are per tier here. */
+/** Every tier, folded away. Coins per kill by tier. */
 function AllTiers({ data }: { data: TierGuideData }) {
-  const lumCols = (['regular', 'leader', 'boss'] as const).filter(k => data.tiers.some(t => (t.killLum?.[k] ?? 0) > 0))
-  const lumNames = { regular: 'Luminance (regular)', leader: 'Luminance (leader)', boss: 'Luminance (boss)' }
   return (
     <div className="bg-neutral-900/50 border border-neutral-800 rounded-2xl">
       <h2 className="px-5 pt-4 text-lg font-black text-white">All tiers</h2>
       <div className="px-5 py-4 space-y-3">
         <TierTable data={data} />
-        <Table head={['Zone tier', 'Coins', ...lumCols.map(k => lumNames[k])]}
-          rows={data.tiers.filter(t => t.coinsPerKill > 0 || lumCols.some(k => (t.killLum?.[k] ?? 0) > 0)).map(t => [
-            <b key="t">T{t.tier}</b>, t.coinsPerKill > 0 ? coinsPerKillText(t.coinsPerKill) : '-',
-            ...lumCols.map(k => ((t.killLum?.[k] ?? 0) > 0 ? num(t.killLum![k] as number) : '-'))])} />
+        <Table head={['Zone tier', 'Coins']}
+          rows={data.tiers.filter(t => t.coinsPerKill > 0).map(t => [<b key="t">T{t.tier}</b>, coinsPerKillText(t.coinsPerKill)])} />
       </div>
     </div>
   )

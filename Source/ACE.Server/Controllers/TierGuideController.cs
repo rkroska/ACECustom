@@ -9,7 +9,6 @@ using ACE.Server.Entity;
 using ACE.Server.Managers;
 using ACE.Server.Managers.WeaponScaling;
 using ACE.Server.Managers.ZoneControl;
-using ACE.Server.Managers.ZoneScaling;
 using ACE.Server.Web.Controllers;
 using ACE.Server.WorldObjects;
 
@@ -68,7 +67,6 @@ namespace ACE.Server.Controllers
                     enlightenment = TierHitGate.MinEnlightenment(row.Tier),
                     hasZone = zoneTiers.Contains(row.Tier),
                     coinsPerKill = coins,
-                    killLum = KillLum(row.Tier),
                     augs = AugTier(triune, row.Tier),
                 });
             }
@@ -258,25 +256,6 @@ namespace ACE.Server.Controllers
                 });
             }
             return Ok(list);
-        }
-
-        /// <summary>
-        /// The luminance one kill is worth at a tier, by monster rank, as the kill code reads it (Creature_Death: the zone's lum_award
-        /// replaces the monster's own value, 0 pays nothing). These are the TIER DEFAULT numbers (a zone or monster override can change the payout). Null where the default has no positive number, so the page can
-        /// leave it out. This is the whole pot before damage shares, the tier dip and a player's own bonuses.
-        /// </summary>
-        private static object KillLum(int tier)
-        {
-            double? Of(ZcRank rank)
-            {
-                var p = ZoneControlManager.EvaluateDefaultForDisplay(tier, rank);
-                if (p == null || !p.Has(ZoneStat.LumAward))
-                    return null;
-                var v = Math.Round(p.Get(ZoneStat.LumAward));
-                return double.IsFinite(v) && v > 0 ? v : (double?)null;
-            }
-
-            return new { regular = Of(ZcRank.Regular), leader = Of(ZcRank.Leader), boss = Of(ZcRank.Boss) };
         }
 
         private static object CheckCore(long creature, long item, long life, int enlightenment)
