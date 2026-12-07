@@ -151,7 +151,7 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>The Cleave / Split Arrows fallback band (owner 2026-08-29: "T11 floor +1 -
         /// T25 max +10"): (1-2) at T11 lerping to (8-10) at T25.</summary>
-        private static (double Lo, double Hi) CleaveSplitBandAt(int tier)
+        internal static (double Lo, double Hi) CleaveSplitBandAt(int tier)
         {
             var t = Math.Clamp((tier - 11) / 14.0, 0.0, 1.0);
             return (1 + 7 * t, 2 + 8 * t);
@@ -159,6 +159,13 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <param name="top">Take the top of the band instead of rolling inside it (a rare's Cleave / Split Arrows count).</param>
         private static double RollRangeBand(EvaluatedProfile p, string minStat, string maxStat, double defLo, double defHi, double lo, double hi, int tier, bool top = false)
+        {
+            var (a, b) = RangeBandAt(p, minStat, maxStat, defLo, defHi, lo, hi, tier);
+            return a >= b ? a : top ? b : ThreadSafeRandom.Next((float)a, (float)b);
+        }
+
+        /// <summary>The band <see cref="RollRangeBand"/> rolls inside (the T11+ guide shows it).</summary>
+        internal static (double Lo, double Hi) RangeBandAt(EvaluatedProfile p, string minStat, string maxStat, double defLo, double defHi, double lo, double hi, int tier)
         {
             // ANCHORED (2026-08-29): each end reads through GetT, so an authored _t25 twin walks the
             // pair up the tier line. Historical one-box rule preserved: ONE authored box = that
@@ -170,7 +177,7 @@ namespace ACE.Server.Managers.ZoneControl
                 (a, b) = (b, a);
             a = Math.Clamp(a, lo, hi);
             b = Math.Clamp(b, lo, hi);
-            return a >= b ? a : top ? b : ThreadSafeRandom.Next((float)a, (float)b);
+            return (a, b);
         }
 
         /// <summary>
@@ -1057,9 +1064,7 @@ namespace ACE.Server.Managers.ZoneControl
             var cap = int.MaxValue;
             if (p.Has(capStat))
             {
-                // AwayFromZero so the half-steps climb early (3->6 anchors: 4 at T14, 5 at T18, 6 at
-                // T23) instead of banker's rounding pushing them a tier later.
-                cap = Math.Max(0, (int)Math.Round(p.GetT(capStat, 0.0, tier), MidpointRounding.AwayFromZero));
+                cap = BoundAt(p, capStat, tier).Value;
                 var rolled = new List<int>();
                 var pinned = 0;
                 for (int i = 0; i < won.Length; i++)
@@ -1082,7 +1087,7 @@ namespace ACE.Server.Managers.ZoneControl
 
             if (!p.Has(minStat))
                 return;                                                   // unset = no floor
-            var min = Math.Max(0, (int)Math.Round(p.GetT(minStat, 0.0, tier), MidpointRounding.AwayFromZero));
+            var min = BoundAt(p, minStat, tier).Value;
             if (min > cap)
                 min = cap;                                                // the cap is hard
             var winners = 0;
@@ -1147,11 +1152,19 @@ namespace ACE.Server.Managers.ZoneControl
             return weights.Count - 1;                                 // floating-point tail guard
         }
 
+        /// <summary>
+        /// A modifier count bound (weapon_modifier_cap / _min, armor_modifier_cap / _min) at a tier, null when unset (uncapped /
+        /// no floor). AwayFromZero so the half-steps climb early (3->6 anchors: 4 at T14, 5 at T18, 6 at T23) instead of
+        /// banker's rounding pushing them a tier later.
+        /// </summary>
+        internal static int? BoundAt(EvaluatedProfile p, string stat, int tier)
+            => p == null || !p.Has(stat) ? null : Math.Max(0, (int)Math.Round(p.GetT(stat, 0.0, tier), MidpointRounding.AwayFromZero));
+
         /// <summary>The floor's top-up gate: every WonT condition EXCEPT the random roll - the
         /// card is enabled, its chance is authored, and the effective chance at this tier is above
         /// zero. Forcing on a line that could never have won on its own would turn the floor into
         /// a silent enable switch.</summary>
-        private static bool CouldWinT(EvaluatedProfile p, string chanceStat, int tier)
+        internal static bool CouldWinT(EvaluatedProfile p, string chanceStat, int tier)
             => p.WeaponCardEnabled(chanceStat) && p.Has(chanceStat)
                 && Math.Clamp(p.GetT(chanceStat, 0.0, tier), 0.0, 1.0) > 0;
 

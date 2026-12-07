@@ -19,6 +19,7 @@ const Sidebar: React.FC = () => {
 
   const charactersRoute = visibleRoutes.find(r => r.key === 'characters');
   const leaderboardsRoute = visibleRoutes.find(r => r.key === 'leaderboards');
+  const t11GuideRoute = visibleRoutes.find(r => r.key === 't11-guide');
   const petGuideRoute = visibleRoutes.find(r => r.key === 'pet-guide');
   const playerToolsRoute = visibleRoutes.find(r => r.key === 'player-tools');
   const dressingRoomRoute = visibleRoutes.find(r => r.key === 'dressing-room');
@@ -76,6 +77,12 @@ const Sidebar: React.FC = () => {
             const Icon = leaderboardsRoute.icon;
             return Icon ? <Icon className="w-4 h-4" /> : null;
           })()} label={leaderboardsRoute.label} />
+        )}
+        {t11GuideRoute && (
+          <SidebarItem to={t11GuideRoute.path} icon={(() => {
+            const Icon = t11GuideRoute.icon;
+            return Icon ? <Icon className="w-4 h-4" /> : null;
+          })()} label={t11GuideRoute.label} />
         )}
         {petGuideRoute && (
           <SidebarItem to={petGuideRoute.path} icon={(() => {

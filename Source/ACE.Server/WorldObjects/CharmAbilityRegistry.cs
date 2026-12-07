@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace ACE.Server.WorldObjects
 {
@@ -107,7 +108,13 @@ namespace ACE.Server.WorldObjects
             if (zp != null)
                 return zp.Has(ACE.Server.Managers.ZoneScaling.ZoneStat.CharmLevelCap)
                     ? CapFromSetting(zp.Get(ACE.Server.Managers.ZoneScaling.ZoneStat.CharmLevelCap)) : null;
-            // a single dictionary read of the saved tier row (no profile rebuild on the combat path)
+            return TierCharmLevelCap(tier);
+        }
+
+        /// <summary>The levelled-charm cap on a tier's own Default row, null when there is none (the T11+ guide lists it per
+        /// tier). A single dictionary read of the saved tier row (no profile rebuild on the combat path).</summary>
+        public static int? TierCharmLevelCap(int tier)
+        {
             var tierRow = ACE.Server.Managers.ZoneControl.ZoneControlManager.GetAnchoredDefaultProfile(tier);
             return tierRow?.Stats != null && tierRow.Stats.TryGetValue(ACE.Server.Managers.ZoneScaling.ZoneStat.CharmLevelCap, out var curve) && curve != null
                 ? CapFromSetting(curve.Base) : null;
@@ -124,6 +131,9 @@ namespace ACE.Server.WorldObjects
         /// <summary>A charm level held to a cap (null = none); never below 1, never above the charm's own level.</summary>
         public static int CapLevel(int level, int? cap) =>
             cap.HasValue ? Math.Max(1, Math.Min(level, cap.Value)) : level;
+
+        /// <summary>Every charm item WCID that grants the ability (the T11+ guide looks up who sells them).</summary>
+        public static IEnumerable<uint> WcidsFor(int abilityId) => WCIDToAbilityId.Where(kv => kv.Value == abilityId).Select(kv => kv.Key);
 
         /// <summary>Returns all registered ability IDs. Prefer this over hardcoded numeric ranges.</summary>
         public static IEnumerable<int> RegisteredIds => Registry.Keys;

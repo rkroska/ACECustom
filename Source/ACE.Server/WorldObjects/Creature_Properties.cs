@@ -548,6 +548,18 @@ namespace ACE.Server.WorldObjects
 
         public long EffectiveLifeAugCount => (LuminanceAugmentLifeCount ?? 0) + UnmovedTriune;
 
+        /// <summary>
+        /// The Effective Creature / Item / Life counts above, read through any property getter - so a character that is offline
+        /// (OfflinePlayer.GetProperty) is counted exactly as a loaded one. Same rule: the LumAug count plus an unmoved Triune.
+        /// </summary>
+        public static (long Creature, long Item, long Life) EffectiveCilCounts(Func<PropertyInt64, long?> get)
+        {
+            var triune = Math.Max(0, get(PropertyInt64.TriuneWeaveCount) ?? 0);
+            return ((get(PropertyInt64.LumAugCreatureCount) ?? 0) + triune,
+                    (get(PropertyInt64.LumAugItemCount) ?? 0) + triune,
+                    (get(PropertyInt64.LumAugLifeCount) ?? 0) + triune);
+        }
+
         public long EffectiveWarAugCount => (LuminanceAugmentWarCount ?? 0) + Unmoved(PropertyInt64.BattlemagesWrathCharmCount);
 
         public long EffectiveVoidAugCount => (LuminanceAugmentVoidCount ?? 0) + Unmoved(PropertyInt64.NetherVeilCharmCount);
