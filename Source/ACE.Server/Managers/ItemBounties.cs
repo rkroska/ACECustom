@@ -1288,7 +1288,7 @@ namespace ACE.Server.Managers
 
         /// <summary>
         /// A hidden kill count's band: the portal override, else the bounty weenie's current ItemBountyKillsMin / Max (world
-        /// cache) taken as one pair, else the band the item carried. A missing end takes the other one's value; with no range at all, the fixed count the item carries.
+        /// cache) taken as one pair, else the weenie's live fixed count, else the band the item carried. A missing end takes the other one's value; with no range at all, the fixed count the item carries.
         /// </summary>
         private static (int Lo, int Hi) CurrentKillBand(Slot terms)
         {
@@ -1303,6 +1303,10 @@ namespace ACE.Server.Managers
             var max = Live(PropertyInt.ItemBountyKillsMax);
             if (min <= 0 && max <= 0)
             {
+                // a weenie with only a fixed count: that count, not bounds an override (since cleared) stamped on the item
+                var fixedLive = Live(PropertyInt.ItemBountyKills);
+                if (fixedLive > 0)
+                    return (fixedLive, fixedLive);
                 min = terms.KillsMin;
                 max = terms.KillsMax;
             }

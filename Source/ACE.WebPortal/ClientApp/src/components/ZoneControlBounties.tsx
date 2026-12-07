@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { AlertTriangle, Plus, Power, RefreshCw, Save, Search, Trash2 } from 'lucide-react'
 import { api } from '../services/api'
 import { AdminToastVariant } from './common/AdminToast'
@@ -245,6 +246,9 @@ const BountiesWorkspace = ({ tab, onTab, notify, onOpenStat }: {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [reason, setReason] = useState('')
   const [busy, setBusy] = useState(false)
+  // bumped after every change attempt, whether or not the reload that follows works: the server check (kill counts)
+  // is read again on it, so a failed data reload can't leave an old count looking current (review 2026-12-07)
+  const [rev, setRev] = useState(0)
 
   // reloads can overlap (a save and "Re-read now"): only the newest one may set the data or the error (review 2026-11-19)
   const loadSeq = useRef(0)
@@ -283,6 +287,7 @@ const BountiesWorkspace = ({ tab, onTab, notify, onOpenStat }: {
       onFail?.((err as { code?: string } | null)?.code)
       return false
     } finally {
+      setRev(r => r + 1)
       await load()
       inFlight.current = false
       setBusy(false)
@@ -319,7 +324,7 @@ const BountiesWorkspace = ({ tab, onTab, notify, onOpenStat }: {
       )}
       {!data && !loadError && <p className="text-sm text-neutral-400">Loading...</p>}
       {data && (
-        <BountyItems data={data} canEdit={canEdit} busy={busy} send={send} onOpenStat={onOpenStat} notify={notify} onReload={load}
+        <BountyItems data={data} rev={rev} canEdit={canEdit} busy={busy} send={send} onOpenStat={onOpenStat} notify={notify} onReload={load}
           tab={tab} setTab={onTab} reason={reason} />
       )}
     </div>
@@ -327,22 +332,21 @@ const BountiesWorkspace = ({ tab, onTab, notify, onOpenStat }: {
 }
 
 /** One row of view links (each is its own URL); the current one is marked by more than colour (a bottom bar and aria-current). */
-const BountyTabs = ({ tab, onTab }: { tab: BountyTab; onTab: (t: BountyTab) => void }) => (
+const BountyTabs = ({ tab }: { tab: BountyTab }) => (
   <nav aria-label="Bounty views" className="flex flex-wrap gap-1 border-b border-neutral-800">
     {BOUNTY_TABS.map(t => {
       const active = t.key === tab
       return (
-        <button
+        <Link
           key={t.key}
-          type="button"
+          to={`/bounties/${t.key}`}
           aria-current={active ? 'page' : undefined}
           className={`px-3 py-2 -mb-px text-sm font-semibold border-b-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 rounded-t ${
             active ? 'border-blue-500 text-white' : 'border-transparent text-neutral-400 hover:text-neutral-200'
           }`}
-          onClick={() => onTab(t.key)}
         >
           {t.label}
-        </button>
+        </Link>
       )
     })}
   </nav>
@@ -366,12 +370,15 @@ const AttentionStrip = ({ data, health, healthError, states, onTab }: {
   const broken = health.weenies.filter(w => w.problem || w.unpaidPlaces.length > 0).length
   if (broken > 0) problems.push(plural(broken, 'bounty item') + ' can\'t be used')
   if (states.some(s => s.oddsFailed)) problems.push('the drop chances could not be read')
+  // the Overview checklist's "drop chance set, but nothing to drop": one dropping tier must not hide a broken one
+  const empty = states.filter(s => placeStatus(s).status === 'problem').map(s => s.place.key)
+  if (empty.length > 0) problems.push(`${placeRange(data, empty)} ${empty.length === 1 ? 'has' : 'have'} a drop chance but nothing to drop`)
   // item_bounty_enabled off stops every drop, whatever the places say; a failed odds read is unknown, never "no drops"
   const live = health.enabled ? states.filter(s => !!s.odds && s.odds > 0 && s.items > 0).map(s => s.place.key) : []
   const dropping = live.length > 0 ? `Dropping in ${placeRange(data, live)}.`
     : !health.enabled ? 'No bounty item drops: the server switch is off.'
       : states.some(s => s.oddsFailed) ? 'Whether bounty items drop is unknown.'
-        : 'No bounty item drops from monsters anywhere.'
+        : 'No bounty item drops under the tier Default and region drop chances (a zone with its own drop chance can still drop them).'
   if (problems.length === 0)
     return <StripBox status={live.length > 0 ? 'ok' : 'off'}>{dropping}</StripBox>
   return (
@@ -701,7 +708,8 @@ const placeStatus = (p: PlaceState): { status: Status; text: string } => {
   return { status: 'off', text: 'not set up' }
 }
 
-const BountyItems = ({ data, canEdit, busy, send, onOpenStat, notify, onReload, tab, setTab, reason }: SectionProps & {
+const BountyItems = ({ data, rev, canEdit, busy, send, onOpenStat, notify, onReload, tab, setTab, reason }: SectionProps & {
+  rev: number
   onOpenStat: (variation: number) => void
   notify: Notify
   onReload: () => Promise<void>
@@ -720,21 +728,22 @@ const BountyItems = ({ data, canEdit, busy, send, onOpenStat, notify, onReload, 
   // (review 2026-12-06) the strip shows on every tab, so the check is read again after every reload, whatever the tab:
   // a reward added on Mystery rewards can mend an item the strip would otherwise still call broken
   const [healthFor, setHealthFor] = useState<BountyData | null>(null)
+  const [healthRev, setHealthRev] = useState(-1)
   const [healthTry, setHealthTry] = useState(0)
   useEffect(() => {
-    if (health && healthFor === data) return
+    if (health && healthFor === data && healthRev === rev) return
     let live = true
     setHealthError(null)
     api.get<BountyHealth>('/api/zonecontrol/bounties/health')
-      .then(h => { if (live) { setHealth(h); setHealthFor(data); setHealthError(null) } })
+      .then(h => { if (live) { setHealth(h); setHealthFor(data); setHealthRev(rev); setHealthError(null) } })
       .catch(err => { if (live) setHealthError(err instanceof Error ? err.message : 'Could not run the server check.') })
     return () => { live = false }
     // health / healthFor are read, not watched: a fresh answer must not trigger another read
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, healthTry])
+  }, [data, rev, healthTry])
   // the check last read is from before the latest change (a reload whose check failed or is still running): its kill
   // counts may be old, so the catalog doesn't offer them for editing (review 2026-12-07)
-  const healthStale = !!health && healthFor !== data
+  const healthStale = !!health && (healthFor !== data || healthRev !== rev)
 
   const reread = async () => {
     if (rereading) return
@@ -806,7 +815,7 @@ const BountyItems = ({ data, canEdit, busy, send, onOpenStat, notify, onReload, 
   return (
     <div className="space-y-4">
       <AttentionStrip data={data} health={healthFor === data ? health : null} healthError={healthError} states={states} onTab={setTab} />
-      <BountyTabs tab={tab} onTab={setTab} />
+      <BountyTabs tab={tab} />
       <div role="region" aria-label={BOUNTY_TABS.find(t => t.key === tab)?.label} className="space-y-4">
         {tab === 'overview' && (
           <Setup data={data} states={states} oddsError={oddsError} health={health} healthError={healthError} canEdit={canEdit} rereading={rereading}
@@ -986,7 +995,7 @@ const KillsCell = ({ w, canEdit, busy, send, maxKills }: { w: WeenieHealth; canE
   const valid = Number.isInteger(min) && Number.isInteger(max) && min >= 1 && max >= min && max <= maxKills
   const expected = { expectedMin: set?.min ?? null, expectedMax: set?.max ?? null }
   const save = async () => {
-    if (!valid) return
+    if (!valid || !canEdit) return
     if (await send('/api/zonecontrol/bounties/kills', { wcid: w.wcid, min, max, ...base }, undefined, onFail)) setEditing(false)
   }
 
@@ -1011,8 +1020,9 @@ const KillsCell = ({ w, canEdit, busy, send, maxKills }: { w: WeenieHealth; canE
               : `New drops need ${text({ min, max })} kills${min !== max ? ' (each item rolls its own number)' : ''}. Items already dropped keep theirs.`
             : `Whole numbers from 1 to ${maxKills.toLocaleString()}, the lowest no more than the highest.`}
         </p>
+        {!canEdit && <p className="text-xs text-amber-300" role="status">Waiting for the bounty items to be read again after the last change before this can be saved.</p>}
         <div className="flex gap-1">
-          <button type="button" className={primaryClass} disabled={busy || !valid} onClick={save}><Save className="w-3 h-3" aria-hidden />Save</button>
+          <button type="button" className={primaryClass} disabled={busy || !valid || !canEdit} onClick={save}><Save className="w-3 h-3" aria-hidden />Save</button>
           <button type="button" className={buttonClass} onClick={() => setEditing(false)}>Cancel</button>
         </div>
       </div>
@@ -1504,7 +1514,7 @@ const Catalog = ({ data, states, health, healthError, healthStale, onRetryHealth
       <RequestBuilder data={data} health={health} dev={dev} />
 
       <Example id="bounty-dev" title="For developers">
-        <p>After importing a bounty item (or the Bounty Ledger): Setup tab, "Re-read now" (or wait up to {health ? Math.round(health.refreshSeconds / 60) : 5} minutes) so the server reads it.</p>
+        <p>After importing a bounty item (or the Bounty Ledger): Overview tab, "Re-read now" (or wait up to {health ? Math.round(health.refreshSeconds / 60) : 5} minutes) so the server reads it.</p>
         <p>To test one in game: <CopyText text="/bounty make <wcid>" /> puts one in your pack (add a tier 11-25 for one that takes the kill's tier).</p>
         <p><CopyText text="/bounty droptable" /> lists what can drop where, with each item's share.</p>
         <p>Player text (appraisal, chat) must stay plain ASCII: no emoji, curly quotes or long dashes in the name or target name.</p>
@@ -1888,7 +1898,7 @@ const RequestBuilder = ({ data, health, dev }: { data: BountyData; health: Bount
         <pre className="whitespace-pre-wrap break-words rounded-lg border border-neutral-800 bg-neutral-950/60 p-2 font-mono text-xs text-neutral-300 max-h-72 overflow-auto custom-scrollbar">
           {shown === 'text' ? out.text : out.problems.length ? `-- Fix the problems above first.\n\n${out.sql}` : out.sql}
         </pre>
-        {shown === 'sql' && <p className="text-xs text-neutral-500">For a file under Database/Updates/World. Re-runnable: it clears the item's bounty properties first. After the import, Setup tab: Re-read now.</p>}
+        {shown === 'sql' && <p className="text-xs text-neutral-500">For a file under Database/Updates/World. Re-runnable: it clears the item's bounty properties first. After the import, Overview tab: Re-read now.</p>}
       </div>
     </div>
   )
@@ -2339,7 +2349,7 @@ const MixGrid = ({ data, canEdit, busy, weightSend, onPick }: {
               return (
                 <td key={p.key} title={w && p.total > 0 && !d.off ? `${pct(w, p.total)} of ${p.label} drops` : ''}
                   className={`px-2 py-1 text-center ${w == null ? 'text-neutral-500' : set ? 'text-blue-300' : w > 0 ? 'text-neutral-200' : 'text-neutral-500'}`}>
-                  {w == null ? <span aria-label="not in this place">-</span> : w.toLocaleString()}
+                  {w == null ? <><span aria-hidden="true">-</span><span className="sr-only">not in this place</span></> : w.toLocaleString()}
                 </td>
               )
             })}
