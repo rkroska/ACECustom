@@ -60,6 +60,18 @@ namespace ACE.Server.Mods
 
         /// <summary>True once this instance's Stop/Dispose failed; the container then refuses to enable another instance.</summary>
         public bool DisposeFailed => _disposeFailed;
+
+        /// <summary>Why the last Enable or Restart left the mod disabled without trying to start it; null when it was not refused.</summary>
+        public string EnableRefusal { get; private set; }
+
+        private void Refuse(string reason, bool error = false)
+        {
+            EnableRefusal = reason;
+            if (error)
+                log.Error(reason);
+            else
+                log.Info(reason);
+        }
         private WeakReference _releasedAssembly;
         private volatile bool _isUnloaded;
 
@@ -114,9 +126,10 @@ namespace ACE.Server.Mods
 
         private void EnableLocked()
         {
+            EnableRefusal = null;
             if (IsUnloaded)
             {
-                log.Info($"Not enabling dropped mod container: {FolderName}");
+                Refuse($"Not enabling dropped mod container: {FolderName}");
                 return;
             }
             if (Status == ModStatus.Active)
@@ -127,12 +140,12 @@ namespace ACE.Server.Mods
             // A failed Dispose may have left handlers installed; a second instance would run beside them
             if (_disposeFailed)
             {
-                log.Error($"Not enabling {FolderName}: its previous instance failed to dispose. Restart the server.");
+                Refuse($"Not enabling {FolderName}: its previous instance failed to dispose. Restart the server.", true);
                 return;
             }
             if (Status == ModStatus.LoadFailure)
             {
-                log.Info($"Unable to activate mod that failed to load: {Meta.Name}");
+                Refuse($"Unable to activate mod that failed to load: {Meta.Name}");
                 return;
             }
 
@@ -190,13 +203,10 @@ namespace ACE.Server.Mods
 
         private void DisableLocked()
         {
+            // A mod may call back into Disable from its own Stop; that is not a failure.  Only a Dispose that
+            // throws raises the re-enable barrier (DisposeInstance)
             if (_disabling)
-            {
-                // A Stop that fails is answered by BasicMod calling back into Disable instead of rethrowing, so a
-                // disable arriving mid-dispose means the cleanup failed: keep the re-enable barrier up
-                _disposeFailed = true;
                 return;
-            }
             if (Status != ModStatus.Active)
                 return;
 

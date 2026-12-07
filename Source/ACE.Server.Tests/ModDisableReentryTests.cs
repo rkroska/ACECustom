@@ -13,6 +13,7 @@ namespace ACE.Server.Tests
     /// ModManager.DisableModByPath, which used to re-enter Disable and overflow the stack (2026-12-06).
     /// </summary>
     [TestClass]
+    [DoNotParallelize] // changes the static ModManager.Mods and ConfigManager.Config
     public class ModDisableReentryTests
     {
         private sealed class ThrowingMod : IHarmonyMod
@@ -34,7 +35,7 @@ namespace ACE.Server.Tests
             }
         }
 
-        // BasicMod catches a failing Stop itself and only calls back into Disable, never rethrowing
+        // A mod that disables itself from inside a normal Stop (BasicMod does this too) and does not throw
         private sealed class SwallowingMod : IHarmonyMod
         {
             public string Path;
@@ -91,6 +92,7 @@ namespace ACE.Server.Tests
                 Assert.IsTrue(container.DisposeFailed);
                 container.Enable();
                 Assert.AreNotEqual(ModStatus.Active, container.Status);
+                StringAssert.Contains(container.EnableRefusal, "failed to dispose");
             }
             finally
             {
@@ -99,7 +101,7 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void DisableWhoseStopFailureOnlyCallsBackStillBlocksReEnable()
+        public void DisableFromInsideACleanStopDoesNotBlockReEnable()
         {
             var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ReentrySwallowMod");
             var mod = new SwallowingMod { Path = path };
@@ -113,7 +115,11 @@ namespace ACE.Server.Tests
 
                 Assert.AreEqual(1, mod.Disposes);
                 Assert.AreEqual(ModStatus.Inactive, container.Status);
-                Assert.IsTrue(container.DisposeFailed);
+                Assert.IsFalse(container.DisposeFailed);
+
+                // Enable is not refused for a failed dispose (this test has no DLL, so it stops later for another reason)
+                container.Enable();
+                Assert.IsFalse(container.EnableRefusal?.Contains("failed to dispose") ?? false);
 
                 // a mod that stops cleanly and never calls back does not set the barrier
                 var clean = new ModContainer { FolderPath = path, Instance = new CleanMod(), Status = ModStatus.Active };
