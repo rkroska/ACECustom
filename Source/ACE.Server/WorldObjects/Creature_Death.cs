@@ -101,7 +101,8 @@ namespace ACE.Server.WorldObjects
             // Pet maturity credit is independent of XP: it only cares who did the damage.
             PetDevice.CreditMaturityKills(this);
 
-            if (!IsOnNoDeathXPLandblock)
+            // Tiered Colosseum copies reuse the no-XP arena landblocks but do pay for kills; the retail Colosseum does not.
+            if (!IsOnNoDeathXPLandblock || ACE.Server.Managers.TieredDungeons.TieredDungeonRegistry.TierAt(Location) != 0)
                 OnDeath_GrantXP();
 
             // Bounty (owner 2026-09-23): an item every N kills in a zone or dungeon that has one - credited to the top
