@@ -471,14 +471,8 @@ namespace ACE.Server.Managers.ZoneControl
                     entry.Sanitize(IsBountyPlaceKey);   // an unknown place (a hand edit) is dropped, weights held to the cap
                     if (!entry.IsEmpty) placeWeights[kv.Key] = entry;
                 }
-            var killCounts = new Dictionary<uint, BountyKillRange>();
-            if (store.BountyKills != null)
-                foreach (var kv in store.BountyKills)
-                {
-                    if (kv.Key == 0 || kv.Value == null) continue;
-                    if (kv.Value.IsValid(BountyManager.MaxKills)) killCounts[kv.Key] = kv.Value.Clone();
-                    else log.Warn($"[ZoneControl] bounty kill count for {kv.Key} is out of range ({kv.Value.Min}-{kv.Value.Max}) - dropped (the next save removes it)");
-                }
+            var killCounts = ValidBountyKills(store.BountyKills, BountyManager.MaxKills,
+                (wcid, r) => log.Warn($"[ZoneControl] bounty kill count for {wcid} is out of range ({r.Min}-{r.Max}) - dropped (the next save removes it)"));
             var procAllow = new HashSet<uint>((store.AllowedProcSpells ?? new List<uint>()).Where(id => id != 0));
 
             // ── commit: from here on nothing can throw ──
@@ -3068,38 +3062,68 @@ namespace ACE.Server.Managers.ZoneControl
             EnsureInitialized();
             lock (_lock)
             {
-                var before = _bountyKills.TryGetValue(wcid, out var have) ? have.Clone() : null;
-                conflict = before?.Min != expected?.Min || before?.Max != expected?.Max;
-                if (conflict)
-                    return "Someone changed this bounty's kill count since the page loaded. Nothing was changed; the page shows the current count.";
-                if (range != null && !range.IsValid(BountyManager.MaxKills))
-                    return $"Kills: 1 to {BountyManager.MaxKills:N0}, the lowest no more than the highest.";
-                if (range == null)
-                {
-                    if (before == null) return "That bounty already uses its own kill count.";
-                    _bountyKills.Remove(wcid);
-                }
-                else
-                {
-                    if (before != null && before.Min == range.Min && before.Max == range.Max) return "That is already its kill count.";
-                    _bountyKills[wcid] = range.Clone();
-                }
-                _bountyKillSnapshot = CloneBountyKills();
-                try
-                {
-                    Save();
-                }
-                catch
-                {
-                    // not stored: put the override back as it was, so the page shows the truth and a retry saves again
-                    // (left in memory, the retry would be refused as "already its kill count" and never reach the DB)
-                    if (before == null) _bountyKills.Remove(wcid);
-                    else _bountyKills[wcid] = before;
-                    _bountyKillSnapshot = CloneBountyKills();
-                    throw;
-                }
-                return null;
+                var refused = ApplyBountyKillEdit(_bountyKills, wcid, range, expected, BountyManager.MaxKills, Save, out conflict);
+                // published only once stored: new items made while the save runs (or after it fails) keep the old count
+                if (refused == null) _bountyKillSnapshot = CloneBountyKills();
+                return refused;
             }
+        }
+
+        /// <summary>
+        /// The stored kill count overrides that are still usable: a zero id, a missing range or one outside 1..
+        /// <paramref name="maxKills"/> (a hand edit, or a lower cap since) is dropped and reported to <paramref name="dropped"/>.
+        /// Deep copies.
+        /// </summary>
+        internal static Dictionary<uint, BountyKillRange> ValidBountyKills(IDictionary<uint, BountyKillRange> stored, int maxKills,
+            Action<uint, BountyKillRange> dropped = null)
+        {
+            var valid = new Dictionary<uint, BountyKillRange>();
+            if (stored == null) return valid;
+            foreach (var kv in stored)
+            {
+                if (kv.Key == 0 || kv.Value == null) continue;
+                if (kv.Value.IsValid(maxKills)) valid[kv.Key] = kv.Value.Clone();
+                else dropped?.Invoke(kv.Key, kv.Value);
+            }
+            return valid;
+        }
+
+        /// <summary>
+        /// The body of <see cref="EditBountyKills"/> on <paramref name="kills"/> (call under _lock): checks the editor saw the
+        /// current override, sets or clears it, then runs <paramref name="save"/>. A save that throws puts the override back as
+        /// it was and rethrows (left in memory, a retry would be refused as "already its kill count" and never reach the DB).
+        /// Returns the refusal, or null when changed and saved.
+        /// </summary>
+        internal static string ApplyBountyKillEdit(Dictionary<uint, BountyKillRange> kills, uint wcid, BountyKillRange range,
+            BountyKillRange expected, int maxKills, Action save, out bool conflict)
+        {
+            var before = kills.TryGetValue(wcid, out var have) ? have.Clone() : null;
+            conflict = before?.Min != expected?.Min || before?.Max != expected?.Max;
+            if (conflict)
+                return "Someone changed this bounty's kill count since the page loaded. Nothing was changed; the page shows the current count.";
+            if (range != null && !range.IsValid(maxKills))
+                return $"Kills: 1 to {maxKills:N0}, the lowest no more than the highest.";
+            if (range == null)
+            {
+                if (before == null) return "That bounty already uses its own kill count.";
+                kills.Remove(wcid);
+            }
+            else
+            {
+                if (before != null && before.Min == range.Min && before.Max == range.Max) return "That is already its kill count.";
+                kills[wcid] = range.Clone();
+            }
+            try
+            {
+                save();
+            }
+            catch
+            {
+                if (before == null) kills.Remove(wcid);
+                else kills[wcid] = before;
+                throw;
+            }
+            return null;
         }
 
         /// <summary>A deep copy of the kill count overrides for the volatile snapshot. Call under _lock (or while loading).</summary>

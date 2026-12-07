@@ -555,6 +555,10 @@ namespace ACE.Server.Managers
         /// 0 or less counts as unset, as everywhere else.
         /// </summary>
         public static void OnNewItem(WorldObject wo, ACE.Entity.Models.Weenie weenie = null)
+            => OnNewItem(wo, weenie, ZoneControlManager.BountyKillsFor);
+
+        /// <summary><see cref="OnNewItem(WorldObject, ACE.Entity.Models.Weenie)"/> with the kill count override lookup given (tests).</summary>
+        internal static void OnNewItem(WorldObject wo, ACE.Entity.Models.Weenie weenie, Func<uint, BountyKillRange> killsFor)
         {
             try
             {
@@ -565,7 +569,7 @@ namespace ACE.Server.Managers
                     return;
 
                 // a kill count set on the portal Bounties page (2026-12-06) replaces the weenie's own for items made from now on
-                var set = ZoneControlManager.BountyKillsFor(wo.WeenieClassId);
+                var set = killsFor?.Invoke(wo.WeenieClassId);
                 if (set != null)
                 {
                     wo.SetProperty(PropertyInt.ItemBountyKillsMin, set.Min);

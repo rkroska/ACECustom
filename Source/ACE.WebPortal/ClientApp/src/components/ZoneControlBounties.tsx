@@ -717,10 +717,11 @@ const BountyItems = ({ data, canEdit, busy, send, onOpenStat, notify, onReload, 
   // opens and again when the bounties change while Setup or Bounty items (the tabs that show it) is open, or on moving to one of
   // them - not after every edit on the other tabs, where weights and odds can't change an item (review 2026-11-19).
   // (2026-12-06) Overview and Bounty items show it, and the strip above every tab reads it, so it is read on the first open too
-  const showsHealth = tab === 'overview' || tab === 'items'
+  // (review 2026-12-06) the strip shows on every tab, so the check is read again after every reload, whatever the tab:
+  // a reward added on Mystery rewards can mend an item the strip would otherwise still call broken
   const [healthFor, setHealthFor] = useState<BountyData | null>(null)
   useEffect(() => {
-    if (health && (!showsHealth || healthFor === data)) return
+    if (health && healthFor === data) return
     let live = true
     api.get<BountyHealth>('/api/zonecontrol/bounties/health')
       .then(h => { if (live) { setHealth(h); setHealthFor(data); setHealthError(null) } })
@@ -728,7 +729,7 @@ const BountyItems = ({ data, canEdit, busy, send, onOpenStat, notify, onReload, 
     return () => { live = false }
     // health / healthFor are read, not watched: a fresh answer must not trigger another read
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, showsHealth])
+  }, [data])
 
   const reread = async () => {
     if (rereading) return
@@ -799,7 +800,7 @@ const BountyItems = ({ data, canEdit, busy, send, onOpenStat, notify, onReload, 
 
   return (
     <div className="space-y-4">
-      <AttentionStrip data={data} health={health} healthError={healthError} states={states} onTab={setTab} />
+      <AttentionStrip data={data} health={healthFor === data ? health : null} healthError={healthError} states={states} onTab={setTab} />
       <BountyTabs tab={tab} onTab={setTab} />
       <div role="tabpanel" aria-label={BOUNTY_TABS.find(t => t.key === tab)?.label} className="space-y-4">
         {tab === 'overview' && (
@@ -873,11 +874,17 @@ const BountyHistory = ({ canEdit, notify, reason, onReverted }: {
   const [error, setError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<number | null>(null)
 
+  // the first read and the read after a revert can overlap: only the newest may set the list or the error
+  const seq = useRef(0)
   const load = useCallback(async () => {
+    const mine = ++seq.current
     try {
-      setGroups(await api.get<HistoryGroup[]>('/api/zonecontrol/bounties/history'))
+      const fresh = await api.get<HistoryGroup[]>('/api/zonecontrol/bounties/history')
+      if (mine !== seq.current) return
+      setGroups(fresh)
       setError(null)
     } catch (err) {
+      if (mine !== seq.current) return
       setError(err instanceof Error ? err.message : 'Could not read the history.')
     }
   }, [])
