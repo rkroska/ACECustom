@@ -153,7 +153,7 @@ function FaqList({ children, onStart }: { children: ReactNode; onStart: () => vo
           </button>
         ))}
       </div>
-      {shown.length === 0 && <p className="text-[14px] text-neutral-400">Nothing matches that. Try one word, or clear the search.</p>}
+      {shown.length === 0 && <p role="status" className="text-[14px] text-neutral-400">Nothing matches that. Try one word, or clear the search.</p>}
       {FAQ_TOPICS.map(t => {
         const inTopic = shown.filter(e => (e.props.topic ?? 'in') === t.key)
         if (inTopic.length === 0) return null
