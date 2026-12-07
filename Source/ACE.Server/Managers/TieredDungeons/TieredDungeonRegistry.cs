@@ -78,7 +78,8 @@ namespace ACE.Server.Managers.TieredDungeons
         public const string RoomCreditQuest = "TieredColoRooms";
         /// <summary>The highest tier among the players credited beside this player in the current run (stored as solves).</summary>
         public const string TopTierQuest = "TieredColoTopTier";
-        /// <summary>The 20 hour pay timer. EXEMPT from tagging: one timer across every tier.</summary>
+        /// <summary>The old 20 hour pay timer, replaced by the account reward charges (TieredDungeonCharges). No longer
+        /// read; the name stays exempt from tagging because the world content still carries its quest row.</summary>
         public const string PayTimerQuest = "TieredColoPayTimer";
 
         public static readonly TieredDungeon Colosseum = BuildColosseum();
@@ -524,6 +525,56 @@ namespace ACE.Server.Managers.TieredDungeons
                 tierStep = 1.0;
             var value = coins * Math.Pow(tierStep, Math.Max(0, tier - MinTier));
             return (int)Math.Clamp(Math.Round(value, MidpointRounding.AwayFromZero), 0, 100_000);
+        }
+
+        /// <summary>The lowest room the pay table gives anything for, or 0 when it lists none.</summary>
+        public static int LowestPayRoom(string table, int roomCount)
+        {
+            for (var room = 1; room <= roomCount; room++)
+                if (CoinsForRoom(table, room) > 0)
+                    return room;
+            return 0;
+        }
+
+        // ------------------------------------------------------------------ reward charges (owner 2026-12-07)
+        //
+        // An account holds up to N charges and regains one every R hours. All of it is one stored time, "full at": the
+        // moment the account is back to N charges. available = N - ceil((fullAt - now) / R), kept inside 0..N.
+
+        public const int MaxRewardCharges = 20;
+        public const double DefaultRefillHours = 8;
+
+        public static int ClampCharges(long charges) => (int)Math.Clamp(charges, 1, MaxRewardCharges);
+
+        /// <summary>The refill period. Not a positive finite number reads as 8 hours; kept between 1 second and 1 year.</summary>
+        public static TimeSpan RefillPeriod(double hours)
+        {
+            if (!double.IsFinite(hours) || hours <= 0)
+                hours = DefaultRefillHours;
+            return TimeSpan.FromSeconds(Math.Clamp(hours * 3600, 1, 365 * 86400));
+        }
+
+        /// <summary>Charges the account can spend now. A null <paramref name="fullAt"/> (never spent) is full.</summary>
+        public static int AvailableCharges(DateTime? fullAt, DateTime now, int maxCharges, TimeSpan refill)
+        {
+            if (fullAt == null || fullAt.Value <= now)
+                return maxCharges;
+            var remaining = (fullAt.Value - now).Ticks;
+            var missing = remaining / refill.Ticks + (remaining % refill.Ticks == 0 ? 0 : 1);
+            return (int)Math.Clamp(maxCharges - missing, 0, maxCharges);
+        }
+
+        /// <summary>The new "full at" after one charge is spent.</summary>
+        public static DateTime SpendCharge(DateTime? fullAt, DateTime now, TimeSpan refill)
+            => (fullAt != null && fullAt.Value > now ? fullAt.Value : now) + refill;
+
+        /// <summary>Time until the account has one more charge than it has now (zero when it is full).</summary>
+        public static TimeSpan NextChargeIn(DateTime? fullAt, DateTime now, int maxCharges, TimeSpan refill)
+        {
+            var available = AvailableCharges(fullAt, now, maxCharges, refill);
+            if (available >= maxCharges)
+                return TimeSpan.Zero;
+            return fullAt.Value - now - TimeSpan.FromTicks(refill.Ticks * (maxCharges - available - 1));
         }
 
         // ------------------------------------------------------------------ room ramp (owner 2026-11-11)

@@ -5,6 +5,8 @@ using System.Linq;
 using ACE.Common;
 using ACE.Common.Extensions;
 using ACE.Entity.Enum;
+using ACE.Entity.Models;
+using ACE.Server.Entity;
 using ACE.Server.WorldObjects;
 
 namespace ACE.Server.Managers.TieredDungeons
@@ -17,7 +19,7 @@ namespace ACE.Server.Managers.TieredDungeons
     /// when its last wave passes, and pays from those credits.
     ///
     /// Everything here runs inside the tier scope of the acting object (a room coordinator, the tier Arbitrator), so the
-    /// credit flags are tier-tagged like every other flag. Only the pay timer is shared across tiers.
+    /// credit flags are tier-tagged like every other flag. Only the account's reward charges are shared across tiers.
     /// </summary>
     public static class TieredDungeonRuns
     {
@@ -33,16 +35,15 @@ namespace ACE.Server.Managers.TieredDungeons
         private static bool contentChecked, contentOk;
 
         /// <summary>
-        /// The credit and timer flags need their world quest rows (Database/Updates/World/2026-10-09-00-Tiered-Colosseum.sql).
-        /// Without them SetQuestCompletions stores every credit as 0 and the pay timer can never be solved again - both
-        /// silently. A missing row is logged as an error and nothing is credited or paid.
+        /// The credit flags need their world quest rows (Database/Updates/World/2026-10-09-00-Tiered-Colosseum.sql).
+        /// Without them SetQuestCompletions silently stores every credit as 0. A missing row is logged as an error and nothing is credited or paid.
         /// </summary>
         private static bool ContentReady()
         {
             if (contentChecked)
                 return contentOk;
 
-            var missing = new[] { TieredDungeonRegistry.RoomCreditQuest, TieredDungeonRegistry.TopTierQuest, RunQuest, TieredDungeonRegistry.PayTimerQuest }
+            var missing = new[] { TieredDungeonRegistry.RoomCreditQuest, TieredDungeonRegistry.TopTierQuest, RunQuest }
                 .Where(q => Database.DatabaseManager.World.GetCachedQuest(q) == null).ToList();
             if (WeaponScaling.WeaponScalingManager.GetTier(TieredDungeonRegistry.MinTier) == null)
                 missing.Add("weapon scaling tier rows");
@@ -239,9 +240,6 @@ namespace ACE.Server.Managers.TieredDungeons
                     present = present.Except(idle).ToList();
                 }
             }
-            if (present.Count == 0)
-                return;
-
             var now = (uint)Time.GetUnixTime();
             var runName = QuestManager.GetQuestName(RunQuest);   // tier-tagged by the scope
 
@@ -277,16 +275,19 @@ namespace ACE.Server.Managers.TieredDungeons
                 p.QuestManager.SetQuestCompletions(TieredDungeonRegistry.TopTierQuest, top);
             }
 
-            log.Debug($"[TIERED] {dungeon.Name} T{TieredDungeonRegistry.ScopeTier} room {room} cleared in 0x{source.Location.LandblockId.Landblock:X4}: credited {string.Join(", ", present.Select(p => p.Name))} (top tier {top})");
+            // balance data: one line per cleared room
+            var credited = present.Count == 0 ? "nobody" : string.Join(", ", present.Select(p => $"{p.Name} (T{TieredDungeonRegistry.PlayerTier(p)})"));
+            log.Info($"[TIERED] {dungeon.Name} T{TieredDungeonRegistry.ScopeTier} room {room} cleared in 0x{source.Location.LandblockId.Landblock:X4}: {tally?.Kills ?? 0} monsters, credited {credited}, top tier {top}");
         }
 
         /// <summary>
-        /// The tier Arbitrator's pay action (EmoteType.AwardTieredDungeonPay). Pays Prestige Coins into the player's
-        /// bank for the furthest room they were credited with, scaled by the tier rule, at most once per pay timer.
+        /// The tier Arbitrator's pay action (EmoteType.AwardTieredDungeonPay). For the furthest room the player was
+        /// credited with, gives the reward item (or, with tiered_dungeon_reward_wcid 0, banks Prestige Coins) for one of
+        /// the account's reward charges. Credits and charge are kept whenever the reward cannot be delivered.
         /// </summary>
         public static void Pay(WorldObject npc, Player player)
         {
-            if (player == null || npc?.Location == null)
+            if (player?.Account == null || npc?.Location == null)
                 return;
 
             var tier = TieredDungeonRegistry.ScopeTier;
@@ -296,33 +297,40 @@ namespace ACE.Server.Managers.TieredDungeons
 
             if (!ContentReady())
             {
-                Tell(npc, player, "I cannot reward anyone at the moment. Please tell an admin.");
+                TellUnavailable(npc, player);
                 return;
             }
 
             var quests = player.QuestManager;
 
             // Credits are only ever written for the current run (OnLocalSignal), and they wait here until claimed -
-            // the pay timer may hold a claim back for hours, so they must not expire at the Arbitrator.
+            // an account may be out of charges for hours, so they must not expire at the Arbitrator.
             var bits = quests.GetCurrentSolves(TieredDungeonRegistry.RoomCreditQuest);
             var furthest = TieredDungeonRegistry.FurthestRoom(bits, dungeon.FirstRoom, dungeon.RoomCount);
-            // the table is in T11 coins; each tier above pays the per-kill tier step more (owner 2026-11-11)
-            var fullCoins = TieredDungeonRegistry.ScaleForTier(
-                TieredDungeonRegistry.CoinsForRoom(ServerConfig.tiered_dungeon_pay_table.Value, furthest), tier, ServerConfig.zc_pcoin_kill_tier_step.Value);
-
-            if (fullCoins <= 0)
+            if (furthest == 0)
             {
-                Tell(npc, player, furthest == 0
-                    ? "You have no arena rooms to your name. Clear the rooms with your fellowship and return to me."
-                    : $"You reached room {furthest}. I reward those who clear room 13 and beyond.");
+                Tell(npc, player, "You have no arena rooms to your name. Clear the rooms with your fellowship and return to me.");
                 return;
             }
 
-            // the shared pay timer - checked before anything is spent, so a claim made too early keeps its credits
-            if (quests.HasQuest(TieredDungeonRegistry.PayTimerQuest) && !quests.CanSolve(TieredDungeonRegistry.PayTimerQuest))
+            var table = ServerConfig.tiered_dungeon_pay_table.Value;
+            var lowest = TieredDungeonRegistry.LowestPayRoom(table, dungeon.RoomCount);
+            if (lowest == 0)
             {
-                var wait = quests.GetNextSolveTime(TieredDungeonRegistry.PayTimerQuest).GetFriendlyString();
-                Tell(npc, player, $"You were rewarded too recently. Return in {wait} and I will honor room {furthest}.");
+                log.Error($"[TIERED] tiered_dungeon_pay_table \"{table}\" lists no room with a reward - nothing paid, credits kept.");
+                TellUnavailable(npc, player);
+                return;
+            }
+
+            var rewardWcid = ServerConfig.tiered_dungeon_reward_wcid.Value;
+            var fullAmount = TieredDungeonRegistry.CoinsForRoom(table, furthest);
+            if (rewardWcid == 0)
+                // coin mode: the table is in T11 coins; each tier above pays the per-kill tier step more (owner 2026-11-11)
+                fullAmount = TieredDungeonRegistry.ScaleForTier(fullAmount, tier, ServerConfig.zc_pcoin_kill_tier_step.Value);
+
+            if (fullAmount <= 0)
+            {
+                Tell(npc, player, $"You reached room {furthest}. I reward those who clear room {lowest} and beyond.");
                 return;
             }
 
@@ -333,41 +341,121 @@ namespace ACE.Server.Managers.TieredDungeons
             {
                 // the setting cannot be read (an on-tier player would get nothing): keep the credits, pay no one
                 log.Error($"[TIERED] tiered_dungeon_pay_percents \"{percents}\" gives an on-tier player 0 percent - nothing paid, credits kept.");
-                Tell(npc, player, "I cannot reward anyone at the moment. Please tell an admin.");
+                TellUnavailable(npc, player);
                 return;
             }
             var percent = TieredDungeonRegistry.PayPercent(percents, tier, playerTier, topTier);
-            var coins = TieredDungeonRegistry.ScaleCoins(fullCoins, percent);
+            var amount = TieredDungeonRegistry.ScaleCoins(fullAmount, percent);
 
-            // a locked bank refuses the write (/banklock), so keep the credits and the pay timer for a later claim
-            if (coins > 0 && player.IsBankLocked)
+            if (amount <= 0)
             {
-                Tell(npc, player, "Your bank is locked, so I cannot pay you. Unlock it and ask me again; your rooms are kept.");
-                return;
-            }
-
-            // the run is settled either way
-            quests.Erase(TieredDungeonRegistry.RoomCreditQuest);
-            quests.Erase(TieredDungeonRegistry.TopTierQuest);
-            quests.Erase(RunQuest);
-
-            if (coins <= 0)
-            {
+                // nothing to give, so no charge is spent; the run is settled
+                SettleRun(quests);
                 Tell(npc, player, topTier > playerTier
                     ? "Your fellowship was carried by one far beyond this arena. There is no reward in that."
                     : "This arena is far beneath you. There is no reward for it.");
                 return;
             }
 
-            player.BankedPrestigeCoins = (player.BankedPrestigeCoins ?? 0) + coins;
-            quests.Stamp(TieredDungeonRegistry.PayTimerQuest);
+            // everything that can refuse the reward is checked before a charge is spent
+            string rewardName = null;
+            if (rewardWcid == 0)
+            {
+                // a locked bank refuses the write (/banklock)
+                if (player.IsBankLocked)
+                {
+                    Tell(npc, player, "Your bank is locked, so I cannot pay you. Unlock it and ask me again; your rooms are kept.");
+                    return;
+                }
+            }
+            else
+            {
+                var weenie = rewardWcid > 0 && rewardWcid <= uint.MaxValue ? Database.DatabaseManager.World.GetCachedWeenie((uint)rewardWcid) : null;
+                if (weenie == null)
+                {
+                    log.Error($"[TIERED] tiered_dungeon_reward_wcid {rewardWcid} is not a weenie - nothing paid, credits kept.");
+                    TellUnavailable(npc, player);
+                    return;
+                }
+                rewardName = amount > 1 ? weenie.GetPluralName() : weenie.GetName();
+
+                var toReceive = new ItemsToReceive(player);
+                toReceive.Add((uint)rewardWcid, amount, true);
+                if (toReceive.PlayerExceedsLimits)
+                {
+                    Tell(npc, player, toReceive.PlayerExceedsAvailableBurden
+                        ? "You are too encumbered to carry your reward. Lighten your load and ask me again; your rooms are kept."
+                        : "Your packs are full. Make some room and ask me again; your rooms are kept.");
+                    return;
+                }
+            }
+
+            var maxCharges = TieredDungeonRegistry.ClampCharges(ServerConfig.tiered_dungeon_reward_charges.Value);
+            var refill = TieredDungeonRegistry.RefillPeriod(ServerConfig.tiered_dungeon_reward_refill_hours.Value);
+            var accountId = player.Account.AccountId;
+
+            if (!TieredDungeonCharges.TrySpend(accountId, maxCharges, refill, out var charge))
+            {
+                Tell(npc, player, "I cannot reward you at the moment. Your rooms are kept; ask me again later.");
+                return;
+            }
+            if (!charge.Spent)
+            {
+                Tell(npc, player, $"You have no reward charges left. The next one returns in {Wait(charge.NextIn)}; come back then and I will honor room {furthest}.");
+                return;
+            }
+
+            if (rewardWcid == 0)
+                player.BankedPrestigeCoins = (player.BankedPrestigeCoins ?? 0) + amount;
+            else
+            {
+                var given = 0;
+                try
+                {
+                    given = player.GiveCountedReward(npc, (uint)rewardWcid, amount);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[TIERED] giving {amount} of {rewardWcid} to {player.Name} failed: {ex}");
+                }
+                if (given <= 0)
+                {
+                    TieredDungeonCharges.Refund(accountId, charge);
+                    Tell(npc, player, "I could not hand you your reward. Your rooms are kept; make some room and ask me again.");
+                    return;
+                }
+                if (given < amount)
+                    log.Error($"[TIERED] {player.Name} received only {given} of {amount} of {rewardWcid}");
+                amount = given;
+            }
+
+            SettleRun(quests);
 
             var reduced = percent < 100 ? $" ({percent} percent of the full reward)" : "";
             Tell(npc, player, $"Well fought. You cleared room {furthest}.");
-            player.SendMessage($"You have won {coins} Prestige Coin{(coins == 1 ? "" : "s")}{reduced}. They are in your bank.", ChatMessageType.Broadcast);
+            player.SendMessage(rewardWcid == 0
+                ? $"You have won {amount} Prestige Coin{(amount == 1 ? "" : "s")}{reduced}. They are in your bank."
+                : $"{npc.Name} gives you {amount} {rewardName}{reduced}.", ChatMessageType.Broadcast);
+            player.SendMessage(charge.Left > 0
+                ? $"Reward charges left on your account: {charge.Left} of {maxCharges}."
+                : $"You have no reward charges left. The next one returns in {Wait(charge.NextIn)}.", ChatMessageType.Broadcast);
 
-            log.Info($"[TIERED] {player.Name} paid {coins} Prestige Coins: {dungeon.Name} T{tier}, room {furthest}, player tier {playerTier}, top tier {topTier}, {percent} pct");
+            log.Info($"[TIERED] {player.Name} (account {accountId}) paid {amount} of {(rewardWcid == 0 ? "Prestige Coins" : $"wcid {rewardWcid}")}: {dungeon.Name} T{tier}, room {furthest}, player tier {playerTier}, top tier {topTier}, {percent} pct, {charge.Left} charge(s) left");
         }
+
+        private static void SettleRun(QuestManager quests)
+        {
+            quests.Erase(TieredDungeonRegistry.RoomCreditQuest);
+            quests.Erase(TieredDungeonRegistry.TopTierQuest);
+            quests.Erase(RunQuest);
+        }
+
+        /// <summary>A wait in words, in whole minutes, rounded up.</summary>
+        private static string Wait(TimeSpan time)
+            => TimeSpan.FromMinutes(Math.Max(1, Math.Ceiling(time.TotalMinutes))).GetFriendlyString().Trim();
+
+        private static void TellUnavailable(WorldObject npc, Player player)
+            => Tell(npc, player, "I cannot reward anyone at the moment. Please tell an admin.");
 
         private static void Tell(WorldObject npc, Player player, string message)
             => player.SendMessage($"{npc.Name} tells you, \"{message}\"", ChatMessageType.Tell);

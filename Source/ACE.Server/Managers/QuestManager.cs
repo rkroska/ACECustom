@@ -424,7 +424,7 @@ namespace ACE.Server.Managers
             if (quest.Name.StartsWith("ColoArena"))
                 return false;
 
-            // tiered dungeons: the pay timer is a fixed 20 hours whatever quest_mindelta_rate is
+            // tiered dungeons: the old pay timer (no longer read) was never scaled by quest_mindelta_rate
             if (quest.Name.Equals(TieredDungeons.TieredDungeonRegistry.PayTimerQuest, StringComparison.OrdinalIgnoreCase))
                 return false;
 

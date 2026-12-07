@@ -4564,6 +4564,55 @@ namespace ACE.Server.WorldObjects
         }
 
         /// <summary>
+        /// Like <see cref="GiveFromEmote"/> (tops up carried stacks, then makes new ones) but returns the units actually
+        /// delivered and leaves the "gives you" line to the caller, who has something to settle on the result.
+        /// </summary>
+        public int GiveCountedReward(WorldObject giver, uint weenieClassId, int amount)
+        {
+            var toMerge = ServerConfig.emote_give_merge_stacks.Value
+                ? Math.Min(amount, GetCarriedStacksWithRoom(weenieClassId).Sum(s => (s.MaxStackSize ?? 1) - (s.StackSize ?? 1)))
+                : 0;
+            var given = 0;
+
+            void CreateNew(int count)
+            {
+                while (count > 0)
+                {
+                    var item = WorldObjectFactory.CreateNewWorldObject(weenieClassId);
+                    if (item == null)
+                        return;
+
+                    var units = 1;
+                    if (item is Stackable)
+                    {
+                        units = Math.Min(count, item.MaxStackSize ?? 1);
+                        item.SetStackSize(units);
+                    }
+
+                    if (!TryCreateForGive(giver, item, announce: false))
+                    {
+                        item.Destroy();
+                        return;
+                    }
+                    count -= units;
+                    given += units;
+                }
+            }
+
+            CreateNew(amount - toMerge);
+            if (toMerge > 0 && given == amount - toMerge)
+            {
+                var merged = GiveIntoCarriedStacks(weenieClassId, toMerge);
+                given += merged;
+                CreateNew(toMerge - merged);
+            }
+
+            if (given > 0)
+                EnqueueBroadcast(new GameMessageSound(Guid, Sound.ReceiveItem));
+            return given;
+        }
+
+        /// <summary>
         /// Stacks of this wcid the player carries (main pack first, then side packs in pack-bar order)
         /// that are not full and that a reward may top up. Equipped items are not included. Never:
         /// - an item type that expires (Lifespan): new units would expire with the older stack;

@@ -375,9 +375,21 @@ Run tuning (live settings, defaults shown - nothing to type unless you change th
 | `tiered_dungeon_room_health_ramp` | 1.8 | Monster health in room 18 vs room 6 (straight line between). Stamped at spawn. |
 | `tiered_dungeon_room_damage_ramp` | 1.0 | Everything monsters deal, room 18 vs room 6. Off at launch; raise (e.g. 1.4) after deaths per room are logged. Read live. |
 | `tiered_dungeon_min_room_tag_share` | 0.25 | A player needs this many tags, as a share of the room's kills, to be credited with the room. A tag = a monster they or their pet damaged, or a heal that restored health to another player in the room (so pure healers qualify). A room with no kills recorded credits nobody (logged as an error). 0 = standing there is enough. |
-| `tiered_dungeon_pay_table` | `13:6,14:9,15:13,16:17,17:23,18:30` | Coins in T11 terms by furthest room. |
-| `zc_pcoin_kill_tier_step` | 1.2 | Shared with per-kill coins: each tier pays this much more (full clear 30 / 36 / 43 / 52 / 62 at T11-T15). |
-| `tiered_dungeon_pay_percents` | `100,50,0` | Pay at your tier / one tier above the copy / two or more. |
+| `tiered_dungeon_reward_wcid` | 867530128 | Item the Arena Arbitrator gives (QB Stipend). 0 = bank Prestige Coins instead. |
+| `tiered_dungeon_pay_table` | `9:1,10:1,...,18:1` (every room 9-18) | Count per claim by furthest room. No tier scaling for the item. |
+| `tiered_dungeon_reward_charges` | 3 | Charges an account can hold (1-20). |
+| `tiered_dungeon_reward_refill_hours` | 8 | Hours to regain one charge. |
+| `zc_pcoin_kill_tier_step` | 1.2 | Coin mode only: each tier pays this much more. |
+| `tiered_dungeon_pay_percents` | `100,0,0` | Pay at your tier / one tier above the copy / two or more (own tier only). |
+
+**Rewards.** A claim spends one of the ACCOUNT's reward charges, shared by all its characters and all tiers.
+Runs are unlimited. With no charge, full packs, too much burden or a database error, nothing is spent and the
+room credits are kept (the next run's first room replaces them). Charges are stored in the shard table
+`tiered_colosseum_charges` (`Database/Updates/Shard/2026-12-07-00-Tiered-Colosseum-Charges.sql`; the server also
+creates it on first use). Every cleared room is logged as a `[TIERED]` info line (monsters, players, tiers).
+
+A server that already stores `tiered_dungeon_pay_table` or `tiered_dungeon_pay_percents` keeps the stored value
+over these defaults: check with `/showprops` and set them with `/modifystring`.
 
 The ramps multiply the copy's OWN tier stats. They never borrow the next tier's stats: those are tuned for
 the next tier's gear and do not step evenly (stored T16 monsters hit about 17 pct softer than T15).

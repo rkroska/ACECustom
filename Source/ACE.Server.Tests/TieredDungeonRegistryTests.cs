@@ -369,6 +369,67 @@ namespace ACE.Server.Tests
             Assert.AreEqual(0, TieredDungeonRegistry.ScaleCoins(5, 0));
         }
 
+        // ------------------------------------------------------------------ reward charges
+
+        private static readonly DateTime Now = new(2026, 12, 7, 12, 0, 0, DateTimeKind.Utc);
+        private static readonly TimeSpan Refill = TimeSpan.FromHours(8);
+
+        [TestMethod]
+        public void Charges_Full()
+        {
+            Assert.AreEqual(3, TieredDungeonRegistry.AvailableCharges(null, Now, 3, Refill));
+            Assert.AreEqual(3, TieredDungeonRegistry.AvailableCharges(Now.AddHours(-1), Now, 3, Refill));
+            Assert.AreEqual(3, TieredDungeonRegistry.AvailableCharges(Now, Now, 3, Refill));
+            Assert.AreEqual(TimeSpan.Zero, TieredDungeonRegistry.NextChargeIn(null, Now, 3, Refill));
+            Assert.AreEqual(Now + Refill, TieredDungeonRegistry.SpendCharge(Now.AddDays(-3), Now, Refill));
+        }
+
+        [TestMethod]
+        public void Charges_SpendToEmpty()
+        {
+            DateTime? full = null;
+            for (var left = 2; left >= 0; left--)
+            {
+                full = TieredDungeonRegistry.SpendCharge(full, Now, Refill);
+                Assert.AreEqual(left, TieredDungeonRegistry.AvailableCharges(full, Now, 3, Refill));
+            }
+            Assert.AreEqual(Now.AddHours(24), full);
+            Assert.AreEqual(Refill, TieredDungeonRegistry.NextChargeIn(full, Now, 3, Refill));
+        }
+
+        [TestMethod]
+        public void Charges_PartialRefillAndBoundary()
+        {
+            var full = Now.AddHours(20);
+            Assert.AreEqual(0, TieredDungeonRegistry.AvailableCharges(full, Now, 3, Refill));
+            Assert.AreEqual(TimeSpan.FromHours(4), TieredDungeonRegistry.NextChargeIn(full, Now, 3, Refill));
+            // exactly on the boundary the charge is back; one tick before it is not
+            Assert.AreEqual(1, TieredDungeonRegistry.AvailableCharges(full, Now.AddHours(4), 3, Refill));
+            Assert.AreEqual(0, TieredDungeonRegistry.AvailableCharges(full, Now.AddHours(4).AddTicks(-1), 3, Refill));
+            Assert.AreEqual(Refill, TieredDungeonRegistry.NextChargeIn(full, Now.AddHours(4), 3, Refill));
+        }
+
+        [TestMethod]
+        public void Charges_FewerMaxAfterSpending()
+        {
+            // 5 of 5 spent, then the setting drops to 3: never negative, and the stored debt is still served
+            var full = Now.AddHours(40);
+            Assert.AreEqual(0, TieredDungeonRegistry.AvailableCharges(full, Now, 3, Refill));
+            Assert.AreEqual(TimeSpan.FromHours(24), TieredDungeonRegistry.NextChargeIn(full, Now, 3, Refill));
+            Assert.AreEqual(1, TieredDungeonRegistry.AvailableCharges(full, Now.AddHours(24), 3, Refill));
+        }
+
+        [TestMethod]
+        public void Charges_SettingsClampAndLowestRoom()
+        {
+            Assert.AreEqual(1, TieredDungeonRegistry.ClampCharges(0));
+            Assert.AreEqual(20, TieredDungeonRegistry.ClampCharges(long.MaxValue));
+            foreach (var bad in new[] { 0, -1, double.NaN, double.PositiveInfinity })
+                Assert.AreEqual(Refill, TieredDungeonRegistry.RefillPeriod(bad));
+            Assert.AreEqual(9, TieredDungeonRegistry.LowestPayRoom("13:1,9:1,6:0", 18));
+            Assert.AreEqual(0, TieredDungeonRegistry.LowestPayRoom("junk", 18));
+        }
+
         // ------------------------------------------------------------------ BuildTierRows
 
         private static LandblockInstance Row(uint guid, uint wcid, int landblock, bool linkChild = false) => new LandblockInstance
