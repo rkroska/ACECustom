@@ -375,11 +375,6 @@ function Guide({ data }: { data: TierGuideData }) {
               <AugAnswer data={data} />
             </Question>
 
-            <Question q="How do I get to Tou-Tou, and who do I talk to?" topic="in" teaser="Use the Town Network portal, then find Watch Envoy Sen Arau.">
-              <p>Tou-Tou is reached the normal way, through the <b>Town Network</b> portal. When you arrive, <b>Watch Envoy Sen Arau</b> stands near where you land, by a building. He gives you the T{data.firstTier} portal gem if your augs are high enough.</p>
-              <p className="text-neutral-400">Step 2 of the walkthrough has the town's coordinates and what is nearby.</p>
-            </Question>
-
             <Question q="Why do my attacks keep missing?" topic="in" teaser="You are below a tier's Creature, Item or Life numbers."
               numbers={<TierTable data={data} />}>
               <Disabled when={!data.features.hitGate} what="The tier hit gate" />
@@ -445,11 +440,6 @@ function Guide({ data }: { data: TierGuideData }) {
               ) : (
                 <p><b>Kill tasks</b> use the normal rules.</p>
               )}
-            </Question>
-
-            <Question q="How do I get my first charm?" topic="loot" teaser="Kill the Remains of Theodore, then trade its Crown to the Projection of Theo.">
-              <p>Kill <b>Remains of Theodore</b>. It drops the <b>Crown of Theodore Maximillian</b>. Give the Crown to the <b>Projection of Theo</b> and you get a <b>Prestige Palace Gem</b>, which starts your charms.</p>
-              <p className="text-neutral-400">Charm levels and costs are in the Charms part of the Loot and drops tab.</p>
             </Question>
 
             <Question q="What drops at T11+?" topic="loot" teaser="Weapons, armour, charms, essences and rares: the Loot and drops tab has every detail.">
@@ -822,7 +812,7 @@ function StepTwo({ data }: { data: TierGuideData }) {
   if (!t1) return null
   return (
     <Section id="t11-s2" step={2} title="The envoy on the beach" story="Far down the east coast, in a quiet beach town, a watch envoy waits by the fountain. He is the only one who can open the way." pack={[{ id: ART.envoy, label: 'Watch Envoy' }]}>
-      <Do>Go to Tou-Tou and talk to <b>Watch Envoy Sen Arau</b>. You get there the normal way, through the Town Network portal.</Do>
+      <Do>Go to Tou-Tou and talk to <b>Watch Envoy Sen Arau</b>.</Do>
       <div className="grid sm:grid-cols-2 gap-3">
         <div className="bg-neutral-950/50 border border-neutral-800 rounded-xl p-4 space-y-1 text-[13px]">
           <div className="flex items-center gap-2 text-[11px] font-black uppercase tracking-widest text-amber-300"><MapPin className="w-4 h-4" /> Where to look</div>
