@@ -55,28 +55,41 @@ namespace ACE.Server.Entity
         public string ZoneKey;
 
         /// <summary>
-        /// An area fellowship is led by the server, not a player (owner 2026-12-06: "The server is supposed to be the leader in these
-        /// groups, yet the leader keeps getting passed around"). Its FellowshipLeaderGuid is one of these ids, never a member's, so
-        /// nobody inherits the lead and nobody is told "X is now the leader" when a player leaves. One id per area fellowship, in
-        /// 0x60000001-0x6FFFFFFF, just above players: ObjectGuid counts it as static space, but no allocator hands it out and no
-        /// pcap'd object used it (ObjectGuid.cs), and nothing resolves a leader id to an object. /fship list keys fellowships by
-        /// their leader id, so two areas must not share one.
-        /// </summary>
-        private static int _serverLeaderCounter;
-
-        /// <summary>Stays in its band: after 268 million area fellowships in one uptime it starts over at 0x60000001.</summary>
-        private static uint NewServerLeaderGuid() => unchecked(0x60000000u + 1u + ((uint)System.Threading.Interlocked.Increment(ref _serverLeaderCounter) - 1u) % 0x0FFFFFFFu);
-
-        /// <summary>
-        /// Makes the fellowship of an Auto Fellow area (ZoneFellowshipManager): led by the server, first player a plain member, loot
-        /// by each killer's own option, open (nobody can recruit into it anyway). ZoneKey and the server's leader id are set
-        /// together here so no area fellowship can ever have a player leader.
+        /// Makes the fellowship of an Auto Fellow area (ZoneFellowshipManager): led by the server (owner 2026-12-06: "The server is
+        /// supposed to be the leader in these groups, yet the leader keeps getting passed around"), loot by each killer's own
+        /// option, open (nobody can recruit into it anyway).
+        /// FellowshipLeaderGuid must still always be a REAL member: the client resolves the leader id to an object when it reads a
+        /// full fellowship update, and an id that is no member's (#673 used 0x60000001+) crashed acclient.exe a few seconds after
+        /// joining. So the guid is only the member the client shows as leader. All leader powers stay refused on the server
+        /// (IsServerLed, ZoneKey guards), and when that member leaves another takes the display slot silently (PickShownLeader).
         /// </summary>
         public static Fellowship NewAreaFellowship(Player firstMember, string name, string zoneKey) =>
-            new(firstMember, name, true) { ZoneKey = zoneKey, ShareLoot = false, Open = true, FellowshipLeaderGuid = NewServerLeaderGuid() };
+            new(firstMember, name, true) { ZoneKey = zoneKey, ShareLoot = false, Open = true };
 
-        /// <summary>The server leads this fellowship (an Auto Fellow area's): no player is its leader.</summary>
+        /// <summary>The server leads this fellowship (an Auto Fellow area's): no player has leader powers, whoever the client shows.</summary>
         public bool IsServerLed => ZoneKey != null;
+
+        /// <summary>
+        /// The member an area fellowship shows as leader: the current one while still a member, else the lowest member guid, and
+        /// the current value when there is no member at all.
+        /// </summary>
+        public static uint PickShownLeader(uint current, IEnumerable<uint> memberGuids)
+        {
+            var lowest = 0u;
+            foreach (var guid in memberGuids)
+            {
+                if (guid == current) return current;
+                if (lowest == 0 || guid < lowest) lowest = guid;
+            }
+            return lowest == 0 ? current : lowest;
+        }
+
+        /// <summary>
+        /// The leader guid a full update carries, picked from the very member table that packet serializes: for an area fellowship
+        /// no race (a pruned dead member, a quit on another thread) can then send a leader the client was not sent.
+        /// </summary>
+        public uint LeaderGuidFor(IEnumerable<uint> serializedMembers) =>
+            IsServerLed ? PickShownLeader(FellowshipLeaderGuid, serializedMembers) : FellowshipLeaderGuid;
 
         public Dictionary<uint, int> DepartedMembers;
 
@@ -466,9 +479,19 @@ namespace ACE.Server.Entity
 
         public void AssignNewLeader(Player oldLeader, Player newLeader)
         {
-            // the server keeps the lead of an area fellowship: never handed to a member (owner 2026-12-06)
+            // the server keeps the lead of an area fellowship: a member is never made leader. Only the member the client shows as
+            // leader changes, silently (no "is now the leader" line, no pass-leadership message), and always to a real member.
             if (IsServerLed)
+            {
+                if (FellowshipMembers.ContainsKey(FellowshipLeaderGuid)) return;   // the shown leader is still in: nothing to do
+
+                var next = PickShownLeader(FellowshipLeaderGuid, GetFellowshipMembers().Keys);
+                if (next == FellowshipLeaderGuid) return;   // empty: the manager drops it
+
+                FellowshipLeaderGuid = next;
+                UpdateAllMembers();
                 return;
+            }
 
             if (newLeader != null)
             {

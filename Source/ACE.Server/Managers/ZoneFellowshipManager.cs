@@ -404,7 +404,7 @@ namespace ACE.Server.Managers
 
                 if (live)
                 {
-                    // the server leads it (FellowshipLeaderGuid is no member's), so a joiner never takes the lead
+                    // the server leads it: a joiner never takes the shown-leader slot or any leader power
                     fellowship.AddZoneMember(player);
                 }
                 else
@@ -412,7 +412,7 @@ namespace ACE.Server.Managers
                     // Open = true (live 2026-11-11): an area fellowship IS open to everyone in the area. Reported as closed, add-ons
                     // that keep their fellowship open asked to open it again and again and got a refusal line each time (chat spam).
                     // Invites stay refused on their own (FellowshipRecruit, AddFellowshipMember), whatever Open says.
-                    // the first player is a member, not the leader: the server leads (owner 2026-12-06)
+                    // the server leads (owner 2026-12-06); the first player only fills the client's shown-leader slot, with no powers
                     fellowship = Fellowship.NewAreaFellowship(player, name, key);
                     _fellowships[key] = fellowship;
                     player.Fellowship = fellowship;
