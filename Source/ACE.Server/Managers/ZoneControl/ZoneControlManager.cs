@@ -3085,7 +3085,19 @@ namespace ACE.Server.Managers.ZoneControl
                     _bountyKills[wcid] = range.Clone();
                 }
                 _bountyKillSnapshot = CloneBountyKills();
-                Save();
+                try
+                {
+                    Save();
+                }
+                catch
+                {
+                    // not stored: put the override back as it was, so the page shows the truth and a retry saves again
+                    // (left in memory, the retry would be refused as "already its kill count" and never reach the DB)
+                    if (before == null) _bountyKills.Remove(wcid);
+                    else _bountyKills[wcid] = before;
+                    _bountyKillSnapshot = CloneBountyKills();
+                    throw;
+                }
                 return null;
             }
         }

@@ -366,8 +366,12 @@ const AttentionStrip = ({ data, health, healthError, states, onTab }: {
   const broken = health.weenies.filter(w => w.problem || w.unpaidPlaces.length > 0).length
   if (broken > 0) problems.push(plural(broken, 'bounty item') + ' can\'t be used')
   if (states.some(s => s.oddsFailed)) problems.push('the drop chances could not be read')
-  const live = states.filter(s => !!s.odds && s.odds > 0 && s.items > 0).map(s => s.place.key)
-  const dropping = live.length > 0 ? `Dropping in ${placeRange(data, live)}.` : 'No bounty item drops from monsters anywhere.'
+  // item_bounty_enabled off stops every drop, whatever the places say; a failed odds read is unknown, never "no drops"
+  const live = health.enabled ? states.filter(s => !!s.odds && s.odds > 0 && s.items > 0).map(s => s.place.key) : []
+  const dropping = live.length > 0 ? `Dropping in ${placeRange(data, live)}.`
+    : !health.enabled ? 'No bounty item drops: the server switch is off.'
+      : states.some(s => s.oddsFailed) ? 'Whether bounty items drop is unknown.'
+        : 'No bounty item drops from monsters anywhere.'
   if (problems.length === 0)
     return <StripBox status={live.length > 0 ? 'ok' : 'off'}>{dropping}</StripBox>
   return (
@@ -806,7 +810,7 @@ const BountyItems = ({ data, canEdit, busy, send, onOpenStat, notify, onReload, 
         {tab === 'items' && (
           <Catalog data={data} states={states} health={health} healthError={healthError} canEdit={canEdit} busy={busy} send={send} onTab={setTab} onMix={openMix} />
         )}
-        {tab === 'history' && <BountyHistory canEdit={canEdit} notify={notify} reason={reason} onReverted={onReload} />}
+        {tab === 'history' && <BountyHistory canEdit={canEdit} notify={notify} reason={reason} onReverted={async () => { await onReload(); await loadOdds() }} />}
         {tab === 'chance' && (
           <DropChance data={data} states={states} canEdit={canEdit} busy={busy} send={send} oddsError={oddsError}
             onOpenStat={onOpenStat} onMix={openMix} onRefresh={loadOdds} />
@@ -834,6 +838,19 @@ interface HistoryChange {
   revertible: boolean
   revertsId: number | null
   kind: string
+  zone: string | null
+  variation: number | null
+  rank: string | null
+  oldValue: number | null
+  newValue: number | null
+}
+
+/** Where a drop chance change was made and what it did, e.g. "T11 default: not set -> 1 in 9,999". */
+const oddsChangeText = (c: HistoryChange) => {
+  const where = c.zone ? c.zone : c.variation !== null ? `T${c.variation} default` : 'unknown row'
+  const rank = c.rank && c.rank.toLowerCase() !== 'none' && c.rank.toLowerCase() !== 'default' ? ` (${c.rank})` : ''
+  const v = (x: number | null) => (x === null ? 'not set' : x > 0 ? `1 in ${x.toLocaleString()}` : 'off (0)')
+  return `Drop chance, ${where}${rank}: ${v(c.oldValue)} -> ${v(c.newValue)}`
 }
 
 interface HistoryGroup {
@@ -906,7 +923,7 @@ const BountyHistory = ({ canEdit, notify, reason, onReverted }: {
               <li key={c.id} className="px-3 py-2 flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
                   <p className="text-sm text-neutral-100">
-                    {c.stat}{c.revertsId !== null && <span className="text-neutral-400"> (reverts change {c.revertsId})</span>}
+                    {c.kind === 'stat' ? oddsChangeText(c) : c.stat}{c.revertsId !== null && <span className="text-neutral-400"> (reverts change {c.revertsId})</span>}
                   </p>
                   {c.details && c.details.length > 0 && (
                     <ul className="mt-1 space-y-0.5">
@@ -1390,7 +1407,10 @@ const Catalog = ({ data, states, health, healthError, canEdit, busy, send, onTab
           {q && <span className="text-xs text-neutral-400 whitespace-nowrap">{weenies.length} of {health.weenies.length}</span>}
         </label>
       )}
-      {health && weenies.length === 0 && (
+      {health && health.weenies.length > 0 && weenies.length === 0 && (
+        <p className="text-sm text-neutral-400">No bounty items match "{query}".</p>
+      )}
+      {health && health.weenies.length === 0 && (
         <div className="rounded-xl border border-red-900/60 bg-red-950/20 px-3 py-2 text-sm text-red-200">
           <Chip status="problem" /> The world database has no bounty items yet. Fill in the request below and hand it to a developer.
         </div>
