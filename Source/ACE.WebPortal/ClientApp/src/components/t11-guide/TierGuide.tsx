@@ -442,7 +442,7 @@ function Guide({ data }: { data: TierGuideData }) {
               )}
             </Question>
 
-            <Question q="What drops at T11+?" topic="loot" teaser="Weapons, armour, charms, essences and rares: the Loot and drops tab has every detail.">
+            <Question q="What drops at T11+?" topic="loot" teaser="What can drop and how it works: see the Loot and drops tab.">
               <p>Every weapon property, armour line, charm and bounty, tier by tier, is on the <button type="button" className="underline text-violet-300" onClick={() => go('loot')}>Loot and drops</button> tab.</p>
               {data.loot.setPieceChance > 0 && <p>Dropped armour is a set piece {pct(data.loot.setPieceChance)} of the time.</p>}
               {extraDrops(data).length > 0 && <p>Kills can also drop {extraDrops(data).join(', ')}.</p>}
