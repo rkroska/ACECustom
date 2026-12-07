@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { Activity, AlertTriangle, ArrowLeft, ArrowRight, ChevronDown, Crosshair, HelpCircle, MapPin, Mountain } from 'lucide-react'
+import { Activity, AlertTriangle, ArrowLeft, ArrowRight, ChevronDown, Compass, Crosshair, Gem, HelpCircle, Layers, MapPin, Mountain } from 'lucide-react'
 import { Cmd, Disabled } from '../pet-guide/ui'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../store/useAuthStore'
@@ -294,6 +294,12 @@ function Guide({ data }: { data: TierGuideData }) {
       {page === 3 && <StepFour data={data} />}
       {page === 4 && <StepFive data={data} />}
       {page === 'tiers' && <AllTiers data={data} />}
+      {page === 'loot' && (
+        <>
+          <p className="text-[14px] text-neutral-400">Pick a tier, then browse what drops there. {data.loot.setPieceChance > 0 ? `Dropped armour is a set piece ${pct(data.loot.setPieceChance)} of the time. ` : ''}{extraDrops(data).length > 0 ? `Kills can also drop ${extraDrops(data).join(', ')}.` : ''}</p>
+          <GearGuide firstTier={data.firstTier} />
+        </>
+      )}
       {page === 'faq' && (
         <>
           <div className="space-y-3">
@@ -371,7 +377,7 @@ function Guide({ data }: { data: TierGuideData }) {
             </Question>
 
             <Question q="What drops at T11+?">
-              <p>Every weapon property, armour line, charm and bounty, tier by tier, is in <b>What drops, charms and bounties</b> below.</p>
+              <p>Every weapon property, armour line, charm and bounty, tier by tier, is on the <button type="button" className="underline text-violet-300" onClick={() => go('loot')}>Loot and drops</button> tab.</p>
               {data.loot.setPieceChance > 0 && <p>Dropped armour is a set piece {pct(data.loot.setPieceChance)} of the time.</p>}
               {extraDrops(data).length > 0 && <p>Kills can also drop {extraDrops(data).join(', ')}.</p>}
               {data.features.rares ? (
@@ -395,8 +401,6 @@ function Guide({ data }: { data: TierGuideData }) {
             </Question>
           </div>
 
-
-          <GearGuide firstTier={data.firstTier} />
 
           <p className="text-[11px] text-neutral-600">Numbers are live from the server, as of {new Date(data.generatedUtc).toLocaleString()}, and are liable to change.</p>
         </>
@@ -490,33 +494,44 @@ const STEPS: { id: string; label: string; art: number }[] = [
   { id: 't11-s5', label: 'Deeper in', art: ART.envoy },
 ]
 
-type Page = 'start' | 0 | 1 | 2 | 3 | 4 | 'tiers' | 'faq'
+type Page = 'start' | 0 | 1 | 2 | 3 | 4 | 'loot' | 'tiers' | 'faq'
 const NavContext = createContext<(p: Page) => void>(() => {})
 const useGo = () => useContext(NavContext)
 
-/** One bar: the five steps, then the two reference pages. Only the chosen page is on screen. */
+/** Two bars. The top one is the four sections of the guide. While you are in the walkthrough, a second bar shows its five steps. */
 function Stepper({ page, go }: { page: Page; go: (p: Page) => void }) {
-  const tab = (p: Page, label: ReactNode, key: string, title?: string) => {
-    const on = page === p
+  const inJourney = page === 'start' || typeof page === 'number'
+  const main = (on: boolean, p: Page, label: string, icon: ReactNode) => (
+    <button key={label} type="button" onClick={() => go(p)} aria-current={on ? 'page' : undefined}
+      className={`flex items-center gap-2 px-4 py-2 rounded-xl text-[13px] font-black border transition-colors ${on ? 'border-violet-400 bg-violet-500/30 text-white shadow-[0_0_0_1px_rgba(167,139,250,0.3)]' : 'border-neutral-700 bg-neutral-900/70 text-neutral-300 hover:bg-neutral-800'}`}>
+      {icon}{label}
+    </button>
+  )
+  const step = (i: number, s: { id: string; label: string; art: number }) => {
+    const on = page === i
+    const done = typeof page === 'number' && i < page
     return (
-      <button key={key} type="button" onClick={() => go(p)} aria-current={on ? 'page' : undefined} title={title}
-        className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-[12px] font-bold border ${on ? 'border-violet-400 bg-violet-500/30 text-white' : 'border-neutral-700 bg-neutral-900/70 text-neutral-300 hover:bg-neutral-800'}`}>
-        {label}
+      <button key={s.id} type="button" onClick={() => go(i as Page)} aria-current={on ? 'step' : undefined} title={s.label}
+        className={`flex items-center gap-2 px-2.5 py-1 rounded-lg text-[12px] font-bold border ${on ? 'border-violet-400 bg-violet-500/25 text-white' : done ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200' : 'border-neutral-800 bg-neutral-900/50 text-neutral-400 hover:bg-neutral-800'}`}>
+        <img src={`/api/icon/${s.art}`} alt="" className="w-5 h-5" style={{ imageRendering: 'pixelated' }} onError={e => { e.currentTarget.style.display = 'none' }} />
+        <span className="hidden lg:inline">{i + 1}. {s.label}</span><span className="lg:hidden text-[11px] font-black">{i + 1}</span>
       </button>
     )
   }
   return (
-    <div className="sticky top-0 z-20 -mx-1 px-1 py-2 bg-neutral-950/90 backdrop-blur flex flex-wrap items-center gap-2">
-      {tab('start', 'Start', 'start')}
-      {STEPS.map((s, i) => tab(i as Page, (
-        <>
-          <img src={`/api/icon/${s.art}`} alt="" className="w-6 h-6" style={{ imageRendering: 'pixelated' }} onError={e => { e.currentTarget.style.display = 'none' }} />
-          <span className="hidden lg:inline">{i + 1}. {s.label}</span><span className="lg:hidden text-[11px] font-black">{i + 1}</span>
-        </>
-      ), s.id, s.label))}
-      <span className="hidden md:block w-px h-5 bg-neutral-700 mx-1" />
-      {tab('tiers', 'All tiers', 'tiers')}
-      {tab('faq', 'Questions', 'faq')}
+    <div className="sticky top-0 z-20 -mx-1 px-1 py-2 bg-neutral-950/90 backdrop-blur space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {main(inJourney, 'start', 'Get started', <Compass className="w-4 h-4" />)}
+        {main(page === 'loot', 'loot', 'Loot and drops', <Gem className="w-4 h-4" />)}
+        {main(page === 'tiers', 'tiers', 'All tiers', <Layers className="w-4 h-4" />)}
+        {main(page === 'faq', 'faq', 'Questions', <HelpCircle className="w-4 h-4" />)}
+      </div>
+      {inJourney && (
+        <div className="flex flex-wrap items-center gap-1.5 pl-1">
+          <span className="text-[10px] font-black uppercase tracking-widest text-neutral-500 mr-1">Steps</span>
+          {STEPS.map((s, i) => step(i, s))}
+        </div>
+      )}
     </div>
   )
 }
@@ -539,7 +554,8 @@ function StepNav({ page, go }: { page: Page; go: (p: Page) => void }) {
         </button>
       ) : (
         <div className="flex gap-2">
-          <button type="button" onClick={() => go('tiers')} className={`${btn} border-violet-400 bg-violet-500/30 text-white hover:bg-violet-500/40`}>All tiers</button>
+          <button type="button" onClick={() => go('loot')} className={`${btn} border-violet-400 bg-violet-500/30 text-white hover:bg-violet-500/40`}>Loot and drops</button>
+          <button type="button" onClick={() => go('tiers')} className={`${btn} border-neutral-700 text-neutral-300 hover:bg-neutral-800`}>All tiers</button>
           <button type="button" onClick={() => go('faq')} className={`${btn} border-neutral-700 text-neutral-300 hover:bg-neutral-800`}>Questions</button>
         </div>
       )}
