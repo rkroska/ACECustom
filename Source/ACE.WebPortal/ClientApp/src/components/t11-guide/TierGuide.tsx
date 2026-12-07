@@ -375,7 +375,7 @@ function Guide({ data }: { data: TierGuideData }) {
               <AugAnswer data={data} />
             </Question>
 
-            <Question q="Why do my attacks keep missing?" topic="in" teaser="You are below a tier's Creature, Item or Life numbers."
+            <Question q="Why do my attacks keep missing?" topic="in" teaser={data.features.hitGate ? "You are below a tier's Creature, Item or Life numbers." : "The tier hit gate is off right now, so aug numbers do not stop your hits."}
               numbers={<TierTable data={data} />}>
               <Disabled when={!data.features.hitGate} what="The tier hit gate" />
               <p>Your Creature, Item or Life augs are below that tier's numbers. Melee, missile and spells all miss until you have all three, and the game tells you which one is short. Your attack skills don't matter for this.</p>
@@ -727,7 +727,7 @@ function StartHere({ data }: { data: TierGuideData }) {
               <ChevronDown className="w-4 h-4 transition-transform group-open:rotate-180" />
             </summary>
             <p className="px-4 pb-3 text-[13px] text-neutral-300 leading-relaxed">
-              You need {augsOf(t1)} augs (<Cmd>/aug</Cmd>). Talk to Watch Envoy Sen Arau in Tou-Tou, about 30.5 S, 94.7 E, by the fountain. Use the portal gem.
+              You need {augsOf(t1)} augs (<Cmd>/aug</Cmd>). Talk to Watch Envoy Sen Arau in Tou-Tou. Use the portal gem.
               {data.features.hitGate ? ' Short on any aug for a tier means every attack misses there.' : ''} The next envoy stands inside the tier below it.
               {firstEnl ? <> Enlightenment is asked from T{firstEnl.tier}.</> : null} <button type="button" className="underline text-violet-300" onClick={() => go('tiers')}>All tiers</button>.
             </p>
