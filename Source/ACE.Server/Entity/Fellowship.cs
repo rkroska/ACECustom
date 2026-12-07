@@ -54,6 +54,30 @@ namespace ACE.Server.Entity
         /// join and leave by walking in and out (/autofellow); nobody can disband, dismiss, lock, open or recruit into it.</summary>
         public string ZoneKey;
 
+        /// <summary>
+        /// An area fellowship is led by the server, not a player (owner 2026-12-06: "The server is supposed to be the leader in these
+        /// groups, yet the leader keeps getting passed around"). Its FellowshipLeaderGuid is one of these ids, never a member's, so
+        /// nobody inherits the lead and nobody is told "X is now the leader" when a player leaves. One id per area fellowship, in
+        /// 0x60000001-0x6FFFFFFF, just above players: ObjectGuid counts it as static space, but no allocator hands it out and no
+        /// pcap'd object used it (ObjectGuid.cs), and nothing resolves a leader id to an object. /fship list keys fellowships by
+        /// their leader id, so two areas must not share one.
+        /// </summary>
+        private static int _serverLeaderCounter;
+
+        /// <summary>Stays in its band: after 268 million area fellowships in one uptime it starts over at 0x60000001.</summary>
+        private static uint NewServerLeaderGuid() => unchecked(0x60000000u + 1u + ((uint)System.Threading.Interlocked.Increment(ref _serverLeaderCounter) - 1u) % 0x0FFFFFFFu);
+
+        /// <summary>
+        /// Makes the fellowship of an Auto Fellow area (ZoneFellowshipManager): led by the server, first player a plain member, loot
+        /// by each killer's own option, open (nobody can recruit into it anyway). ZoneKey and the server's leader id are set
+        /// together here so no area fellowship can ever have a player leader.
+        /// </summary>
+        public static Fellowship NewAreaFellowship(Player firstMember, string name, string zoneKey) =>
+            new(firstMember, name, true) { ZoneKey = zoneKey, ShareLoot = false, Open = true, FellowshipLeaderGuid = NewServerLeaderGuid() };
+
+        /// <summary>The server leads this fellowship (an Auto Fellow area's): no player is its leader.</summary>
+        public bool IsServerLed => ZoneKey != null;
+
         public Dictionary<uint, int> DepartedMembers;
 
         public Dictionary<string, FellowshipLockData> FellowshipLocks;
@@ -350,7 +374,7 @@ namespace ACE.Server.Entity
         {
             if (player == null) return;
 
-            // a zone fellowship is never disbanded by a member, its leader included: "Disband" leaves it like "Quit" (2026-11-05)
+            // a zone fellowship is never disbanded by a member (the server leads it): "Disband" leaves it like "Quit" (2026-11-05)
             if (ZoneKey != null) disband = false;
 
             if (player.Session.AccessLevel >= AccessLevel.Admin)
@@ -442,6 +466,10 @@ namespace ACE.Server.Entity
 
         public void AssignNewLeader(Player oldLeader, Player newLeader)
         {
+            // the server keeps the lead of an area fellowship: never handed to a member (owner 2026-12-06)
+            if (IsServerLed)
+                return;
+
             if (newLeader != null)
             {
                 FellowshipLeaderGuid = newLeader.Guid.Full;
