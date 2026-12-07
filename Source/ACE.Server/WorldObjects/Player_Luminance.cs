@@ -17,6 +17,14 @@ namespace ACE.Server.WorldObjects
             if (IsOlthoiPlayer || IsMule)
                 return;
 
+            // luminance bank cap (zc_lum_bank_max_tier): a quest reward from an NPC is not banked above the cap. Only here, not in
+            // AddLuminance: the Paragon Collector pays for a handed-over item with XpType.Quest through GrantLuminance, and a sale stays paid.
+            if (xpType == XpType.Quest && ACE.Server.Managers.ZoneControl.LumBankRule.BlocksBanking(this))
+            {
+                Session?.Network.EnqueueSend(new GameMessageSystemChat($"Luminance is not banked above {ACE.Server.Managers.ZoneControl.LumBankRule.CapText()}, so this quest's Luminance was not banked.", ChatMessageType.Broadcast));
+                return;
+            }
+
             // following the same model as Player_Xp
             var questModifier = ServerConfig.quest_lum_modifier.Value;
             var modifier = ServerConfig.luminance_modifier.Value;
@@ -95,6 +103,20 @@ namespace ACE.Server.WorldObjects
 
         private void AddLuminance(long amount, XpType xpType, ShareType shareType)
         {
+            // luminance bank cap (zc_lum_bank_max_tier, owner 2026-12-06): above the cap a player's share of kill luminance - their own
+            // kill or a fellow's - is not banked and passes nothing up. The fellowship split already ran, so every fellow got their usual
+            // share; only this player's share stops here.
+            if ((xpType == XpType.Kill || xpType == XpType.Fellowship) && ACE.Server.Managers.ZoneControl.LumBankRule.BlocksBanking(this))
+            {
+                if (xpType == XpType.Kill && amount > 0)
+                {
+                    var cap = ACE.Server.Managers.ZoneControl.LumBankRule.CapText();
+                    var fellows = Fellowship != null ? $" Fellows at {cap} and below still bank their share." : "";
+                    Session?.Network.EnqueueSend(new GameMessageSystemChat($"Luminance is not banked above {cap}, so {amount:N0} Luminance was not banked.{fellows}", ChatMessageType.Broadcast));
+                }
+                return;
+            }
+
             // bank lock (/banklock): every award is banked, and a locked bank takes nothing in - so nothing is paid, and where a
             // paid award would say "You've banked", the player is told it was not. The allegiance's share still goes up: that
             // is not this character's bank.
