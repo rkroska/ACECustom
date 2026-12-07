@@ -63,10 +63,12 @@ namespace ACE.Server.Managers
                     issues[accountId] = times = new List<DateTime>();
                 if (times.Count >= MaxIssuesPerWindow)
                     return null;
-                foreach (var old in links.Where(kv => kv.Value.AccountId == accountId).Select(kv => kv.Key).ToList())
-                    links.Remove(old);
-                if (links.Count >= MaxLinks)
+                // a refused request must leave the player's existing link alone: only once a new token is certain is the old one removed
+                var own = links.Where(kv => kv.Value.AccountId == accountId).Select(kv => kv.Key).ToList();
+                if (links.Count - own.Count >= MaxLinks)
                     return null;
+                foreach (var old in own)
+                    links.Remove(old);
                 times.Add(now);
                 var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
                 links[token] = new Link { AccountId = accountId, ExpiresUtc = now + LinkLifetime };
@@ -161,6 +163,8 @@ namespace ACE.Server.Managers
 
         private static readonly object fileSync = new object();
         private static (string Path, DateTime Written, long Length, string Sha, byte[] Bytes) cached;
+        // a file that did not match is remembered too, so a wrong hash is worked out once, not on every page load
+        private static (string Path, DateTime Written, long Length, string Sha, string Problem) rejected;
 
         /// <summary>
         /// The released program, only if it matches the published SHA-256: what players download is exactly what the public
@@ -188,6 +192,12 @@ namespace ACE.Server.Managers
                     if (cached.Bytes != null && cached.Path == info.FullName && cached.Written == info.LastWriteTimeUtc
                         && cached.Length == info.Length && cached.Sha == want)
                         return cached.Bytes;
+                    if (rejected.Problem != null && rejected.Path == info.FullName && rejected.Written == info.LastWriteTimeUtc
+                        && rejected.Length == info.Length && rejected.Sha == want)
+                    {
+                        problem = rejected.Problem;
+                        return null;
+                    }
                     if (info.Length > 100 * 1024 * 1024)
                     {
                         problem = "the file is larger than 100 MB";
@@ -197,9 +207,11 @@ namespace ACE.Server.Managers
                     if (Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant() != want)
                     {
                         problem = "the file's SHA-256 does not match connection_check_exe_sha256";
+                        rejected = (info.FullName, info.LastWriteTimeUtc, info.Length, want, problem);
                         return null;
                     }
                     cached = (info.FullName, info.LastWriteTimeUtc, info.Length, want, bytes);
+                    rejected = default;
                     return bytes;
                 }
             }
