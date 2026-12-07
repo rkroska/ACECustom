@@ -325,17 +325,16 @@ const BountiesWorkspace = ({ tab, onTab, notify, onOpenStat }: {
   )
 }
 
-/** One row of tabs with tab semantics; the selected one is marked by more than colour (a bottom bar and aria-selected). */
+/** One row of view links (each is its own URL); the current one is marked by more than colour (a bottom bar and aria-current). */
 const BountyTabs = ({ tab, onTab }: { tab: BountyTab; onTab: (t: BountyTab) => void }) => (
-  <div role="tablist" aria-label="Bounty views" className="flex flex-wrap gap-1 border-b border-neutral-800">
+  <nav aria-label="Bounty views" className="flex flex-wrap gap-1 border-b border-neutral-800">
     {BOUNTY_TABS.map(t => {
       const active = t.key === tab
       return (
         <button
           key={t.key}
           type="button"
-          role="tab"
-          aria-selected={active}
+          aria-current={active ? 'page' : undefined}
           className={`px-3 py-2 -mb-px text-sm font-semibold border-b-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60 rounded-t ${
             active ? 'border-blue-500 text-white' : 'border-transparent text-neutral-400 hover:text-neutral-200'
           }`}
@@ -345,7 +344,7 @@ const BountyTabs = ({ tab, onTab }: { tab: BountyTab; onTab: (t: BountyTab) => v
         </button>
       )
     })}
-  </div>
+  </nav>
 )
 
 /**
@@ -802,7 +801,7 @@ const BountyItems = ({ data, canEdit, busy, send, onOpenStat, notify, onReload, 
     <div className="space-y-4">
       <AttentionStrip data={data} health={healthFor === data ? health : null} healthError={healthError} states={states} onTab={setTab} />
       <BountyTabs tab={tab} onTab={setTab} />
-      <div role="tabpanel" aria-label={BOUNTY_TABS.find(t => t.key === tab)?.label} className="space-y-4">
+      <div role="region" aria-label={BOUNTY_TABS.find(t => t.key === tab)?.label} className="space-y-4">
         {tab === 'overview' && (
           <Setup data={data} states={states} oddsError={oddsError} health={health} healthError={healthError} canEdit={canEdit} rereading={rereading}
             onReread={reread} onTab={setTab} onMix={openMix} onRefresh={loadOdds} />
@@ -964,13 +963,20 @@ const KillsCell = ({ w, canEdit, busy, send, maxKills }: { w: WeenieHealth; canE
   const [editing, setEditing] = useState(false)
   const [lo, setLo] = useState('')
   const [hi, setHi] = useState('')
-  const open = () => { setLo(String(now.min)); setHi(String(now.max)); setEditing(true) }
+  // the override this editor opened on: a reload while it is open (another save) must not move it, or a draft made
+  // against the old count would pass the server's conflict check against the new one
+  const [base, setBase] = useState<{ expectedMin: number | null; expectedMax: number | null }>({ expectedMin: null, expectedMax: null })
+  const open = () => {
+    setLo(String(now.min)); setHi(String(now.max))
+    setBase({ expectedMin: set?.min ?? null, expectedMax: set?.max ?? null })
+    setEditing(true)
+  }
   const min = Number(lo), max = Number(hi === '' ? lo : hi)
   const valid = Number.isInteger(min) && Number.isInteger(max) && min >= 1 && max >= min && max <= maxKills
   const expected = { expectedMin: set?.min ?? null, expectedMax: set?.max ?? null }
   const save = async () => {
     if (!valid) return
-    if (await send('/api/zonecontrol/bounties/kills', { wcid: w.wcid, min, max, ...expected })) setEditing(false)
+    if (await send('/api/zonecontrol/bounties/kills', { wcid: w.wcid, min, max, ...base })) setEditing(false)
   }
 
   if (editing)
