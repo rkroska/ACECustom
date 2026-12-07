@@ -1,3 +1,8 @@
+using System;
+
+using ACE.Entity.Enum.Properties;
+using ACE.Server.Entity;
+using ACE.Server.Managers.WeaponScaling;
 using ACE.Server.WorldObjects;
 
 namespace ACE.Server.Managers.ZoneControl
@@ -30,6 +35,29 @@ namespace ACE.Server.Managers.ZoneControl
                 return false;
 
             return Blocks(TierHitGate.RewardTier(player), max);
+        }
+
+        /// <summary>
+        /// The live rule for a player who may be offline (an allegiance patron): an online player reads as above; an offline one
+        /// is read from the stored record, with the same counts RewardTier uses (Creature.EffectiveCilCounts plus Enlightenment).
+        /// </summary>
+        public static bool BlocksBanking(IPlayer player)
+        {
+            if (player is Player online)
+                return BlocksBanking(online);
+
+            var max = ServerConfig.zc_lum_bank_max_tier.Value;
+            if (max <= 0 || player == null)
+                return false;
+
+            return Blocks(StoredRewardTier(player.GetProperty, player.GetProperty(PropertyInt.Enlightenment) ?? 0, WeaponScalingManager.Current.Tiers), max);
+        }
+
+        /// <summary>RewardTier from stored properties (an offline character): the same ladder and counts as TierHitGate.RewardTier.</summary>
+        public static int StoredRewardTier(Func<PropertyInt64, long?> get, int enlightenment, System.Collections.Generic.IEnumerable<WeaponScalingTier> rows)
+        {
+            var (creature, item, life) = Creature.EffectiveCilCounts(get);
+            return TierHitGate.HighestTier(creature, item, life, rows, enlightenment);
         }
 
         /// <summary>The cap as players see it, for chat lines: "T15".</summary>

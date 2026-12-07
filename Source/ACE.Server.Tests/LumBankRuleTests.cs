@@ -59,5 +59,23 @@ namespace ACE.Server.Tests
             Assert.IsTrue(LumBankRule.Blocks(t16AugsEnl325, 15), "T16 augs, ENL 325: does not bank");
             Assert.IsFalse(LumBankRule.Blocks(t16AugsEnl300, 15), "T16 augs short of ENL 325: still T15, banks");
         }
+
+        /// <summary>An offline patron (allegiance pass-up) is read from stored properties: same tier as a loaded player.</summary>
+        [TestMethod]
+        public void Offline_record_reads_the_same_tier()
+        {
+            var rows = WeaponScalingManager.BuildDefaults().Tiers;
+            var t16 = new System.Collections.Generic.Dictionary<ACE.Entity.Enum.Properties.PropertyInt64, long>
+            {
+                [ACE.Entity.Enum.Properties.PropertyInt64.LumAugCreatureCount] = 6500,
+                [ACE.Entity.Enum.Properties.PropertyInt64.LumAugItemCount] = 4500,
+                [ACE.Entity.Enum.Properties.PropertyInt64.LumAugLifeCount] = 4500,
+            };
+            long? Get(ACE.Entity.Enum.Properties.PropertyInt64 p) => t16.TryGetValue(p, out var v) ? v : null;
+
+            Assert.AreEqual(16, LumBankRule.StoredRewardTier(Get, 325, rows));
+            Assert.AreEqual(15, LumBankRule.StoredRewardTier(Get, 300, rows));
+            Assert.AreEqual(0, LumBankRule.StoredRewardTier(_ => null, 0, rows), "an empty record is below T11");
+        }
     }
 }
