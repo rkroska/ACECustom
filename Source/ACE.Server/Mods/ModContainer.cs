@@ -57,6 +57,9 @@ namespace ACE.Server.Mods
         private volatile bool _cleanupFailed;
         // Set once any Dispose throws.  A later Dispose may do nothing, so success then proves nothing was removed
         private bool _disposeFailed;
+
+        /// <summary>True once this instance's Stop/Dispose failed; the container then refuses to enable another instance.</summary>
+        public bool DisposeFailed => _disposeFailed;
         private WeakReference _releasedAssembly;
         private volatile bool _isUnloaded;
 
@@ -124,7 +127,7 @@ namespace ACE.Server.Mods
             // A failed Dispose may have left handlers installed; a second instance would run beside them
             if (_disposeFailed)
             {
-                log.Error($"Not enabling {FolderName}: its previous instance failed to dispose. Use /mod find to load a fresh copy, or restart the server.");
+                log.Error($"Not enabling {FolderName}: its previous instance failed to dispose. Restart the server.");
                 return;
             }
             if (Status == ModStatus.LoadFailure)
@@ -187,7 +190,14 @@ namespace ACE.Server.Mods
 
         private void DisableLocked()
         {
-            if (Status != ModStatus.Active || _disabling)
+            if (_disabling)
+            {
+                // A Stop that fails is answered by BasicMod calling back into Disable instead of rethrowing, so a
+                // disable arriving mid-dispose means the cleanup failed: keep the re-enable barrier up
+                _disposeFailed = true;
+                return;
+            }
+            if (Status != ModStatus.Active)
                 return;
 
             _disabling = true;

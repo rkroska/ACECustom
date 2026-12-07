@@ -34,14 +34,28 @@ namespace ACE.Server.Tests
             }
         }
 
+        // BasicMod catches a failing Stop itself and only calls back into Disable, never rethrowing
+        private sealed class SwallowingMod : IHarmonyMod
+        {
+            public string Path;
+            public int Disposes;
+
+            public void Initialize() { }
+
+            public void Dispose()
+            {
+                Disposes++;
+                ModManager.DisableModByPath(Path);
+            }
+        }
+
         private static MasterConfiguration _savedConfig;
 
         [ClassCleanup]
         public static void ClassCleanup()
         {
-            // ConfigManager.Config has no public setter
-            if (_savedConfig != null)
-                ConfigManager.Initialize(_savedConfig);
+            // ConfigManager.Config has no public setter; Initialize accepts the original value even when it was null
+            ConfigManager.Initialize(_savedConfig);
         }
 
         [ClassInitialize]
@@ -73,7 +87,8 @@ namespace ACE.Server.Tests
                 Assert.AreEqual(ModStatus.Inactive, container.Status);
                 Assert.IsNull(container.Instance);
 
-                // a failed dispose must not be followed by a second instance
+                // a failed dispose must keep the re-enable barrier up, and Enable must not recreate an instance
+                Assert.IsTrue(container.DisposeFailed);
                 container.Enable();
                 Assert.AreNotEqual(ModStatus.Active, container.Status);
             }
@@ -81,6 +96,40 @@ namespace ACE.Server.Tests
             {
                 ModManager.Mods = saved;
             }
+        }
+
+        [TestMethod]
+        public void DisableWhoseStopFailureOnlyCallsBackStillBlocksReEnable()
+        {
+            var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "ReentrySwallowMod");
+            var mod = new SwallowingMod { Path = path };
+            var container = new ModContainer { FolderPath = path, Instance = mod, Status = ModStatus.Active };
+
+            var saved = ModManager.Mods;
+            ModManager.Mods = new List<ModContainer> { container };
+            try
+            {
+                container.Disable();
+
+                Assert.AreEqual(1, mod.Disposes);
+                Assert.AreEqual(ModStatus.Inactive, container.Status);
+                Assert.IsTrue(container.DisposeFailed);
+
+                // a mod that stops cleanly and never calls back does not set the barrier
+                var clean = new ModContainer { FolderPath = path, Instance = new CleanMod(), Status = ModStatus.Active };
+                clean.Disable();
+                Assert.IsFalse(clean.DisposeFailed);
+            }
+            finally
+            {
+                ModManager.Mods = saved;
+            }
+        }
+
+        private sealed class CleanMod : IHarmonyMod
+        {
+            public void Initialize() { }
+            public void Dispose() { }
         }
     }
 }
