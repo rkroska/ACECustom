@@ -152,16 +152,22 @@ function TierChecker({ data }: { data: TierGuideData }) {
   const [attempt, setAttempt] = useState(0)
   const myChars = useMyCharacters()
   const [picked, setPicked] = useState<number | null>(null)
+  // a character's numbers are never saved in the browser, only what the player typed
+  const typed = useRef(form)
   const pick = (guid: number | null) => {
     setPicked(guid)
     const c = myChars.find(x => x.guid === guid)
     if (c) setForm({ creature: String(c.creature), item: String(c.item), life: String(c.life), enlightenment: String(c.enlightenment) })
+    else setForm(typed.current)
   }
   const filled = ['creature', 'item', 'life'].some(k => (form[k] ?? '') !== '')
 
   useEffect(() => {
     // saved even when cleared, so an emptied form stays empty
-    try { localStorage.setItem('t11guide.check', JSON.stringify(form)) } catch { /* private mode */ }
+    if (picked == null) {
+      typed.current = form
+      try { localStorage.setItem('t11guide.check', JSON.stringify(form)) } catch { /* private mode */ }
+    }
     setResult(null)
     setStatus(filled ? 'loading' : 'idle')
     if (!filled) return
@@ -174,6 +180,7 @@ function TierChecker({ data }: { data: TierGuideData }) {
         .catch(() => { if (!cancelled) setStatus('error') })
     }, 250)
     return () => { cancelled = true; clearTimeout(t) }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [form, filled, attempt])
 
   const field = (key: string, label: string) => (
@@ -278,13 +285,16 @@ function Guide({ data }: { data: TierGuideData }) {
   const go = (p: Page) => {
     setPage(p)
     // the page scrolls inside its own container, so bring the step bar back into view
-    requestAnimationFrame(() => top.current?.scrollIntoView({ block: 'start' }))
+    requestAnimationFrame(() => {
+      top.current?.scrollIntoView({ block: 'start' })
+      top.current?.focus({ preventScroll: true })
+    })
   }
   const stepIndex = typeof page === 'number' ? page : -1
 
   return (
     <NavContext.Provider value={go}>
-      <div ref={top} className="scroll-mt-4" />
+      <div ref={top} tabIndex={-1} aria-label="Guide content" className="scroll-mt-4 outline-none" />
       <Stepper page={page} go={go} />
 
       {page === 'start' && <StartHere data={data} />}
@@ -773,8 +783,8 @@ function StepThree({ data }: { data: TierGuideData }) {
         <p className="text-amber-200">The T{t1.tier} hunting zone is not open yet, so a portal gem has nowhere to take you. Check back here when it opens.</p>
       )}
       <p>A portal gem takes you into a tier's hunting area. Only the envoy gives them: they never drop from monsters, and nobody else can use yours. Lost yours? Talk to the envoy again.</p>
-      <Do>Open your pack and use the portal gem.</Do>
-      <Worked>You are standing on the Tou-Tou beach again, but the monsters are much tougher. This is the T{t1.tier} zone: the same map, a harder copy.</Worked>
+      {t1.hasZone && <Do>Open your pack and use the portal gem.</Do>}
+      {t1.hasZone && <Worked>You are standing on the Tou-Tou beach again, but the monsters are much tougher. This is the T{t1.tier} zone: the same map, a harder copy.</Worked>}
       {data.features.hitGate && (
         <Warning>If even one of your three aug numbers is too low for a tier, every attack you make there misses. The game tells you which aug is short. Leave, raise it, and come back.</Warning>
       )}
