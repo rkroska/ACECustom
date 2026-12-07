@@ -164,6 +164,9 @@ WHERE NOT EXISTS (SELECT 1 FROM `config_enlightenment_tier` LIMIT 1)";
 
         public static string GetLoadStatus() => _lastLoadDetail;
 
+        /// <summary>The active tier rows, lowest band first (read-only snapshot; for display, e.g. the portal recipe guide).</summary>
+        public static IReadOnlyList<EnlightenmentTierSnapshot> GetTiers() => _tiers.OrderBy(t => t.MinTargetEnl).ToList();
+
         /// <summary>
         /// Resolves the tier for target enlightenment T. When multiple rows would match (e.g. a misconfigured
         /// band with <c>max_target_enl</c> NULL that is not the final row), the row with the greatest
@@ -346,7 +349,7 @@ WHERE NOT EXISTS (SELECT 1 FROM `config_enlightenment_tier` LIMIT 1)";
             QuestStamp = string.IsNullOrWhiteSpace(questStamp) ? null : questStamp.Trim();
             QuestStamps = QuestStamp == null
                 ? Array.Empty<string>()
-                : QuestStamp.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                : Array.AsReadOnly(QuestStamp.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
             QuestFailureMessage = string.IsNullOrWhiteSpace(questFailureMessage) ? null : questFailureMessage.Trim();
         }
 

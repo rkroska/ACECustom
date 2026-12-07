@@ -230,6 +230,22 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
+        /// Runs a read-modify-write of a setting while no save or reload pass is running, so a reload that read the
+        /// database earlier can't put the old value back. False, without running it, when a pass holds on for 2 s.
+        /// </summary>
+        public static bool TryChange(Action change)
+        {
+            if (!System.Threading.Monitor.TryEnter(FlushLock, TimeSpan.FromSeconds(2)))
+                return false;
+            try
+            {
+                change();
+                return true;
+            }
+            finally { System.Threading.Monitor.Exit(FlushLock); }
+        }
+
+        /// <summary>
         /// For an admin command (often on the world thread): write the queued rows now. It waits at most 2 s for a pass that is
         /// already running (the property worker's) instead of queueing behind it; its own write is synchronous, as it always
         /// was. Returns true only when THIS key has really been written; false = not saved yet (the write failed, or the
@@ -831,6 +847,7 @@ namespace ACE.Server.Managers
         public static ConfigProperty<bool> pet_maturity_enabled { get; private set; } = new(true, "If TRUE, bred pet essences are born juvenile: smaller, weaker, unable to breed, and grow by kills. Existing essences are unaffected.");
         public static ConfigProperty<long> pet_maturity_kills_required { get; private set; } = new(300, "Kills a juvenile needs to reach adulthood. Only creatures at or above the essence tier count.");
         public static ConfigProperty<long> pet_maturity_stages { get; private set; } = new(5, "Growth stages between birth and adulthood; each stage steps size and strength toward adult.");
+        public static ConfigProperty<string> recipe_guide_hidden_wcids { get; private set; } = new("", "RECIPES PAGE: item ids (weenie class ids) hidden from players on the portal Recipes page, separated by commas or spaces. Admins tick 'Hide from players' on the page to change it; a hidden item drops out of search, quick picks and the enlightenment ladder, along with every recipe that needs it or makes only it (a turn-in with other rewards is listed without it). Applies live.");
         public static ConfigProperty<string> pet_maturity_stage_names { get; private set; } = new("Newborn,Whelp,Juvenile,Adolescent,Young Adult", "Comma-separated growth stage names, first = newborn. Used in the pet's name, growth messages and the ID panel. Missing entries fall back to 'Stage N'.");
         public static ConfigProperty<double> pet_maturity_min_damage_share { get; private set; } = new(0.10, "Fraction of a creature's health the juvenile must have dealt for the kill to count (0.10 = 10%).");
         public static ConfigProperty<double> pet_maturity_juvenile_scale { get; private set; } = new(0.5, "Size of a stage-1 juvenile relative to adult (0.5 = half size). Grows per stage.");
@@ -1230,9 +1247,11 @@ namespace ACE.Server.Managers
         public static ConfigProperty<bool> zc_low_tier_item_spell_resist { get; private set; } = new(true, "T11+ LOW-TIER PROC RESIST (owner 2026-10-06): when TRUE a monster Zone Control governs at variation 11+ ALWAYS resists a harmful PROC from gear below T11 - weapon Cast on Strike, jewelry and cloak procs. Hand-casts (any wand, bare hands) and gems are never affected. Shows the normal resist message; Overpower cannot land it. T11+ gear (ZcTier or WeaponAugScaleTier >= 11) lands normally; aetheria surges are exempt (no T11 aetheria exists). Retail variations never affected. See TierHitGate.BlockLowTierCast.");
         public static ConfigProperty<bool> zc_tier_hit_gate_enabled { get; private set; } = new(true, "T11+ HIT GATE: when TRUE a player's melee, missile and spell attacks MISS OUTRIGHT against a monster at variation 11+ unless their augmentation counters meet that tier's requirement (WeaponScalingTier MinWieldCreature / MinWieldAugs / MinWieldLife; the attack skills are never asked). All-or-nothing, no partial damage. Player -> monster only; monsters are never gated. Retail variations are never affected. Defaults TRUE since 2026-09-01 (owner): per-tier tuning depends on it - the gate, not the stat curve, is what guarantees a player cannot fight a tier they have not earned, so monster scaling only has to stay consistent with the aug ladder rather than track measured player power. Gates ONLY monsters Zone Control actually governs (ResolveForCreature), so ExemptFromZoneScaling still opts a vendor or quest NPC out.");
 
-        // T11+ SET PIECES: how often a dropped armour piece gets an equipment set (EquipmentSetChance.RollsT11Set).
-        public static ConfigProperty<double> zc_set_piece_chance { get; private set; } = new(0.34, "T11+ LOOT: chance (0 to 1) that a dropped armour piece which can carry an equipment set gets one. 0.34 = 34 pct, the old fixed rate. 0 = no new set pieces, 1 = every eligible piece. Changes nothing else about the drop, and nothing below T11. Read when the item drops; items already dropped do not change. A loot profile whose quality mod is above 1 minus this value always gives a set.");
+        // SET PIECES: how often a dropped armour piece gets an equipment set (EquipmentSetChance.RollsSetPiece). T7/T8 keep the retail table.
+        public static ConfigProperty<double> zc_set_piece_chance_t9 { get; private set; } = new(0.50, "T9 LOOT: chance (0 to 1) that a dropped armour piece which can carry an equipment set gets one. 0.50 = 50 pct (before 2026-12-05 almost every T9 piece had a set: T9 profiles skipped the miss). 0 = no new set pieces, 1 = every eligible piece. Read when the item drops; items already dropped do not change. The loot profile's quality mod does not change it.");
 
+        public static ConfigProperty<double> zc_set_piece_chance_t10 { get; private set; } = new(0.40, "T10 LOOT: chance (0 to 1) that a dropped armour piece which can carry an equipment set gets one. 0.40 = 40 pct (before 2026-12-05 about 46 pct: some T10 profiles always gave a set). 0 = no new set pieces, 1 = every eligible piece. Read when the item drops; items already dropped do not change. The loot profile's quality mod does not change it.");
+        public static ConfigProperty<double> zc_set_piece_chance { get; private set; } = new(0.34, "T11+ LOOT: chance (0 to 1) that a dropped armour piece which can carry an equipment set gets one. 0.34 = 34 pct (the default; set it live, for example 0.25). 0 = no new set pieces, 1 = every eligible piece. Changes nothing else about the drop. Read when the item drops; items already dropped do not change. The loot profile's quality mod does not change it (before 2026-12-05 a profile with quality above the miss share always gave a set).");
         // T11+ RARES (owner 2026-10-08). A T11+ kill can upgrade ONE item of its own loot to a rare - no new item class. Two tiers, each
         // with its own odds; 0 = that tier is off, which is how both ship. All five are read live on every eligible kill, so a rate can
         // be tuned from the audit log without a restart. The odds were set from 20 characters farming around the clock at 300 kills an
@@ -1373,6 +1392,12 @@ namespace ACE.Server.Managers
 
         // Connection History (portal page): why each connection ended, in plain words, for the player to look up
         public static ConfigProperty<bool> connection_history_enabled { get; private set; } = new(true, "Record why each connection ended (and stuck-loading rescues and server starts) in the shard table connection_event, shown to players on the portal's Connection History page. Read at startup. Use /modifybool connection_history_enabled <true|false>.");
+        public static ConfigProperty<bool> connection_check_enabled { get; private set; } = new(false, "Connection History: offer the downloadable connection check (one-time links, one report per link, kept in memory). Also needs connection_check_exe_path and connection_check_exe_sha256, and an HTTPS portal. Use /modifybool connection_check_enabled <true|false>.");
+        public static ConfigProperty<string> connection_check_exe_path { get; private set; } = new("", "Connection History: full path on the server of the released LeaftideCheck.exe from github.com/Schneebs/LeaftideConnectionCheck. It is only served to download, never run. Use /modifystring connection_check_exe_path <path>.");
+        public static ConfigProperty<string> connection_check_exe_sha256 { get; private set; } = new("", "Connection History: the SHA-256 published with that release. The file is offered only if it matches. Use /modifystring connection_check_exe_sha256 <hash>.");
+        public static ConfigProperty<bool> connection_test_stun_enabled { get; private set; } = new(false, "Connection History troubleshooter: answer STUN binding requests on connection_test_stun_port so the portal's browser check can tell whether game-style (UDP) traffic gets out of a player's network. Answer-only, rate-limited, no sessions. The port must be open in the host firewall. It starts with the server when this is true, and applies live: the responder starts or stops on the next Connection History page load. Use /modifybool connection_test_stun_enabled <true|false>.");
+        public static ConfigProperty<long> connection_test_stun_port { get; private set; } = new(9050, "Connection History troubleshooter: UDP port for the STUN responder (connection_test_stun_enabled). Applies on the next Connection History page load. Use /modifylong connection_test_stun_port <port>.");
+        public static ConfigProperty<string> connection_test_stun_host { get; private set; } = new("", "Connection History troubleshooter: host name or address the browser sends its STUN test to. Empty = the host the portal was opened on; set it to the game server's public name when the portal is served through a proxy or CDN that doesn't carry UDP. Applies live. Use /modifystring connection_test_stun_host <host>.");
         public static ConfigProperty<long> connection_history_retention_days { get; private set; } = new(14, "Connection History: days of connection_event rows kept; older rows are pruned once a day. Use /modifylong connection_history_retention_days <days>.");
         public static ConfigProperty<long> discord_audit_level { get; private set; } = new(1, "Controls Admin Audit logs. 0=None, 1=Info (Bans/Kicks), 2=Verbose (All commands).");
         public static ConfigProperty<long> discord_broadcast_level { get; private set; } = new(1, "Controls World Broadcasts. 0=None, 1=Info (@broadcast/@event), 2=Verbose.");
