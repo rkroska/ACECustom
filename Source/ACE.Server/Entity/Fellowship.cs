@@ -69,6 +69,10 @@ namespace ACE.Server.Entity
         /// <summary>The server leads this fellowship (an Auto Fellow area's): no player has leader powers, whoever the client shows.</summary>
         public bool IsServerLed => ZoneKey != null;
 
+        private static int _lastGameKey;
+        /// <summary>This fellowship's own id, never 0, for per-fellowship state (blackjack): unlike the leader guid it never changes.</summary>
+        public uint GameKey { get; } = (uint)System.Threading.Interlocked.Increment(ref _lastGameKey);
+
         /// <summary>
         /// The member an area fellowship shows as leader: the current one while still a member, else the lowest member guid, and
         /// the current value when there is no member at all.

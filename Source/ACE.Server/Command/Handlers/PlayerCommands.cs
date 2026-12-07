@@ -3882,7 +3882,7 @@ namespace ACE.Server.Command.Handlers
          // Fellowship Blackjack Game Code
          public class FellowshipBlackjackGame
          {
-             public uint FellowshipLeaderGuid { get; set; }
+             public uint FellowshipKey { get; set; }   // Fellowship.GameKey: the leader can change mid-game
              public List<Player> Players { get; set; }
              public Dictionary<Player, List<List<(int cardValue, CardSuit suit)>>> PlayerHands { get; set; } // Multiple hands per player
              public Dictionary<Player, List<List<int>>> PlayerItems { get; set; } // Multiple item lists per player
@@ -3900,9 +3900,9 @@ namespace ACE.Server.Command.Handlers
 
 
 
-             public FellowshipBlackjackGame(uint fellowshipLeaderGuid, List<Player> players, Dictionary<Player, long> playerBets)
+             public FellowshipBlackjackGame(uint fellowshipKey, List<Player> players, Dictionary<Player, long> playerBets)
              {
-                 FellowshipLeaderGuid = fellowshipLeaderGuid;
+                 FellowshipKey = fellowshipKey;
                  Players = players;
                  PlayerHands = new Dictionary<Player, List<List<(int cardValue, CardSuit suit)>>>();
                  PlayerItems = new Dictionary<Player, List<List<int>>>();
@@ -3985,14 +3985,14 @@ namespace ACE.Server.Command.Handlers
                  }
 
                  var fellowship = session.Player.Fellowship;
-                 uint fellowshipId = fellowship.FellowshipLeaderGuid;
+                 uint fellowshipId = fellowship.GameKey;
 
                  // Check if the game has already started (cards dealt and gameplay is ongoing)
                  if (activeFellowshipBlackjackGames.TryGetValue(fellowshipId, out FellowshipBlackjackGame existingGame))
                  {
                      if (existingGame.Players.Count == fellowship.FellowshipMembers.Count)
                      {
-                         Console.WriteLine($"[DEBUG] Game already in progress for fellowship leader: {fellowshipId}");
+                         Console.WriteLine($"[DEBUG] Game already in progress for fellowship: {fellowshipId}");
                          session.Network.EnqueueSend(new GameMessageSystemChat("A blackjack game is currently in progress and cannot be joined.", ChatMessageType.System));
                          return;
                      }
@@ -4016,7 +4016,7 @@ namespace ACE.Server.Command.Handlers
                      // Create a new game if one does not exist
                      game = new FellowshipBlackjackGame(fellowshipId, new List<Player>(), new Dictionary<Player, long>());
                      activeFellowshipBlackjackGames[fellowshipId] = game;
-                     Console.WriteLine($"[DEBUG] New game created for fellowship leader: {fellowshipId}");
+                     Console.WriteLine($"[DEBUG] New game created for fellowship: {fellowshipId}");
                  }
 
                  if (!game.Players.Contains(session.Player))
@@ -4268,7 +4268,11 @@ namespace ACE.Server.Command.Handlers
              [CommandHandler("fhit", AccessLevel.Player, CommandHandlerFlag.RequiresWorld, "Hit a card in blackjack", "")]
              public static void HandleFellowshipHitCommand(Session session, params string[] parameters)
              {
-                 var game = activeFellowshipBlackjackGames[session.Player.Fellowship.FellowshipLeaderGuid];
+                 if (!activeFellowshipBlackjackGames.TryGetValue(session.Player.Fellowship?.GameKey ?? 0, out var game))
+                 {
+                     session.Network.EnqueueSend(new GameMessageSystemChat("You are not currently in a blackjack game.", ChatMessageType.Broadcast));
+                     return;
+                 }
                  Console.WriteLine($"[DEBUG] Handling hit command for {session.Player.Name}");
 
                  if (game.GetCurrentPlayer() != session.Player)
@@ -4299,7 +4303,7 @@ namespace ACE.Server.Command.Handlers
              [CommandHandler("fstand", AccessLevel.Player, CommandHandlerFlag.RequiresWorld, "Stand in fellowship blackjack", "")]
              public static void HandleFellowshipStandCommand(Session session, params string[] parameters)
              {
-                 if (!activeFellowshipBlackjackGames.TryGetValue(session.Player.Fellowship.FellowshipLeaderGuid, out var game))
+                 if (!activeFellowshipBlackjackGames.TryGetValue(session.Player.Fellowship?.GameKey ?? 0, out var game))
                  {
                      session.Network.EnqueueSend(new GameMessageSystemChat("You are not currently in a blackjack game.", ChatMessageType.Broadcast));
                      Console.WriteLine("[DEBUG] Player not in game");
@@ -4341,7 +4345,7 @@ namespace ACE.Server.Command.Handlers
              [CommandHandler("fdouble", AccessLevel.Player, CommandHandlerFlag.RequiresWorld, "Double down in fellowship blackjack", "")]
              public static void HandleFellowshipDoubleDownCommand(Session session, params string[] parameters)
              {
-                 if (!activeFellowshipBlackjackGames.TryGetValue(session.Player.Fellowship.FellowshipLeaderGuid, out var game))
+                 if (!activeFellowshipBlackjackGames.TryGetValue(session.Player.Fellowship?.GameKey ?? 0, out var game))
                  {
                      session.Network.EnqueueSend(new GameMessageSystemChat("You are not currently in a blackjack game.", ChatMessageType.Combat));
                      return;
@@ -4397,7 +4401,7 @@ namespace ACE.Server.Command.Handlers
              [CommandHandler("fsplit", AccessLevel.Player, CommandHandlerFlag.RequiresWorld, "Split your hand in fellowship blackjack", "")]
              public static void HandleFellowshipSplitCommand(Session session, params string[] parameters)
              {
-                 if (!activeFellowshipBlackjackGames.TryGetValue(session.Player.Fellowship.FellowshipLeaderGuid, out var game))
+                 if (!activeFellowshipBlackjackGames.TryGetValue(session.Player.Fellowship?.GameKey ?? 0, out var game))
                  {
                      session.Network.EnqueueSend(new GameMessageSystemChat("You are not currently in a blackjack game.", ChatMessageType.Combat));
                      return;
@@ -4595,7 +4599,7 @@ namespace ACE.Server.Command.Handlers
              // Reset dealt cards when a game ends
              private static void EndBlackjackGame(FellowshipBlackjackGame game)
              {
-                 Console.WriteLine($"[DEBUG] Attempting to end game for fellowship leader: {game.FellowshipLeaderGuid}");
+                 Console.WriteLine($"[DEBUG] Attempting to end game for fellowship: {game.FellowshipKey}");
                  if (game.GameEnded)
                  {
                      Console.WriteLine("[DEBUG] Game already marked as ended, returning.");
@@ -4619,7 +4623,7 @@ namespace ACE.Server.Command.Handlers
                      player.Session.Network.EnqueueSend(new GameMessageSystemChat("The blackjack game has ended, and the cards have been removed from your inventory.", ChatMessageType.Broadcast));
                  }
 
-                 activeFellowshipBlackjackGames.Remove(game.FellowshipLeaderGuid);
+                 activeFellowshipBlackjackGames.Remove(game.FellowshipKey);
                  game.DealtCards.Clear();
                  Console.WriteLine("[DEBUG] Active game removed and dealt cards cleared.");
              }
