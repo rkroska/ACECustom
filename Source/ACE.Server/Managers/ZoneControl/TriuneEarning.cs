@@ -1227,7 +1227,7 @@ namespace ACE.Server.Managers.ZoneControl
                 values[PropertyInt64.AugHuntSchoolsPastBands] = skillsGrow ? KillsPer(SkillChancePastBands(cfg, row))
                     : rollsPast ? ToWire(AugRoll.SkillOnlyOddsFor(cfg, row, false, double.PositiveInfinity)) : 0;
                 var stored = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
-                values[PropertyInt64.AugHuntWeekResetAt] = ToUnix(NextResetUtc(cfg, kills > 0 ? stored : 0, DateTime.UtcNow));
+                values[PropertyInt64.AugHuntWeekResetAt] = ToUnix(NextResetUtc(cfg, stored, DateTime.UtcNow));
                 // whole kills: a band end of 5.25 means kill 6 is the last at that band's odds (OddsFor reads kills BEFORE < end)
                 values[PropertyInt64.AugHuntBand1Kills] = on && !roll ? ToWire(Math.Ceiling(Band1Kills(row))) : 0;
                 values[PropertyInt64.AugHuntBand2Kills] = on && !roll ? ToWire(Math.Ceiling(Band1Kills(row) + Band2Kills(row))) : 0;
@@ -1270,10 +1270,14 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>
         /// The next moment this player's count really starts again: the next boundary that is a new week for their stored start
         /// (after an admin moves the reset, the first new boundary can be too soon - IsNewWeek - and the one after it is theirs).
-        /// <paramref name="storedStart"/> 0 = the server's next boundary.
+        /// <paramref name="storedStart"/> 0 = the server's next boundary. Callers pass the stored start even when the shown count is
+        /// 0 (a tier rise zeroes the count, not the week); an old start is a new week at once and changes nothing.
         /// </summary>
         public static DateTime NextResetUtc(Config cfg, long storedStart, DateTime utcNow)
         {
+            // a start that is no week any more (WeekKills' rule: a week or more from this week's start, either way) counts as none
+            if (storedStart > 0 && IsNewWeek(storedStart, ToUnix(WeekStartUtc(cfg, utcNow))))
+                storedStart = 0;
             var next = NextWeekStartUtc(cfg, utcNow);
             for (var i = 0; i < 3 && storedStart > 0 && !IsNewWeek(storedStart, ToUnix(next)); i++)
                 next = NextWeekStartUtc(cfg, next);
@@ -1486,7 +1490,7 @@ namespace ACE.Server.Managers.ZoneControl
                 lines.Add($"    Beyond {c2:N0} kills:   no rewards until the week resets; attack skills: "
                     + (!skillsC ? "full for this tier" : pastC ? $"the same 1 in {row.RollOdds2:N0} roll a kill" : "nothing") + Here(wkC >= c2, 0));
                 var startC = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
-                var (whenC, leftC) = NextResetParts(cfg, wkC > 0 ? startC : 0);
+                var (whenC, leftC) = NextResetParts(cfg, startC);
                 lines.Add($"  Week resets {whenC} (in {leftC}).");
                 lines.Add($"  This tier so far: {SoFarLine(player, cfg, own)}."
                     + TierEndNote(player, cfg, own));
@@ -1515,7 +1519,7 @@ namespace ACE.Server.Managers.ZoneControl
                 else
                     lines.Add($"    Beyond {r1:N0} kills:   nothing until the week resets{Here(wk >= r1, 0)}");
                 var start = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
-                var (whenR, leftR) = NextResetParts(cfg, wk > 0 ? start : 0);
+                var (whenR, leftR) = NextResetParts(cfg, start);
                 lines.Add($"  Week resets {whenR} (in {leftR}).");
                 lines.Add($"  This tier so far: {SoFarLine(player, cfg, own)}."
                     + TierEndNote(player, cfg, own));
@@ -1549,7 +1553,7 @@ namespace ACE.Server.Managers.ZoneControl
                     + Here(kills >= b2, 0));
             }
             var storedStart = player.GetProperty(PropertyInt64.TriuneWeekStart) ?? 0;
-            var (when, left) = NextResetParts(cfg, kills > 0 ? storedStart : 0);
+            var (when, left) = NextResetParts(cfg, storedStart);
             lines.Add($"  Week resets {when} (in {left}).");
 
             // each school's count against where this tier ends (owner 2026-11-22): always true, also after the own tier changed
