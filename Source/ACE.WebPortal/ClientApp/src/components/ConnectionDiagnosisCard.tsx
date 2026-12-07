@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Stethoscope, Loader, RefreshCw, CheckCircle2, AlertTriangle, Activity } from 'lucide-react'
 import { api } from '../services/api'
+import ConnectionCheckPanel from './ConnectionCheckPanel'
 
 // The "What's going on" card at the top of Connection History. The server does the diagnosis (ConnectionDiagnosis.cs:
 // a cause is named only when its evidence clearly matches, with the evidence shown); this card shows it, plus a small
@@ -234,18 +235,7 @@ export default function ConnectionDiagnosisCard() {
         </>
       )}
 
-      <p className="text-xs text-neutral-500 border-t border-neutral-800 pt-3">
-        Our downloadable connection check (coming soon) is open source:{' '}
-        <a
-          href="https://github.com/Schneebs/LeaftideConnectionCheck"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-sky-400 hover:text-sky-300 underline"
-        >
-          see its source code
-        </a>
-        .
-      </p>
+      <ConnectionCheckPanel />
     </section>
   )
 }

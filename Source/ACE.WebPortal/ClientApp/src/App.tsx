@@ -35,7 +35,9 @@ import PlayerList from './components/PlayerList'
 import CombatCalculator from './components/CombatCalculator'
 import PetBreedingCalculator from './components/PetBreedingCalculator'
 import PetGuide from './components/pet-guide/PetGuide'
+import RecipeGuide from './components/recipe-guide/RecipeGuide'
 import DressingRoomGuide from './components/dressing-room/DressingRoomGuide'
+import TierGuide from './components/t11-guide/TierGuide'
 import Bonuses from './components/Bonuses'
 import BonusesPublic from './components/BonusesPublic'
 import BeyondRetail from './components/beyond-retail/BeyondRetail'
@@ -153,13 +155,26 @@ function App() {
     );
   }
 
+  // Recipes: players look things up on their phones, so guests get it full width too.
+  const isRecipesPath = normalizedPath === '/recipes' || normalizedPath.startsWith('/recipes/');
+  if (!isAuthenticated && isRecipesPath) {
+    return (
+      <BeyondRetailPublicShell>
+        <Routes>
+          <Route path="/recipes/:wcid?" element={<RecipeGuide />} />
+          <Route path="*" element={<Navigate to="/recipes" replace />} />
+        </Routes>
+      </BeyondRetailPublicShell>
+    );
+  }
+
   // Player Tools: guests see the tools open to everyone. Managing them needs a login, so that page goes to sign-in.
   const isPlayerToolsPath = normalizedPath === '/tools' || (normalizedPath.startsWith('/tools/') && normalizedPath !== '/tools/manage');
 
   // Pages from server mods: guests see the public ones (the server only lists what this login may see).
   const isModPagePath = normalizedPath.startsWith('/mod/');
 
-  if (!isAuthenticated && (isModPagePath || normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || normalizedPath === '/active-bonuses' || isPetGuidePath || isPlayerToolsPath)) {
+  if (!isAuthenticated && (isModPagePath || normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || normalizedPath === '/t11' || normalizedPath === '/active-bonuses' || isPetGuidePath || isPlayerToolsPath)) {
     return (
       <MainLayout>
         <Routes>
@@ -171,6 +186,7 @@ function App() {
           <Route path="/tools" element={<PlayerTools />} />
           <Route path="/tools/:id" element={<PlayerToolView />} />
           <Route path="/dressing-room" element={<DressingRoomGuide />} />
+          <Route path="/t11" element={<TierGuide />} />
           <Route path="/active-bonuses" element={<BonusesPublic />} />
           <Route path="/mod/:mod/:key" element={<ModPageFrame />} />
           <Route path="*" element={<Navigate to="/map" replace />} />
@@ -466,6 +482,9 @@ function App() {
         } />
 
         <Route path="/beyond-retail" element={<BeyondRetail />} />
+
+        <Route path="/t11" element={<TierGuide />} />
+        <Route path="/recipes/:wcid?" element={<RecipeGuide />} />
 
         <Route path="/dressing-room" element={
           <ProtectedRoute pageKey="dressing-room">

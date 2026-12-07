@@ -759,21 +759,22 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
-        /// Own unfinished handshakes (BadHandshake, or NetworkTimeout, with Connected = 0) since the time that have a port,
-        /// newest first. Filtered in the query, so newer unrelated rows can't push an older failure out of a row limit.
+        /// The client ports of this account's unfinished handshakes (BadHandshake, or NetworkTimeout, with Connected = 0)
+        /// since the time: one entry per port, the ports that failed most recently first. Grouped in the query, so many
+        /// failures on one port can't push another port out before the limit.
         /// </summary>
-        public static List<Event> UnfinishedHandshakes(uint accountId, DateTime sinceUtc, int limit = 200)
+        public static List<int> UnfinishedHandshakePorts(uint accountId, DateTime sinceUtc, int limit = 3)
         {
-            var list = new List<Event>();
+            var ports = new List<int>();
             if (!hasNewColumns)
-                return list;
+                return ports;
             using var context = new ShardDbContext();
             var conn = context.Database.GetDbConnection();
             conn.Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = $@"SELECT {SelectColumns} FROM connection_event
+            cmd.CommandText = @"SELECT Port FROM connection_event
                 WHERE AccountId = @acct AND EventTime >= @since AND Connected = 0 AND Port IS NOT NULL AND Kind IN (@k, @t)
-                ORDER BY EventTime DESC LIMIT @limit";
+                GROUP BY Port ORDER BY MAX(EventTime) DESC LIMIT @limit";
             AddParam(cmd, "@acct", accountId);
             AddParam(cmd, "@since", sinceUtc);
             AddParam(cmd, "@k", "BadHandshake");
@@ -781,8 +782,8 @@ namespace ACE.Server.Managers
             AddParam(cmd, "@limit", limit);
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
-                list.Add(ReadEvent(reader));
-            return list;
+                ports.Add(Convert.ToInt32(reader.GetValue(0)));
+            return ports;
         }
 
         /// <summary>

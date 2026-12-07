@@ -230,6 +230,22 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
+        /// Runs a read-modify-write of a setting while no save or reload pass is running, so a reload that read the
+        /// database earlier can't put the old value back. False, without running it, when a pass holds on for 2 s.
+        /// </summary>
+        public static bool TryChange(Action change)
+        {
+            if (!System.Threading.Monitor.TryEnter(FlushLock, TimeSpan.FromSeconds(2)))
+                return false;
+            try
+            {
+                change();
+                return true;
+            }
+            finally { System.Threading.Monitor.Exit(FlushLock); }
+        }
+
+        /// <summary>
         /// For an admin command (often on the world thread): write the queued rows now. It waits at most 2 s for a pass that is
         /// already running (the property worker's) instead of queueing behind it; its own write is synchronous, as it always
         /// was. Returns true only when THIS key has really been written; false = not saved yet (the write failed, or the
@@ -831,6 +847,7 @@ namespace ACE.Server.Managers
         public static ConfigProperty<bool> pet_maturity_enabled { get; private set; } = new(true, "If TRUE, bred pet essences are born juvenile: smaller, weaker, unable to breed, and grow by kills. Existing essences are unaffected.");
         public static ConfigProperty<long> pet_maturity_kills_required { get; private set; } = new(300, "Kills a juvenile needs to reach adulthood. Only creatures at or above the essence tier count.");
         public static ConfigProperty<long> pet_maturity_stages { get; private set; } = new(5, "Growth stages between birth and adulthood; each stage steps size and strength toward adult.");
+        public static ConfigProperty<string> recipe_guide_hidden_wcids { get; private set; } = new("", "RECIPES PAGE: item ids (weenie class ids) hidden from players on the portal Recipes page, separated by commas or spaces. Admins tick 'Hide from players' on the page to change it; a hidden item drops out of search, quick picks and the enlightenment ladder, along with every recipe that needs it or makes only it (a turn-in with other rewards is listed without it). Applies live.");
         public static ConfigProperty<string> pet_maturity_stage_names { get; private set; } = new("Newborn,Whelp,Juvenile,Adolescent,Young Adult", "Comma-separated growth stage names, first = newborn. Used in the pet's name, growth messages and the ID panel. Missing entries fall back to 'Stage N'.");
         public static ConfigProperty<double> pet_maturity_min_damage_share { get; private set; } = new(0.10, "Fraction of a creature's health the juvenile must have dealt for the kill to count (0.10 = 10%).");
         public static ConfigProperty<double> pet_maturity_juvenile_scale { get; private set; } = new(0.5, "Size of a stage-1 juvenile relative to adult (0.5 = half size). Grows per stage.");
@@ -1370,6 +1387,9 @@ namespace ACE.Server.Managers
 
         // Connection History (portal page): why each connection ended, in plain words, for the player to look up
         public static ConfigProperty<bool> connection_history_enabled { get; private set; } = new(true, "Record why each connection ended (and stuck-loading rescues and server starts) in the shard table connection_event, shown to players on the portal's Connection History page. Read at startup. Use /modifybool connection_history_enabled <true|false>.");
+        public static ConfigProperty<bool> connection_check_enabled { get; private set; } = new(false, "Connection History: offer the downloadable connection check (one-time links, one report per link, kept in memory). Also needs connection_check_exe_path and connection_check_exe_sha256, and an HTTPS portal. Use /modifybool connection_check_enabled <true|false>.");
+        public static ConfigProperty<string> connection_check_exe_path { get; private set; } = new("", "Connection History: full path on the server of the released LeaftideCheck.exe from github.com/Schneebs/LeaftideConnectionCheck. It is only served to download, never run. Use /modifystring connection_check_exe_path <path>.");
+        public static ConfigProperty<string> connection_check_exe_sha256 { get; private set; } = new("", "Connection History: the SHA-256 published with that release. The file is offered only if it matches. Use /modifystring connection_check_exe_sha256 <hash>.");
         public static ConfigProperty<bool> connection_test_stun_enabled { get; private set; } = new(false, "Connection History troubleshooter: answer STUN binding requests on connection_test_stun_port so the portal's browser check can tell whether game-style (UDP) traffic gets out of a player's network. Answer-only, rate-limited, no sessions. The port must be open in the host firewall. It starts with the server when this is true, and applies live: the responder starts or stops on the next Connection History page load. Use /modifybool connection_test_stun_enabled <true|false>.");
         public static ConfigProperty<long> connection_test_stun_port { get; private set; } = new(9050, "Connection History troubleshooter: UDP port for the STUN responder (connection_test_stun_enabled). Applies on the next Connection History page load. Use /modifylong connection_test_stun_port <port>.");
         public static ConfigProperty<string> connection_test_stun_host { get; private set; } = new("", "Connection History troubleshooter: host name or address the browser sends its STUN test to. Empty = the host the portal was opened on; set it to the game server's public name when the portal is served through a proxy or CDN that doesn't carry UDP. Applies live. Use /modifystring connection_test_stun_host <host>.");

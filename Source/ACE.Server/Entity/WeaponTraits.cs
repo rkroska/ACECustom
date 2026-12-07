@@ -225,19 +225,19 @@ namespace ACE.Server.Entity
             return "";
         }
 
-        /// <summary>A trait in chat, like a card: "Scholar (+5% kill XP)", "Feeble, a bane (-3% damage dealt)".</summary>
+        /// <summary>A trait in chat, like a card: "Scholar (+5% kill XP)", "Feeble, a Jinx (-3% damage dealt)".</summary>
         public static string Describe(WorldObject wo, WeaponTrait trait)
         {
             var s = SettingsAt(ZoneStatResolver.TierOf(wo));
             var kills = wo?.GetProperty(PropertyInt.ZcWeaponKills) ?? 0;
-            return $"{(trait.IsBane ? trait.Name + ", a bane" : trait.Name)} ({Effect(trait, s, kills)})";
+            return $"{(trait.IsBane ? trait.Name + ", a Jinx" : trait.Name)} ({Effect(trait, s, kills)})";
         }
 
         /// <summary>The marker on a trait's appraisal line while the weapon's Zone power is suppressed where its holder stands.</summary>
         public const string OffHereMarker = " (off here)";
 
         /// <summary>The appraisal bullets for the traits on <paramref name="weapon"/>: "- Scholar: +5% kill XP",
-        /// "- Bane, Feeble: -3% damage dealt". <paramref name="locked"/> = the zone lock is on for this weapon here.</summary>
+        /// "- Jinx, Feeble: -3% damage dealt". <paramref name="locked"/> = the zone lock is on for this weapon here.</summary>
         public static List<string> AppraisalLines(WorldObject weapon, bool locked)
             => FlagsOf(weapon) == WeaponTraitFlags.None ? new List<string>() : AppraisalLines(weapon, locked, SettingsAt(ZoneStatResolver.TierOf(weapon)));
 
@@ -253,7 +253,7 @@ namespace ACE.Server.Entity
             {
                 // Chronicler's count is a fact about the weapon, so it never reads "off": only the counting pauses
                 var off = locked && t != Chronicler ? OffHereMarker : "";
-                lines.Add($"- {(t.IsBane ? "Bane, " + t.Name : t.Name)}: {Effect(t, s, kills)}{off}");
+                lines.Add($"- {(t.IsBane ? "Jinx, " + t.Name : t.Name)}: {Effect(t, s, kills)}{off}");
             }
             return lines;
         }

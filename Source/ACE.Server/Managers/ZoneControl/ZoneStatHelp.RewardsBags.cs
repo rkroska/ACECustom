@@ -46,16 +46,16 @@ namespace ACE.Server.Managers.ZoneControl
             " Key properties are never touched: a weapon's Rending, Slayer and armor rend, and on armor and jewelry the rarest lines (Crit Chance, Max Health Pct, Life on Hit, Cast on Strike).";
 
         private const string StepCountNote =
-            " The count is of properties a bag can change: on a weapon its fillers and banes (not its Rending, Slayer, armor rend, "
+            " The count is of properties a bag can change: on a weapon its fillers and Jinxes (not its Rending, Slayer, armor rend, "
             + "Cast on Strike, Cleave or Split Arrows, nor Biting Strike or Crushing Blow under a Bandit Hilt); on armor and jewelry "
             + "its lines other than the rarest ones, Reinforced and the resists every piece rolls (those are protected).";
 
         private const string AddNote =
             " On a weapon the new property is a filler (Biting Strike, Crushing Blow, Shield Cleaving, Scholar, Fortunate or "
-            + "Chronicler) or, bag_bane_chance of the time, a bane (Impoverished, Unlucky, Feeble or Vulnerable); never a Slayer "
+            + "Chronicler) or, bag_bane_chance of the time, a Jinx (Impoverished, Unlucky, Feeble or Vulnerable); never a Slayer "
             + "or an armor rend. A missing Rending is one more thing a bag can add, where the tier Default has weapon_imbue_chance "
             + "at 1 or more, the card is on, and the weapon is not a thrown one and carries no imbue of the player's own. "
-            + "A weapon with none of these left to add is refused: a bane is never the only thing a bag "
+            + "A weapon with none of these left to add is refused: a Jinx is never the only thing a bag "
             + "can give. On armor and jewelry the new property is never one of the rarest lines.";
 
         private static readonly string[] TraitRelated =
@@ -76,7 +76,7 @@ namespace ACE.Server.Managers.ZoneControl
             {
                 Key = key,
                 Summary = "How often a bag's add on a weapon is the " + trait + " filler, compared to the other fillers.",
-                Details = "When a bag adds a property to a weapon and it is not a bane, one filler is picked by weight. Biting Strike, "
+                Details = "When a bag adds a property to a weapon and it is not a Jinx, one filler is picked by weight. Biting Strike, "
                     + "Crushing Blow and Shield Cleaving use their loot chances as weights (weapon_bite_chance, weapon_crush_chance, "
                     + "weapon_shield_cleave_chance: 0.18, 0.18 and 0.10 on live; a card with no chance set, or switched off, is never "
                     + "added). This is the weight of " + trait + ": " + effect + " " + trait + " never drops on a weapon: only a bag adds "
@@ -97,8 +97,8 @@ namespace ACE.Server.Managers.ZoneControl
             return new ZoneStatHelpEntry
             {
                 Key = key,
-                Summary = "How much the " + trait + (bane ? " bane " : " filler ") + does + ".",
-                Details = TraitNote + trait + (bane ? " is a bane: a bag's add on a weapon lands one bag_bane_chance of the time. " : " is a bag-only filler. ")
+                Summary = "How much the " + trait + (bane ? " Jinx " : " filler ") + does + ".",
+                Details = TraitNote + trait + (bane ? " is a Jinx: a bag's add on a weapon lands one bag_bane_chance of the time. " : " is a bag-only filler. ")
                     + "This number is how much it " + does + ".",
                 Shape = "A fraction: 0.05 means 5%.",
                 WhenUnset = unset,
@@ -348,10 +348,10 @@ namespace ACE.Server.Managers.ZoneControl
                 "one random property is rerolled, and if the new roll is no better the old one stays.", false, "",
                 BagRelated));
             e.Add(BagWeightEntry(ZoneStat.BagWeightRebirth, "Bag of Rebirth",
-                "every property is rerolled (a locked one stays). Each can go up or down. A weapon's traits and banes have no value to reroll and stay as they are.", false, "",
+                "every property is rerolled (a locked one stays). Each can go up or down. A weapon's traits and Jinxes have no value to reroll and stay as they are.", false, "",
                 BagRelated));
             e.Add(BagWeightEntry(ZoneStat.BagWeightLocking, "Bag of Locking",
-                "one random property is locked so that other bags will not change it. On a weapon it never locks a bane.", false, "",
+                "one random property is locked so that other bags will not change it. On a weapon it never locks a Jinx.", false, "",
                 BagRelated));
             e.Add(BagWeightEntry(ZoneStat.BagWeightVengeance, "Bag of Vengeance",
                 "a weapon's Slayer becomes the type of monster that dropped the bag. It is the only bag that gives a weapon a Slayer.", false,
@@ -520,21 +520,21 @@ namespace ACE.Server.Managers.ZoneControl
             e.Add(new ZoneStatHelpEntry
             {
                 Key = ZoneStat.BagBaneChance,
-                Summary = "The chance that a property a bag adds to a WEAPON is a bane instead of a filler.",
+                Summary = "The chance that a property a bag adds to a WEAPON is a Jinx instead of a filler.",
                 Details = "Memory, Genesis, Augmentation, Alteration, Reforging and Exchange add properties. On a weapon each add rolls "
-                    + "this chance first: on a hit the new property is one of the banes the weapon does not have yet (Impoverished, "
+                    + "this chance first: on a hit the new property is one of the Jinxes the weapon does not have yet (Impoverished, "
                     + "Unlucky, Feeble, Vulnerable, each equally likely); otherwise it is a filler picked by weight. A weapon that "
-                    + "already has all four gets a filler, whatever the chance. A bane uses a "
-                    + "property slot until a bag removes it (Forgetfulness, Exchange, Emptiness, Alteration, Reforging). Banes never "
+                    + "already has all four gets a filler, whatever the chance. A Jinx uses a "
+                    + "property slot until a bag removes it (Forgetfulness, Exchange, Emptiness, Alteration, Reforging). Jinxes never "
                     + "drop, are never the only thing a bag can give (a weapon with nothing else left to add is refused), and armor and jewelry "
                     + "have none. " + BagUseNote,
                 Shape = "A chance from 0 to 1: 0.33 means one add in three.",
                 WhenUnset = "One in three (0.3333).",
-                Raise = "More adds are banes, so polishing a weapon's fillers takes more bags.",
-                Lower = "Fewer adds are banes. At 0 a bag never adds one; banes already on weapons stay until removed.",
+                Raise = "More adds are Jinxes, so polishing a weapon's fillers takes more bags.",
+                Lower = "Fewer adds are Jinxes. At 0 a bag never adds one; Jinxes already on weapons stay until removed.",
                 Range = "0 to 1. Below 0 is read as 0, above 1 as 1. A value that is not a real number is read as the default.",
                 Timing = ZoneStatTiming.Use,
-                Caution = "Each add rolls on its own, so an item with many free slots meets more banes. To keep high-tier weapons from "
+                Caution = "Each add rolls on its own, so an item with many free slots meets more Jinxes. To keep high-tier weapons from "
                     + "becoming a grind, set bag_bane_chance and a lower bag_bane_chance_t25 together: tiers 12 to 24 then sit on the "
                     + "straight line between the two. The T25 value does nothing while bag_bane_chance itself is unset. Only the tier "
                     + "Default is read (default 11 set bag_bane_chance ...), never a zone's own value.",
