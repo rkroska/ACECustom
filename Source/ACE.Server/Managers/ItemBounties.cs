@@ -14,6 +14,12 @@ using ACE.Server.Managers.ZoneControl;
 using ACE.Server.Network.GameMessages.Messages;
 using ACE.Server.WorldObjects;
 
+using DbBiota = ACE.Database.Models.Shard.Biota;
+using OfflinePlayer = ACE.Server.Entity.OfflinePlayer;
+using PossessedBiotas = ACE.Database.Entity.PossessedBiotas;
+using StackFold = ACE.Database.Entity.StackFold;
+using StackFoldSource = ACE.Database.Entity.StackFoldSource;
+
 namespace ACE.Server.Managers
 {
     /// <summary>
@@ -25,7 +31,10 @@ namespace ACE.Server.Managers
     /// items as they like and picks which ones are going.
     ///
     /// STACKS (owner 2026-12-04): bounty items stack to 1,000 in a pack, one set of terms per stack - bounties with another
-    /// kill count or tier keep a stack of their own ("Stacks of 1,000" below).
+    /// kill count or tier keep a stack of their own ("Stacks of 1,000" below). Every bounty weenie on live is a CraftTool
+    /// (found 2026-12-05, when only Generic ones stacked), so a bounty keeps the class of a weenie type that already is a
+    /// Stackable; and the bounties a character carries are folded into stacks in the database at its first login with this
+    /// build, before it is made from them (FoldAtLoad, "The login fold" below).
     ///
     /// REWORK 2026-11-12 (players found the jewelry confusing, and wanted no commands to remember): a bounty used to be used
     /// ON a ring or bracelet to fill an R1, R2, B1 or B2 slot, but the jewelry was only a stand-in - which ring, whether it
@@ -654,10 +663,15 @@ namespace ACE.Server.Managers
         //
         // Every bounty item stacks to MaxStack in a pack. A bounty's terms live on the item - a kill count rolled when it was
         // made, the tier of the kill it dropped from - so a stack holds bounties with ONE set of terms:
-        //   - made as a Stackable (WorldObjectFactory, StacksAsBounty): bounties are authored as plain Generic items, which ACE
-        //     can't split or merge, so the factory makes them as Stackable with MaxStackSize at least MaxStack (MakeStackable) -
-        //     new ones and the ones loaded from the database (packs, corpses, chests). No world SQL to import. A bounty with a
-        //     Unique carry limit keeps its weenie's stack size (StacksToMax), since a merge skips the carry-limit check;
+        //   - made as a stack (WorldObjectFactory, StacksAsBounty, NewStack) with MaxStackSize at least MaxStack (MakeStackable)
+        //     - new ones and the ones loaded from the database (packs, corpses, chests). A bounty authored as a plain Generic
+        //     item, which ACE can't split or merge, is made as a Stackable; one whose weenie type already is a Stackable keeps
+        //     its class: CraftTool - every bounty weenie on live, found 2026-12-05 after the first version covered only
+        //     Generic and they all stayed stacks of 1 - Gem or Stackable. No world SQL to import. A bounty with a Unique carry
+        //     limit keeps its weenie's stack size (StacksToMax), since a merge skips the carry-limit check;
+        //   - at a character's first login with this build, the bounties it carries with the same terms are folded into
+        //     stacks in the database (FoldAtLoad, item_bounty_restack_at_login): the ones carried from before they stacked
+        //     were each a stack of 1;
         //   - a merge only joins the same terms (StacksMatch), since it keeps the target's: a hard bounty merged into an easy
         //     stack would become easy. A loot or ground pickup the client aims at a stack by wcid alone goes to a carried
         //     stack that matches (FindStackFor), else into a pack with a free slot as a stack of its own; two stacks with
@@ -705,11 +719,13 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
-        /// True when WorldObjectFactory makes this weenie or biota as a Stackable bounty: a bounty that is a plain item - Generic,
-        /// as bounties are authored, or Stackable. A bounty of any other weenie type keeps its own class and doesn't stack.
+        /// True when WorldObjectFactory makes this weenie or biota as a bounty stack (NewStack): a bounty that is a plain item -
+        /// Generic, which is made as a Stackable, or a weenie type whose class already is one: CraftTool (every bounty weenie on
+        /// live, found 2026-12-05), Gem or Stackable. A bounty of any other weenie type keeps its own class and doesn't stack.
         /// </summary>
         public static bool StacksAsBounty(ACE.Entity.Models.IWeenie weenie)
-            => weenie != null && (weenie.WeenieType == WeenieType.Generic || weenie.WeenieType == WeenieType.Stackable) && IsBountyWeenie(weenie);
+            => weenie != null && (weenie.WeenieType is WeenieType.Generic or WeenieType.Stackable or WeenieType.CraftTool or WeenieType.Gem)
+                && IsBountyWeenie(weenie);
 
         /// <summary>
         /// True when bounties made from this weenie stack to at least MaxStack (MakeStackable): one made as a Stackable
@@ -731,6 +747,35 @@ namespace ACE.Server.Managers
             if (wo is Stackable && (wo.MaxStackSize ?? 1) < MaxStack && wo.Unique == null && IsBountyItem(wo))
                 wo.MaxStackSize = (ushort)MaxStack;
             return wo;
+        }
+
+        /// <summary>
+        /// The bounty stack WorldObjectFactory makes for a weenie that StacksAsBounty: an object of its own class when that
+        /// class already is a Stackable (CraftTool, Gem, Stackable), else a Stackable (Generic, which ACE can't split or
+        /// merge), with the bounty stack limit (MakeStackable). Keeping the class changes nothing else for a bounty: every use
+        /// of one goes to HandleUse before any type's own use (Player_Use).
+        /// </summary>
+        public static WorldObject NewStack(ACE.Entity.Models.Weenie weenie, ACE.Entity.ObjectGuid guid)
+        {
+            Stackable stack = weenie.WeenieType switch
+            {
+                WeenieType.CraftTool => new CraftTool(weenie, guid),
+                WeenieType.Gem => new Gem(weenie, guid),
+                _ => new Stackable(weenie, guid),
+            };
+            return MakeStackable(stack);
+        }
+
+        /// <summary>NewStack for a bounty loaded from the database: its biota keeps the weenie type it was made with.</summary>
+        public static WorldObject NewStack(ACE.Entity.Models.Biota biota)
+        {
+            Stackable stack = biota.WeenieType switch
+            {
+                WeenieType.CraftTool => new CraftTool(biota),
+                WeenieType.Gem => new Gem(biota),
+                _ => new Stackable(biota),
+            };
+            return MakeStackable(stack);
         }
 
         /// <summary>
@@ -3178,13 +3223,15 @@ namespace ACE.Server.Managers
 
         /// <summary>
         /// Login (Player.PlayerEnterWorld), BEFORE SendSelf sends the character and its pack to the client: the bounties a
-        /// player carries are given the ItemUseable of the current mode (NormalizeHeldBounties), the Bounty Tracker's stored
-        /// display is brought to the current format (RefreshStoredDisplay), and a player with bounties - going, or in the pack -
-        /// but no Bounty Ledger is given one (GiveLedgerAtLogin).
+        /// player carries are given the ItemUseable of the current mode (NormalizeHeldBounties), a character whose bounties
+        /// went through the login fold (FoldAtLoad, before it was made) is marked done and told what was folded
+        /// (NoteLoginFold), the Bounty Tracker's stored display is brought to the current format (RefreshStoredDisplay), and a
+        /// player with bounties - going, or in the pack - but no Bounty Ledger is given one (GiveLedgerAtLogin).
         /// </summary>
         public static void OnLogin(Player player)
         {
             var held = NormalizeHeldBounties(player);
+            NoteLoginFold(player);
             RefreshStoredDisplay(player);
             GiveLedgerAtLogin(player, held);
         }
@@ -3268,6 +3315,390 @@ namespace ACE.Server.Managers
             }
             return held;
         }
+
+        // -- The login fold (owner 2026-12-05) --------------------------------
+        //
+        // The bounties carried from before they stacked were each a stack of 1 - every CraftTool bounty until 2026-12-05. At a
+        // character's first login with this build, its bounties with the very same terms are folded into stacks IN THE
+        // DATABASE, before the character is made from its possessions (FoldAtLoad, from WorldManager.PlayerEnterWorld):
+        //   - planned from the rows just read (HeldStacks, PlanFold) by the rules a merge keeps: a bounty joins the first stack
+        //     before it, in the order the client shows the pack, with the same terms (TermsKey) and room for all of it;
+        //   - written in ONE transaction on the save queue (ShardDatabase.FoldStacks), after every save queued before it: each
+        //     target's size, burden and value set and the stacks folded into it deleted - only if every one is still as it was
+        //     read, else nothing changes;
+        //   - the character then made from its possessions read again, so what it carries is what the database holds (a fold
+        //     that committed is read up to FoldRereads times, then the login fails; the next one reads the folded stacks);
+        //   - marked done on the character at OnLogin (ItemBountyStacksFolded = FoldVersion), so it never runs again for it,
+        //     and the player told what was folded a few seconds later. Off with item_bounty_restack_at_login.
+
+        /// <summary>The login fold's version: a character whose ItemBountyStacksFolded is below it is folded at its next login.</summary>
+        internal const int FoldVersion = 1;
+
+        /// <summary>What a login fold did, for OnLogin: how many stacks were folded into how many (0 and 0: nothing to fold).</summary>
+        internal readonly record struct LoginFold(int Stacks, int Into);
+
+        /// <summary>What a login attempt's fold did, for that character.</summary>
+        private sealed record LoginNote(uint CharacterId, LoginFold Fold);
+
+        /// <summary>
+        /// FoldAtLoad's results by login attempt - the session that asked to enter - until that attempt's OnLogin takes its own
+        /// (TakeLoginFold), so one login never takes another's (CodeRabbit on PR #668). Held weakly: an attempt that never gets
+        /// in leaves nothing behind.
+        /// </summary>
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, LoginNote> loginFolds = new();
+
+        /// <summary>A bounty stack a character carries, as read from the database at login (HeldStacks): all a fold needs.</summary>
+        internal sealed record HeldStack(uint Id, uint Container, string Terms, int Size, int Limit, int UnitBurden, int UnitValue);
+
+        /// <summary>
+        /// Login, as the character's possessions come from the database and before the character is made from them
+        /// (WorldManager.PlayerEnterWorld): the bounties it carries with the very same terms are folded into stacks - once per
+        /// character (its ItemBountyStacksFolded below FoldVersion), when item_bounty_restack_at_login is on.
+        /// <paramref name="loginAttempt"/> is the session that asked to enter: its OnLogin takes what was done. Exactly one of
+        /// <paramref name="enterWorld"/> (with what the character is to be made from) and <paramref name="failLogin"/> is called,
+        /// once: the login fails only when, after a fold that committed, the possessions can't be read again.
+        /// </summary>
+        public static void FoldAtLoad(uint characterId, string name, object loginAttempt, OfflinePlayer offlinePlayer, PossessedBiotas possessed,
+            Action<PossessedBiotas> enterWorld, Action failLogin)
+        {
+            var due = false;
+            try
+            {
+                due = ServerConfig.item_bounty_restack_at_login.Value
+                    && (offlinePlayer?.GetProperty(PropertyInt.ItemBountyStacksFolded) ?? 0) < FoldVersion;
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[ItemBounty] fold at login for {name}: {ex}");
+            }
+
+            FoldAtLoad(due, characterId, name, loginAttempt, possessed,
+                (folds, done) => ACE.Database.DatabaseManager.Shard.FoldStacks(characterId, folds, done),
+                reread => ACE.Database.DatabaseManager.Shard.TryGetPossessedBiotasInParallel(characterId, reread),
+                enterWorld, failLogin);
+        }
+
+        /// <summary>How many times FoldAtLoad reads the possessions after a fold that committed before it fails the login.</summary>
+        internal const int FoldRereads = 3;
+
+        /// <summary>
+        /// FoldAtLoad with its database calls passed in. When <paramref name="due"/>, the fold planned from
+        /// <paramref name="possessed"/> goes to <paramref name="fold"/> (FoldStacks, on the save queue), and the character is
+        /// then made from what <paramref name="reread"/> reads (null: the read failed) - the database as it is now, folded or
+        /// not. A fold that committed is read up to FoldRereads times, and what was read before it is never used: if no read
+        /// comes back, <paramref name="failLogin"/> (the player logs in again, and that login reads the folded stacks). A fold
+        /// that didn't commit changed nothing, so a failed read falls back to <paramref name="possessed"/>. Not due, or nothing
+        /// to fold: the character is made from <paramref name="possessed"/> as it was read. Exactly one of
+        /// <paramref name="enterWorld"/> and <paramref name="failLogin"/> is called, once. Tested.
+        /// </summary>
+        internal static void FoldAtLoad(bool due, uint characterId, string name, object loginAttempt, PossessedBiotas possessed,
+            Action<IReadOnlyList<StackFold>, Action<bool>> fold, Action<Action<PossessedBiotas>> reread,
+            Action<PossessedBiotas> enterWorld, Action failLogin)
+        {
+            var finished = 0;
+            void Enter(PossessedBiotas biotas)
+            {
+                if (Interlocked.Exchange(ref finished, 1) == 0)
+                    enterWorld(biotas);
+            }
+            void Fail()
+            {
+                if (Interlocked.Exchange(ref finished, 1) == 0)
+                    failLogin?.Invoke();
+            }
+            void Note(LoginFold done)
+            {
+                if (loginAttempt != null)
+                    loginFolds.AddOrUpdate(loginAttempt, new LoginNote(characterId, done));
+            }
+
+            List<StackFold> folds;
+            try
+            {
+                if (loginAttempt != null)
+                    loginFolds.Remove(loginAttempt);   // nothing left from an earlier try of this attempt
+                if (!due)
+                {
+                    Enter(possessed);
+                    return;
+                }
+
+                folds = PlanFold(HeldStacks(characterId, possessed?.Inventory));
+                if (folds.Count == 0)
+                {
+                    Note(new LoginFold(0, 0));   // done: nothing to fold
+                    Enter(possessed);
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[ItemBounty] fold at login for {name}: {ex}");
+                Enter(possessed);
+                return;
+            }
+
+            // the character made from the possessions read again; a fold that committed is read up to FoldRereads times
+            void ReadAgain(bool committed, int tries)
+            {
+                void Got(PossessedBiotas fresh)
+                {
+                    if (fresh != null)
+                        Enter(fresh);
+                    else if (!committed)
+                    {
+                        log.Error($"[ItemBounty] fold at login for {name}: reading the possessions again failed; the fold changed nothing, so the first read is used");
+                        Enter(possessed);
+                    }
+                    else if (tries + 1 < FoldRereads)
+                    {
+                        log.Warn($"[ItemBounty] fold at login for {name}: reading the possessions again after the fold failed; trying again");
+                        ReadAgain(true, tries + 1);
+                    }
+                    else
+                    {
+                        log.Error($"[ItemBounty] fold at login for {name}: the possessions could not be read again after the fold; the login fails, and the next one reads the folded stacks");
+                        Fail();
+                    }
+                }
+
+                try
+                {
+                    reread(Got);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[ItemBounty] fold at login for {name}: {ex}");
+                    Got(null);
+                }
+            }
+
+            try
+            {
+                fold(folds, committed =>
+                {
+                    try
+                    {
+                        if (committed)
+                        {
+                            var stacks = folds.Count + folds.Sum(f => f.Sources.Count);
+                            Note(new LoginFold(stacks, folds.Count));
+                            log.Info($"[ItemBounty] login {name}: {stacks} bounty stacks with the same terms folded into {folds.Count}");
+                            foreach (var f in folds)
+                                log.Info($"[ItemBounty] login {name}: stack 0x{f.TargetId:X8} grew from {f.TargetSize} to {f.NewSize}; deleted "
+                                    + string.Join(", ", f.Sources.Select(s => $"0x{s.Id:X8} ({s.Size})")));
+                        }
+                        else
+                            log.Warn($"[ItemBounty] login {name}: the bounty fold did not commit; nothing changed, it runs again at the next login");
+                    }
+                    catch (Exception ex)
+                    {
+                        log.Error($"[ItemBounty] fold at login for {name}: {ex}");
+                    }
+
+                    ReadAgain(committed, 0);
+                });
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[ItemBounty] fold at login for {name}: the fold could not be queued; nothing changed: {ex}");
+                Enter(possessed);
+            }
+        }
+
+        /// <summary>
+        /// The bounty stacks a fold may join among <paramref name="inventory"/> - a character's possessions as read at login, not
+        /// what it wields - in the order the client shows them: the main pack's by slot, then each side pack's by slot, the
+        /// packs in the order they sit. Only in the character's own packs, only what FoldsAsBounty takes, and not a broken
+        /// stack of 0 (the merge rules refuse one). A stack's limit is the one it loads with (MakeStackable), and its burden and
+        /// value per bounty the ones Stackable.SetEphemeralValues gives it, which a merge uses (SetStackSize). Pure, tested.
+        /// </summary>
+        internal static List<HeldStack> HeldStacks(uint characterId, IEnumerable<DbBiota> inventory)
+        {
+            if (inventory == null)
+                return new List<HeldStack>();
+
+            var items = inventory.Where(b => b != null).ToList();
+
+            // the side packs in the order they sit: 1, 2, ... (the main pack is 0)
+            var packs = new Dictionary<uint, int>();
+            foreach (var pack in items.Where(b => b.WeenieType == (int)WeenieType.Container && DbIid(b, PropertyInstanceId.Container) == characterId)
+                .OrderBy(b => DbInt(b, PropertyInt.PlacementPosition) ?? 0).ThenBy(b => b.Id))
+                packs.TryAdd(pack.Id, packs.Count + 1);
+
+            var held = new List<(int Pack, int Slot, HeldStack Stack)>();
+            foreach (var b in items)
+            {
+                if (!FoldsAsBounty(b))
+                    continue;
+
+                var container = DbIid(b, PropertyInstanceId.Container) ?? 0;
+                var pack = 0;
+                if (container != characterId && !packs.TryGetValue(container, out pack))
+                    continue;   // not in the character's own packs
+
+                var size = DbInt(b, PropertyInt.StackSize) ?? 1;
+                if (size < 1)
+                    continue;
+
+                var burden = DbInt(b, PropertyInt.EncumbranceVal) ?? 0;
+                var value = DbInt(b, PropertyInt.Value) ?? 0;
+                held.Add((pack, DbInt(b, PropertyInt.PlacementPosition) ?? 0, new HeldStack(b.Id, container, TermsKey(b), size,
+                    Math.Max(DbInt(b, PropertyInt.MaxStackSize) ?? 1, MaxStack),
+                    DbInt(b, PropertyInt.StackUnitEncumbrance) ?? (size > 1 ? burden / size : burden),
+                    DbInt(b, PropertyInt.StackUnitValue) ?? (size > 1 ? value / size : value))));
+            }
+
+            return held.OrderBy(h => h.Pack).ThenBy(h => h.Slot).ThenBy(h => h.Stack.Id).Select(h => h.Stack).ToList();
+        }
+
+        /// <summary>
+        /// HeldStacks: a bounty the server makes a bounty stack from (StacksAsBounty: a bounty of a plain item type, read off its
+        /// rows as IsBountyWeenie reads a biota) that a merge may join - no Unique carry limit (a merge skips the carry-limit
+        /// check), and no expiry, neither a Lifespan nor an ItemExpirationTimestamp (IsLifespanSpent reads either): a fold would
+        /// put the ones joining on the target's clock, or take theirs away. Tested against StacksAsBounty.
+        /// </summary>
+        internal static bool FoldsAsBounty(DbBiota b)
+            => b != null && (WeenieType)b.WeenieType is WeenieType.Generic or WeenieType.Stackable or WeenieType.CraftTool or WeenieType.Gem
+                && ((DbInt(b, PropertyInt.ItemBountyKills) ?? 0) > 0 || (DbInt(b, PropertyInt.ItemBountyKillsMin) ?? 0) > 0
+                    || (DbInt(b, PropertyInt.ItemBountyKillsMax) ?? 0) > 0)
+                && DbInt(b, PropertyInt.Unique) == null && DbInt(b, PropertyInt.Lifespan) == null
+                && DbInt(b, PropertyInt.ItemExpirationTimestamp) == null;
+
+        /// <summary>
+        /// A bounty's terms as one string, read off its database rows as the item it loads as reads them - its weenie, then
+        /// every TermInts and TermStrings value, a missing one apart from any value and each text with its length - so two
+        /// bounties have the same key exactly when StacksMatch matches them (tested). PlanFold groups by it.
+        /// </summary>
+        internal static string TermsKey(DbBiota b)
+        {
+            var sb = new StringBuilder();
+            sb.Append(b.WeenieClassId.ToString(CultureInfo.InvariantCulture));
+            foreach (var p in TermInts)
+            {
+                var value = DbInt(b, p);
+                sb.Append('|').Append(value.HasValue ? value.Value.ToString(CultureInfo.InvariantCulture) : "-");
+            }
+            foreach (var p in TermStrings)
+            {
+                var value = DbString(b, p);
+                sb.Append('|');
+                if (value == null)
+                    sb.Append('-');
+                else
+                    sb.Append(value.Length.ToString(CultureInfo.InvariantCulture)).Append(':').Append(value);
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Which carried stacks fold into which (FoldAtLoad): going through <paramref name="carried"/> in order (HeldStacks), a
+        /// stack joins the first stack before it with the very same terms (TermsKey) and room for all of it - a stack that
+        /// doesn't fit whole joins none - else later ones may join it. Returns a fold per stack that others join, in the order
+        /// those came, with what it becomes: the size of them all, and the burden and value of that many bounties (as
+        /// SetStackSize gives a merged stack). Pure, tested.
+        /// </summary>
+        internal static List<StackFold> PlanFold(IEnumerable<HeldStack> carried)
+        {
+            var folds = new List<StackFold>();
+            if (carried == null)
+                return folds;
+
+            var alikeByTerms = new Dictionary<string, List<HeldStack>>(StringComparer.Ordinal);
+            var sizes = new Dictionary<uint, long>();   // each target's size once the ones joining it have
+            var sourcesOf = new Dictionary<uint, List<HeldStack>>();
+            var targets = new List<HeldStack>();
+            var seen = new HashSet<uint>();
+            foreach (var item in carried)
+            {
+                if (item == null || item.Terms == null || item.Size < 1 || item.Limit <= 1 || !seen.Add(item.Id))
+                    continue;
+
+                if (!alikeByTerms.TryGetValue(item.Terms, out var alike))
+                    alikeByTerms[item.Terms] = alike = new List<HeldStack>();
+                var target = alike.FirstOrDefault(t => sizes[t.Id] + item.Size <= t.Limit);
+                if (target != null)
+                {
+                    sourcesOf[target.Id].Add(item);
+                    sizes[target.Id] += item.Size;
+                }
+                else
+                {
+                    alike.Add(item);
+                    targets.Add(item);
+                    sizes[item.Id] = item.Size;
+                    sourcesOf[item.Id] = new List<HeldStack>();
+                }
+            }
+
+            foreach (var target in targets)
+            {
+                var sources = sourcesOf[target.Id];
+                if (sources.Count == 0)
+                    continue;
+
+                var size = (int)sizes[target.Id];
+                folds.Add(new StackFold(target.Id, target.Container, target.Size, size, Times(target.UnitBurden, size),
+                    Times(target.UnitValue, size), sources.Select(s => new StackFoldSource(s.Id, s.Container, s.Size)).ToList()));
+            }
+            return folds;
+        }
+
+        /// <summary>PlanFold: an amount per bounty times a stack size, kept within an int.</summary>
+        private static int Times(int perBounty, int size)
+            => (int)Math.Clamp((long)perBounty * size, int.MinValue, int.MaxValue);
+
+        /// <summary>
+        /// What FoldAtLoad did in <paramref name="loginAttempt"/> for <paramref name="characterId"/>, taken: false when that
+        /// attempt didn't fold or check it - or did so for another character.
+        /// </summary>
+        internal static bool TakeLoginFold(object loginAttempt, uint characterId, out LoginFold fold)
+        {
+            fold = default;
+            if (loginAttempt == null || !loginFolds.TryGetValue(loginAttempt, out var note))
+                return false;
+
+            loginFolds.Remove(loginAttempt);
+            if (note.CharacterId != characterId)
+                return false;
+
+            fold = note.Fold;
+            return true;
+        }
+
+        /// <summary>
+        /// Login (OnLogin): after FoldAtLoad, the character is marked done (ItemBountyStacksFolded = FoldVersion, saved with
+        /// it), so its bounties are never folded again, and a player whose bounties were folded is told so a few seconds later,
+        /// once the client has settled.
+        /// </summary>
+        private static void NoteLoginFold(Player player)
+        {
+            try
+            {
+                if (player == null || !TakeLoginFold(player.Session, player.Guid.Full, out var fold))
+                    return;
+
+                player.SetProperty(PropertyInt.ItemBountyStacksFolded, FoldVersion);
+                if (fold.Into <= 0)
+                    return;
+
+                var chain = new ActionChain();
+                chain.AddDelaySeconds(5);
+                chain.AddAction(player, ActionType.ItemBounty_LoginNote, () =>
+                    Tell(player, $"Your bounties with the same terms now share stacks: {fold.Stacks:N0} stacks became {fold.Into:N0}."));
+                chain.EnqueueChain();
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[ItemBounty] NoteLoginFold: {ex}");
+            }
+        }
+
+        private static int? DbInt(DbBiota b, PropertyInt p) => ACE.Database.Models.Shard.BiotaExtensions.GetProperty(b, p);
+
+        private static uint? DbIid(DbBiota b, PropertyInstanceId p) => ACE.Database.Models.Shard.BiotaExtensions.GetProperty(b, p);
+
+        private static string DbString(DbBiota b, PropertyString p) => ACE.Database.Models.Shard.BiotaExtensions.GetProperty(b, p);
 
         // ── Storage ──────────────────────────────────────────────────────────
 

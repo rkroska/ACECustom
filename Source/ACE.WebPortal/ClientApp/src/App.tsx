@@ -34,6 +34,7 @@ import PlayerList from './components/PlayerList'
 import CombatCalculator from './components/CombatCalculator'
 import PetBreedingCalculator from './components/PetBreedingCalculator'
 import PetGuide from './components/pet-guide/PetGuide'
+import RecipeGuide from './components/recipe-guide/RecipeGuide'
 import DressingRoomGuide from './components/dressing-room/DressingRoomGuide'
 import TierGuide from './components/t11-guide/TierGuide'
 import Bonuses from './components/Bonuses'
@@ -149,6 +150,19 @@ function App() {
     return (
       <BeyondRetailPublicShell>
         <BeyondRetail />
+      </BeyondRetailPublicShell>
+    );
+  }
+
+  // Recipes: players look things up on their phones, so guests get it full width too.
+  const isRecipesPath = normalizedPath === '/recipes' || normalizedPath.startsWith('/recipes/');
+  if (!isAuthenticated && isRecipesPath) {
+    return (
+      <BeyondRetailPublicShell>
+        <Routes>
+          <Route path="/recipes/:wcid?" element={<RecipeGuide />} />
+          <Route path="*" element={<Navigate to="/recipes" replace />} />
+        </Routes>
       </BeyondRetailPublicShell>
     );
   }
@@ -466,6 +480,7 @@ function App() {
         <Route path="/beyond-retail" element={<BeyondRetail />} />
 
         <Route path="/t11" element={<TierGuide />} />
+        <Route path="/recipes/:wcid?" element={<RecipeGuide />} />
 
         <Route path="/dressing-room" element={
           <ProtectedRoute pageKey="dressing-room">

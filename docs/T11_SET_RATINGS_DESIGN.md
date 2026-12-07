@@ -191,7 +191,10 @@ Who gets a bonus on day one (useful sets only, Tinker's/Crafter's left out):
 | T10 | 31 of 63 | 2 | 2 |
 | T11+ | 25 of 69 | 1 | 1 |
 
-T9 sets drop on 75% of armour and T10 on 85%, so almost every T9 player already wears a set. The 43 full Dexterous suits at
+Until 2026-12-05 T9 armour got a set on almost every piece (T9 loot profiles have quality 0.75-0.85, which skipped the
+retail 34% roll) and T10 on about 46%, so almost every T9 player already wears a set. The EquipmentSetChanceT9/T10 tables
+(75% / 85%) never ran. Set drops are now live settings: zc_set_piece_chance_t9 (0.50), zc_set_piece_chance_t10 (0.40) and
+zc_set_piece_chance (T11+, 0.34), with no quality skip. The 43 full Dexterous suits at
 T9 look like a shared starter suit; Dexterous is worth about +9% at T9, so those players get a real day-one jump.
 
 ## Not checked yet

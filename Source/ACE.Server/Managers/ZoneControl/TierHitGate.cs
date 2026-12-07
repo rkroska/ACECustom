@@ -199,8 +199,9 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>
         /// The tier a player is rewarded as (owner 2026-11-29: "Your tier becomes the highest tier where you meet both the
         /// Creature/Item/Life numbers and that tier's Enlightenment"). Never above PlayerTier. Feeds TierRewardScale.OwnTier
-        /// (coins, kill tasks, bounties, the kill roll, own-tier hunting rewards and school gems) and the rare odds. Replaces
-        /// the 2026-11-17 cap at the highest tier gem in the pack: selling a gem no longer lowers the reward tier.
+        /// (the kill roll, own-tier hunting rewards and school gems); pay - coins, kill tasks, bounties and the rare odds - reads
+        /// PayTier, which also counts the player's held augmentation gems (2026-12-05). Replaces the 2026-11-17 cap at the
+        /// highest tier gem in the pack: selling a gem no longer lowers the reward tier.
         /// </summary>
         public static int RewardTier(Player player) => player == null ? 0 : HighestTier(
             player.EffectiveCreatureAugCount,
@@ -208,6 +209,29 @@ namespace ACE.Server.Managers.ZoneControl
             player.EffectiveLifeAugCount,
             WeaponScalingManager.Current.Tiers,
             player.Enlightenment);
+
+        /// <summary>
+        /// The tier a player is PAID as (owner 2026-12-05: "count held gems for pay"): RewardTier with Creature, Item and Life
+        /// each raised by the player's own earned gems as if used - the ones in their packs and the ones the server holds for
+        /// them (AugGems.HeldCounts). Feeds TierRewardScale.PayTier (the tier dip: coins, kill tasks, bounties, the XP dips) and
+        /// the rare odds, so holding the gems that finish a tier no longer keeps a player paid in full there. It can be above
+        /// PlayerTier: the gems still have to be used before the next tier's monsters can be hit. Hunting progress (which
+        /// tier's augs a kill earns) keeps RewardTier.
+        /// </summary>
+        public static int PayTier(Player player)
+        {
+            if (player == null)
+                return 0;
+
+            // the same counts RewardTier reads (EffectiveCreature / Item / LifeAugCount), each raised by its own gems
+            var held = AugGems.HeldCounts(player, withOwed: true);
+            return HighestTier(
+                held[AugGems.IndexOfGem(AugGems.CreatureGemWcid)],
+                held[AugGems.IndexOfGem(AugGems.ItemGemWcid)],
+                held[AugGems.IndexOfGem(AugGems.LifeGemWcid)],
+                WeaponScalingManager.Current.Tiers,
+                player.Enlightenment);
+        }
 
         /// <summary>
         /// CanHit plus the player-facing message. Every blocked swing says why - deliberately not

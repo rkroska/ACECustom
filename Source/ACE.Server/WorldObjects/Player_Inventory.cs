@@ -1305,8 +1305,10 @@ namespace ACE.Server.WorldObjects
                             }
                         }
 
-                        // Earned augmentation gems (AugGems): the player's own earned gem with no room left crumbles here
-                        if (itemFoundOnCorpse && ACE.Server.Managers.ZoneControl.AugGems.CrumbleOnPickup(this, item, itemRootOwner))
+                        // Earned augmentation gems (AugGems): the player's own earned gem with no room left crumbles here, and
+                        // anyone else's goes to its earner instead of into this pack
+                        if (itemFoundOnCorpse && (ACE.Server.Managers.ZoneControl.AugGems.CrumbleOnPickup(this, item, itemRootOwner)
+                            || ACE.Server.Managers.ZoneControl.AugGems.SendHomeOnPickup(this, item, itemRootOwner)))
                         {
                             EnqueuePickupDone(pickupMotion);
                             return;
@@ -2824,8 +2826,10 @@ namespace ACE.Server.WorldObjects
                         }
 
                         // Earned augmentation gems (AugGems): part of a corpse stack checks the pickup room as the whole stack does -
-                        // the player's own earned gems with no room left crumble here (CodeRabbit #662)
-                        if (stackRootOwner is Corpse && ACE.Server.Managers.ZoneControl.AugGems.CrumbleOnPickup(this, stack, stackRootOwner))
+                        // the player's own earned gems with no room left crumble here (CodeRabbit #662), and anyone else's whole
+                        // stack goes to its earner instead of into this pack
+                        if (stackRootOwner is Corpse && (ACE.Server.Managers.ZoneControl.AugGems.CrumbleOnPickup(this, stack, stackRootOwner)
+                            || ACE.Server.Managers.ZoneControl.AugGems.SendHomeOnPickup(this, stack, stackRootOwner)))
                         {
                             EnqueuePickupDone(pickupMotion);
                             return;
@@ -3701,8 +3705,10 @@ namespace ACE.Server.WorldObjects
                         }
 
                         // Earned augmentation gems (stacks of 1,000, AugGems): a loot click that tops up a carried stack checks the
-                        // pickup room too - the player's own earned gem with no room left crumbles here, as on a plain pickup
-                        if (sourceStackRootOwner is Corpse && ACE.Server.Managers.ZoneControl.AugGems.CrumbleOnPickup(this, sourceStack, sourceStackRootOwner))
+                        // pickup room too - the player's own earned gem with no room left crumbles here, as on a plain pickup, and
+                        // anyone else's goes to its earner instead of into this pack
+                        if (sourceStackRootOwner is Corpse && (ACE.Server.Managers.ZoneControl.AugGems.CrumbleOnPickup(this, sourceStack, sourceStackRootOwner)
+                            || ACE.Server.Managers.ZoneControl.AugGems.SendHomeOnPickup(this, sourceStack, sourceStackRootOwner)))
                         {
                             EnqueuePickupDone(pickupMotion);
                             return;
@@ -4236,6 +4242,17 @@ namespace ACE.Server.WorldObjects
             if (IsTrading && item.IsBeingTradedOrContainsItemBeingTraded(ItemsInTradeWindow))
             {
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full, WeenieError.TradeItemBeingTraded));
+                return;
+            }
+
+            // Earned augmentation gems are bound to their earner (owner 2026-12-05, AugGems.Protect): no NPC takes one - not the
+            // Town Crier, a collector, a community goal, a forge smith or a Give emote - nor a pack holding one, whose contents
+            // would go with it
+            if (ACE.Server.Managers.ZoneControl.AugGems.HoldsEarnedGem(item))
+            {
+                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
+                SendTransientError(ACE.Server.Managers.ZoneControl.AugGems.NoGiveLine(
+                    ACE.Server.Managers.ZoneControl.AugGems.IsEarnedGem(item) ? null : (item.Name ?? "pack")));
                 return;
             }
 

@@ -1136,6 +1136,11 @@ namespace ACE.Entity.Enum.Properties
         /// ItemBountyGrowthProgress), 3 = the step is done and he has come with the slot, 4 = every slot grown. 57714, free
         /// in EVERY Property enum.</summary>
         ItemBountyLedgerQuest = 57714,
+
+        /// <summary>Item bounties, on the CHARACTER (owner 2026-12-05): the version of the login fold that has run for this
+        /// character (ItemBounties.FoldVersion). Below it - unset - the bounties the character carries with the same terms are
+        /// folded into stacks at its next login, once (ItemBounties.FoldAtLoad). 57715, free in EVERY Property enum.</summary>
+        ItemBountyStacksFolded = 57715,
     }
 
     public static class PropertyIntExtensions

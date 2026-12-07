@@ -51,6 +51,20 @@ namespace ACE.Server.WorldObjects
             BumpVelocity = true;
         }
 
+        /// <summary>
+        /// A monster corpse leaving the world - it rotted, its landblock unloaded, or it was deleted - first gives the earned
+        /// augmentation gems nobody looted to their earners (their pack, or held for the next login: AugGems.RescueFromCorpse):
+        /// no gem goes away with its corpse (owner 2026-12-05). A player corpse holds no earned gems (they are bonded), and
+        /// spills its items onto the ground when it rots.
+        /// </summary>
+        public override void Destroy(bool raiseNotifyOfDestructionEvent = true, bool fromLandblockUnload = false, bool enqueueDatabaseRemove = true)
+        {
+            if (IsMonster && !IsDestroyed)
+                ACE.Server.Managers.ZoneControl.AugGems.RescueFromCorpse(this, leftInCorpse: true);
+
+            base.Destroy(raiseNotifyOfDestructionEvent, fromLandblockUnload, enqueueDatabaseRemove);
+        }
+
         private void SetEphemeralValues()
         {
             ObjectDescriptionFlags |= ObjectDescriptionFlag.Corpse;
