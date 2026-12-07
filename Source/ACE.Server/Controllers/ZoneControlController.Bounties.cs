@@ -594,7 +594,7 @@ namespace ACE.Server.Web.Controllers
                 var name = RoomAssignManager.ItemName(request.Wcid);
                 var what = range == null ? "back to its own kill count" : $"kills {KillsText(range.Min, range.Max)}";
                 PlayerManager.BroadcastToAuditChannel(null, $"[portal] {actor.Name} bountykills {request.Wcid} ({name}) {what}{ReasonSuffix(request.Reason)}");
-                return Ok(new { Message = $"{name}: {(range == null ? "new drops use its own kill count again" : $"new drops need {KillsText(range.Min, range.Max)} kills")}. Items already dropped keep theirs." });
+                return Ok(new { Message = $"{name}: {(range == null ? "new drops use its own kill count again" : $"new drops need {KillsText(range.Min, range.Max)} kills")}. Items already dropped keep the count they rolled; a hidden-count bounty that hasn't been started yet uses the kill count in force when it starts." });
             }, "kill count edit");
         }
 
@@ -644,7 +644,7 @@ namespace ACE.Server.Web.Controllers
                     var target = change.Zone != null
                         ? ZoneStatTarget.ForZone(change.Zone, change.Wcid, rank)
                         : ZoneStatTarget.ForDefault(change.Variation ?? -1, rank);
-                    return Answer(target, ZoneStatEditor.Restore(target, change.Stat, change.OldCurve, PortalActor(), ZoneStatExpectation.Exactly(change.NewCurve), change.Id), reason);
+                    return Answer(target, ZoneStatEditor.Restore(target, change.Stat, change.OldCurve, PortalActor(), ZoneStatExpectation.Exactly(change.NewCurve), change.Id, reason), reason);
                 }
                 if (!change.Section.StartsWith("bounty:", StringComparison.Ordinal))
                     return BadRequest(new { Message = "That change is a zone's settings saved with its bounty; revert it from Zone Control's History, where the whole zone change is shown." });

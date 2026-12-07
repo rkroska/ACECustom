@@ -175,7 +175,7 @@ interface BountyHealth {
 }
 type Notify = (message: string, variant: AdminToastVariant) => void
 /** okText, when given, is the success message shown instead of the server's (or instead of a bare "Saved."). */
-type Send = (url: string, body: object, okText?: string) => Promise<boolean>
+type Send = (url: string, body: object, okText?: string, onFail?: (code: string | undefined) => void) => Promise<boolean>
 type ItemsTab = BountyTab
 
 const KILLS_PER_HOUR = 300   // the balance target (kills-per-hour plan); only for the "about one every X hours" estimates
@@ -266,7 +266,7 @@ const BountiesWorkspace = ({ tab, onTab, notify, onOpenStat }: {
   const inFlight = useRef(false)
 
   /** Sends one change, says how it went, and reloads: the server's answer is the truth (another admin may have edited too). */
-  const send = useCallback<Send>(async (url, body, okText) => {
+  const send = useCallback<Send>(async (url, body, okText, onFail) => {
     if (inFlight.current) return false
     inFlight.current = true
     setBusy(true)
@@ -280,6 +280,7 @@ const BountiesWorkspace = ({ tab, onTab, notify, onOpenStat }: {
       return true
     } catch (err) {
       notify(err instanceof Error ? err.message : 'The change failed.', 'error')
+      onFail?.((err as { code?: string } | null)?.code)
       return false
     } finally {
       await load()
@@ -719,16 +720,21 @@ const BountyItems = ({ data, canEdit, busy, send, onOpenStat, notify, onReload, 
   // (review 2026-12-06) the strip shows on every tab, so the check is read again after every reload, whatever the tab:
   // a reward added on Mystery rewards can mend an item the strip would otherwise still call broken
   const [healthFor, setHealthFor] = useState<BountyData | null>(null)
+  const [healthTry, setHealthTry] = useState(0)
   useEffect(() => {
     if (health && healthFor === data) return
     let live = true
+    setHealthError(null)
     api.get<BountyHealth>('/api/zonecontrol/bounties/health')
       .then(h => { if (live) { setHealth(h); setHealthFor(data); setHealthError(null) } })
       .catch(err => { if (live) setHealthError(err instanceof Error ? err.message : 'Could not run the server check.') })
     return () => { live = false }
     // health / healthFor are read, not watched: a fresh answer must not trigger another read
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data])
+  }, [data, healthTry])
+  // the check last read is from before the latest change (a reload whose check failed or is still running): its kill
+  // counts may be old, so the catalog doesn't offer them for editing (review 2026-12-07)
+  const healthStale = !!health && healthFor !== data
 
   const reread = async () => {
     if (rereading) return
@@ -808,7 +814,8 @@ const BountyItems = ({ data, canEdit, busy, send, onOpenStat, notify, onReload, 
         )}
         {tab === 'kill' && <KillRewards data={data} canEdit={canEdit} busy={busy} send={send} />}
         {tab === 'items' && (
-          <Catalog data={data} states={states} health={health} healthError={healthError} canEdit={canEdit} busy={busy} send={send} onTab={setTab} onMix={openMix} />
+          <Catalog data={data} states={states} health={health} healthError={healthError} healthStale={healthStale}
+            onRetryHealth={() => setHealthTry(n => n + 1)} canEdit={canEdit} busy={busy} send={send} onTab={setTab} onMix={openMix} />
         )}
         {tab === 'history' && <BountyHistory canEdit={canEdit} notify={notify} reason={reason} onReverted={async () => { await onReload(); await loadOdds() }} />}
         {tab === 'chance' && (
@@ -966,7 +973,11 @@ const KillsCell = ({ w, canEdit, busy, send, maxKills }: { w: WeenieHealth; canE
   // the override this editor opened on: a reload while it is open (another save) must not move it, or a draft made
   // against the old count would pass the server's conflict check against the new one
   const [base, setBase] = useState<{ expectedMin: number | null; expectedMax: number | null }>({ expectedMin: null, expectedMax: null })
+  // someone else saved this count after the editor opened: the editor closes, so Change opens again on the new count
+  const [conflicted, setConflicted] = useState(false)
+  const onFail = (code: string | undefined) => { if (code === '409') { setEditing(false); setConflicted(true) } }
   const open = () => {
+    setConflicted(false)
     setLo(String(now.min)); setHi(String(now.max))
     setBase({ expectedMin: set?.min ?? null, expectedMax: set?.max ?? null })
     setEditing(true)
@@ -976,7 +987,7 @@ const KillsCell = ({ w, canEdit, busy, send, maxKills }: { w: WeenieHealth; canE
   const expected = { expectedMin: set?.min ?? null, expectedMax: set?.max ?? null }
   const save = async () => {
     if (!valid) return
-    if (await send('/api/zonecontrol/bounties/kills', { wcid: w.wcid, min, max, ...base })) setEditing(false)
+    if (await send('/api/zonecontrol/bounties/kills', { wcid: w.wcid, min, max, ...base }, undefined, onFail)) setEditing(false)
   }
 
   if (editing)
@@ -1011,12 +1022,13 @@ const KillsCell = ({ w, canEdit, busy, send, maxKills }: { w: WeenieHealth; canE
     <div className="space-y-1">
       <p className="text-sm text-neutral-100 whitespace-nowrap">{text(now)}{w.hiddenKills && <span className="text-neutral-400"> (hidden)</span>}</p>
       {set && <p className="text-xs text-blue-300">set here; the item's own is {text(own)}</p>}
+      {conflicted && <p className="text-xs text-amber-300" role="status">Someone else changed this count while you were editing. Check the count shown, then Change again.</p>}
       {canEdit && !w.problem && (
         <div className="flex gap-2">
           <button type="button" className={linkClass} disabled={busy} onClick={open}>Change</button>
           {set && (
             <button type="button" className={linkClass} disabled={busy}
-              onClick={() => send('/api/zonecontrol/bounties/kills', { wcid: w.wcid, min: null, max: null, ...expected })}>
+              onClick={() => { setConflicted(false); send('/api/zonecontrol/bounties/kills', { wcid: w.wcid, min: null, max: null, ...expected }, undefined, onFail) }}>
               Use its own ({text(own)})
             </button>
           )}
@@ -1359,10 +1371,12 @@ const rewardText = (w: WeenieHealth) =>
       ? `${w.rewardAmount > 1 ? `${w.rewardAmount.toLocaleString()} x ` : ''}${w.rewardName ?? 'WCID ' + w.rewardWcid}`
       : 'none set'
 
-const Catalog = ({ data, states, health, healthError, canEdit, busy, send, onTab, onMix }: SectionProps & {
+const Catalog = ({ data, states, health, healthError, healthStale, onRetryHealth, canEdit, busy, send, onTab, onMix }: SectionProps & {
   states: PlaceState[]
   health: BountyHealth | null
   healthError: string | null
+  healthStale: boolean
+  onRetryHealth: () => void
   onTab: (t: ItemsTab) => void
   onMix: (key: string) => void
 }) => {
@@ -1406,11 +1420,19 @@ const Catalog = ({ data, states, health, healthError, canEdit, busy, send, onTab
     <>
       <p className="text-sm text-neutral-300">
         Every bounty item in the world database and whether it works. You can change how many kills new drops need (items already
-        dropped keep theirs) and stop or allow one dropping. A new item, or any other change to one, is made by a developer: the
+        dropped keep the count they rolled, except hidden-count items not started yet, which use the count in force when started) and stop or allow one dropping. A new item, or any other change to one, is made by a developer: the
         request form is at the bottom.
       </p>
 
-      {healthError && <p className="text-sm text-red-300">The server check could not run ({healthError}), so the list is unknown.</p>}
+      {healthError && (
+        <p className="text-sm text-red-300">
+          {healthStale
+            ? `The server check could not run again (${healthError}), so the kill counts below may be from before the last change and can't be edited.`
+            : `The server check could not run (${healthError}), so the list is unknown.`}{' '}
+          <button type="button" className={linkClass} onClick={onRetryHealth}>Try again</button>
+        </p>
+      )}
+      {healthStale && !healthError && <p className="text-sm text-neutral-400">Re-reading the bounty items after the last change...</p>}
       {!health && !healthError && <p className="text-sm text-neutral-400">Reading the bounty items...</p>}
       {health && health.weenies.length > 0 && (
         <label className="flex items-center gap-2 max-w-sm">
@@ -1451,7 +1473,7 @@ const Catalog = ({ data, states, health, healthError, canEdit, busy, send, onTab
                 return (
                   <tr key={w.wcid} className="border-t border-neutral-800/40 text-neutral-200 align-top">
                     <td className="px-2 py-1.5">{w.name} <span className="block text-xs text-neutral-400">Item ID {w.wcid}</span></td>
-                    <td className="px-2 py-1.5"><KillsCell w={w} canEdit={canEdit} busy={busy} send={send} maxKills={data.limits.maxKills} /></td>
+                    <td className="px-2 py-1.5"><KillsCell w={w} canEdit={canEdit && !healthStale} busy={busy} send={send} maxKills={data.limits.maxKills} /></td>
                     <td className="px-2 py-1.5 text-neutral-300">{w.task ?? '-'}</td>
                     <td className="px-2 py-1.5">{rewardText(w)}</td>
                     <td className="px-2 py-1.5" title={!w.drops && w.canDropAt.length > 0 ? `Can be given a share in ${placeRange(data, w.canDropAt)} (Drop mix)` : undefined}>
@@ -2291,7 +2313,7 @@ const MixGrid = ({ data, canEdit, busy, weightSend, onPick }: {
   onPick: (key: string) => void
 }) => (
   <div className="overflow-x-auto">
-    <p className="text-xs text-neutral-500 mb-1">Share points per place. Blue = changed here. "." = it can never drop there. Click a place to edit it.</p>
+    <p className="text-xs text-neutral-500 mb-1">Share points per place. Blue = changed here. "-" = it can never drop there. Click a place to edit it.</p>
     <table className="text-xs border-collapse">
       <thead>
         <tr className="text-neutral-500">

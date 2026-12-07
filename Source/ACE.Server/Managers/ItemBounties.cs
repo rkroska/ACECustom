@@ -1287,8 +1287,8 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
-        /// A hidden kill count's band: the bounty weenie's current ItemBountyKillsMin / Max (world cache), else the band the
-        /// item carried. A missing end takes the other one's value; with no range at all, the fixed count the item carries.
+        /// A hidden kill count's band: the portal override, else the bounty weenie's current ItemBountyKillsMin / Max (world
+        /// cache) taken as one pair, else the band the item carried. A missing end takes the other one's value; with no range at all, the fixed count the item carries.
         /// </summary>
         private static (int Lo, int Hi) CurrentKillBand(Slot terms)
         {
@@ -1296,9 +1296,16 @@ namespace ACE.Server.Managers
             if (set != null)
                 return (set.Min, set.Max);   // the portal's kill count comes first (2026-12-06)
             var w = terms.BountyWcid != 0 ? ACE.Database.DatabaseManager.World.GetCachedWeenie(terms.BountyWcid) : null;
-            int Live(PropertyInt p, int carried) => w?.PropertiesInt != null && w.PropertiesInt.TryGetValue(p, out var v) && v > 0 ? v : carried;
-            var min = Live(PropertyInt.ItemBountyKillsMin, terms.KillsMin);
-            var max = Live(PropertyInt.ItemBountyKillsMax, terms.KillsMax);
+            int Live(PropertyInt p) => w?.PropertiesInt != null && w.PropertiesInt.TryGetValue(p, out var v) && v > 0 ? v : 0;
+            // the weenie's live range as one pair; the item's carried band only when the weenie has none (a cleared
+            // portal override's bounds must not mix with a one-ended weenie range)
+            var min = Live(PropertyInt.ItemBountyKillsMin);
+            var max = Live(PropertyInt.ItemBountyKillsMax);
+            if (min <= 0 && max <= 0)
+            {
+                min = terms.KillsMin;
+                max = terms.KillsMax;
+            }
             if (min <= 0 && max <= 0)
                 return (terms.Kills, terms.Kills);   // no range anywhere: the count the weenie carries, kept hidden until now
             return (min > 0 ? min : max, max > 0 ? max : min);
