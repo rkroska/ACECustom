@@ -3985,15 +3985,6 @@ namespace ACE.Server.Command.Handlers
                  }
 
                  var fellowship = session.Player.Fellowship;
-
-                 // an Auto Fellow area fellowship: the game deals only once every member has bet, which a crowd of strangers coming and
-                 // going never does, and the bet is taken at once - refused before any luminance moves (review 2026-12-06)
-                 if (fellowship.IsServerLed)
-                 {
-                     session.Network.EnqueueSend(new GameMessageSystemChat($"Fellowship blackjack cannot be played in the {fellowship.FellowshipName} area fellowship. Leave it (or type /autofellow off) and make your own fellowship to play.", ChatMessageType.Broadcast));
-                     return;
-                 }
-
                  uint fellowshipId = fellowship.FellowshipLeaderGuid;
 
                  // Check if the game has already started (cards dealt and gameplay is ongoing)
