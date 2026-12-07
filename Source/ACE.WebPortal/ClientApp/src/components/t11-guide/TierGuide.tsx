@@ -811,15 +811,12 @@ function StepTwo({ data }: { data: TierGuideData }) {
   const t1 = data.tiers[0]
   if (!t1) return null
   return (
-    <Section id="t11-s2" step={2} title="The envoy on the beach" story="Far down the east coast, in a quiet beach town, a watch envoy waits by the fountain. He is the only one who can open the way." pack={[{ id: ART.envoy, label: 'Watch Envoy' }]}>
+    <Section id="t11-s2" step={2} title="The envoy on the beach" story="Far down the east coast, in a quiet beach town, a watch envoy waits. He is the only one who can open the way." pack={[{ id: ART.envoy, label: 'Watch Envoy' }]}>
       <Do>Go to Tou-Tou and talk to <b>Watch Envoy Sen Arau</b>.</Do>
       <div className="grid sm:grid-cols-2 gap-3">
         <div className="bg-neutral-950/50 border border-neutral-800 rounded-xl p-4 space-y-1 text-[13px]">
-          <div className="flex items-center gap-2 text-[11px] font-black uppercase tracking-widest text-amber-300"><MapPin className="w-4 h-4" /> Where to look</div>
+          <div className="flex items-center gap-2 text-[11px] font-black uppercase tracking-widest text-amber-300"><MapPin className="w-4 h-4" /> Where</div>
           <div><b className="text-white">Town:</b> Tou-Tou, the beach town on the east coast</div>
-          <div><b className="text-white">Coordinates:</b> about 30.5 S, 94.7 E</div>
-          <div><b className="text-white">Look for:</b> the town fountain and pool. The envoy stands a few steps away.</div>
-          <div className="text-neutral-400">Also close by: a Leather Crafter, Royal Guards, and a Portal to Town Network.</div>
         </div>
         <Ladder data={data} />
       </div>
@@ -852,17 +849,14 @@ function StepFour({ data }: { data: TierGuideData }) {
   const pc = data.prestigeCoins
   const f = pc.falloff
   const t1 = data.tiers[0]
-  const lum = t1?.killLum
-  const lumParts = lum ? ([['regular', 'regular'], ['leader', 'leader'], ['boss', 'boss']] as const).filter(([k]) => (lum[k] ?? 0) > 0) : []
   return (
     <Section id="t11-s4" step={4} title="First blood" story="The creatures here are tougher, but your augs hold. You cut one down and kneel at the corpse." pack={[{ id: ART.coin, label: 'Prestige Coin' }, { id: ART.augGem, label: 'Aug gem' }]}>
       <Do>Kill a regular monster and open the corpse.</Do>
       <Worked>Your attacks hit and the monster goes down.</Worked>
-      {t1 && (t1.coinsPerKill > 0 || lumParts.length > 0) && (
+      {t1 && t1.coinsPerKill > 0 && (
         <div className="bg-neutral-950/50 border border-neutral-800 rounded-xl p-4 space-y-1.5 text-[13px]">
           <div className="text-[11px] font-black uppercase tracking-widest text-violet-300">Each T{t1.tier} kill pays</div>
           {t1.coinsPerKill > 0 && <div><b className="text-white">Prestige Coins:</b> {coinsPerKillText(t1.coinsPerKill)}{f.on ? <>. After {num(f.start)} kills in one coin hour ({num(pc.coinHourMinutes)} minutes from your first coin kill) the pay slows down.</> : null}</div>}
-          {lumParts.length > 0 && <div><b className="text-white">Luminance:</b> {lumParts.map(([k, n]) => `${num(lum![k] as number)} for a ${n}`).join(', ')}. These are the tier's standard numbers; a zone or a single monster can differ. In a group it is shared by damage done.</div>}
           <div className="text-neutral-400">Coins go to the top damager; a pet's kill pays its owner. Each tier up pays {pct(pc.tierStep - 1)} more coins.</div>
         </div>
       )}
@@ -904,19 +898,15 @@ function StepFive({ data }: { data: TierGuideData }) {
   )
 }
 
-/** Every tier, folded away. Kill luminance and coins are per tier here. */
+/** Every tier, folded away. Coins per kill by tier. */
 function AllTiers({ data }: { data: TierGuideData }) {
-  const lumCols = (['regular', 'leader', 'boss'] as const).filter(k => data.tiers.some(t => (t.killLum?.[k] ?? 0) > 0))
-  const lumNames = { regular: 'Luminance (regular)', leader: 'Luminance (leader)', boss: 'Luminance (boss)' }
   return (
     <div className="bg-neutral-900/50 border border-neutral-800 rounded-2xl">
       <h2 className="px-5 pt-4 text-lg font-black text-white">All tiers</h2>
       <div className="px-5 py-4 space-y-3">
         <TierTable data={data} />
-        <Table head={['Zone tier', 'Coins', ...lumCols.map(k => lumNames[k])]}
-          rows={data.tiers.filter(t => t.coinsPerKill > 0 || lumCols.some(k => (t.killLum?.[k] ?? 0) > 0)).map(t => [
-            <b key="t">T{t.tier}</b>, t.coinsPerKill > 0 ? coinsPerKillText(t.coinsPerKill) : '-',
-            ...lumCols.map(k => ((t.killLum?.[k] ?? 0) > 0 ? num(t.killLum![k] as number) : '-'))])} />
+        <Table head={['Zone tier', 'Coins']}
+          rows={data.tiers.filter(t => t.coinsPerKill > 0).map(t => [<b key="t">T{t.tier}</b>, coinsPerKillText(t.coinsPerKill)])} />
       </div>
     </div>
   )
