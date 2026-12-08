@@ -356,7 +356,7 @@ is your choice. Each one sends players to its tier's copy and checks that tier's
 | 15 | 78780815 | 6000 / 4000 |
 
 For each enabled tier: go to the entry spot on that tier's layer (0xF659000B 24.337 58.027 19.555, in that
-tier's Tou Tou; the lobby exit portal puts players 4 m from it), and run
+tier's Tou Tou), and run
 
 ```
 /createinst 78780813

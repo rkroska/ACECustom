@@ -505,7 +505,7 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void BuildTierRows_Lobby_DropsUnlisted_SwapsWcids_AddsExitPortal()
+        public void BuildTierRows_Lobby_DropsUnlisted_SwapsWcids_AddsNoExtraRows()
         {
             var gen = Row(2000, 28282, 0x00AF);
             var arbitrator = Row(2001, 34441, 0x00AF, true);
@@ -521,12 +521,11 @@ namespace ACE.Server.Tests
 
             var output = TieredDungeonRegistry.BuildTierRows(Colo, 0x00AF, input, Counter(8000));
 
-            // 4 kept rows + exactly one exit portal
-            Assert.AreEqual(5, output.Count);
+            // the 4 kept rows and nothing else: a tier lobby has no exit portal, players recall out
+            Assert.AreEqual(4, output.Count);
             CollectionAssert.AreEqual(
-                new uint[] { 28282, TieredDungeonRegistry.TierArbitratorWcid, TieredDungeonRegistry.TierTicketSellerWcid, 34728, TieredDungeonRegistry.TierExitPortalWcid },
+                new uint[] { 28282, TieredDungeonRegistry.TierArbitratorWcid, TieredDungeonRegistry.TierTicketSellerWcid, 34728 },
                 output.Select(r => r.WeenieClassId).ToArray());
-            Assert.AreEqual(1, output.Count(r => r.WeenieClassId == TieredDungeonRegistry.TierExitPortalWcid));
             Assert.IsFalse(output.Any(r => r.WeenieClassId == 99999 || r.WeenieClassId == 34727));
             Assert.IsFalse(output.Any(r => r.WeenieClassId == 34441 || r.WeenieClassId == 34442), "retail wcids are swapped away");
 
@@ -536,17 +535,16 @@ namespace ACE.Server.Tests
             CollectionAssert.AreEquivalent(new[] { output[1].Guid, output[2].Guid }, newGen.LandblockInstanceLink.Select(l => l.ChildGuid).ToArray());
             Assert.IsTrue(newGen.LandblockInstanceLink.All(l => l.ParentGuid == newGen.Guid));
 
-            // unique, fresh guids, including the extra portal row
+            // unique, fresh guids
             Assert.AreEqual(output.Count, output.Select(r => r.Guid).Distinct().Count());
             var oldGuids = new HashSet<uint> { 2000, 2001, 2002, 2003, 2004, 2005 };
             Assert.IsTrue(output.All(r => !oldGuids.Contains(r.Guid)));
-            Assert.AreEqual(0x00AF, output[4].Landblock);
+            Assert.IsTrue(output.All(r => r.Landblock == 0x00AF));
 
-            // the input is untouched and the shared LobbyExtraRows template is not consumed
+            // the input is untouched
             CollectionAssert.AreEqual(inputSnapshot, input);
             Assert.AreEqual(3, gen.LandblockInstanceLink.Count);
             Assert.AreEqual(34441u, arbitrator.WeenieClassId);
-            Assert.AreEqual(1, Colo.LobbyExtraRows.Count);
         }
 
         [TestMethod]
@@ -557,17 +555,17 @@ namespace ACE.Server.Tests
             Link(gen, droppedChild);
             var output = TieredDungeonRegistry.BuildTierRows(Colo, 0x00AF, new List<LandblockInstance> { gen, droppedChild }, Counter(1));
 
-            Assert.AreEqual(2, output.Count);   // generator + exit portal
+            Assert.AreEqual(1, output.Count);   // the generator only
             Assert.AreEqual(1154u, output[0].WeenieClassId);
             Assert.AreEqual(0, output[0].LandblockInstanceLink.Count);
         }
 
         [TestMethod]
-        public void BuildTierRows_NonLobbyLandblock_GetsNoExtraRows()
+        public void BuildTierRows_NonLobbyLandblock_KeepsEveryRow()
         {
             var output = TieredDungeonRegistry.BuildTierRows(Colo, 0x00B1, new List<LandblockInstance> { Row(1, 1, 0x00B1) }, Counter(50));
             Assert.AreEqual(1, output.Count);
-            Assert.AreNotEqual(TieredDungeonRegistry.TierExitPortalWcid, output[0].WeenieClassId);
+            Assert.AreEqual(1u, output[0].WeenieClassId);
         }
 
         // ------------------------------------------------------------------ ScaleForTier (pay tier step)
