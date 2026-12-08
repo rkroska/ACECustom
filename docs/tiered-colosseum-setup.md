@@ -355,9 +355,8 @@ is your choice. Each one sends players to its tier's copy and checks that tier's
 | 14 | 78780814 | 5500 / 3500 |
 | 15 | 78780815 | 6000 / 4000 |
 
-For each enabled tier: go to the spot you chose, on the layer players of that tier use (the plan puts it in
-that tier's Tou Tou, the same place the lobby exit portal returns to: cell 0xF559003D at the tier's
-variation), and run
+For each enabled tier: go to the entry spot on that tier's layer (0xF659000B 24.337 58.027 19.555, in that
+tier's Tou Tou; the lobby exit portal puts players 4 m from it), and run
 
 ```
 /createinst 78780813
@@ -373,6 +372,7 @@ Run tuning (live settings, defaults shown - nothing to type unless you change th
 | Setting | Default | What it does |
 |---|---|---|
 | `tiered_dungeon_room_health_ramp` | 1.8 | Monster health in room 18 vs room 6 (straight line between). Stamped at spawn. |
+| `tiered_dungeon_damage_mult` | 3.0 | How many times harder arena monsters hit than the same tier's zone numbers. Do not also set `monster_damage_mult` on a Colosseum zone (they would stack). Read live. |
 | `tiered_dungeon_room_damage_ramp` | 1.0 | Everything monsters deal, room 18 vs room 6. Off at launch; raise (e.g. 1.4) after deaths per room are logged. Read live. |
 | `tiered_dungeon_min_room_tag_share` | 0.25 | A player needs this many tags, as a share of the room's kills, to be credited with the room. A tag = a monster they or their pet damaged, or a heal that restored health to another player in the room (so pure healers qualify). A room with no kills recorded credits nobody (logged as an error). 0 = standing there is enough. |
 | `tiered_dungeon_reward_wcid` | 867530128 | Item the Arena Arbitrator gives (QB Stipend). 0 = bank Prestige Coins instead. |

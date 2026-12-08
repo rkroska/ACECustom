@@ -595,6 +595,18 @@ namespace ACE.Server.Tests
             Assert.AreEqual(0, TieredDungeonRegistry.ScaleForTier(-5, 15, 1.2));
         }
 
+        // ------------------------------------------------------------------ ColosseumDamageMult
+
+        [TestMethod]
+        public void ColosseumDamageMult_KeepsAValidSetting_OtherwiseOne()
+        {
+            Assert.AreEqual(3.0, TieredDungeonRegistry.ColosseumDamageMult(3.0), 1e-9);
+            Assert.AreEqual(0.1, TieredDungeonRegistry.ColosseumDamageMult(0.1), 1e-9);
+            Assert.AreEqual(10.0, TieredDungeonRegistry.ColosseumDamageMult(10.0), 1e-9);
+            foreach (var bad in new[] { 0.0, -2.0, 10.5, double.NaN, double.PositiveInfinity })
+                Assert.AreEqual(1.0, TieredDungeonRegistry.ColosseumDamageMult(bad), 1e-9);
+        }
+
         // ------------------------------------------------------------------ RoomRampMult
 
         [TestMethod]

@@ -621,9 +621,20 @@ namespace ACE.Server.Managers.TieredDungeons
         /// <summary>The health multiplier for this monster's room (tiered_dungeon_room_health_ramp), x1 outside a tier copy.</summary>
         public static double RoomHealthMult(Creature creature) => RoomMult(creature, ServerConfig.tiered_dungeon_room_health_ramp.Value);
 
-        /// <summary>The damage multiplier for this monster's room (tiered_dungeon_room_damage_ramp), x1 outside a tier copy.
-        /// Read per hit: a cached room and one dictionary lookup.</summary>
-        public static double RoomDamageMult(Creature creature) => RoomMult(creature, ServerConfig.tiered_dungeon_room_damage_ramp.Value);
+        /// <summary>The Colosseum damage multiplier for an arena monster (tiered_dungeon_damage_mult times its room's share of
+        /// tiered_dungeon_room_damage_ramp), x1 outside a tier copy's arena rooms. Read per hit: a cached room and one
+        /// dictionary lookup.</summary>
+        public static double RoomDamageMult(Creature creature)
+        {
+            if (RoomOf(creature) <= 0)
+                return 1.0;
+            return ColosseumDamageMult(ServerConfig.tiered_dungeon_damage_mult.Value)
+                * RoomMult(creature, ServerConfig.tiered_dungeon_room_damage_ramp.Value);
+        }
+
+        /// <summary>The tiered_dungeon_damage_mult setting made safe: outside 0.1-10 (or not a number) it is 1.</summary>
+        public static double ColosseumDamageMult(double setting)
+            => double.IsFinite(setting) && setting >= 0.1 && setting <= 10 ? setting : 1.0;
 
         private static double RoomMult(Creature creature, double lastRoomMult)
         {
