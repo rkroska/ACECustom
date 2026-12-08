@@ -1,7 +1,7 @@
 # Web portal review: navigation, mobile, and joining the server
 
 Reviewed 2026-12-07/08 against the live site and upstream master 95346262d.
-Branch `feature/portal-howto-mobile` (local only, not pushed). Client-side changes only: no server or database changes.
+Branch `feature/portal-howto-mobile`. Client-side changes only: no server or database changes.
 
 ## The short version
 
