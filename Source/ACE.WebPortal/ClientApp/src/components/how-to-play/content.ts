@@ -1,6 +1,7 @@
 /**
- * Everything the How to Play page says that can go out of date: the server address, links and plugin list.
- * Change it here, not in HowToPlay.tsx.
+ * Everything the How to Play page says that can go out of date: the server details, and the list of clients with
+ * their downloads, Discords and setup steps. To add a client, add an entry to CLIENTS; HowToPlay.tsx needs no change.
+ * In any text here, **double stars** make bold and `backticks` make code.
  */
 import { SERVER_LINKS } from '../beyond-retail/links'
 
@@ -12,14 +13,16 @@ export const SERVER = {
   discordUrl: SERVER_LINKS.discordUrl,
 }
 
-export const LINKS = {
+const ADDRESS = `${SERVER.host}:${SERVER.port}`
+
+const LINKS = {
   /** The ACEmulator project's guide. It keeps the client installer and End of Retail file downloads current. */
   emulatorGuide: 'https://emulator.ac/how-to-play/',
   thwargLauncher: 'https://thwargle.com/',
   /** AC:Unreal's own page. Link the page, not a file: its download addresses change with every version. */
   acUnreal: 'https://thwargle.com/unreal/',
-  decal: 'https://www.decaldev.com/',
   decalInstaller: 'https://www.decaldev.com/releases/2983/Decal.msi',
+  decal: 'https://www.decaldev.com/',
   vcRuntime: 'https://aka.ms/vs/17/release/vc_redist.x86.exe',
   pluginList: 'https://www.accpp.net/latest-decal-plugins',
   utilityBelt: 'https://utilitybelt.gitlab.io/',
@@ -27,16 +30,172 @@ export const LINKS = {
   directXFix: 'https://emulator.ac/how-do-players-fix-the-directx-error/',
 }
 
+/** The invite shown on thwargle.com and thwargle.com/unreal/. */
+const THWARGLE_DISCORD = { name: "Thwargle's Discord", url: 'https://discord.gg/Jb7r59GCjS' }
+
+export interface Link {
+  label: string
+  url: string
+}
+
+export interface Step {
+  title: string
+  text: string
+  /** Name and value pairs to type into the client. */
+  settings?: [string, string][]
+  links?: Link[]
+}
+
 export interface Plugin {
   name: string
   what: string
-  url: string
-  linkLabel: string
+  link: Link
 }
 
-export const PLUGINS: Plugin[] = [
-  { name: 'Decal', what: 'The framework every other plugin loads through. Install it first.', url: LINKS.decal, linkLabel: 'decaldev.com' },
-  { name: 'Virindi bundle', what: 'Virindi Tank (combat and navigation), Virindi Views (plugin windows) and friends.', url: LINKS.pluginList, linkLabel: 'Plugin archive (accpp.net)' },
-  { name: 'UtilityBelt', what: 'Inventory, vendor, salvage and navigation helpers.', url: LINKS.utilityBelt, linkLabel: 'utilitybelt.gitlab.io' },
-  { name: 'Mag-Tools', what: 'Item information, trade and combat statistics.', url: LINKS.magTools, linkLabel: 'GitHub' },
+export interface Problem {
+  question: string
+  answer: string
+  link?: Link
+}
+
+export interface GameClient {
+  /** Used in the address: #/how-to-play?client=<id> */
+  id: string
+  name: string
+  /** One line under the name on the picker. */
+  tagline: string
+  about: string
+  download: Link
+  /** The client's own community, only if its own website links to it. */
+  discord?: { name: string; url: string }
+  needs: string[]
+  steps: Step[]
+  plugins?: Plugin[]
+  /** Shown before the common problems. */
+  problems?: Problem[]
+}
+
+// Both clients read the same game files, so both start with these two steps.
+const GAME_FILE_STEPS: Step[] = [
+  {
+    title: "Install the Asheron's Call client",
+    text: 'Download the installer from the ACEmulator guide and keep the default install folder. Use its **Archive.org** link; the other installer links there did not work when we last checked.',
+    links: [{ label: 'Client download and guide (emulator.ac)', url: LINKS.emulatorGuide }],
+  },
+  {
+    title: 'Add the End of Retail data files',
+    text: "From the same guide, download the End of Retail files and copy all of them into your Asheron's Call folder (usually `C:\\Turbine\\Asheron's Call`), replacing the old ones. They are named like `client_portal.dat` and `client_cell_1.dat`.",
+    links: [{ label: 'End of Retail files (emulator.ac)', url: LINKS.emulatorGuide }],
+  },
+]
+
+const ACCOUNT_TEXT = 'The account is made the first time you log in. Use a password you do not use anywhere else. The same login signs you in to this website.'
+
+export const CLIENTS: GameClient[] = [
+  {
+    id: 'classic',
+    name: 'Classic client',
+    tagline: 'The original game, started with ThwargLauncher. Plugins work.',
+    about: "The original Asheron's Call client. ThwargLauncher starts it and points it at this server, and Decal adds plugins if you want them.",
+    download: { label: 'Get ThwargLauncher', url: LINKS.thwargLauncher },
+    discord: THWARGLE_DISCORD,
+    needs: [
+      'A Windows PC with a few GB of free disk space.',
+      "The Asheron's Call client with the End of Retail data files.",
+      'ThwargLauncher. Decal and plugins are optional.',
+    ],
+    steps: [
+      ...GAME_FILE_STEPS,
+      {
+        title: 'Install ThwargLauncher',
+        text: 'Keep the default folder.',
+        links: [{ label: 'Download ThwargLauncher (thwargle.com)', url: LINKS.thwargLauncher }],
+      },
+      {
+        title: 'Optional: install Decal',
+        text: 'Only needed for plugins. Install the Visual C++ runtime first, then Decal, both to their default folders. Open Decal and let it update, then choose **Add**, **Browse** and pick `ThwargFilter.dll` from your ThwargLauncher folder.',
+        links: [
+          { label: 'Visual C++ runtime, x86 (Microsoft)', url: LINKS.vcRuntime },
+          { label: 'Decal 2.9.8.3 installer (decaldev.com)', url: LINKS.decalInstaller },
+        ],
+      },
+      {
+        title: 'Add the server in ThwargLauncher',
+        text: 'Add a new server with these settings:',
+        settings: [
+          ['Name', SERVER.name],
+          ['Address', ADDRESS],
+          ['Server type', SERVER.emulator],
+          ['Read-only DATs', 'Off'],
+          ['Secure logon', 'Off'],
+        ],
+      },
+      {
+        title: 'Add your account and launch',
+        text: `Add an account in the launcher. ${ACCOUNT_TEXT} Tick your account and the server, press **Launch**, then create a character.`,
+      },
+    ],
+    plugins: [
+      { name: 'Decal', what: 'The framework every other plugin loads through. Install it first.', link: { label: 'decaldev.com', url: LINKS.decal } },
+      { name: 'Virindi bundle', what: 'Virindi Tank (combat and navigation), Virindi Views (plugin windows) and friends.', link: { label: 'Plugin archive (accpp.net)', url: LINKS.pluginList } },
+      { name: 'UtilityBelt', what: 'Inventory, vendor, salvage and navigation helpers.', link: { label: 'utilitybelt.gitlab.io', url: LINKS.utilityBelt } },
+      { name: 'Mag-Tools', what: 'Item information, trade and combat statistics.', link: { label: 'GitHub', url: LINKS.magTools } },
+    ],
+    problems: [
+      {
+        question: 'The game shows a DirectX error when entering the world',
+        answer: "At character select press `Alt+Enter` to switch to a window, or set `FullScreen=False` under `[Display]` in `Documents\\Asheron's Call\\UserPreferences.ini`.",
+        link: { label: 'More about this error (emulator.ac)', url: LINKS.directXFix },
+      },
+      {
+        question: 'A plugin does not show up',
+        answer: 'Open Decal before launching and check the plugin is listed and ticked. Windows often blocks downloaded files: right-click the DLL, choose Properties and tick **Unblock**.',
+      },
+    ],
+  },
+  {
+    id: 'unreal',
+    name: 'AC:Unreal',
+    tagline: 'A new community client. Preview, still in development.',
+    about: 'A new community client built in Unreal Engine. It is a preview that is still being developed, so expect bugs. It does not need ThwargLauncher, Decal or Unreal Engine.',
+    download: { label: 'Get AC:Unreal', url: LINKS.acUnreal },
+    discord: THWARGLE_DISCORD,
+    needs: [
+      '64-bit Windows 10 or 11 with DirectX 11.',
+      "The Asheron's Call client with the End of Retail data files.",
+    ],
+    steps: [
+      ...GAME_FILE_STEPS,
+      {
+        title: 'Install AC:Unreal',
+        text: 'Download **Windows setup** and run it, accepting the Microsoft components it offers. The installer is not signed, so Windows may warn you; the download page publishes checksums to compare.',
+        links: [{ label: 'Download AC:Unreal (thwargle.com)', url: LINKS.acUnreal }],
+      },
+      {
+        title: 'Point it at your files and add the server',
+        text: 'On the login screen set the DAT folder, then add this server as a custom ACE server (or pick it under **Browse servers**).',
+        settings: [
+          ['DAT folder', "C:\\Turbine\\Asheron's Call"],
+          ['Address', ADDRESS],
+          ['Server type', SERVER.emulator],
+        ],
+      },
+      {
+        title: 'Add your account and launch',
+        text: `${ACCOUNT_TEXT} Press **Launch**, then create a character. Later versions install from **Updates** on the same screen.`,
+      },
+    ],
+  },
+]
+
+/** Problems that happen with any client. */
+export const COMMON_PROBLEMS: Problem[] = [
+  {
+    question: 'It will not connect',
+    answer: `Check the address is exactly \`${ADDRESS}\`. Allow the game through your firewall: it uses UDP ports 9000 and 9001. A VPN or strict router can also block it.`,
+  },
+  {
+    question: 'I keep getting disconnected',
+    answer: 'Sign in here and open Connection History (if it is in your menu) to see why each session ended, then ask in the Discord.',
+  },
 ]

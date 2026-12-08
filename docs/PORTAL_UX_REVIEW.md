@@ -14,9 +14,11 @@ Branch `feature/portal-howto-mobile` (local only, not pushed). Client-side chang
 
 ### How to Play page (`#/how-to-play`, open to everyone)
 
-What you need, install steps (client, End of Retail DATs, ThwargLauncher, optional Decal), server address and port with copy buttons, launcher settings, plugins, first steps, common problems, links and Discord. It is linked from the menu, the login page and Beyond Retail.
+Server address and port (with copy buttons) and the server's Discord at the top, then a client picker. Each client shows where to get it, its own Discord, its setup steps, and its plugins and problems if it has any. Two clients so far: the classic client (ThwargLauncher, optional Decal) and AC:Unreal. `#/how-to-play?client=unreal` links straight to one. It is linked from the menu, the login page and Beyond Retail.
 
-The text lives in two files (`components/how-to-play/content.ts` and `HowToPlay.tsx`), so changing it needs a portal rebuild.
+Both client Discord buttons point to Thwargle's invite (`discord.gg/Jb7r59GCjS`), as shown on thwargle.com and thwargle.com/unreal/.
+
+To add a client, add an entry to `CLIENTS` in `components/how-to-play/content.ts`. Changing the text needs a portal rebuild.
 
 ### Menu
 
@@ -70,7 +72,7 @@ Not checked:
 4. **Plugin and macro rules.** The page only says to ask in Discord. Add your rules if you have them.
 5. **Downloads.** Client and DAT downloads send people to the emulator.ac guide, because the old Turbine installer link is dead.
 6. **Server address.** `infiniteleaftide.online`, port `9000`, taken from your ThwargLauncher server list.
-7. **AC:Unreal.** The page now offers it as a second client. Nobody has tried it against this server yet, and I do not know whether you allow it.
+7. **Approved clients.** The page lists the classic client and AC:Unreal. Which clients you approve is your call. Nobody has tried AC:Unreal against this server yet.
 
 ## Merging with other portal work
 
