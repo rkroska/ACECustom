@@ -2399,6 +2399,24 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
                 🌐 All
               </button>
             </div>
+
+            {/* The toolbar over the model, with Approve and Blacklist, is hidden on narrow screens. */}
+            <div className="grid grid-cols-2 gap-2 mt-1 lg:hidden">
+              <button
+                type="button"
+                onClick={() => handleCurationSubmit(1)}
+                className={`py-2.5 rounded text-xs font-bold ${currentCurationRating === 1 ? 'bg-green-600 text-white' : 'bg-green-600/20 text-green-400 border border-green-500/40'}`}
+              >
+                Approve
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCurationSubmit(-1)}
+                className={`py-2.5 rounded text-xs font-bold ${currentCurationRating === -1 ? 'bg-red-600 text-white' : 'bg-red-600/20 text-red-400 border border-red-500/40'}`}
+              >
+                Blacklist
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto scrollbar-thin scrollbar-thumb-neutral-600 pr-1">

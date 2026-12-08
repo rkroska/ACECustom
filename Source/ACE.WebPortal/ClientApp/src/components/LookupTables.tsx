@@ -146,9 +146,9 @@ const LookupTables = () => {
     <div className="flex flex-col h-full bg-neutral-950 p-3 md:p-8 overflow-hidden text-glow-container">
       <PageHeader title="Lookup Tables" icon={Database} className="shrink-0" />
 
-      <div className="flex-1 flex flex-col md:flex-row gap-3 md:gap-6 overflow-hidden min-h-0">
+      <div className="flex-1 flex flex-col md:flex-row gap-3 md:gap-6 overflow-y-auto md:overflow-hidden min-h-0">
         {/* Left Sidebar: Enum List */}
-        <div className="w-full md:w-80 h-2/5 md:h-auto shrink-0 flex flex-col bg-neutral-900/40 border border-neutral-800/60 rounded-3xl overflow-hidden shadow-xl">
+        <div className="w-full md:w-80 h-64 md:h-auto shrink-0 flex flex-col bg-neutral-900/40 border border-neutral-800/60 rounded-3xl overflow-hidden shadow-xl">
           <div className="p-4 border-b border-neutral-800/40 space-y-3">
             <div className="flex items-center justify-between">
               <h3 className="text-[10px] font-black text-neutral-500 uppercase tracking-[0.2em] px-1">Master Enum Index</h3>
@@ -204,7 +204,7 @@ const LookupTables = () => {
         </div>
 
         {/* Right Content: Enum Detail */}
-        <div className="flex-1 flex flex-col bg-neutral-900/40 border border-neutral-800/60 rounded-3xl overflow-hidden shadow-xl min-w-0 min-h-0">
+        <div className="flex-1 flex flex-col bg-neutral-900/40 border border-neutral-800/60 rounded-3xl overflow-hidden shadow-xl min-w-0 min-h-[32rem] shrink-0 md:min-h-0 md:shrink">
           {!selectedEnum ? (
             <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
               <div className="w-24 h-24 rounded-full bg-neutral-950 flex items-center justify-center mb-6 border border-neutral-800 shadow-inner group transition-all">
@@ -241,7 +241,7 @@ const LookupTables = () => {
           ) : enumDetail ? (
             <>
               {/* Detail Header */}
-              <div className="shrink-0 p-6 bg-neutral-900/40 border-b border-neutral-800/40">
+              <div className="shrink-0 p-4 md:p-6 bg-neutral-900/40 border-b border-neutral-800/40">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
                   <div className="space-y-1.5 min-w-0">
                     <div className="flex items-center gap-3">
