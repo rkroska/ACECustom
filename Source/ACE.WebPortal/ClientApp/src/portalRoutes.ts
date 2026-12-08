@@ -78,6 +78,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'params', path: '/params', label: 'Server Params', section: 'Server Management', icon: Settings },
   { key: 'bonuses', path: '/bonuses', label: 'Bonuses', section: 'Server Management', icon: Sparkles },
   { key: 'zone-control', path: '/zone-control', label: 'Zone Control', section: 'Server Management', icon: SlidersHorizontal },
+  { key: 'bounties', path: '/bounties', label: 'Bounties', section: 'Server Management', icon: Coins },
   { key: 'tiered-colosseum', path: '/tiered-colosseum', label: 'Tiered Colosseum', section: 'Server Management', icon: Swords },
   { key: 'events', path: '/events', label: 'Server Events', section: 'Server Management', icon: Calendar },
   { key: 'portal-security', path: '/portal-security', label: 'Portal Security', section: 'Server Management', icon: Shield },

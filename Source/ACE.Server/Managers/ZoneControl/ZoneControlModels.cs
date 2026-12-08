@@ -347,6 +347,22 @@ namespace ACE.Server.Managers.ZoneControl
     }
 
     /// <summary>
+    /// ITEM BOUNTIES (2026-12-06, portal Bounties page): one bounty weenie's live kill count, set without a weenie change.
+    /// It replaces the weenie's own ItemBountyKills / KillsMin / KillsMax for items made from now on (Min == Max = a fixed
+    /// count). Items already made keep the count they rolled; a mystery count still rolls at start, from this band.
+    /// </summary>
+    public class BountyKillRange
+    {
+        public int Min { get; set; }
+        public int Max { get; set; }
+
+        public BountyKillRange Clone() => new() { Min = Min, Max = Max };
+
+        /// <summary>1..maxKills on both ends and Min &lt;= Max.</summary>
+        public bool IsValid(int maxKills) => Min >= 1 && Max >= Min && Max <= maxKills;
+    }
+
+    /// <summary>
     /// ITEM BOUNTIES (owner 2026-11-10): one bounty weenie's live drop weights PER PLACE - a tier "t11".."t25" or a bounty
     /// region key ("vod", "t10") - set with /zonecontrol bountyweight, no weenie change, no reboot. A place listed here
     /// overrides the weenie's own ItemBountyDropWeight there (0 = out of that pool); a place not listed keeps the weenie's

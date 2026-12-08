@@ -555,6 +555,10 @@ namespace ACE.Server.Managers
         /// 0 or less counts as unset, as everywhere else.
         /// </summary>
         public static void OnNewItem(WorldObject wo, ACE.Entity.Models.Weenie weenie = null)
+            => OnNewItem(wo, weenie, ZoneControlManager.BountyKillsFor);
+
+        /// <summary><see cref="OnNewItem(WorldObject, ACE.Entity.Models.Weenie)"/> with the kill count override lookup given (tests).</summary>
+        internal static void OnNewItem(WorldObject wo, ACE.Entity.Models.Weenie weenie, Func<uint, BountyKillRange> killsFor)
         {
             try
             {
@@ -563,6 +567,14 @@ namespace ACE.Server.Managers
                 if (weenie != null && (props == null || !(props.ContainsKey(PropertyInt.ItemBountyKills)
                         || props.ContainsKey(PropertyInt.ItemBountyKillsMin) || props.ContainsKey(PropertyInt.ItemBountyKillsMax))))
                     return;
+
+                // a kill count set on the portal Bounties page (2026-12-06) replaces the weenie's own for items made from now on
+                var set = killsFor?.Invoke(wo.WeenieClassId);
+                if (set != null)
+                {
+                    wo.SetProperty(PropertyInt.ItemBountyKillsMin, set.Min);
+                    wo.SetProperty(PropertyInt.ItemBountyKillsMax, set.Max);
+                }
 
                 var min = wo.GetProperty(PropertyInt.ItemBountyKillsMin) ?? 0;
                 var max = wo.GetProperty(PropertyInt.ItemBountyKillsMax) ?? 0;
@@ -1275,15 +1287,29 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
-        /// A hidden kill count's band: the bounty weenie's current ItemBountyKillsMin / Max (world cache), else the band the
-        /// item carried. A missing end takes the other one's value; with no range at all, the fixed count the item carries.
+        /// A hidden kill count's band: the portal override, else the bounty weenie's current ItemBountyKillsMin / Max (world
+        /// cache) taken as one pair, else the weenie's live fixed count, else the band the item carried. A missing end takes the other one's value; with no range at all, the fixed count the item carries.
         /// </summary>
         private static (int Lo, int Hi) CurrentKillBand(Slot terms)
         {
+            var set = ZoneControlManager.BountyKillsFor(terms.BountyWcid);
+            if (set != null)
+                return (set.Min, set.Max);   // the portal's kill count comes first (2026-12-06)
             var w = terms.BountyWcid != 0 ? ACE.Database.DatabaseManager.World.GetCachedWeenie(terms.BountyWcid) : null;
-            int Live(PropertyInt p, int carried) => w?.PropertiesInt != null && w.PropertiesInt.TryGetValue(p, out var v) && v > 0 ? v : carried;
-            var min = Live(PropertyInt.ItemBountyKillsMin, terms.KillsMin);
-            var max = Live(PropertyInt.ItemBountyKillsMax, terms.KillsMax);
+            int Live(PropertyInt p) => w?.PropertiesInt != null && w.PropertiesInt.TryGetValue(p, out var v) && v > 0 ? v : 0;
+            // the weenie's live range as one pair; the item's carried band only when the weenie has none (a cleared
+            // portal override's bounds must not mix with a one-ended weenie range)
+            var min = Live(PropertyInt.ItemBountyKillsMin);
+            var max = Live(PropertyInt.ItemBountyKillsMax);
+            if (min <= 0 && max <= 0)
+            {
+                // a weenie with only a fixed count: that count, not bounds an override (since cleared) stamped on the item
+                var fixedLive = Live(PropertyInt.ItemBountyKills);
+                if (fixedLive > 0)
+                    return (fixedLive, fixedLive);
+                min = terms.KillsMin;
+                max = terms.KillsMax;
+            }
             if (min <= 0 && max <= 0)
                 return (terms.Kills, terms.Kills);   // no range anywhere: the count the weenie carries, kept hidden until now
             return (min > 0 ? min : max, max > 0 ? max : min);
@@ -2356,6 +2382,9 @@ namespace ACE.Server.Managers
             public int KillsMin { get; init; }
             public int KillsMax { get; init; }
             public bool HiddenKills { get; init; }
+            /// <summary>The kill count set on the portal Bounties page for new items (0 = none: the weenie's own).</summary>
+            public int KillsSetMin { get; init; }
+            public int KillsSetMax { get; init; }
             public string Region { get; init; }
             /// <summary>ItemBountyTier when it is a fixed tier (11-25), else 0: the bounty takes the tier it drops in.</summary>
             public int FixedTier { get; init; }
@@ -2460,6 +2489,7 @@ namespace ACE.Server.Managers
                 var region = (Str(PropertyString.ItemBountyRegion) ?? "").Trim().ToLowerInvariant();
                 var tierProp = Int(PropertyInt.ItemBountyTier);
                 var fixedTier = region.Length == 0 && tierProp >= MinTier && tierProp <= MaxTier ? tierProp : 0;
+                var killSet = ZoneControlManager.BountyKillsFor(id);
 
                 list.Add(new WeenieHealth
                 {
@@ -2484,10 +2514,15 @@ namespace ACE.Server.Managers
                     KillsMin = Math.Max(0, Int(PropertyInt.ItemBountyKillsMin)),
                     KillsMax = Math.Max(0, Int(PropertyInt.ItemBountyKillsMax)),
                     HiddenKills = hiddenKills,
+                    KillsSetMin = killSet?.Min ?? 0,
+                    KillsSetMax = killSet?.Max ?? 0,
                     Region = region.Length > 0 ? region : null,
                     FixedTier = fixedTier,
-                    Task = w == null ? null : CatalogTask(kind, targetName, Int(PropertyInt.ItemBountyKills), Int(PropertyInt.ItemBountyKillsMin),
-                        Int(PropertyInt.ItemBountyKillsMax), hiddenKills, region, fixedTier),
+                    // the task new items get: the portal's kill count when one is set, else the weenie's own
+                    Task = w == null ? null : killSet != null
+                        ? CatalogTask(kind, targetName, killSet.Min, killSet.Min, killSet.Max, hiddenKills, region, fixedTier)
+                        : CatalogTask(kind, targetName, Int(PropertyInt.ItemBountyKills), Int(PropertyInt.ItemBountyKillsMin),
+                            Int(PropertyInt.ItemBountyKillsMax), hiddenKills, region, fixedTier),
                 });
             }
             var readAt = snapshot.ReadAt;

@@ -35,6 +35,7 @@ namespace ACE.Server.Managers
         public const string PyrealLedger = "pyreal-ledger";
         public const string Economy = "economy";
         public const string ZoneControl = "zone-control";
+        public const string Bounties = "bounties";
         public const string TieredColosseum = "tiered-colosseum";
         public const string KillRates = "kill-rates";
         public const string Bonuses = "bonuses";
@@ -152,6 +153,7 @@ namespace ACE.Server.Managers
             new(PortalPages.Console, "Console", "/console", "Server Management", DefaultRestrictedPageMinLevel),
             new(PortalPages.Params, "Server Params", "/params", "Server Management", DefaultRestrictedPageMinLevel),
             new(PortalPages.ZoneControl, "Zone Control", "/zone-control", "Server Management", DefaultRestrictedPageMinLevel),
+            new(PortalPages.Bounties, "Bounties", "/bounties", "Server Management", DefaultRestrictedPageMinLevel),
             new(PortalPages.Bonuses, "Bonuses", "/bonuses", "Server Management", DefaultRestrictedPageMinLevel),
             new(PortalPages.TieredColosseum, "Tiered Colosseum", "/tiered-colosseum", "Server Management", DefaultRestrictedPageMinLevel),
             new(PortalPages.Events, "Server Events", "/events", "Server Management", DefaultRestrictedPageMinLevel),

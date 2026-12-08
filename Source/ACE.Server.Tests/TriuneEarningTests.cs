@@ -268,6 +268,35 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Week_Count_Belongs_To_The_Highest_Tier_So_Moving_Up_Starts_The_Bands_Whole()
+        {
+            // 2026-12-06: T15 kills made earlier in the week must not use up any of the T16 bands
+            Assert.IsTrue(TriuneEarning.WeekCountCarriesTo(16, 16), "the same tier: the count runs on");
+            Assert.IsFalse(TriuneEarning.WeekCountCarriesTo(15, 16), "moved up: T16 starts at 0");
+            Assert.IsFalse(TriuneEarning.WeekCountCarriesTo(14, 15), "from the T11-T14 roll into the T15 bands");
+            // a T16 zone switched off and on again mid-week: the T15 kills in between run on in the T16 count, and back at T16
+            // there is no second set of bands
+            Assert.IsTrue(TriuneEarning.WeekCountCarriesTo(16, 15), "moved down: the same count runs on");
+        }
+
+        [TestMethod]
+        public void Reset_Time_Follows_The_Stored_Week_Even_When_The_Shown_Count_Is_Zero()
+        {
+            // 2026-12-06 (PR 674): a tier rise shows 0 kills but the week runs on; the reset shown must stay the stored week's
+            var cfg = new TriuneEarning.Config { ResetDay = (int)DayOfWeek.Tuesday, ResetHour = 12, ResetTimeZone = "UTC" };
+            var stored = TriuneEarning.ToUnix(new DateTime(2026, 12, 4, 12, 0, 0, DateTimeKind.Utc));   // Fri: before the reset moved
+            var now = new DateTime(2026, 12, 7, 12, 0, 0, DateTimeKind.Utc);                            // Mon
+            Assert.AreEqual(new DateTime(2026, 12, 15, 12, 0, 0, DateTimeKind.Utc), TriuneEarning.NextResetUtc(cfg, stored, now),
+                "Tue 12-08 is only 96 h after the stored start - the count really resets on Tue 12-15");
+            Assert.AreEqual(new DateTime(2026, 12, 8, 12, 0, 0, DateTimeKind.Utc), TriuneEarning.NextResetUtc(cfg, 0, now), "nothing stored");
+            var old = TriuneEarning.ToUnix(new DateTime(2026, 11, 20, 12, 0, 0, DateTimeKind.Utc));
+            Assert.AreEqual(new DateTime(2026, 12, 8, 12, 0, 0, DateTimeKind.Utc), TriuneEarning.NextResetUtc(cfg, old, now), "an old start changes nothing");
+            var ahead = TriuneEarning.ToUnix(new DateTime(2026, 12, 9, 12, 0, 0, DateTimeKind.Utc));   // 192 h past this week's Tue 12-01
+            Assert.AreEqual(new DateTime(2026, 12, 8, 12, 0, 0, DateTimeKind.Utc), TriuneEarning.NextResetUtc(cfg, ahead, now),
+                "a start a week or more ahead is no week (the count already reads 0): the next boundary, not 12-22");
+        }
+
+        [TestMethod]
         public void Reset_Hour_In_A_Fall_Back_Overlap_Turns_At_The_First_One_And_Never_In_The_Future()
         {
             var tz = Eastern();

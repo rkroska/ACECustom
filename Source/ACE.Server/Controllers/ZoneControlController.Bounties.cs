@@ -12,8 +12,8 @@ using Microsoft.AspNetCore.Mvc;
 namespace ACE.Server.Web.Controllers
 {
     /// <summary>
-    /// The portal's Bounties tab: every bounty Zone Control keeps - each zone's, the all-zones one, the regions' (with their item
-    /// bounty odds), the mystery reward tables and the item bounty drop weights per place. Reading follows the Zone Control page.
+    /// The portal's Bounties page (its own page key "bounties" since 2026-12-06; it was a tab of Zone Control): every bounty Zone Control keeps - each zone's, the all-zones one, the regions' (with their item
+    /// bounty odds), the mystery reward tables and the item bounty drop weights per place. Reading follows the Bounties page.
     /// Changing needs Admin, the same as the /zonecontrol bounty commands, checked against the account's current level. Every
     /// change goes through the same edit the command uses, is logged in the change log (and so can be reverted there) and is
     /// announced on the audit channel.
@@ -28,8 +28,11 @@ namespace ACE.Server.Web.Controllers
             if (id == null)
                 return false;
             var account = DatabaseManager.Authentication.GetAccountById(id.Value);
-            return account != null && (AccessLevel)account.AccessLevel >= MinBountyEditLevel && LevelMayEdit((AccessLevel)account.AccessLevel);
+            return account != null && LevelMayEditBounties((AccessLevel)account.AccessLevel);
         }
+
+        internal static bool LevelMayEditBounties(AccessLevel level) =>
+            level >= MinBountyEditLevel && PortalAccessManager.CanAccess(level, PortalPages.Bounties);
 
         private const string BountyEditRefused = "Changing a bounty needs Admin access (the same as /zonecontrol bounty).";
 
@@ -57,7 +60,7 @@ namespace ACE.Server.Web.Controllers
         [HttpGet("bounties")]
         public IActionResult GetBounties()
         {
-            if (!HasPortalAccess(PortalPages.ZoneControl))
+            if (!HasPortalAccess(PortalPages.Bounties))
                 return Forbid();
 
             return Run(() =>
@@ -165,7 +168,7 @@ namespace ACE.Server.Web.Controllers
         [HttpGet("bounties/health")]
         public IActionResult GetBountyHealth()
         {
-            if (!HasPortalAccess(PortalPages.ZoneControl))
+            if (!HasPortalAccess(PortalPages.Bounties))
                 return Forbid();
             return Run(() => Ok(HealthBody()), "bounty health");
         }
@@ -208,7 +211,7 @@ namespace ACE.Server.Web.Controllers
         [HttpGet("bounties/odds")]
         public IActionResult GetTierBountyOdds()
         {
-            if (!HasPortalAccess(PortalPages.ZoneControl))
+            if (!HasPortalAccess(PortalPages.Bounties))
                 return Forbid();
             // one hold of the manager lock for all 15 tiers, so they describe the same moment
             return Run(() => ZoneControlManager.Locked<IActionResult>(() =>
@@ -249,7 +252,7 @@ namespace ACE.Server.Web.Controllers
         [HttpGet("bounties/lookup")]
         public IActionResult LookupBountyWcid([FromQuery] uint wcid)
         {
-            if (!HasPortalAccess(PortalPages.ZoneControl))
+            if (!HasPortalAccess(PortalPages.Bounties))
                 return Forbid();
             return Run(() =>
             {
@@ -270,7 +273,7 @@ namespace ACE.Server.Web.Controllers
         [HttpPost("bounties/refresh")]
         public IActionResult RefreshBounties()
         {
-            if (!HasPortalAccess(PortalPages.ZoneControl) || !CanEditBountiesNow())
+            if (!HasPortalAccess(PortalPages.Bounties) || !CanEditBountiesNow())
                 return StatusCode(403, new { Message = "Re-reading the bounty items needs Admin access." });
             return Run(() =>
             {
@@ -311,7 +314,7 @@ namespace ACE.Server.Web.Controllers
         [HttpPost("bounties/edit")]
         public IActionResult EditBounty([FromBody] BountyEditRequest request)
         {
-            if (!HasPortalAccess(PortalPages.ZoneControl) || !CanEditBountiesNow())
+            if (!HasPortalAccess(PortalPages.Bounties) || !CanEditBountiesNow())
                 return StatusCode(403, new { Message = BountyEditRefused });
             var op = (request?.Op ?? "").Trim().ToLowerInvariant();
             var kind = (request?.Kind ?? "").Trim().ToLowerInvariant();
@@ -425,7 +428,7 @@ namespace ACE.Server.Web.Controllers
         [HttpPost("bounties/table")]
         public IActionResult EditRewardTable([FromBody] RewardTableEditRequest request)
         {
-            if (!HasPortalAccess(PortalPages.ZoneControl) || !CanEditBountiesNow())
+            if (!HasPortalAccess(PortalPages.Bounties) || !CanEditBountiesNow())
                 return StatusCode(403, new { Message = BountyEditRefused });
             var op = (request?.Op ?? "").Trim().ToLowerInvariant();
             var name = (request?.Name ?? "").Trim().ToLowerInvariant();
@@ -542,6 +545,172 @@ namespace ACE.Server.Web.Controllers
             }, "reward table edit");
         }
 
+        public class KillCountEditRequest
+        {
+            public uint Wcid { get; set; }
+            /// <summary>Both set = that count for new items (equal = a fixed count); both null = back to the weenie's own.</summary>
+            public int? Min { get; set; }
+            public int? Max { get; set; }
+            /// <summary>The override the page showed (null = none), so two people editing at once can't overwrite each other.</summary>
+            public int? ExpectedMin { get; set; }
+            public int? ExpectedMax { get; set; }
+            public string Reason { get; set; }
+        }
+
+        private static string KillsText(int min, int max) => min == max ? $"{min:N0}" : $"{min:N0}-{max:N0}";
+
+        /// <summary>
+        /// Sets or clears one bounty item's kill count for items made from now on (2026-12-06, Flawless). Kept in Zone Control's
+        /// store - no weenie change - and logged as part "bounty:kills", so the Bounties History can revert it. Items already made
+        /// keep the count they rolled.
+        /// </summary>
+        [HttpPost("bounties/kills")]
+        public IActionResult EditKillCount([FromBody] KillCountEditRequest request)
+        {
+            if (!HasPortalAccess(PortalPages.Bounties) || !CanEditBountiesNow())
+                return StatusCode(403, new { Message = BountyEditRefused });
+            if (request == null || request.Wcid == 0)
+                return BadRequest(new { Message = "Give the bounty's WCID." });
+            if (request.Min.HasValue != request.Max.HasValue)
+                return BadRequest(new { Message = "Give both the lowest and the highest kill count (the same number for a fixed count)." });
+            var weenie = DatabaseManager.World.GetCachedWeenie(request.Wcid);
+            if (weenie == null || !ItemBounties.IsBountyWeenie(weenie))
+                return BadRequest(new { Message = $"{request.Wcid} isn't a bounty item in the world database." });
+
+            return Run(() =>
+            {
+                var actor = PortalActor();
+                var range = request.Min.HasValue ? new BountyKillRange { Min = request.Min.Value, Max = request.Max.Value } : null;
+                var expected = request.ExpectedMin.HasValue && request.ExpectedMax.HasValue
+                    ? new BountyKillRange { Min = request.ExpectedMin.Value, Max = request.ExpectedMax.Value } : null;
+                string refused;
+                bool conflict;
+                using (ZoneControlChangeLog.ActingAs(actor))
+                using (ZoneControlChangeLog.WithReason(request.Reason))
+                    refused = ZoneControlManager.EditBountyKills(request.Wcid, range, expected, out conflict);
+                if (refused != null)
+                    return conflict ? Conflict(new { Message = refused }) : BadRequest(new { Message = refused });
+
+                var name = RoomAssignManager.ItemName(request.Wcid);
+                var what = range == null ? "back to its own kill count" : $"kills {KillsText(range.Min, range.Max)}";
+                PlayerManager.BroadcastToAuditChannel(null, $"[portal] {actor.Name} bountykills {request.Wcid} ({name}) {what}{ReasonSuffix(request.Reason)}");
+                return Ok(new { Message = $"{name}: {(range == null ? "new drops use its own kill count again" : $"new drops need {KillsText(range.Min, range.Max)} kills")}. Items already dropped keep the count they rolled; a hidden-count bounty that hasn't been started yet uses the kill count in force when it starts." });
+            }, "kill count edit");
+        }
+
+        /// <summary>
+        /// The bounty changes only, in History's groups: every logged change that touches a bounty part (TouchesBounties). Read
+        /// with the Bounties page, so its History needs no Zone Control access. Scans the newest <paramref name="scan"/> rows.
+        /// </summary>
+        [HttpGet("bounties/history")]
+        public IActionResult GetBountyHistory([FromQuery] int scan = 500)
+        {
+            if (!HasPortalAccess(PortalPages.Bounties))
+                return Forbid();
+            scan = Math.Clamp(scan, 1, 2000);
+
+            return Run(() => Ok(ZoneControlRevert.Group(ZoneControlChangeLog.List(null, null, scan).Where(IsBountyChange).ToList()).Select(g => new
+            {
+                g.Key,
+                g.Actor,
+                g.Source,
+                FromUtc = DateTime.SpecifyKind(g.FromUtc, DateTimeKind.Utc),
+                ToUtc = DateTime.SpecifyKind(g.ToUtc, DateTimeKind.Utc),
+                Reasons = g.Changes.Select(c => c.Reason).Where(r => r != null).Distinct().ToList(),
+                Changes = g.Changes.Select(ChangeRow).ToList(),
+            }).ToList()), "bounty history read");
+        }
+
+        /// <summary>Puts one logged bounty change back, as a new logged change: the same revert as Zone Control's History, limited
+        /// to bounty changes and checked against the Bounties page. Refused if that part has changed since.</summary>
+        [HttpPost("bounties/history/{id:long}/revert")]
+        public IActionResult RevertBountyChange(long id, [FromQuery] string reason = null)
+        {
+            if (!HasPortalAccess(PortalPages.Bounties) || !CanEditBountiesNow())
+                return StatusCode(403, new { Message = BountyEditRefused });
+
+            return Run(() =>
+            {
+                var change = ZoneControlChangeLog.Get(id);
+                if (change == null)
+                    return NotFound(new { Message = "No such change." });
+                if (!IsBountyChange(change))
+                    return BadRequest(new { Message = "That change isn't a bounty change; revert it from Zone Control's History." });
+                if (change.Kind != ZoneControlChangeLog.KindSection)
+                {
+                    // a drop chance (bounty_odds on any row): put the old curve back, refused if the row has moved on since
+                    if (!ACE.Server.Managers.ZoneScaling.ZoneRank.TryParse(change.Rank, out var rank))
+                        return BadRequest(new { Message = $"Unknown rank '{change.Rank}' on that change." });
+                    var target = change.Zone != null
+                        ? ZoneStatTarget.ForZone(change.Zone, change.Wcid, rank)
+                        : ZoneStatTarget.ForDefault(change.Variation ?? -1, rank);
+                    return Answer(target, ZoneStatEditor.Restore(target, change.Stat, change.OldCurve, PortalActor(), ZoneStatExpectation.Exactly(change.NewCurve), change.Id, reason), reason);
+                }
+                if (!change.Section.StartsWith("bounty:", StringComparison.Ordinal))
+                    return BadRequest(new { Message = "That change is a zone's settings saved with its bounty; revert it from Zone Control's History, where the whole zone change is shown." });
+                if ((change.OldJson == null || change.NewJson == null) && ZoneControlChangeLog.CountBatch(change.BatchId) > 1)
+                    return BadRequest(new { Message = "That change was saved together with other changes; revert it from Zone Control's History with Revert all." });
+
+                var actor = PortalActor();
+                var done = ZoneControlManager.RevertSection(change, actor, reason);
+                switch (done.Status)
+                {
+                    case ZoneStatEditStatus.Applied:
+                        PlayerManager.BroadcastToAuditChannel(null, $"[portal] {actor.Name} bounties reverted change {change.Id} ({change.Stat}){ReasonSuffix(reason)}");
+                        return Ok(new { Message = $"Reverted: {change.Stat}.", done.Logged });
+                    case ZoneStatEditStatus.Conflict:
+                        return Conflict(new { done.Message });
+                    default:
+                        return BadRequest(new { done.Message });
+                }
+            }, "bounty revert");
+        }
+
+        /// <summary>A bounty change for the Bounties History: a bounty part (TouchesBounties) or a drop chance (bounty_odds on any row).</summary>
+        private static bool IsBountyChange(ZoneControlChange c) =>
+            TouchesBounties(c) || (c.Kind == ZoneControlChangeLog.KindStat && c.Stat == ACE.Server.Managers.ZoneScaling.ZoneStat.BountyOdds);
+
+        /// <summary>
+        /// A tier's drop chance (bounty_odds on its T11-T25 Default row), set from the Bounties page: the same edit as the stats page's
+        /// stat/set, checked against the Bounties page and bounty edit rights instead of Zone Control's (review 2026-12-06).
+        /// </summary>
+        [HttpPost("bounties/odds/set")]
+        public IActionResult SetTierBountyOdds([FromBody] StatEditRequest request)
+        {
+            if (!HasPortalAccess(PortalPages.Bounties) || !CanEditBountiesNow())
+                return StatusCode(403, new { Message = BountyEditRefused });
+            if (!TryOddsTarget(request, out var target, out var problem))
+                return BadRequest(new { Message = problem });
+            if (!ZoneStatEditor.TryParseValue(request.Value, out var value))
+                return BadRequest(new { Message = "The drop chance must be a number." });
+            return Run(() => Answer(target, ZoneStatEditor.Set(target, ACE.Server.Managers.ZoneScaling.ZoneStat.BountyOdds, value, PortalActor(),
+                ZoneStatExpectation.Loaded(request.Expected, request.ExpectedRevision), request.Reason), request.Reason), "bounty odds edit");
+        }
+
+        [HttpPost("bounties/odds/clear")]
+        public IActionResult ClearTierBountyOdds([FromBody] StatEditRequest request)
+        {
+            if (!HasPortalAccess(PortalPages.Bounties) || !CanEditBountiesNow())
+                return StatusCode(403, new { Message = BountyEditRefused });
+            if (!TryOddsTarget(request, out var target, out var problem))
+                return BadRequest(new { Message = problem });
+            return Run(() => Answer(target, ZoneStatEditor.Clear(target, ACE.Server.Managers.ZoneScaling.ZoneStat.BountyOdds, PortalActor(),
+                ZoneStatExpectation.Loaded(request.Expected, request.ExpectedRevision), request.Reason), request.Reason), "bounty odds edit");
+        }
+
+        private static bool TryOddsTarget(StatEditRequest request, out ZoneStatTarget target, out string problem)
+        {
+            target = null;
+            problem = null;
+            if (request?.Variation is not int v || v < ItemBounties.MinTier || v > ItemBounties.MaxTier)
+            {
+                problem = $"Give a tier from {ItemBounties.MinTier} to {ItemBounties.MaxTier}.";
+                return false;
+            }
+            target = ZoneStatTarget.ForDefault(v, ACE.Server.Managers.ZoneScaling.ZcRank.None);
+            return true;
+        }
+
         public class DropWeightEditRequest
         {
             public uint Wcid { get; set; }
@@ -555,7 +724,7 @@ namespace ACE.Server.Web.Controllers
         [HttpPost("bounties/weight")]
         public IActionResult EditDropWeight([FromBody] DropWeightEditRequest request)
         {
-            if (!HasPortalAccess(PortalPages.ZoneControl) || !CanEditBountiesNow())
+            if (!HasPortalAccess(PortalPages.Bounties) || !CanEditBountiesNow())
                 return StatusCode(403, new { Message = BountyEditRefused });
             if (request == null || request.Wcid == 0)
                 return BadRequest(new { Message = "Give the bounty's WCID." });
