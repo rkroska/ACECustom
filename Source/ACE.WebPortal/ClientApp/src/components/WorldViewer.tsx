@@ -1070,7 +1070,7 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
   const [curations, setCurations] = useState<Record<string, number>>({});
   // Shown beside the narrow-screen buttons, where the session log is hidden.
   // A failed save is tied to the combination it was for, so it never shows under another one.
-  const [curationError, setCurationError] = useState({ key: '', text: '' });
+  const [curationErrors, setCurationErrors] = useState<Record<string, string>>({});
   // Newest save attempt per combination, so a slow older failure cannot report over a newer save.
   const curationAttempts = useRef<Record<string, number>>({});
 
@@ -1387,7 +1387,7 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
     };
 
     const key = `${wcid}_${payload.textureId}_${payload.paletteId}`;
-    setCurationError({ key: '', text: '' });
+    setCurationErrors(prev => ({ ...prev, [key]: '' }));
     const attempt = (curationAttempts.current[key] ?? 0) + 1;
     curationAttempts.current[key] = attempt;
 
@@ -1414,7 +1414,7 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
         if (curationAttempts.current[key] !== attempt) return;
         const reason = e instanceof Error ? e.message : 'unknown error';
         appendLog('auto', `⚠️ Curation not saved (${reason}). Sign in with world-viewer access to curate.`);
-        setCurationError({ key, text: `Not saved (${reason}). Sign in with world-viewer access to curate.` });
+        setCurationErrors(prev => ({ ...prev, [key]: `Not saved (${reason}). Sign in with world-viewer access to curate.` }));
       });
   };
 
@@ -2428,8 +2428,8 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
                 Blacklist
               </button>
             </div>
-            {curationError.key === currentCurationKey && (
-              <p role="alert" className="text-xs text-red-400 lg:hidden">{curationError.text}</p>
+            {curationErrors[currentCurationKey] && (
+              <p role="alert" className="text-xs text-red-400 lg:hidden">{curationErrors[currentCurationKey]}</p>
             )}
             {/* The desktop toolbar and session log do not fit over the small model view, so their actions are here. */}
             <div className="grid grid-cols-2 gap-2 lg:hidden">

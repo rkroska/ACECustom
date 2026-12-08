@@ -50,11 +50,11 @@ export interface FileDownload {
 // The two game downloads, as published on emulator.ac/how-to-play/. If one stops working, take the new link from there.
 const GAME_INSTALLER: FileDownload = {
   label: 'Download the original game installer',
-  url: 'https://web.archive.org/web/20201121104423/http://content.turbine.com/sites/clientdl/ac1/ac1install.exe',
-  host: "About 600 MB, from Archive.org's saved copy of Turbine's installer.",
+  url: 'https://web.archive.org/web/20201121104423if_/http://content.turbine.com/sites/clientdl/ac1/ac1install.exe',
+  host: "About 600 MB, from Archive.org's saved copy of Turbine's installer. It can take a minute to start.",
 }
 const END_OF_RETAIL_FILES: FileDownload = {
-  label: 'Download the End of Retail data files',
+  label: 'Download the End of Retail files',
   url: 'https://mega.nz/#!Q98n0BiR!p5IugPS8ZkQ7uX2A_LdN3Un2_wMX4gZBHowgs1Qomng',
   host: 'About 500 MB, from MEGA. Opens the MEGA page; choose Download there.',
 }
@@ -129,8 +129,8 @@ const GAME_FILE_STEPS: Step[] = [
     links: [{ label: 'Step-by-step guide (emulator.ac)', url: LINKS.emulatorGuide }],
   },
   {
-    title: 'Add the End of Retail data files',
-    text: "Download them and copy all of the files inside into your Asheron's Call folder (usually `C:\\Turbine\\Asheron's Call`), replacing the old ones. They are named like `client_portal.dat` and `client_cell_1.dat`.",
+    title: 'Add the End of Retail files',
+    text: "The zip holds an updated `acclient.exe` and three data files: `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat`. Copy all four into your Asheron's Call folder (usually `C:\\Turbine\\Asheron's Call`), replacing the old ones.",
     downloads: [END_OF_RETAIL_FILES],
     links: [{ label: 'Step-by-step guide (emulator.ac)', url: LINKS.emulatorGuide }],
   },
@@ -148,7 +148,7 @@ export const CLIENTS: GameClient[] = [
     download: { label: 'Get ThwargLauncher', url: LINKS.thwargLauncher },
     needs: [
       'A Windows PC with a few GB of free disk space.',
-      "The Asheron's Call client with the End of Retail data files.",
+      "The Asheron's Call client with the End of Retail files.",
       'ThwargLauncher. Decal and plugins are optional.',
     ],
     steps: [
@@ -207,7 +207,7 @@ export const CLIENTS: GameClient[] = [
     discord: AC_NEWSTUFF_DISCORD,
     needs: [
       'A Windows 10 or 11 PC.',
-      "The Asheron's Call client with the End of Retail data files.",
+      "The Asheron's Call client with the End of Retail files.",
     ],
     steps: [
       ...GAME_FILE_STEPS,
@@ -248,7 +248,7 @@ export const CLIENTS: GameClient[] = [
     note: UNTESTED_NOTE,
     needs: [
       '64-bit Windows 10 or 11 with DirectX 11.',
-      "The Asheron's Call client with the End of Retail data files.",
+      "The Asheron's Call client with the End of Retail files.",
     ],
     steps: [
       ...GAME_FILE_STEPS,
@@ -289,7 +289,7 @@ export const CLIENTS: GameClient[] = [
     steps: [
       {
         title: 'Get the End of Retail data files',
-        text: 'Download them and put the three DAT files in a folder of your choice. You will point Vitaeum at that folder.',
+        text: 'Download the zip and put its three `.dat` files in a folder of your choice. You can leave out the `acclient.exe` that comes with them. You will point Vitaeum at that folder.',
         downloads: [END_OF_RETAIL_FILES],
         links: [
           { label: 'Step-by-step guide (emulator.ac)', url: LINKS.emulatorGuide },
@@ -340,7 +340,7 @@ export const CLIENTS: GameClient[] = [
     steps: [
       {
         title: 'Get the End of Retail data files',
-        text: "ACGodot's page does not say, but you will very likely need these. Its README should say where they go.",
+        text: "ACGodot's page does not say, but you will very likely need the three `.dat` files in this zip. Its README should say where they go.",
         downloads: [END_OF_RETAIL_FILES],
         links: [{ label: 'Step-by-step guide (emulator.ac)', url: LINKS.emulatorGuide }],
       },
