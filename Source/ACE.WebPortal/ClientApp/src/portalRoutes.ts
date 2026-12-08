@@ -110,3 +110,10 @@ export const ADMIN_HEADINGS = Array.from(
 export const builtInAdminHeading = (name: string) =>
   ADMIN_HEADINGS.find(h => headingKey(h) === headingKey(name.trim()))
 
+/** The portal's own headings in an area. They keep their places in the menu; added headings follow them. */
+export const builtInHeadings = (area: 'player' | 'admin') =>
+  area === 'admin' ? ADMIN_HEADINGS : PLAYER_MENUS.map(m => m.label)
+
+export const builtInHeading = (area: 'player' | 'admin', name: string) =>
+  builtInHeadings(area).find(h => headingKey(h) === headingKey(name.trim()))
+

@@ -9,7 +9,7 @@ import { SERVER_LINKS } from './links'
  */
 export default function BeyondRetailPublicShell({ children }: { children: ReactNode }) {
   return (
-    <div className="h-dvh flex flex-col bg-neutral-950 text-neutral-100 font-sans">
+    <div className="h-screen supports-[height:100dvh]:h-dvh flex flex-col bg-neutral-950 text-neutral-100 font-sans">
       <header className="h-14 shrink-0 border-b border-neutral-800 bg-neutral-950/90 backdrop-blur flex items-center gap-4 px-4 md:px-8 z-20">
         <Link to="/beyond-retail" aria-label={SERVER_LINKS.serverName} className="flex items-center gap-2 min-w-0">
           <img src={logo} alt="" className="w-7 h-7 object-contain" />

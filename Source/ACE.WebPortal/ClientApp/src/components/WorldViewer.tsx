@@ -1069,7 +1069,8 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
   // Interactive Curation States
   const [curations, setCurations] = useState<Record<string, number>>({});
   // Shown beside the narrow-screen buttons, where the session log is hidden.
-  const [curationError, setCurationError] = useState('');
+  // A failed save is tied to the combination it was for, so it never shows under another one.
+  const [curationError, setCurationError] = useState({ key: '', text: '' });
 
   // Session Audit Log States
   type LogEntry = {
@@ -1383,12 +1384,12 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
       rating: rating
     };
 
-    setCurationError('');
+    const key = `${wcid}_${payload.textureId}_${payload.paletteId}`;
+    setCurationError({ key: '', text: '' });
 
     // Curation is a write: the shared api client sends the portal auth cookie.
     api.post('/api/visualizer/curation', payload)
       .then(() => {
-        const key = `${wcid}_${payload.textureId}_${payload.paletteId}`;
         setCurations(prev => ({ ...prev, [key]: rating }));
         const label = rating === 1 ? '👍 APPROVED' : '👎 BLACKLISTED';
         appendLog('auto', `${label} combo (Texture 0x${payload.textureId.toString(16).toUpperCase().padStart(8, '0')}, Palette 0x${payload.paletteId.toString(16).toUpperCase().padStart(8, '0')})`);
@@ -1408,7 +1409,7 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
         console.error("Failed to submit curation: ", e);
         const reason = e instanceof Error ? e.message : 'unknown error';
         appendLog('auto', `⚠️ Curation not saved (${reason}). Sign in with world-viewer access to curate.`);
-        setCurationError(`Not saved (${reason}). Sign in with world-viewer access to curate.`);
+        setCurationError({ key, text: `Not saved (${reason}). Sign in with world-viewer access to curate.` });
       });
   };
 
@@ -2422,9 +2423,28 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
                 Blacklist
               </button>
             </div>
-            {curationError && (
-              <p role="alert" className="text-xs text-red-400 lg:hidden">{curationError}</p>
+            {curationError.key === currentCurationKey && (
+              <p role="alert" className="text-xs text-red-400 lg:hidden">{curationError.text}</p>
             )}
+            {/* The desktop toolbar and session log do not fit over the small model view, so their actions are here. */}
+            <div className="grid grid-cols-2 gap-2 lg:hidden">
+              {[
+                { label: copiedCreateCmd ? 'Copied @create' : 'Copy @create', run: handleCopyCreateCmd },
+                { label: copiedSetCmd ? 'Copied @setproperty' : 'Copy @setproperty', run: handleCopySetCmd },
+                { label: copiedDebug ? 'Copied debug info' : 'Copy debug info', run: handleCopyDebugInfo },
+                { label: isRotating ? 'Stop rotating' : 'Auto rotate', run: () => setIsRotating(!isRotating) },
+                { label: 'Screenshot and link', run: handleCaptureScreenshotAndLog },
+                { label: 'Copy session log', run: handleCopyLogsForAI },
+              ].map((action, i) => (
+                <button key={i} type="button" onClick={action.run} className="py-2.5 px-2 rounded text-xs font-bold bg-[#1f2937] text-neutral-200 border border-[#374151]">
+                  {action.label}
+                </button>
+              ))}
+            </div>
+            <form onSubmit={handleAddUserComment} className="flex gap-2 lg:hidden">
+              <input type="text" value={chatInput} onChange={e => setChatInput(e.target.value)} aria-label="Comment on this combination" placeholder="Comment on this combination" className="min-w-0 flex-1 px-2.5 py-2 bg-[#0b0f19] border border-[#374151] rounded text-xs text-white" />
+              <button type="submit" className="px-3 rounded bg-blue-600 text-white text-xs font-bold">Add</button>
+            </form>
           </div>
 
           <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto scrollbar-thin scrollbar-thumb-neutral-600 pr-1">
@@ -3065,9 +3085,9 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
 
         {/* Live Mesh Part & Material Inspector Panel Overlay */}
         {meshParts.length > 0 && (
-          <div className="absolute bottom-4 left-4 right-4 bg-[#111827]/95 backdrop-blur-md border border-[#374151] rounded-xl p-3 shadow-2xl flex flex-col gap-2 max-h-64 overflow-y-auto z-20">
-            <div className="flex items-center justify-between border-b border-[#374151] pb-2">
-              <div className="flex items-center gap-2">
+          <div className="absolute bottom-2 left-2 right-2 lg:bottom-4 lg:left-4 lg:right-4 bg-[#111827]/95 backdrop-blur-md border border-[#374151] rounded-xl p-2 lg:p-3 shadow-2xl flex flex-col gap-2 max-h-[40%] lg:max-h-64 overflow-y-auto z-20">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#374151] pb-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
                   🔍 Live Mesh Part Inspector ({meshParts.length} Parts Loaded)
                 </span>
@@ -3273,7 +3293,7 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
         </div>
 
         {/* Client-side Controls Overlay */}
-        <div className="hidden lg:block absolute bottom-4 left-4 bg-[#111827]/80 backdrop-blur-md px-3 py-2 rounded-lg border border-[#1f2937] text-xs text-neutral-400 flex gap-4 select-none">
+        <div className="hidden lg:flex absolute bottom-4 left-4 bg-[#111827]/80 backdrop-blur-md px-3 py-2 rounded-lg border border-[#1f2937] text-xs text-neutral-400 gap-4 select-none">
           <div><span className="font-semibold text-neutral-300">Left Click + Drag</span>: Rotate</div>
           <div><span className="font-semibold text-neutral-300">Right Click + Drag</span>: Pan</div>
           <div><span className="font-semibold text-neutral-300">Scroll</span>: Zoom</div>

@@ -1,4 +1,4 @@
-import { Fragment, ReactNode, useState } from 'react'
+import { Fragment, ReactNode, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Check, Copy, Download, ExternalLink, MessageCircle, Rocket } from 'lucide-react'
 import { copyToClipboard } from '../../utils/clipboard'
@@ -217,15 +217,20 @@ function ExternalButton({ href, className, children }: { href: string; className
 
 function CopyRow({ label, value }: { label: string; value: string }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle')
+  const reset = useRef<number>(undefined)
+  useEffect(() => () => window.clearTimeout(reset.current), [])
   const copy = async () => {
-    setState(await copyToClipboard(value) ? 'copied' : 'failed')
-    setTimeout(() => setState('idle'), 2000)
+    const ok = await copyToClipboard(value)
+    window.clearTimeout(reset.current)
+    setState(ok ? 'copied' : 'failed')
+    reset.current = window.setTimeout(() => setState('idle'), ok ? 2000 : 5000)
   }
   return (
     <div className="flex items-center gap-3">
       <div className="min-w-0 flex-1">
         <div className="text-[10px] font-bold uppercase tracking-wider text-neutral-500">{label}</div>
-        <div className="font-mono text-sm text-white break-all">{value}</div>
+        <div className="font-mono text-sm text-white break-all select-all">{value}</div>
+        {state === 'failed' && <div className="text-xs text-red-400">Could not copy. Select the text and copy it yourself.</div>}
       </div>
       <button onClick={copy} aria-label={`Copy ${label}`} className="shrink-0 w-10 h-10 rounded-lg bg-neutral-800 hover:bg-neutral-700 flex items-center justify-center cursor-pointer">
         {state === 'copied' ? <Check className="w-4 h-4 text-green-400" /> : <Copy className="w-4 h-4" />}

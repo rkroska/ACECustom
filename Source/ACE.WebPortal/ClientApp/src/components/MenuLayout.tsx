@@ -4,7 +4,7 @@ import PageHeader from './common/PageHeader';
 import { api } from '../services/api';
 import { getRoleName } from '../utils/auth';
 import { ModMenuArea, modPageIcon, reloadModPages } from '../modPages';
-import { builtInAdminHeading } from '../portalRoutes';
+import { builtInHeading } from '../portalRoutes';
 import {
   Draft, LayoutPage, LayoutResponse, MAX_HEADING_LENGTH, arrange, canShiftHeading, changeFrom, draftFrom,
   headingChoices, movePage, resetEverything, resetPage, shiftHeading, shiftPage,
@@ -14,7 +14,7 @@ const ENDPOINT = '/api/mod-menu-layout';
 
 const AREAS: { area: ModMenuArea; label: string }[] = [
   { area: 'player', label: 'Player menu' },
-  { area: 'admin', label: 'Admin Tools' },
+  { area: 'admin', label: 'Staff Tools' },
 ];
 
 const audience = (minAccess: number | null) => {
@@ -165,7 +165,7 @@ const MenuLayout: React.FC = () => {
               <h2 className="text-sm font-black text-blue-400 uppercase tracking-[0.1em] mb-3">{label}</h2>
               {headings.length === 0 && <p className="text-sm text-neutral-600">No mod pages here.</p>}
               {headings.map(([name, pages]) => {
-                const builtIn = area === 'admin' && !!builtInAdminHeading(name);
+                const builtIn = !!builtInHeading(area, name);
                 return (
                   <div key={name.toLowerCase()} className="mb-3 rounded-2xl border border-neutral-800 bg-neutral-950/50">
                     <div className="flex items-center justify-between gap-3 px-4 py-2 border-b border-neutral-800">
@@ -275,7 +275,7 @@ const PageRow: React.FC<{
         {page.area === 'admin' && openToPlayers && (
           <div className="text-xs text-amber-400 mt-1">
             Moving it here does not hide it: {page.minAccess === null ? 'guests' : 'players'} still see it, under an
-            Admin Tools title.
+            Staff Tools title.
           </div>
         )}
       </div>

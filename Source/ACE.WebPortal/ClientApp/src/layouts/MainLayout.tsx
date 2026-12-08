@@ -39,7 +39,7 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
     ?? 'ILT Web Portal';
 
   return (
-    <div className="flex h-dvh bg-neutral-900 text-neutral-100 font-sans">
+    <div className="flex h-screen supports-[height:100dvh]:h-dvh bg-neutral-900 text-neutral-100 font-sans">
       <div className="hidden lg:flex">
         <Sidebar />
       </div>

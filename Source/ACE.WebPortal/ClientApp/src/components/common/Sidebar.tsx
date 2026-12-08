@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
+import { create } from 'zustand';
 import { NavLink, useLocation } from 'react-router-dom';
 import { User, LogOut, ChevronDown, MessageCircle } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
@@ -19,6 +20,15 @@ const saveStaffOpen = (open: boolean) => {
   try { localStorage.setItem(STAFF_OPEN_KEY, open ? '1' : '0'); } catch { /* not saved */ }
 };
 
+// Shared, because the fixed sidebar and the pop-out menu are separate copies of this component.
+const useStaffMenu = create<{ open: boolean; setOpen: (open: boolean) => void }>(set => ({
+  open: readStaffOpen(),
+  setOpen: open => {
+    saveStaffOpen(open);
+    set({ open });
+  },
+}));
+
 const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
   const { user, logout, accessLevel, canAccessPage } = useAuthStore();
   const isStaff = accessLevel !== null && accessLevel > 0;
@@ -32,11 +42,8 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
   const adminRoutes = visibleRoutes.filter(r => !r.menu);
 
   // Staff Tools is long, so it folds away; it is always open while you are on one of its pages.
-  const [staffOpen, setStaffOpen] = useState(readStaffOpen);
-  const toggleStaff = (open: boolean) => {
-    setStaffOpen(open);
-    saveStaffOpen(open);
-  };
+  const staffOpen = useStaffMenu(s => s.open);
+  const toggleStaff = useStaffMenu(s => s.setOpen);
 
   // Pages added by server mods, already placed and ordered by the server (mod's registration, or Menu Layout).
   const { pages: modPages } = useModPages();
@@ -57,7 +64,7 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
       .map(([heading, pages]) => ({ label: heading, routes: [] as PortalRouteDefinition[], mods: pages })),
   ].filter(g => g.routes.length > 0 || g.mods.length > 0);
 
-  // Admin Tools: each heading's built-in pages, then the mod pages placed there.
+  // Staff Tools: each heading's built-in pages, then the mod pages placed there.
   const sections = useMemo(() => {
     const grouped = new Map<string, { routes: PortalRouteDefinition[]; mods: ModPage[] }>();
     const group = (name: string) => {

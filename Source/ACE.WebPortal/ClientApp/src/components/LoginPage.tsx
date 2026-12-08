@@ -18,7 +18,7 @@ const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="h-dvh overflow-y-auto bg-neutral-950 flex flex-col items-center p-4 font-sans text-neutral-100">
+    <div className="h-screen supports-[height:100dvh]:h-dvh overflow-y-auto bg-neutral-950 flex flex-col items-center p-4 font-sans text-neutral-100">
       <div className="w-full max-w-md my-auto">
         {/* Logo and Header */}
         <div className="flex flex-col items-center mb-6 sm:mb-12">

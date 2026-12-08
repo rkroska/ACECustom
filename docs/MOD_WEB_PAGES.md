@@ -244,14 +244,14 @@ keep running the old copy of the mod until something replaces them.
 - `section` groups entries under a heading in the player menu. With none, they go under **Community**, between the
   player pages and the admin tools. Lower `order` comes first, then title.
 - A heading holds at most 40 characters: a longer `section` is cut, and control characters become spaces.
-- What a mod registers is only the default. An Admin can move any mod page on **Admin Tools > Server Management >
-  Menu Layout**: to the player menu or Admin Tools, under an existing or new heading, in any order. The choice is
+- What a mod registers is only the default. An Admin can move any mod page on **Staff Tools > Server Management >
+  Menu Layout**: to the player menu or Staff Tools, under an existing or new heading, in any order. The choice is
   saved on the server (`ace_auth.portal_mod_menu_layout`) and survives restarts and mod reloads; **Reset to mod
   default** removes it. A page nobody moved stays where its mod put it.
-- Only the Menu Layout page puts a mod page in Admin Tools. A `section` named like a built-in admin heading (such as
+- Only the Menu Layout page puts a mod page in Staff Tools. A `section` named like a built-in admin heading (such as
   `Content Tools`) is still a player-menu heading.
 - **Where a page is listed never changes who sees it.** That is `minAccess`, so set it for the people who should see
-  the page wherever an Admin puts it. A page open to guests or players stays open to them under Admin Tools.
+  the page wherever an Admin puts it. A page open to guests or players stays open to them under Staff Tools.
 - `/api/mods/pages` returns the caller's pages in menu order, each with its `area` (`player` or `admin`) and the
   heading it is listed under in `section`.
 - `icon` is one of: `puzzle` (default), `calendar`, `schedule`, `trophy`, `game`, `party`, `event`, `map`, `star`,
@@ -264,7 +264,7 @@ keep running the old copy of the mod until something replaces them.
 ## Player Tools entries
 
 The portal has a **Player Tools** page (`#/tools`, under Pet Guide in the menu) for calculators, planners and
-guides. Some ship with the server, admins add their own on **Admin Tools > Server Management > Manage Player
+guides. Some ship with the server, admins add their own on **Staff Tools > Server Management > Manage Player
 Tools**, and a mod adds one with `RegisterTool`:
 
 ```csharp
