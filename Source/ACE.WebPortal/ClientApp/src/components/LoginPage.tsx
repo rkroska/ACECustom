@@ -5,7 +5,8 @@ import { useAuthStore } from '../store/useAuthStore';
 import { X } from 'lucide-react';
 import logo from '../assets/logo.svg';
 
-const LoginPage: React.FC = () => {
+/** `siteLinks` is off in the sign-in overlay on a mod page, where leaving would lose the way back. */
+const LoginPage: React.FC<{ siteLinks?: boolean }> = ({ siteLinks = true }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const { login, isLoading, error, clearError } = useAuthStore();
@@ -105,16 +106,18 @@ const LoginPage: React.FC = () => {
           </form>
         </div>
 
-        <div className="mt-6 text-center space-y-3">
-          <Link to="/how-to-play" className="block w-full bg-violet-600 hover:bg-violet-500 text-white font-bold py-3 rounded-xl">
-            New here? How to play
-          </Link>
-          <nav className="flex flex-wrap justify-center gap-x-5 gap-y-1 text-sm font-semibold text-neutral-400">
-            <Link to="/beyond-retail" className="py-2 hover:text-white">What is different</Link>
-            <Link to="/patch-notes" className="py-2 hover:text-white">Patch notes</Link>
-            <a href={SERVER_LINKS.discordUrl} target="_blank" rel="noopener noreferrer" className="py-2 hover:text-white">Discord</a>
-          </nav>
-        </div>
+        {siteLinks && (
+          <div className="mt-6 text-center space-y-3">
+            <Link to="/how-to-play" className="block w-full bg-violet-600 hover:bg-violet-500 text-white font-bold py-3 rounded-xl">
+              New here? How to play
+            </Link>
+            <nav className="flex flex-wrap justify-center gap-x-5 gap-y-1 text-sm font-semibold text-neutral-400">
+              <Link to="/beyond-retail" className="py-2 hover:text-white">What is different</Link>
+              <Link to="/patch-notes" className="py-2 hover:text-white">Patch notes</Link>
+              <a href={SERVER_LINKS.discordUrl} target="_blank" rel="noopener noreferrer" className="py-2 hover:text-white">Discord</a>
+            </nav>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -69,10 +69,10 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
         </main>
       </div>
 
-      <Dialog open={menuOpen} onClose={() => setMenuOpen(false)} className="relative z-[9000] lg:hidden">
+      <Dialog aria-label="Menu" open={menuOpen} onClose={() => setMenuOpen(false)} className="relative z-[9000] lg:hidden">
         <div className="fixed inset-0 bg-black/70" aria-hidden="true" />
         <div className="fixed inset-0 flex">
-          <DialogPanel aria-label="Menu" className="flex h-full">
+          <DialogPanel className="flex h-full">
             <Sidebar onNavigate={() => setMenuOpen(false)} />
             <button
               type="button"

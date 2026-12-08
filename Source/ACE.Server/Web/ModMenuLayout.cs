@@ -13,9 +13,9 @@ namespace ACE.Server.Web
     /// </summary>
     public sealed class ModMenuLayout
     {
-        /// <summary>The player menu, between the portal's player pages and Admin Tools.</summary>
+        /// <summary>The player menu: the portal's player groups, then the headings mods added.</summary>
         public const string PlayerArea = "player";
-        /// <summary>Under Admin Tools.</summary>
+        /// <summary>Under Staff Tools.</summary>
         public const string AdminArea = "admin";
         /// <summary>The heading of an entry whose mod named none.</summary>
         public const string DefaultHeading = "Community";
@@ -36,7 +36,7 @@ namespace ACE.Server.Web
         public List<string> PlayerHeadings { get; set; } = new List<string>();
 
         /// <summary>
-        /// Order of the Admin Tools headings that mods or admins added (the portal keeps its own headings in their places).
+        /// Order of the Staff Tools headings that mods or admins added (the portal keeps its own headings in their places).
         /// </summary>
         public List<string> AdminHeadings { get; set; } = new List<string>();
 
@@ -45,7 +45,7 @@ namespace ACE.Server.Web
         /// <summary>
         /// The menu entries in the order the portal lists them. It returns exactly the entries given (pass only those the
         /// caller may see), each with its <see cref="ModWebPage.MinAccess"/> unchanged.
-        /// Order: player menu then Admin Tools; headings as listed in the layout, then the rest by their pages' mod order;
+        /// Order: player menu then Staff Tools; headings as listed in the layout, then the rest by their pages' mod order;
         /// inside a heading, placed entries first, then the others by mod order and title.
         /// </summary>
         public List<ModMenuEntry> Apply(IEnumerable<ModWebPage> visible)
