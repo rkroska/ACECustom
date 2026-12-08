@@ -34,7 +34,8 @@ const LINKS = {
   decal: 'https://www.decaldev.com/',
   vcRuntime: 'https://aka.ms/vs/17/release/vc_redist.x86.exe',
   pluginList: 'https://www.accpp.net/latest-decal-plugins',
-  utilityBelt: 'https://utilitybelt.gitlab.io/',
+  /** The Leaftide build of UtilityBelt. Link the package list, not a versioned file. */
+  utilityBelt: 'https://gitlab.com/Schneebly/utility-belt-leaftide/-/packages',
   magTools: 'https://github.com/Mag-nus/Mag-Plugins',
   directXFix: 'https://emulator.ac/how-do-players-fix-the-directx-error/',
 }
@@ -183,7 +184,7 @@ export const CLIENTS: GameClient[] = [
     plugins: [
       { name: 'Decal', what: 'The framework every other plugin loads through. Install it first.', link: { label: 'decaldev.com', url: LINKS.decal } },
       { name: 'Virindi bundle', what: 'Virindi Tank (combat and navigation), Virindi Views (plugin windows) and friends.', link: { label: 'Plugin archive (accpp.net)', url: LINKS.pluginList } },
-      { name: 'UtilityBelt', what: 'Inventory, vendor, salvage and navigation helpers.', link: { label: 'utilitybelt.gitlab.io', url: LINKS.utilityBelt } },
+      { name: 'UtilityBelt (Leaftide build)', what: 'Inventory, vendor, salvage and navigation helpers. Use this build, not the standard one: open the newest package and run its installer (.exe).', link: { label: 'Download page (GitLab)', url: LINKS.utilityBelt } },
       { name: 'Mag-Tools', what: 'Item information, trade and combat statistics.', link: { label: 'GitHub', url: LINKS.magTools } },
     ],
     problems: [
