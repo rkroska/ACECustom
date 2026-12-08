@@ -617,11 +617,13 @@ namespace ACE.Server.Tests
         {
             Assert.IsFalse(Parses("tiered_dungeons_enabled", "yes"));
             Assert.IsFalse(Parses("tiered_dungeon_tiers", "10"));
+            Assert.IsFalse(Parses("tiered_dungeon_tiers", ",,"));
             Assert.IsFalse(Parses("tiered_dungeon_tiers", "15-11"));
             Assert.IsFalse(Parses("tiered_dungeon_damage_mult", "10.5"));
             Assert.IsFalse(Parses("tiered_dungeon_damage_mult", "NaN"));
             Assert.IsFalse(Parses("tiered_dungeon_pay_table", ""));
             Assert.IsFalse(Parses("tiered_dungeon_pay_table", "9:0"));
+            Assert.IsFalse(Parses("tiered_dungeon_pay_table", "1:10,9:0"));
             Assert.IsFalse(Parses("tiered_dungeon_pay_table", "9:1,9:2"));
             Assert.IsFalse(Parses("tiered_dungeon_pay_table", "19:1"));
             Assert.IsFalse(Parses("tiered_dungeon_pay_percents", "100,101"));

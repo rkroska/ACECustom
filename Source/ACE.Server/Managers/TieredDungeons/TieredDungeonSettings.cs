@@ -69,7 +69,7 @@ namespace ACE.Server.Managers.TieredDungeons
                     break;
 
                 case Kind.Tiers:
-                    if (text.Length == 0 || Tokens(text).All(IsTierToken))
+                    if (text.Length == 0 || (Tokens(text).Length > 0 && Tokens(text).All(IsTierToken)))
                         value = text;
                     else
                         error = $"must be tiers {TieredDungeonRegistry.MinTier}-{TieredDungeonRegistry.MaxTier}, like 13 or 11,12 or 11-15 (empty = none)";
@@ -80,10 +80,11 @@ namespace ACE.Server.Managers.TieredDungeons
                     if (pairs.Count > 0
                         && pairs.All(p => p.Length == 2 && InRange(p[0], 1, MaxRoom) && InRange(p[1], 0, 1000))
                         && pairs.Select(p => int.Parse(p[0], CultureInfo.InvariantCulture)).Distinct().Count() == pairs.Count
-                        && pairs.Any(p => int.Parse(p[1], CultureInfo.InvariantCulture) > 0))
+                        && pairs.Any(p => int.Parse(p[0], CultureInfo.InvariantCulture) >= TieredDungeonRegistry.Colosseum.FirstRoom
+                            && int.Parse(p[1], CultureInfo.InvariantCulture) > 0))
                         value = text;
                     else
-                        error = $"must be room:count pairs like 9:1,10:1 (rooms 1-{MaxRoom} once each, counts 0-1000, at least one above 0)";
+                        error = $"must be room:count pairs like 9:1,10:1 (rooms 1-{MaxRoom} once each, counts 0-1000, at least one above 0 from room {TieredDungeonRegistry.Colosseum.FirstRoom} up)";
                     break;
 
                 case Kind.Percents:

@@ -155,13 +155,16 @@ export default function TieredColosseum() {
   const value = (key: string) => edits[key] ?? saved(key)
   const same = (key: string, a: string, b: string) => canonical(key, a) === canonical(key, b)
 
-  const set = (key: string, next: string) =>
+  // nothing changes while a save is in flight: the response replaces the edits
+  const set = (key: string, next: string) => {
+    if (busy) return
     setEdits(current => {
       const copy = { ...current }
       if (same(key, next, saved(key))) delete copy[key]
       else copy[key] = next
       return copy
     })
+  }
 
   const rowState = (key: string, defaultText = fallback(key) || '(none)') => ({
     changed: key in edits,
@@ -202,7 +205,7 @@ export default function TieredColosseum() {
     <PageHeader title="Tiered Colosseum" icon={Swords}>
       {data && !data.canEdit && <span className="text-xs text-amber-400">Read only: editing needs Admin access</span>}
       {changed > 0 && (
-        <button type="button" className="text-xs text-neutral-400 hover:text-white" onClick={() => setEdits({})}>
+        <button type="button" className="text-xs text-neutral-400 hover:text-white" disabled={busy} onClick={() => setEdits({})}>
           Discard
         </button>
       )}
@@ -231,7 +234,7 @@ export default function TieredColosseum() {
     )
   }
 
-  const locked = !data.canEdit
+  const locked = !data.canEdit || busy
   const { firstRoom, lastRoom } = data
   const middleRoom = Math.round((firstRoom + lastRoom) / 2)
   const between = (end: number) => 1 + (end - 1) * (middleRoom - firstRoom) / (lastRoom - firstRoom)

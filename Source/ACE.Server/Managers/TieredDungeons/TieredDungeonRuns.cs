@@ -330,7 +330,7 @@ namespace ACE.Server.Managers.TieredDungeons
 
             if (fullAmount <= 0)
             {
-                Tell(npc, player, $"You reached room {furthest}. I reward those who clear room {lowest} and beyond.");
+                Tell(npc, player, $"You reached room {furthest}, and there is no reward for that room. The first reward is for room {lowest}.");
                 return;
             }
 
@@ -401,7 +401,7 @@ namespace ACE.Server.Managers.TieredDungeons
             }
             if (!charge.Spent)
             {
-                Tell(npc, player, $"You have no reward charges left. The next one returns in {Wait(charge.NextIn)}; come back then and I will honor room {furthest}.");
+                Tell(npc, player, $"You have no reward charges left. The next one returns in {Wait(charge.NextIn)}; come back then and I will honor room {furthest}, so long as you do not fight in the arena again first.");
                 return;
             }
 
