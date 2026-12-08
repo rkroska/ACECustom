@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { useAuthStore } from '../../store/useAuthStore'
 import { api } from '../../services/api'
 
 export const FEEDBACK_TYPES = ['Bug', 'Idea', 'Other'] as const
@@ -75,3 +76,12 @@ export const useNewFeedbackCount = create<{ count: number; set: (count: number) 
       .catch(() => {})
   },
 }))
+
+// A count belongs to the account it was read for: another sign-in starts from nothing.
+useAuthStore.subscribe((state, before) => {
+  if (state.user === before.user) return
+  unreadRequest++
+  newRequest++
+  useUnreadReplies.setState({ count: 0 })
+  useNewFeedbackCount.setState({ count: 0 })
+})

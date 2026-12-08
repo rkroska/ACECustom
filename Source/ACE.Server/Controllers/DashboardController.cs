@@ -107,7 +107,7 @@ namespace ACE.Server.Controllers
                 var own = DatabaseManager.Shard.BaseDatabase.GetCharacters(accountId.Value, false)
                     .ToDictionary(c => c.Id, c => c.Name);
                 var report = AccountKillRates.Build(own,
-                    hour => KillRateTracker.Store.Snapshot(hour, KillRateTracker.RunId, partial: false),
+                    hour => KillRateTracker.Store.Snapshot(hour, KillRateTracker.RunId, partial: false, own.Keys.ToHashSet()),
                     KillRateHistory.LoadFor,
                     LumRateTracker.Store.Load,
                     DateTimeOffset.UtcNow.ToUnixTimeSeconds());

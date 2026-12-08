@@ -727,12 +727,15 @@ namespace ACE.Server.Managers.ZoneControl
         /// <param name="runId">This server run's id.</param>
         /// <param name="partial">The hour has not ended (a shutdown).</param>
         /// <returns>One record per character who killed in that hour.</returns>
-        public List<HourRecord> Snapshot(long hour, long runId, bool partial)
+        /// <param name="only">When given, only these characters are copied.</param>
+        public List<HourRecord> Snapshot(long hour, long runId, bool partial, IReadOnlySet<uint> only = null)
         {
             var slot = (int)(hour % HoursKept);
             var list = new List<HourRecord>();
             foreach (var kv in entries)
             {
+                if (only != null && !only.Contains(kv.Key))
+                    continue;
                 var b = Volatile.Read(ref kv.Value.Ring[slot]);
                 if (b == null || b.Hour != hour || b.Total == 0)
                     continue;

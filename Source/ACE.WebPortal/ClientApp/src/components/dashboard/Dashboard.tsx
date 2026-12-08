@@ -45,7 +45,11 @@ function useLoad<T>(url: string, everyMs?: number): Load<T> {
   return { data, failed, reload }
 }
 
-function Card({ title, icon: Icon, to, toLabel, children }: { title: string; icon: LucideIcon; to?: string; toLabel?: string; children: ReactNode }) {
+function Card({ title, icon: Icon, to, toLabel, stale, children }: {
+  title: string; icon: LucideIcon; to?: string; toLabel?: string; children: ReactNode
+  /** Set when a refresh failed and what is shown is older; retries. */
+  stale?: (() => void) | false
+}) {
   return (
     <section className="min-w-0 bg-neutral-900/40 border border-neutral-800/60 rounded-2xl p-4 sm:p-5 flex flex-col gap-3">
       <div className="flex items-center gap-2">
@@ -57,6 +61,12 @@ function Card({ title, icon: Icon, to, toLabel, children }: { title: string; ico
           </Link>
         )}
       </div>
+      {stale && (
+        <div className="flex flex-wrap items-center gap-3 text-xs text-amber-300" role="status">
+          Could not refresh, so this may be out of date.
+          <button type="button" onClick={stale} className="px-2.5 py-1 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-100 font-semibold">Try again</button>
+        </div>
+      )}
       {children}
     </section>
   )
@@ -95,7 +105,7 @@ function CharactersCard({ account }: { account: Load<Account> }) {
     Number(b.online) - Number(a.online) || b.enlightenment - a.enlightenment || b.level - a.level || a.name.localeCompare(b.name))
 
   return (
-    <Card title="My characters" icon={Users} to="/characters" toLabel={sorted.length > CHARACTERS_SHOWN ? `All ${sorted.length}` : 'Open'}>
+    <Card title="My characters" icon={Users} to="/characters" toLabel={sorted.length > CHARACTERS_SHOWN ? `All ${sorted.length}` : 'Open'} stale={!!data && failed && reload}>
       {!data ? (failed ? <Failed what="your characters" retry={reload} /> : <Loading />)
         : sorted.length === 0 ? <Empty>No characters on this account yet. Log in to the game to create one.</Empty>
         : (
@@ -142,7 +152,7 @@ function LiveCard() {
   const goals = data?.goals ?? []
 
   return (
-    <Card title="Live now" icon={Sparkles} to="/active-bonuses" toLabel="Details">
+    <Card title="Live now" icon={Sparkles} to="/active-bonuses" toLabel="Details" stale={!!data && failed && reload}>
       {!data ? (failed ? <Failed what="bonuses" retry={reload} /> : <Loading />)
         : (
           <div className="flex flex-col gap-1.5">
@@ -237,7 +247,7 @@ function KillRatesCard() {
   const { data, failed, reload } = useLoad<{ characters: KillCharacter[]; historyUnavailable: boolean }>('/api/character/kill-rates', REFRESH_MS)
 
   return (
-    <Card title="Kills and luminance" icon={Swords}>
+    <Card title="Kills and luminance" icon={Swords} stale={!!data && failed && reload}>
       <p className="text-xs text-neutral-500 -mt-2">
         Kills you landed, in T10 and T11+ zones only. Luminance is what you banked from your kills and fellowship shares, anywhere.
         T11+ aug gems you have earned cost no luminance to use, so this adds to your savings. Counts finished hours; days are UTC.
@@ -286,7 +296,7 @@ const BANK: [string, string][] = [
 function BankCard({ account }: { account: Load<Account> }) {
   const { data, failed, reload } = account
   return (
-    <Card title="Account bank" icon={Landmark}>
+    <Card title="Account bank" icon={Landmark} stale={!!data && failed && reload}>
       <p className="text-xs text-neutral-500 -mt-2">Totals across all your characters.</p>
       {!data ? (failed ? <Failed what="your bank" retry={reload} /> : <Loading />)
         : (
@@ -307,7 +317,7 @@ function PatchNotesCard() {
   const { data, failed, reload } = useLoad<PatchNotesPaged<PatchNotePublic>>(`/api/patch-notes?page=1&pageSize=${NOTES_SHOWN}`)
 
   return (
-    <Card title="Patch notes" icon={FileText} to="/patch-notes" toLabel="All notes">
+    <Card title="Patch notes" icon={FileText} to="/patch-notes" toLabel="All notes" stale={!!data && failed && reload}>
       {!data ? (failed ? <Failed what="patch notes" retry={reload} /> : <Loading />)
         : data.items.length === 0 ? <Empty>No patch notes have been posted yet.</Empty>
         : (

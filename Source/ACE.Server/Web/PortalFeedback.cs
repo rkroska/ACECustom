@@ -45,7 +45,8 @@ namespace ACE.Server.Web
         /// <summary>How many of the account's reports have a reply it has not opened.</summary>
         int CountUnreadReplies(uint accountId);
         /// <summary>Marks the reply as opened, if the report is that account's. Changes nothing else.</summary>
-        void MarkReplyRead(uint accountId, int id);
+        /// <summary>Clears the marker only while the reply is still <paramref name="reply"/>. False when it is not.</summary>
+        bool MarkReplyRead(uint accountId, int id, string reply);
         /// <summary>The titles of the account's reports with an unopened reply, newest first.</summary>
         List<string> UnreadReplyTitles(uint accountId);
     }
@@ -204,11 +205,12 @@ namespace ACE.Server.Web
 
         public int UnreadReplies(uint accountId) => storage.CountUnreadReplies(accountId);
 
-        public void MarkReplyRead(uint accountId, int id)
+        /// <param name="reply">The reply the player was shown.</param>
+        public bool MarkReplyRead(uint accountId, int id, string reply)
         {
             // Not between a staff save's read and write, which would put the marker back.
             lock (gate)
-                storage.MarkReplyRead(accountId, id);
+                return storage.MarkReplyRead(accountId, id, reply);
         }
 
         public List<string> UnreadReplyTitles(uint accountId) => storage.UnreadReplyTitles(accountId);
@@ -361,11 +363,11 @@ namespace ACE.Server.Web
                 return context.PortalFeedbackReport.Count(r => r.AccountId == accountId && r.ReplyUnread);
             }
 
-            public void MarkReplyRead(uint accountId, int id)
+            public bool MarkReplyRead(uint accountId, int id, string reply)
             {
                 using var context = Open();
-                context.PortalFeedbackReport.Where(r => r.Id == id && r.AccountId == accountId)
-                    .ExecuteUpdate(s => s.SetProperty(r => r.ReplyUnread, false));
+                return context.PortalFeedbackReport.Where(r => r.Id == id && r.AccountId == accountId && r.Reply == reply)
+                    .ExecuteUpdate(s => s.SetProperty(r => r.ReplyUnread, false)) > 0;
             }
 
             public List<string> UnreadReplyTitles(uint accountId)
@@ -382,6 +384,11 @@ namespace ACE.Server.Web
                 return context;
             }
 
+            private static bool HasReadMarker(AuthDbContext context) => context.Database.SqlQueryRaw<long>(
+                @"SELECT COUNT(*) AS `Value` FROM information_schema.columns
+                  WHERE table_schema = DATABASE() AND table_name = 'portal_feedback_report' AND column_name = 'reply_unread'")
+                .AsEnumerable().Single() > 0;
+
             /// <summary>Same SQL as Database/Updates/Authentication/2026-12-08-00-Portal-Feedback.sql.</summary>
             private void EnsureTable(AuthDbContext context)
             {
@@ -389,6 +396,12 @@ namespace ACE.Server.Web
                     return;
                 try
                 {
+                    // A finished table needs no DDL, so a login without CREATE (SQL file run by hand) is not asked for it.
+                    if (HasReadMarker(context))
+                    {
+                        tableReady = true;
+                        return;
+                    }
                     context.Database.ExecuteSqlRaw(@"
                     CREATE TABLE IF NOT EXISTS `portal_feedback_report` (
                       `id` INT NOT NULL AUTO_INCREMENT,
@@ -410,17 +423,13 @@ namespace ACE.Server.Web
                       KEY `ix_portal_feedback_status` (`status`)
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
                     // A table made before replies had a read marker.
-                    var marker = context.Database.SqlQueryRaw<long>(@"SELECT COUNT(*) AS `Value` FROM information_schema.columns
-                        WHERE table_schema = DATABASE() AND table_name = 'portal_feedback_report' AND column_name = 'reply_unread'")
-                        .AsEnumerable().Single();
-                    if (marker == 0)
+                    if (!HasReadMarker(context))
                         context.Database.ExecuteSqlRaw("ALTER TABLE `portal_feedback_report` ADD COLUMN `reply_unread` TINYINT(1) NOT NULL DEFAULT 0");
                     tableReady = true;
                 }
                 catch (Exception ex)
                 {
-                    // It needs CREATE permission even when the table is there (made from the SQL file), so go on: the
-                    // read or write that follows fails if the table really is missing.
+                    // The read or write that follows fails if the table really is missing.
                     log.Warn($"[FEEDBACK] Could not create the report table: {ex.Message}");
                 }
             }

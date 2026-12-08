@@ -31,17 +31,22 @@ namespace ACE.Server.Tests
                     .OrderByDescending(r => r.Id).ToList();
                 return (found.Skip(skip).Take(take).ToList(), found.Count);
             }
-            public PortalFeedbackReport Get(int id) => Rows.FirstOrDefault(r => r.Id == id);
-            public void Update(PortalFeedbackReport report) { }
+            // Copies, as the database gives: a change is only kept when it is written back.
+            public PortalFeedbackReport Get(int id) => Copy(Rows.FirstOrDefault(r => r.Id == id));
+            private static PortalFeedbackReport Copy(PortalFeedbackReport r) =>
+                r == null ? null : JsonSerializer.Deserialize<PortalFeedbackReport>(JsonSerializer.Serialize(r));
+            public void Update(PortalFeedbackReport report) => Rows[Rows.FindIndex(r => r.Id == report.Id)] = Copy(report);
             public int CountWithStatus(string status) => Rows.Count(r => r.Status == status);
             public int CountUnreadReplies(uint accountId) => Rows.Count(r => r.AccountId == accountId && r.ReplyUnread);
             public List<string> UnreadReplyTitles(uint accountId) =>
                 Rows.Where(r => r.AccountId == accountId && r.ReplyUnread).OrderByDescending(r => r.Id).Select(r => r.Title).ToList();
-            public void MarkReplyRead(uint accountId, int id)
+            public bool MarkReplyRead(uint accountId, int id, string reply)
             {
-                var row = Rows.FirstOrDefault(r => r.Id == id && r.AccountId == accountId);
-                if (row != null)
-                    row.ReplyUnread = false;
+                var row = Rows.FirstOrDefault(r => r.Id == id && r.AccountId == accountId && r.Reply == reply);
+                if (row == null)
+                    return false;
+                row.ReplyUnread = false;
+                return true;
             }
         }
 
@@ -175,9 +180,11 @@ namespace ACE.Server.Tests
 
             feedback.Respond(1, "Looking", "On it.", "staff", out _);
             Assert.AreEqual(1, feedback.UnreadReplies(1));
-            feedback.MarkReplyRead(2, 1);
+            feedback.MarkReplyRead(2, 1, "On it.");
             Assert.AreEqual(1, feedback.UnreadReplies(1), "another account cannot clear it");
-            feedback.MarkReplyRead(1, 1);
+            Assert.IsFalse(feedback.MarkReplyRead(1, 1, "An older reply."));
+            Assert.AreEqual(1, feedback.UnreadReplies(1), "only the reply that was shown is acknowledged");
+            Assert.IsTrue(feedback.MarkReplyRead(1, 1, "On it."));
             Assert.AreEqual(0, feedback.UnreadReplies(1));
 
             feedback.Respond(1, "Fixed", "On it.", "staff", out _);

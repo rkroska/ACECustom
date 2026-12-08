@@ -32,6 +32,12 @@ namespace ACE.Server.Web.Controllers
             public string SeenReply { get; set; }
         }
 
+        public sealed class ReadInput
+        {
+            /// <summary>The reply the player was shown.</summary>
+            public string Reply { get; set; }
+        }
+
         /// <summary>The sender's own reports, and the characters they can name in a new one.</summary>
         [HttpGet("mine")]
         public IActionResult Mine()
@@ -60,7 +66,7 @@ namespace ACE.Server.Web.Controllers
         }
 
         [HttpPost("mine/{id:int}/read")]
-        public IActionResult Read(int id)
+        public IActionResult Read(int id, [FromBody] ReadInput input)
         {
             var accountId = CurrentAccountId;
             if (accountId == null)
@@ -68,8 +74,8 @@ namespace ACE.Server.Web.Controllers
 
             return Guard(() =>
             {
-                PortalFeedback.Instance.MarkReplyRead(accountId.Value, id);
-                return Ok(new { saved = true });
+                var saved = PortalFeedback.Instance.MarkReplyRead(accountId.Value, id, input?.Reply);
+                return Ok(new { saved });
             });
         }
 

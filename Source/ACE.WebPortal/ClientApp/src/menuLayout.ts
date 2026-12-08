@@ -94,7 +94,8 @@ export function movePage(draft: Draft, id: string, area: ModMenuArea, typed: str
   const page = draft.pages.find(p => p.id === id)
   if (!page || !heading) return draft
   // An existing heading keeps its spelling.
-  const name = headingChoices(draft, area).find(h => same(h, heading)) ?? heading
+  // An old portal heading name goes to the heading it is listed under.
+  const name = builtInHeading(area, heading) ?? headingChoices(draft, area).find(h => same(h, heading)) ?? heading
   if (page.area === area && same(page.heading, name)) return draft
   // The pages already placed there, in the order the menu lists them.
   const placed = (arrange(draft, area).find(([h]) => same(h, name))?.[1] ?? [])
@@ -186,7 +187,13 @@ const placementOf = (p: LayoutPage) =>
 
 /** What to send to the server: only what differs from what was loaded. Null when nothing does. */
 export function changeFrom(saved: LayoutResponse, draft: Draft) {
-  const before = new Map(saved.pages.map(p => [p.id, JSON.stringify(placementOf(currentHeading(p)))]))
+  // A saved old heading name counts as a change, so saving writes the current one and the menu orders as shown here.
+  // A difference of case alone does not.
+  const stored = (p: LayoutPage) => {
+    const now = currentHeading(p)
+    return same(now.heading, p.heading) ? now : p
+  }
+  const before = new Map(saved.pages.map(p => [p.id, JSON.stringify(placementOf(stored(p)))]))
   const pages: Record<string, ReturnType<typeof placementOf>> = {}
   for (const page of draft.pages) {
     const placement = placementOf(page)

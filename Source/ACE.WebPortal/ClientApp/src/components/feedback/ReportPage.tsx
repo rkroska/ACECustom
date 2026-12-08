@@ -51,9 +51,15 @@ export default function ReportPage() {
 
   const refreshUnread = useUnreadReplies(s => s.refresh)
   // Opening a reply shows it and clears its marker; if that cannot be saved the marker simply comes back later.
-  const openReply = (id: number) => {
+  const openReply = (id: number, reply: string) => {
     setMine(m => m && { ...m, reports: m.reports.map(r => r.id === id ? { ...r, replyUnread: false } : r) })
-    api.post(`/api/feedback/mine/${id}/read`, {}).then(refreshUnread).catch(() => {})
+    api.post<{ saved: boolean }>(`/api/feedback/mine/${id}/read`, { reply })
+      .then(r => {
+        refreshUnread()
+        // Staff changed the reply since this list was loaded: show the new one.
+        if (r && !r.saved) load()
+      })
+      .catch(() => {})
   }
 
   const send = async (event: FormEvent) => {
@@ -158,7 +164,7 @@ export default function ReportPage() {
                 </p>
                 <p className="text-sm text-neutral-300 whitespace-pre-wrap break-words">{r.description}</p>
                 {r.reply && r.replyUnread && (
-                  <button type="button" onClick={() => openReply(r.id)} className="self-start px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-neutral-950 text-sm font-bold">
+                  <button type="button" onClick={() => openReply(r.id, r.reply!)} className="self-start px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-neutral-950 text-sm font-bold">
                     New staff reply - show
                   </button>
                 )}
