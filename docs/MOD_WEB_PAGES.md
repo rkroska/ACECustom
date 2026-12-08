@@ -263,7 +263,7 @@ keep running the old copy of the mod until something replaces them.
 
 ## Player Tools entries
 
-The portal has a **Player Tools** page (`#/tools`, under Pet Guide in the menu) for calculators, planners and
+The portal has a **Player Tools** page (`#/tools`, under Tools in the menu) for calculators, planners and
 guides. Some ship with the server, admins add their own on **Staff Tools > Server Management > Manage Player
 Tools**, and a mod adds one with `RegisterTool`:
 

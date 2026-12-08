@@ -1071,6 +1071,8 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
   // Shown beside the narrow-screen buttons, where the session log is hidden.
   // A failed save is tied to the combination it was for, so it never shows under another one.
   const [curationError, setCurationError] = useState({ key: '', text: '' });
+  // Newest save attempt per combination, so a slow older failure cannot report over a newer save.
+  const curationAttempts = useRef<Record<string, number>>({});
 
   // Session Audit Log States
   type LogEntry = {
@@ -1386,6 +1388,8 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
 
     const key = `${wcid}_${payload.textureId}_${payload.paletteId}`;
     setCurationError({ key: '', text: '' });
+    const attempt = (curationAttempts.current[key] ?? 0) + 1;
+    curationAttempts.current[key] = attempt;
 
     // Curation is a write: the shared api client sends the portal auth cookie.
     api.post('/api/visualizer/curation', payload)
@@ -1407,6 +1411,7 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
       })
       .catch(e => {
         console.error("Failed to submit curation: ", e);
+        if (curationAttempts.current[key] !== attempt) return;
         const reason = e instanceof Error ? e.message : 'unknown error';
         appendLog('auto', `⚠️ Curation not saved (${reason}). Sign in with world-viewer access to curate.`);
         setCurationError({ key, text: `Not saved (${reason}). Sign in with world-viewer access to curate.` });
@@ -2445,6 +2450,11 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
               <input type="text" value={chatInput} onChange={e => setChatInput(e.target.value)} aria-label="Comment on this combination" placeholder="Comment on this combination" className="min-w-0 flex-1 px-2.5 py-2 bg-[#0b0f19] border border-[#374151] rounded text-xs text-white" />
               <button type="submit" className="px-3 rounded bg-blue-600 text-white text-xs font-bold">Add</button>
             </form>
+            {sessionLogs.length > 0 && (
+              <p role="status" className="text-[11px] text-neutral-400 whitespace-pre-wrap break-all lg:hidden">
+                {sessionLogs[sessionLogs.length - 1].content}
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto scrollbar-thin scrollbar-thumb-neutral-600 pr-1">

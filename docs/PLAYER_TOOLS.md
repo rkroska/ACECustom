@@ -1,6 +1,6 @@
 # Player Tools: the portal page for calculators, planners and guides
 
-The web portal has a **Player Tools** page at `#/tools`, listed in the menu under **Pet Guide**. It shows a card for
+The web portal has a **Player Tools** page at `#/tools`, listed in the menu under **Tools**. It shows a card for
 each tool, with search and a filter for each heading. Anyone can open it, including guests who are not signed in;
 each login sees only the tools meant for it.
 
