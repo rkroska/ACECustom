@@ -16,6 +16,8 @@ export const LINKS = {
   /** The ACEmulator project's guide. It keeps the client installer and End of Retail file downloads current. */
   emulatorGuide: 'https://emulator.ac/how-to-play/',
   thwargLauncher: 'https://thwargle.com/',
+  /** AC:Unreal's own page. Link the page, not a file: its download addresses change with every version. */
+  acUnreal: 'https://thwargle.com/unreal/',
   decal: 'https://www.decaldev.com/',
   decalInstaller: 'https://www.decaldev.com/releases/2983/Decal.msi',
   vcRuntime: 'https://aka.ms/vs/17/release/vc_redist.x86.exe',

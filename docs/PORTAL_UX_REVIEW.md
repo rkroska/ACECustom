@@ -70,7 +70,7 @@ Not checked:
 4. **Plugin and macro rules.** The page only says to ask in Discord. Add your rules if you have them.
 5. **Downloads.** Client and DAT downloads send people to the emulator.ac guide, because the old Turbine installer link is dead.
 6. **Server address.** `infiniteleaftide.online`, port `9000`, taken from your ThwargLauncher server list.
-7. **Disk space.** "About 2 GB free" is an estimate.
+7. **AC:Unreal.** The page now offers it as a second client. Nobody has tried it against this server yet, and I do not know whether you allow it.
 
 ## Merging with other portal work
 

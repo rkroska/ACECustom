@@ -12,6 +12,7 @@ const SECTIONS = [
   { id: 'need', label: 'What you need' },
   { id: 'install', label: 'Install' },
   { id: 'connect', label: 'Connect' },
+  { id: 'unreal', label: 'AC:Unreal' },
   { id: 'plugins', label: 'Plugins' },
   { id: 'first', label: 'First steps' },
   { id: 'fix', label: 'Problems' },
@@ -62,8 +63,8 @@ export default function HowToPlay() {
 
         <Section id="need" title="What you need">
           <ul className="list-disc pl-5 space-y-1.5">
-            <li>A Windows PC. Asheron's Call is a Windows game; the game itself does not run on phones or consoles.</li>
-            <li>About 2 GB of free disk space for the game and its data files.</li>
+            <li>A Windows PC for the classic client described here. There is also a newer client, <b>AC:Unreal</b> (see below).</li>
+            <li>A few GB of free disk space for the downloads, the game and its data files.</li>
             <li>The Asheron's Call client, updated with the <b>End of Retail</b> data (DAT) files.</li>
             <li><b>ThwargLauncher</b>, which starts the game and points it at this server.</li>
             <li>Optional: <b>Decal</b> and plugins.</li>
@@ -73,7 +74,7 @@ export default function HowToPlay() {
         <Section id="install" title="Install, in this order">
           <ol className="space-y-3">
             <Step n={1} title="Install the Asheron's Call client">
-              <p>Download the installer from the ACEmulator guide and keep the default install folder.</p>
+              <p>Download the installer from the ACEmulator guide and keep the default install folder. Use its <b>Archive.org</b> link; the other installer links there did not work when we last checked.</p>
               <OutLink href={LINKS.emulatorGuide}>Client download and guide (emulator.ac)</OutLink>
             </Step>
             <Step n={2} title="Add the End of Retail data files">
@@ -124,8 +125,34 @@ export default function HowToPlay() {
           </ol>
         </Section>
 
+        <Section id="unreal" title="Or: play with AC:Unreal">
+          <p>
+            AC:Unreal is a new community client built in Unreal Engine. It is a preview that is still being developed, so
+            expect bugs. It does not need ThwargLauncher, Decal or Unreal Engine.
+          </p>
+          <ol className="space-y-3">
+            <Step n={1} title="Get the game data files">
+              <p>Do steps 1 and 2 of Install above. AC:Unreal reads the same End of Retail files.</p>
+            </Step>
+            <Step n={2} title="Install AC:Unreal">
+              <p>
+                Download <b>Windows setup</b> and run it, accepting the Microsoft components it offers. The installer is
+                not signed, so Windows may warn you; the download page publishes checksums to compare.
+              </p>
+              <OutLink href={LINKS.acUnreal}>Download AC:Unreal (thwargle.com)</OutLink>
+            </Step>
+            <Step n={3} title="Point it at your files and connect">
+              <p>
+                On the login screen set the DAT folder (usually <Code>C:\Turbine\Asheron's Call</Code>). Add this server as a
+                custom ACE server at <Code>{SERVER.host}:{SERVER.port}</Code> or pick it under <b>Browse servers</b>, add your
+                account, then press <b>Launch</b>. Later versions install from <b>Updates</b> on the same screen.
+              </p>
+            </Step>
+          </ol>
+        </Section>
+
         <Section id="plugins" title="Plugins">
-          <p>None of these are required. Ask in the Discord what is allowed before you automate anything.</p>
+          <p>These are for the classic client, and none are required. Ask in the Discord what is allowed before you automate anything.</p>
           <ul className="space-y-2">
             {PLUGINS.map(p => (
               <li key={p.name} className="bg-neutral-950 border border-neutral-800 rounded-xl p-3">
@@ -173,6 +200,7 @@ export default function HowToPlay() {
             <OutLink href={SERVER.discordUrl}>{SERVER.name} Discord</OutLink>
             <OutLink href={LINKS.emulatorGuide}>ACEmulator how-to-play guide</OutLink>
             <OutLink href={LINKS.thwargLauncher}>ThwargLauncher</OutLink>
+            <OutLink href={LINKS.acUnreal}>AC:Unreal</OutLink>
             <OutLink href={LINKS.decal}>Decal</OutLink>
             <OutLink href={LINKS.pluginList}>Plugin archive (accpp.net)</OutLink>
             <OutLink href={LINKS.utilityBelt}>UtilityBelt</OutLink>
