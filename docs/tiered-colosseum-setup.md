@@ -372,7 +372,7 @@ Run tuning (live settings, defaults shown - nothing to type unless you change th
 | Setting | Default | What it does |
 |---|---|---|
 | `tiered_dungeon_room_health_ramp` | 1.8 | Monster health in room 18 vs room 6 (straight line between). Stamped at spawn. |
-| (web) | | The portal page **Tiered Colosseum** (Server Management) shows and changes all of these; saving needs Admin. |
+| (web) | | The portal page **Tiered Colosseum** (Staff Tools > Events and zones) shows and changes all of these; saving needs Admin. |
 | `tiered_dungeon_damage_mult` | 3.0 | How many times harder arena monsters hit than the same tier's zone numbers. Do not also set `monster_damage_mult` on a Colosseum zone (they would stack). Read live. |
 | `tiered_dungeon_room_damage_ramp` | 1.0 | Everything monsters deal, room 18 vs room 6. Off at launch; raise (e.g. 1.4) after deaths per room are logged. Read live. |
 | `tiered_dungeon_min_room_tag_share` | 0.25 | A player needs this many tags, as a share of the room's kills, to be credited with the room. A tag = a monster they or their pet damaged, or a heal that restored health to another player in the room (so pure healers qualify). A room with no kills recorded credits nobody (logged as an error). 0 = standing there is enough. |

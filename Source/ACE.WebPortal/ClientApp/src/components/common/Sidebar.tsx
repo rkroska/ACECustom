@@ -10,23 +10,29 @@ import { SERVER_LINKS } from '../beyond-retail/links';
 import { ModPage, groupByHeading, headingKey, modPageIcon, modPagePath, useModPages } from '../../modPages';
 import logo from '../../assets/logo.svg';
 
-const STAFF_OPEN_KEY = 'portal.staffMenuOpen';
+const OPEN_PANELS_KEY = 'portal.menuPanels';
+const STAFF_PANEL = 'staff';
+/** Open until the visitor closes it, so a first visit is not a column of closed headings. */
+const OPEN_AT_FIRST = 'player:' + headingKey(PLAYER_MENUS[0].label);
 
 // Browsers that block site storage throw on access; the menu must still render, it just forgets the choice.
-const readStaffOpen = () => {
-  try { return localStorage.getItem(STAFF_OPEN_KEY) === '1'; } catch { return false; }
-};
-const saveStaffOpen = (open: boolean) => {
-  try { localStorage.setItem(STAFF_OPEN_KEY, open ? '1' : '0'); } catch { /* not saved */ }
+const readPanels = (): Record<string, boolean> => {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(OPEN_PANELS_KEY) ?? '{}');
+    return saved && typeof saved === 'object' ? (saved as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
 };
 
 // Shared, because the fixed sidebar and the pop-out menu are separate copies of this component.
-const useStaffMenu = create<{ open: boolean; setOpen: (open: boolean) => void }>(set => ({
-  open: readStaffOpen(),
-  setOpen: open => {
-    saveStaffOpen(open);
-    set({ open });
-  },
+const useMenuPanels = create<{ panels: Record<string, boolean>; setPanel: (id: string, open: boolean) => void }>(set => ({
+  panels: readPanels(),
+  setPanel: (id, open) => set(state => {
+    const panels = { ...state.panels, [id]: open };
+    try { localStorage.setItem(OPEN_PANELS_KEY, JSON.stringify(panels)); } catch { /* not saved */ }
+    return { panels };
+  }),
 }));
 
 const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
@@ -40,10 +46,6 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
   );
 
   const adminRoutes = visibleRoutes.filter(r => !r.menu);
-
-  // Staff Tools is long, so it folds away; it is always open while you are on one of its pages.
-  const staffOpen = useStaffMenu(s => s.open);
-  const toggleStaff = useStaffMenu(s => s.setOpen);
 
   // Pages added by server mods, already placed and ordered by the server (mod's registration, or Menu Layout).
   const { pages: modPages } = useModPages();
@@ -83,9 +85,19 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
     return Array.from(grouped.entries()).sort((a, b) => place(a[0]) - place(b[0]));
   }, [adminRoutes, modPages]);
 
-  const onStaffPage = sections.some(([, { routes, mods }]) =>
-    routes.some(r => pathMatches(pathname, r.path)) || mods.some(p => pathname === modPagePath(p)));
-  const showStaff = staffOpen || onStaffPage;
+  const holdsCurrentPage = (routes: PortalRouteDefinition[], mods: ModPage[]) =>
+    routes.some(r => ownsPath(pathname, r.path)) || mods.some(p => pathname === modPagePath(p));
+
+  // The panel holding the page you are on is always open; the others are as you left them.
+  const { panels, setPanel } = useMenuPanels();
+  const panelState = (id: string, current: boolean) => ({
+    open: current || (panels[id] ?? id === OPEN_AT_FIRST),
+    locked: current,
+    onToggle: (open: boolean) => setPanel(id, open),
+  });
+
+  const onStaffPage = sections.some(([, { routes, mods }]) => holdsCurrentPage(routes, mods));
+  const staff = panelState(STAFF_PANEL, onStaffPage);
 
   return (
     <div className="w-64 h-full bg-neutral-950 border-r border-neutral-800 flex flex-col z-10 shadow-2xl">
@@ -101,39 +113,45 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
         className="flex-1 min-h-0 p-3 overflow-y-auto custom-scrollbar"
         onClick={e => { if ((e.target as HTMLElement).closest('a')) onNavigate?.(); }}
       >
-        {playerGroups.map((group, index) => (
-          <div key={group.label}>
-            <NavSection label={group.label} className={index === 0 ? 'mt-1' : undefined} />
-            <div className="space-y-0.5">
-              {group.routes.map(route => <RouteItem key={route.key} route={route} />)}
-              {group.mods.map(page => <ModPageItem key={`${page.mod}/${page.key}`} page={page} />)}
-            </div>
-          </div>
+        {playerGroups.map(group => (
+          <NavPanel
+            key={group.label}
+            label={group.label}
+            {...panelState('player:' + headingKey(group.label), holdsCurrentPage(group.routes, group.mods))}
+          >
+            {group.routes.map(route => <RouteItem key={route.key} route={route} />)}
+            {group.mods.map(page => <ModPageItem key={`${page.mod}/${page.key}`} page={page} />)}
+          </NavPanel>
         ))}
 
         {sections.length > 0 && (
           <>
-            <div className="h-px bg-neutral-800 mt-6 mb-2 mx-2" />
+            <div className="h-px bg-neutral-800 my-3 mx-2" />
             <button
               type="button"
-              onClick={() => toggleStaff(!showStaff)}
-              disabled={onStaffPage}
-              aria-expanded={showStaff}
+              onClick={() => staff.onToggle(!staff.open)}
+              disabled={staff.locked}
+              aria-expanded={staff.open}
               className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-[13px] font-black text-blue-400 uppercase tracking-[0.1em] hover:bg-neutral-900 disabled:hover:bg-transparent cursor-pointer disabled:cursor-default"
             >
               Staff Tools
-              <ChevronDown className={cn('w-4 h-4 transition-transform', showStaff && 'rotate-180', onStaffPage && 'opacity-30')} />
+              <ChevronDown className={cn('w-4 h-4 transition-transform', staff.open && 'rotate-180', staff.locked && 'opacity-30')} />
             </button>
 
-            {showStaff && sections.map(([section, { routes, mods }]) => (
-              <div key={section}>
-                <NavSection label={section} />
-                <div className="space-y-0.5">
-                  {routes.map(route => <RouteItem key={route.key} route={route} />)}
-                  {mods.map(page => <ModPageItem key={`${page.mod}/${page.key}`} page={page} />)}
-                </div>
+            {staff.open && (
+              <div className="pl-2">
+                {sections.map(([section, { routes, mods }]) => (
+                  <NavPanel
+                    key={section}
+                    label={section}
+                    {...panelState('admin:' + headingKey(section), holdsCurrentPage(routes, mods))}
+                  >
+                    {routes.map(route => <RouteItem key={route.key} route={route} />)}
+                    {mods.map(page => <ModPageItem key={`${page.mod}/${page.key}`} page={page} />)}
+                  </NavPanel>
+                ))}
               </div>
-            ))}
+            )}
           </>
         )}
       </nav>
@@ -201,6 +219,11 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
 
 const pathMatches = (pathname: string, path: string) => pathname === path || pathname.startsWith(`${path}/`);
 
+/** A nested portal route (e.g. /audit/pyreals under /audit) belongs to itself, not to its parent's panel. */
+const ownsPath = (pathname: string, path: string) =>
+  pathMatches(pathname, path)
+  && !PORTAL_ROUTES.some(r => r.path !== path && r.path.startsWith(`${path}/`) && pathMatches(pathname, r.path));
+
 const SidebarItem: React.FC<{ to: string; icon: React.ReactNode; label: string }> = ({ to, icon, label }) => {
   const { pathname } = useLocation();
   // A nested portal route (e.g. /audit/pyreals under /audit) owns the highlight; the parent item stays inactive.
@@ -240,12 +263,25 @@ const ModPageItem: React.FC<{ page: ModPage }> = ({ page }) => {
   return <SidebarItem to={modPagePath(page)} icon={<Icon className="w-4 h-4" />} label={page.title} />;
 };
 
-const NavSection: React.FC<{ label: string; className?: string }> = ({ label, className }) => (
-  <div className={cn("mt-5 mb-1.5 px-4 flex items-center gap-2", className)}>
-    <h3 className="text-[10px] font-bold text-neutral-500 uppercase tracking-[0.2em] whitespace-nowrap">
-      {label}
-    </h3>
-    <div className="h-px bg-neutral-800 flex-1 opacity-30" />
+const NavPanel: React.FC<{
+  label: string;
+  open: boolean;
+  locked: boolean;
+  onToggle: (open: boolean) => void;
+  children: React.ReactNode;
+}> = ({ label, open, locked, onToggle, children }) => (
+  <div>
+    <button
+      type="button"
+      onClick={() => onToggle(!open)}
+      disabled={locked}
+      aria-expanded={open}
+      className="w-full flex items-center justify-between gap-2 px-4 py-2.5 rounded-xl text-[11px] font-bold text-neutral-400 uppercase tracking-[0.15em] text-left hover:bg-neutral-900 hover:text-neutral-200 disabled:hover:bg-transparent disabled:text-white cursor-pointer disabled:cursor-default"
+    >
+      <span className="min-w-0 truncate">{label}</span>
+      <ChevronDown className={cn('w-4 h-4 shrink-0 transition-transform', open && 'rotate-180', locked && 'opacity-30')} />
+    </button>
+    {open && <div className="space-y-0.5 pb-2">{children}</div>}
   </div>
 );
 
