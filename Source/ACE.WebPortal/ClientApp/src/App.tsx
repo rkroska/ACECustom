@@ -11,6 +11,7 @@ import LookupTables from './components/LookupTables'
 import ServerParams from './components/ServerParams'
 
 import ZoneControl from './components/ZoneControl'
+import TieredColosseum from './components/TieredColosseum'
 
 import ServerEvents from './components/ServerEvents'
 
@@ -336,6 +337,12 @@ function App() {
         } />
 
 
+
+        <Route path="/tiered-colosseum" element={
+          <ProtectedRoute pageKey="tiered-colosseum">
+            <TieredColosseum />
+          </ProtectedRoute>
+        } />
 
         <Route path="/zone-control" element={
 

@@ -595,6 +595,41 @@ namespace ACE.Server.Tests
             Assert.AreEqual(0, TieredDungeonRegistry.ScaleForTier(-5, 15, 1.2));
         }
 
+        // ------------------------------------------------------------------ TieredDungeonSettings (the portal page)
+
+        private static bool Parses(string key, string raw)
+            => TieredDungeonSettings.TryParse(TieredDungeonSettings.Find(key), raw, out _, out _);
+
+        [TestMethod]
+        public void Settings_AcceptTheirDefaultsAndUsualValues()
+        {
+            Assert.IsTrue(Parses("tiered_dungeons_enabled", "true"));
+            Assert.IsTrue(Parses("tiered_dungeon_tiers", ""));
+            Assert.IsTrue(Parses("tiered_dungeon_tiers", "11-13, 15"));
+            Assert.IsTrue(Parses("tiered_dungeon_damage_mult", "3"));
+            Assert.IsTrue(Parses("tiered_dungeon_pay_table", "9:1,10:1,18:5"));
+            Assert.IsTrue(Parses("tiered_dungeon_pay_percents", "100,0,0"));
+            Assert.IsTrue(Parses("tiered_dungeon_reward_wcid", "867530128"));
+        }
+
+        [TestMethod]
+        public void Settings_RefuseWhatTheServerWouldSilentlyIgnore()
+        {
+            Assert.IsFalse(Parses("tiered_dungeons_enabled", "yes"));
+            Assert.IsFalse(Parses("tiered_dungeon_tiers", "10"));
+            Assert.IsFalse(Parses("tiered_dungeon_tiers", "15-11"));
+            Assert.IsFalse(Parses("tiered_dungeon_damage_mult", "10.5"));
+            Assert.IsFalse(Parses("tiered_dungeon_damage_mult", "NaN"));
+            Assert.IsFalse(Parses("tiered_dungeon_pay_table", ""));
+            Assert.IsFalse(Parses("tiered_dungeon_pay_table", "9:0"));
+            Assert.IsFalse(Parses("tiered_dungeon_pay_table", "9:1,9:2"));
+            Assert.IsFalse(Parses("tiered_dungeon_pay_table", "19:1"));
+            Assert.IsFalse(Parses("tiered_dungeon_pay_percents", "100,101"));
+            Assert.IsFalse(Parses("tiered_dungeon_pay_percents", "100,,0"));
+            Assert.IsFalse(Parses("tiered_dungeon_pay_percents", ""));
+            Assert.IsFalse(Parses("tiered_dungeon_reward_charges", "0"));
+        }
+
         // ------------------------------------------------------------------ ColosseumDamageMult
 
         [TestMethod]
