@@ -34,6 +34,13 @@ namespace ACE.Server.Tests
             public PortalFeedbackReport Get(int id) => Rows.FirstOrDefault(r => r.Id == id);
             public void Update(PortalFeedbackReport report) { }
             public int CountWithStatus(string status) => Rows.Count(r => r.Status == status);
+            public int CountUnreadReplies(uint accountId) => Rows.Count(r => r.AccountId == accountId && r.ReplyUnread);
+            public void MarkReplyRead(uint accountId, int id)
+            {
+                var row = Rows.FirstOrDefault(r => r.Id == id && r.AccountId == accountId);
+                if (row != null)
+                    row.ReplyUnread = false;
+            }
         }
 
         private static readonly Dictionary<uint, string> Characters = new() { [10] = "Mine" };
@@ -142,6 +149,66 @@ namespace ACE.Server.Tests
             Assert.AreEqual(FeedbackResult.Invalid, feedback.Respond(1, "Gone", null, "staff", out _));
             Assert.AreEqual(FeedbackResult.Invalid, feedback.Respond(1, "Fixed", new string('a', PortalFeedback.MaxReply + 1), "staff", out _));
             Assert.AreEqual(FeedbackResult.NotFound, feedback.Respond(2, "Fixed", null, "staff", out _));
+        }
+
+        [TestMethod]
+        public void Reply_IsUnreadUntilItsOwnerOpensIt()
+        {
+            Send(Input());
+
+            feedback.Respond(1, "Looking", null, "staff", out _);
+            Assert.AreEqual(0, feedback.UnreadReplies(1), "a status change alone is not a reply");
+
+            feedback.Respond(1, "Looking", "On it.", "staff", out _);
+            Assert.AreEqual(1, feedback.UnreadReplies(1));
+            feedback.MarkReplyRead(2, 1);
+            Assert.AreEqual(1, feedback.UnreadReplies(1), "another account cannot clear it");
+            feedback.MarkReplyRead(1, 1);
+            Assert.AreEqual(0, feedback.UnreadReplies(1));
+
+            feedback.Respond(1, "Fixed", "On it.", "staff", out _);
+            Assert.AreEqual(0, feedback.UnreadReplies(1), "the same reply again is not news");
+            feedback.Respond(1, "Fixed", "Done.", "staff", out _);
+            Assert.AreEqual(1, feedback.UnreadReplies(1));
+            feedback.Respond(1, "Fixed", "", "staff", out _);
+            Assert.AreEqual(0, feedback.UnreadReplies(1));
+        }
+
+        [TestMethod]
+        public void Submit_AnnouncesSavedReportsOnly_AndSurvivesAFailedAnnouncement()
+        {
+            var announced = new List<PortalFeedbackReport>();
+            feedback = new PortalFeedback(storage, () => time, r =>
+            {
+                announced.Add(r);
+                throw new InvalidOperationException("Discord is down");
+            });
+
+            Assert.AreEqual(FeedbackResult.Invalid, Send(Input(title: " ")));
+            for (var i = 0; i < PortalFeedback.PerHour; i++)
+                Assert.AreEqual(FeedbackResult.Saved, Send(Input()));
+            Assert.AreEqual(FeedbackResult.TooMany, Send(Input()));
+
+            Assert.AreEqual(PortalFeedback.PerHour, announced.Count);
+        }
+
+        [TestMethod]
+        public void DiscordPost_QuotesTheReportWithoutTheAccount()
+        {
+            var input = Input("[click](http://example.com) **now**", "first\nsecond " + new string('a', 5000));
+            input.Description = input.Description.Substring(0, PortalFeedback.MaxDescription);
+            input.CharacterId = 10;
+            feedback.Submit(1, "secretaccount", input, Characters, out _);
+
+            var text = PortalFeedback.DiscordText(storage.Rows.Single());
+
+            StringAssert.StartsWith(text, "New bug report #1:");
+            StringAssert.Contains(text, "Character: Mine");
+            StringAssert.Contains(text, "first second");
+            Assert.IsFalse(text.Contains("secretaccount"));
+            Assert.IsFalse(text.Contains("]("), "no masked links");
+            Assert.IsFalse(text.Contains(" **now**"), "formatting is escaped");
+            Assert.IsTrue(text.Length < 1000);
         }
 
         [TestMethod]

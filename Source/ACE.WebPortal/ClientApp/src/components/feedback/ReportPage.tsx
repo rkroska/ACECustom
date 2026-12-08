@@ -4,7 +4,7 @@ import { Bug } from 'lucide-react'
 import { api } from '../../services/api'
 import PageHeader from '../common/PageHeader'
 import {
-  FEEDBACK_TYPES, FeedbackReport, MAX_DESCRIPTION, MAX_TITLE, StatusBadge, fieldClass, useNewFeedbackCount, when,
+  FEEDBACK_TYPES, FeedbackReport, MAX_DESCRIPTION, MAX_TITLE, StatusBadge, fieldClass, useNewFeedbackCount, useUnreadReplies, when,
 } from './shared'
 import { useAuthStore } from '../../store/useAuthStore'
 
@@ -35,10 +35,20 @@ export default function ReportPage() {
   const load = useCallback(() => {
     setLoadError(null)
     api.get<Mine>('/api/feedback/mine')
-      .then(r => setMine(r ?? { reports: [], characters: [] }))
+      // Reports with a reply still to open come first. Sorted here, so opening one does not move it away.
+      .then(r => setMine(r
+        ? { ...r, reports: [...r.reports].sort((a, b) => Number(b.replyUnread ?? false) - Number(a.replyUnread ?? false)) }
+        : { reports: [], characters: [] }))
       .catch((e: Error) => setLoadError(e.message))
   }, [])
   useEffect(load, [load])
+
+  const refreshUnread = useUnreadReplies(s => s.refresh)
+  // Opening a reply shows it and clears its marker; if that cannot be saved the marker simply comes back later.
+  const openReply = (id: number) => {
+    setMine(m => m && { ...m, reports: m.reports.map(r => r.id === id ? { ...r, replyUnread: false } : r) })
+    api.post(`/api/feedback/mine/${id}/read`, {}).then(refreshUnread).catch(() => {})
+  }
 
   const send = async (event: FormEvent) => {
     event.preventDefault()
@@ -141,7 +151,12 @@ export default function ReportPage() {
                   {[r.type, when(r.createdAt), r.character, r.page].filter(Boolean).join(' - ')}
                 </p>
                 <p className="text-sm text-neutral-300 whitespace-pre-wrap break-words">{r.description}</p>
-                {r.reply && (
+                {r.reply && r.replyUnread && (
+                  <button type="button" onClick={() => openReply(r.id)} className="self-start px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-neutral-950 text-sm font-bold">
+                    New staff reply - show
+                  </button>
+                )}
+                {r.reply && !r.replyUnread && (
                   <div className="rounded-lg border-l-2 border-blue-500 bg-blue-500/5 px-3 py-2">
                     <p className="text-[11px] font-bold uppercase tracking-widest text-blue-400">Staff reply</p>
                     <p className="text-sm text-neutral-200 whitespace-pre-wrap break-words">{r.reply}</p>

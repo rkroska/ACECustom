@@ -29,7 +29,8 @@ namespace ACE.Server.Managers
         /// <summary>
         /// Sends a message to a channel without a player prefix. Returns the message snowflake id when successful.
         /// </summary>
-        public static async Task<ulong?> SendDiscordChannelMessageAsync(string message, long channelId)
+        public static async Task<ulong?> SendDiscordChannelMessageAsync(string message, long channelId,
+            AllowedMentions allowedMentions = null, MessageFlags flags = MessageFlags.None)
         {
             if (!IsDiscordConnectionEnabled || channelId <= 0)
                 return null;
@@ -40,7 +41,7 @@ namespace ACE.Server.Managers
                 if (channel == null)
                     return null;
 
-                var sent = await channel.SendMessageAsync(message);
+                var sent = await channel.SendMessageAsync(message, allowedMentions: allowedMentions, flags: flags);
                 return sent?.Id;
             }
             catch (Exception ex)

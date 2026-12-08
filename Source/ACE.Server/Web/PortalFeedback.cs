@@ -2,8 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 
 using ACE.Database.Models.Auth;
+using ACE.Server.Managers;
 
 using Microsoft.EntityFrameworkCore;
 
@@ -39,6 +41,10 @@ namespace ACE.Server.Web
         PortalFeedbackReport Get(int id);
         void Update(PortalFeedbackReport report);
         int CountWithStatus(string status);
+        /// <summary>How many of the account's reports have a reply it has not opened.</summary>
+        int CountUnreadReplies(uint accountId);
+        /// <summary>Marks the reply as opened, if the report is that account's. Changes nothing else.</summary>
+        void MarkReplyRead(uint accountId, int id);
     }
 
     /// <summary>
@@ -60,14 +66,22 @@ namespace ACE.Server.Web
         public static readonly IReadOnlyList<string> Types = new[] { "Bug", "Idea", "Other" };
         public static readonly IReadOnlyList<string> Statuses = new[] { NewStatus, "Looking", "Planned", "Fixed", "Closed" };
 
-        public static PortalFeedback Instance { get; internal set; } = new PortalFeedback(new DatabaseStorage());
+        /// <summary>Characters of the description quoted in the Discord post.</summary>
+        public const int DiscordExcerpt = 300;
+
+        public static PortalFeedback Instance { get; internal set; } =
+            new PortalFeedback(new DatabaseStorage(), onSaved: PostToDiscord);
+
+        private static readonly log4net.ILog serviceLog = log4net.LogManager.GetLogger(typeof(PortalFeedback));
 
         private readonly IFeedbackStorage storage;
         private readonly Func<DateTime> now;
+        private readonly Action<PortalFeedbackReport> onSaved;
         private readonly object gate = new object();
 
-        public PortalFeedback(IFeedbackStorage storage, Func<DateTime> now = null)
+        public PortalFeedback(IFeedbackStorage storage, Func<DateTime> now = null, Action<PortalFeedbackReport> onSaved = null)
         {
+            this.onSaved = onSaved;
             this.storage = storage;
             this.now = now ?? (() => DateTime.UtcNow);
         }
@@ -101,6 +115,8 @@ namespace ACE.Server.Web
             if (page.Length == 0 || page.Length > MaxPage || page[0] != '/')
                 page = null;
 
+            PortalFeedbackReport report;
+
             // The count and the insert are one step, so parallel requests cannot all slip under the limit.
             lock (gate)
             {
@@ -112,7 +128,7 @@ namespace ACE.Server.Web
                 if (error != null)
                     return FeedbackResult.TooMany;
 
-                storage.Add(new PortalFeedbackReport
+                storage.Add(report = new PortalFeedbackReport
                 {
                     AccountId = accountId,
                     AccountName = accountName,
@@ -126,8 +142,62 @@ namespace ACE.Server.Web
                     UpdatedAt = time,
                 });
             }
+
+            // The report is saved: telling staff about it must not turn that into a failure.
+            try
+            {
+                onSaved?.Invoke(report);
+            }
+            catch (Exception ex)
+            {
+                serviceLog.Warn($"[FEEDBACK] Could not announce report {report.Id}: {ex.Message}");
+            }
             return FeedbackResult.Saved;
         }
+
+        /// <summary>
+        /// The staff post for a new report: type, title, character and the start of the description. Never the account.
+        /// All of it is a player's text, so Discord formatting and masked links are taken out of it.
+        /// </summary>
+        internal static string DiscordText(PortalFeedbackReport report)
+        {
+            static string Plain(string text) => Discord.Format.Sanitize(text.Replace('[', '(').Replace(']', ')'));
+
+            var excerpt = string.Join(" ", report.Description.Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
+            if (excerpt.Length > DiscordExcerpt)
+                excerpt = excerpt.Substring(0, DiscordExcerpt) + "...";
+
+            var text = $"New {report.Type.ToLowerInvariant()} report #{report.Id}: {Plain(report.Title)}\n"
+                + $"Character: {(report.CharacterName == null ? "none chosen" : Plain(report.CharacterName))}\n"
+                + Plain(excerpt);
+            return text.Length <= 2000 ? text : text.Substring(0, 2000);
+        }
+
+        private static void PostToDiscord(PortalFeedbackReport report)
+        {
+            var channel = ServerConfig.discord_feedback_channel.Value;
+            if (channel <= 0)
+                return;
+
+            var text = DiscordText(report);
+            // Not awaited: the sender's request does not wait for Discord.
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await DiscordChatManager.SendDiscordChannelMessageAsync(text, channel,
+                        Discord.AllowedMentions.None, Discord.MessageFlags.SuppressEmbeds);
+                }
+                catch (Exception ex)
+                {
+                    serviceLog.Warn($"[FEEDBACK] Discord post failed: {ex.Message}");
+                }
+            });
+        }
+
+        public int UnreadReplies(uint accountId) => storage.CountUnreadReplies(accountId);
+
+        public void MarkReplyRead(uint accountId, int id) => storage.MarkReplyRead(accountId, id);
 
         public List<PortalFeedbackReport> Mine(uint accountId) => storage.ForAccount(accountId, MineShown);
 
@@ -153,6 +223,11 @@ namespace ACE.Server.Web
                 return FeedbackResult.NotFound;
             }
             report.Status = next;
+            // Only a new or changed reply is news to the player; a status change alone leaves the marker as it was.
+            if (text.Length == 0)
+                report.ReplyUnread = false;
+            else if (text != report.Reply)
+                report.ReplyUnread = true;
             report.Reply = text.Length == 0 ? null : text;
             report.UpdatedBy = staffName?.Length > 64 ? staffName.Substring(0, 64) : staffName;
             report.UpdatedAt = now();
@@ -238,6 +313,19 @@ namespace ACE.Server.Web
                 return context.PortalFeedbackReport.Count(r => r.Status == status);
             }
 
+            public int CountUnreadReplies(uint accountId)
+            {
+                using var context = Open();
+                return context.PortalFeedbackReport.Count(r => r.AccountId == accountId && r.ReplyUnread);
+            }
+
+            public void MarkReplyRead(uint accountId, int id)
+            {
+                using var context = Open();
+                context.PortalFeedbackReport.Where(r => r.Id == id && r.AccountId == accountId)
+                    .ExecuteUpdate(s => s.SetProperty(r => r.ReplyUnread, false));
+            }
+
             private AuthDbContext Open()
             {
                 var context = new AuthDbContext();
@@ -267,10 +355,17 @@ namespace ACE.Server.Web
                       `updated_by` VARCHAR(64) NULL,
                       `created_at` DATETIME NOT NULL,
                       `updated_at` DATETIME NOT NULL,
+                      `reply_unread` TINYINT(1) NOT NULL DEFAULT 0,
                       PRIMARY KEY (`id`),
                       KEY `ix_portal_feedback_account` (`account_id`, `created_at`),
                       KEY `ix_portal_feedback_status` (`status`)
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                    // A table made before replies had a read marker.
+                    var marker = context.Database.SqlQueryRaw<long>(@"SELECT COUNT(*) AS `Value` FROM information_schema.columns
+                        WHERE table_schema = DATABASE() AND table_name = 'portal_feedback_report' AND column_name = 'reply_unread'")
+                        .AsEnumerable().Single();
+                    if (marker == 0)
+                        context.Database.ExecuteSqlRaw("ALTER TABLE `portal_feedback_report` ADD COLUMN `reply_unread` TINYINT(1) NOT NULL DEFAULT 0");
                     tableReady = true;
                 }
                 catch (Exception ex)

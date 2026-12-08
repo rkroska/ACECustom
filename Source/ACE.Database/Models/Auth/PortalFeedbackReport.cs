@@ -30,4 +30,7 @@ public partial class PortalFeedbackReport
     public DateTime CreatedAt { get; set; }
 
     public DateTime UpdatedAt { get; set; }
+
+    /// <summary>The staff reply is new to the sender.</summary>
+    public bool ReplyUnread { get; set; }
 }

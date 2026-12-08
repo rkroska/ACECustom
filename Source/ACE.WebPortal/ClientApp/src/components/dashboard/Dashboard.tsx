@@ -5,6 +5,7 @@ import { AlertTriangle, ChevronRight, FileText, Landmark, LayoutDashboard, Spark
 import type { LucideIcon } from 'lucide-react'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../store/useAuthStore'
+import { useUnreadReplies } from '../feedback/shared'
 import { PatchNotePublic, PatchNotesPaged } from '../../types/patchNotes'
 import { SERVER_LINKS } from '../beyond-retail/links'
 import PageHeader from '../common/PageHeader'
@@ -350,11 +351,21 @@ function AccountCards() {
 /** The page a signed-in visitor lands on (#/dashboard). A card is left out when its page is closed to them. */
 export default function Dashboard() {
   const { canAccessPage } = useAuthStore()
+  // The menu asks for this number as the page opens.
+  const unreadReplies = useUnreadReplies(s => s.count)
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar bg-neutral-950 p-4 sm:p-8 text-neutral-100">
       <div className="max-w-5xl mx-auto w-full">
         <PageHeader title="Welcome back" icon={LayoutDashboard} />
+        {unreadReplies > 0 && (
+          <Link to="/feedback" className="flex items-center gap-3 mb-4 px-4 py-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-sm font-semibold text-amber-200 hover:bg-amber-500/20">
+            <span className="min-w-0 flex-1">
+              Staff replied to {unreadReplies === 1 ? 'your report' : `${unreadReplies} of your reports`}.
+            </span>
+            <ChevronRight className="w-4 h-4 shrink-0" />
+          </Link>
+        )}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
           {canAccessPage('characters') ? <AccountCards /> : <LiveCard />}
           {canAccessPage('patch-notes') && <PatchNotesCard />}

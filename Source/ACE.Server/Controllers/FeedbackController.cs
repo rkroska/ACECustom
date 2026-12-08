@@ -45,6 +45,31 @@ namespace ACE.Server.Web.Controllers
             }));
         }
 
+        /// <summary>The sender's replies they have not opened, for the menu and dashboard markers.</summary>
+        [HttpGet("mine/unread")]
+        public IActionResult Unread()
+        {
+            var accountId = CurrentAccountId;
+            if (accountId == null)
+                return Unauthorized();
+
+            return Guard(() => Ok(new { count = PortalFeedback.Instance.UnreadReplies(accountId.Value) }));
+        }
+
+        [HttpPost("mine/{id:int}/read")]
+        public IActionResult Read(int id)
+        {
+            var accountId = CurrentAccountId;
+            if (accountId == null)
+                return Unauthorized();
+
+            return Guard(() =>
+            {
+                PortalFeedback.Instance.MarkReplyRead(accountId.Value, id);
+                return Ok(new { saved = true });
+            });
+        }
+
         [HttpPost]
         [RequestSizeLimit(32 * 1024)]
         public IActionResult Submit([FromBody] FeedbackInput input)
@@ -139,6 +164,7 @@ namespace ACE.Server.Web.Controllers
             page = r.Page,
             status = r.Status,
             reply = r.Reply,
+            replyUnread = r.ReplyUnread,
             createdAt = Utc(r.CreatedAt),
             updatedAt = Utc(r.UpdatedAt),
         };

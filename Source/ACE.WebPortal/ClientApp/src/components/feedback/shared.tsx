@@ -20,6 +20,8 @@ export interface FeedbackReport {
   reply: string | null
   createdAt: string
   updatedAt: string
+  /** The sender's own list only. */
+  replyUnread?: boolean
   /** Staff list only. */
   account?: string | null
   updatedBy?: string | null
@@ -43,6 +45,16 @@ export const when = (iso: string) => new Date(iso).toLocaleString(undefined, { d
 
 export const fieldClass =
   'w-full min-w-0 bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2.5 text-base sm:text-sm text-neutral-100 placeholder-neutral-600 focus:outline-none focus:border-blue-500'
+
+/** How many staff replies the signed-in player has not opened. A failed request leaves the last number. */
+export const useUnreadReplies = create<{ count: number; refresh: () => void }>(set => ({
+  count: 0,
+  refresh: () => {
+    api.get<{ count: number }>('/api/feedback/mine/unread')
+      .then(r => set({ count: r?.count ?? 0 }))
+      .catch(() => {})
+  },
+}))
 
 /** How many reports are still New, for the staff menu. A failed request leaves the last number. */
 export const useNewFeedbackCount = create<{ count: number; set: (count: number) => void; refresh: () => void }>(set => ({

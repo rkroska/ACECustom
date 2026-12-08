@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS `portal_feedback_report` (
   `updated_by` VARCHAR(64) NULL,
   `created_at` DATETIME NOT NULL,
   `updated_at` DATETIME NOT NULL,
+  `reply_unread` TINYINT(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   KEY `ix_portal_feedback_account` (`account_id`, `created_at`),
   KEY `ix_portal_feedback_status` (`status`)

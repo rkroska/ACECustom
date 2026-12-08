@@ -9,7 +9,7 @@ import { ADMIN_HEADINGS, PLAYER_MENUS, PORTAL_ROUTES, PortalRouteDefinition, bui
 import { SERVER_LINKS } from '../beyond-retail/links';
 import { ModPage, groupByHeading, headingKey, modPageIcon, modPagePath, useModPages } from '../../modPages';
 import logo from '../../assets/logo.svg';
-import { useNewFeedbackCount } from '../feedback/shared';
+import { useNewFeedbackCount, useUnreadReplies } from '../feedback/shared';
 
 const OPEN_PANELS_KEY = 'portal.menuPanels';
 const STAFF_PANEL = 'staff';
@@ -55,6 +55,12 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
     if (staffReports) refreshReports();
   }, [staffReports, pathname, refreshReports]);
   const reportBadge = staffReports ? newReports : 0;
+
+  // Staff replies to the player's own reports that they have not opened.
+  const { count: unreadReplies, refresh: refreshReplies } = useUnreadReplies();
+  useEffect(() => {
+    if (user) refreshReplies();
+  }, [user, pathname, refreshReplies]);
 
   // Pages added by server mods, already placed and ordered by the server (mod's registration, or Menu Layout).
   const { pages: modPages } = useModPages();
@@ -221,6 +227,7 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
             >
               <Bug className="w-4 h-4" />
               <span className="text-sm font-medium">Report a bug</span>
+              <span className="ml-auto"><CountBadge count={unreadReplies} label="Unread replies" /></span>
             </NavLink>
           )}
           <a
@@ -263,10 +270,10 @@ const ownsPath = (pathname: string, path: string) =>
   pathMatches(pathname, path)
   && !PORTAL_ROUTES.some(r => r.path !== path && r.path.startsWith(`${path}/`) && pathMatches(pathname, r.path));
 
-const CountBadge: React.FC<{ count: number }> = ({ count }) =>
+const CountBadge: React.FC<{ count: number; label?: string }> = ({ count, label = 'New reports' }) =>
   count > 0 ? (
     <span className="px-1.5 min-w-[1.25rem] text-center rounded-full bg-amber-500 text-neutral-950 text-[10px] font-black leading-5 tracking-normal">
-      <span className="sr-only">New reports: </span>
+      <span className="sr-only">{label}: </span>
       {count > 99 ? '99+' : count}
     </span>
   ) : null;

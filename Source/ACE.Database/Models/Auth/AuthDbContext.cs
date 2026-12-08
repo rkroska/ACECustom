@@ -242,6 +242,7 @@ public partial class AuthDbContext : DbContext
             entity.Property(e => e.UpdatedBy).HasColumnName("updated_by").HasMaxLength(64);
             entity.Property(e => e.CreatedAt).HasColumnName("created_at").HasColumnType("datetime");
             entity.Property(e => e.UpdatedAt).HasColumnName("updated_at").HasColumnType("datetime");
+            entity.Property(e => e.ReplyUnread).HasColumnName("reply_unread").HasColumnType("tinyint(1)");
         });
 
         modelBuilder.Entity<PatchNote>(entity =>
