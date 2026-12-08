@@ -310,8 +310,8 @@ those). Then check it landed - both counts must match before anything is switche
 SELECT COUNT(*) FROM ace_world.quest
  WHERE name IN ('TieredColoRooms', 'TieredColoTopTier', 'TieredColoRun', 'TieredColoPayTimer');   -- 4
 SELECT COUNT(*) FROM ace_world.weenie
- WHERE class_Id IN (78780800, 78780801, 78780802, 78780803,
-                    78780811, 78780812, 78780813, 78780814, 78780815);                          -- 9
+ WHERE class_Id IN (78780800, 78780801, 78780802,
+                    78780811, 78780812, 78780813, 78780814, 78780815);                          -- 8
 ```
 
 Without the quest rows the server credits no room and pays nothing (it logs
