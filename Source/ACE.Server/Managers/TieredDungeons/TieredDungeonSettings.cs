@@ -89,10 +89,11 @@ namespace ACE.Server.Managers.TieredDungeons
                 case Kind.Percents:
                     // keep empty entries: the reader drops them, which would shift every later percent down a place
                     var parts = text.Split(',', StringSplitOptions.TrimEntries);
-                    if (parts.Length <= TieredDungeonRegistry.MaxTier - TieredDungeonRegistry.MinTier + 1 && parts.All(p => InRange(p, 0, 100)))
+                    if (parts.Length <= TieredDungeonRegistry.MaxTier - TieredDungeonRegistry.MinTier + 1 && parts.All(p => InRange(p, 0, 100))
+                        && !InRange(parts[0], 0, 0))
                         value = text;
                     else
-                        error = "must be percents 0-100 separated by commas, like 100,0,0";
+                        error = "must be percents 0-100 separated by commas, like 100,0,0, with own tier above 0";
                     break;
             }
 

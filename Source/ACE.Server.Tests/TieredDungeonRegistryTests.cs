@@ -626,6 +626,7 @@ namespace ACE.Server.Tests
             Assert.IsFalse(Parses("tiered_dungeon_pay_table", "19:1"));
             Assert.IsFalse(Parses("tiered_dungeon_pay_percents", "100,101"));
             Assert.IsFalse(Parses("tiered_dungeon_pay_percents", "100,,0"));
+            Assert.IsFalse(Parses("tiered_dungeon_pay_percents", "0,100"));   // the server pays no one then
             Assert.IsFalse(Parses("tiered_dungeon_pay_percents", ""));
             Assert.IsFalse(Parses("tiered_dungeon_reward_charges", "0"));
         }
