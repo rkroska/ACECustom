@@ -1,0 +1,195 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Security.Claims;
+using System.Text.Json;
+
+using ACE.Database.Models.Auth;
+using ACE.Server.Web;
+using ACE.Server.Web.Controllers;
+
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+namespace ACE.Server.Tests
+{
+    [TestClass]
+    public class PortalFeedbackTests
+    {
+        private sealed class MemoryStorage : IFeedbackStorage
+        {
+            public readonly List<PortalFeedbackReport> Rows = new();
+
+            public int CountSince(uint accountId, DateTime since) => Rows.Count(r => r.AccountId == accountId && r.CreatedAt > since);
+            public void Add(PortalFeedbackReport report) { report.Id = Rows.Count + 1; Rows.Add(report); }
+            public List<PortalFeedbackReport> ForAccount(uint accountId, int take) =>
+                Rows.Where(r => r.AccountId == accountId).OrderByDescending(r => r.Id).Take(take).ToList();
+            public (List<PortalFeedbackReport> Items, int Total) Search(string type, string status, int skip, int take)
+            {
+                var found = Rows.Where(r => (type == null || r.Type == type) && (status == null || r.Status == status))
+                    .OrderByDescending(r => r.Id).ToList();
+                return (found.Skip(skip).Take(take).ToList(), found.Count);
+            }
+            public PortalFeedbackReport Get(int id) => Rows.FirstOrDefault(r => r.Id == id);
+            public void Update(PortalFeedbackReport report) { }
+            public int CountWithStatus(string status) => Rows.Count(r => r.Status == status);
+        }
+
+        private static readonly Dictionary<uint, string> Characters = new() { [10] = "Mine" };
+
+        private MemoryStorage storage;
+        private DateTime time;
+        private PortalFeedback feedback;
+
+        [TestInitialize]
+        public void Setup()
+        {
+            storage = new MemoryStorage();
+            time = new DateTime(2026, 12, 8, 12, 0, 0, DateTimeKind.Utc);
+            feedback = new PortalFeedback(storage, () => time);
+        }
+
+        private static FeedbackInput Input(string title = "Door stuck", string description = "It will not open.") =>
+            new() { Type = "bug", Title = title, Description = description };
+
+        private FeedbackResult Send(FeedbackInput input, uint account = 1) =>
+            feedback.Submit(account, "player", input, Characters, out _);
+
+        [TestMethod]
+        public void Submit_StoresTheReportAsNew()
+        {
+            var input = Input("  Door\r\nstuck\u0007 ", "line one\r\nline two");
+            input.CharacterId = 10;
+            input.Page = "/characters";
+
+            Assert.AreEqual(FeedbackResult.Saved, Send(input));
+
+            var row = storage.Rows.Single();
+            Assert.AreEqual("Bug", row.Type);
+            Assert.AreEqual("Door stuck", row.Title);
+            Assert.AreEqual("line one\nline two", row.Description);
+            Assert.AreEqual("Mine", row.CharacterName);
+            Assert.AreEqual("/characters", row.Page);
+            Assert.AreEqual("New", row.Status);
+            Assert.AreEqual(1u, row.AccountId);
+        }
+
+        [TestMethod]
+        public void Submit_RefusesBadInput()
+        {
+            Assert.AreEqual(FeedbackResult.Invalid, Send(null));
+            Assert.AreEqual(FeedbackResult.Invalid, Send(new FeedbackInput { Type = "Rant", Title = "t", Description = "d" }));
+            Assert.AreEqual(FeedbackResult.Invalid, Send(Input(title: "   ")));
+            Assert.AreEqual(FeedbackResult.Invalid, Send(Input(title: new string('a', PortalFeedback.MaxTitle + 1))));
+            Assert.AreEqual(FeedbackResult.Invalid, Send(Input(description: "")));
+            Assert.AreEqual(FeedbackResult.Invalid, Send(Input(description: new string('a', PortalFeedback.MaxDescription + 1))));
+            Assert.AreEqual(0, storage.Rows.Count);
+        }
+
+        [TestMethod]
+        public void Submit_RefusesSomeoneElsesCharacter()
+        {
+            var input = Input();
+            input.CharacterId = 99;
+
+            Assert.AreEqual(FeedbackResult.Invalid, Send(input));
+            Assert.AreEqual(0, storage.Rows.Count);
+        }
+
+        [TestMethod]
+        public void Submit_DropsAPageThatIsNotAPortalPath()
+        {
+            var input = Input();
+            input.Page = "https://example.com/";
+
+            Assert.AreEqual(FeedbackResult.Saved, Send(input));
+            Assert.IsNull(storage.Rows.Single().Page);
+        }
+
+        [TestMethod]
+        public void Submit_LimitsEachAccountPerHourAndPerDay()
+        {
+            for (var i = 0; i < PortalFeedback.PerHour; i++)
+                Assert.AreEqual(FeedbackResult.Saved, Send(Input()));
+            Assert.AreEqual(FeedbackResult.TooMany, Send(Input()));
+            // another account is not held back by this one
+            Assert.AreEqual(FeedbackResult.Saved, Send(Input(), account: 2));
+
+            while (storage.Rows.Count(r => r.AccountId == 1) < PortalFeedback.PerDay)
+            {
+                time = time.AddHours(2);
+                for (var i = 0; i < PortalFeedback.PerHour; i++)
+                    Send(Input());
+            }
+            time = time.AddHours(2);
+            Assert.AreEqual(FeedbackResult.TooMany, Send(Input()));
+            time = time.AddDays(1);
+            Assert.AreEqual(FeedbackResult.Saved, Send(Input()));
+        }
+
+        [TestMethod]
+        public void Respond_SetsStatusAndReply()
+        {
+            Send(Input());
+
+            Assert.AreEqual(FeedbackResult.Saved, feedback.Respond(1, "fixed", " Done. ", "staff", out _));
+
+            var row = storage.Rows.Single();
+            Assert.AreEqual("Fixed", row.Status);
+            Assert.AreEqual("Done.", row.Reply);
+            Assert.AreEqual(0, feedback.NewCount());
+            Assert.AreEqual(FeedbackResult.Invalid, feedback.Respond(1, "Gone", null, "staff", out _));
+            Assert.AreEqual(FeedbackResult.Invalid, feedback.Respond(1, "Fixed", new string('a', PortalFeedback.MaxReply + 1), "staff", out _));
+            Assert.AreEqual(FeedbackResult.NotFound, feedback.Respond(2, "Fixed", null, "staff", out _));
+        }
+
+        [TestMethod]
+        public void Search_FiltersByTypeAndStatus()
+        {
+            Send(Input());
+            Send(new FeedbackInput { Type = "Idea", Title = "t", Description = "d" });
+            feedback.Respond(1, "Looking", null, "staff", out _);
+
+            Assert.AreEqual(2, feedback.Search("", "", 1).Total);
+            Assert.AreEqual("Idea", feedback.Search("Idea", null, 1).Items.Single().Type);
+            Assert.AreEqual(1, feedback.Search(null, "Looking", 1).Items.Single().Id);
+        }
+
+        [TestMethod]
+        public void Controller_UsesTheAccountInTheLogin()
+        {
+            var previous = PortalFeedback.Instance;
+            var lookUp = FeedbackController.LookUpSender;
+            try
+            {
+                PortalFeedback.Instance = feedback;
+                FeedbackController.LookUpSender = id => ($"account{id}", Characters);
+                Send(Input("theirs"), account: 2);
+                var controller = new FeedbackController
+                {
+                    ControllerContext = new ControllerContext
+                    {
+                        HttpContext = new DefaultHttpContext
+                        {
+                            User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, "1") }, "test")),
+                        },
+                    },
+                };
+
+                Assert.IsInstanceOfType(controller.Submit(Input("mine")), typeof(OkObjectResult));
+                var mine = JsonSerializer.Serialize(((OkObjectResult)controller.Mine()).Value);
+
+                Assert.AreEqual(1u, storage.Rows.Last().AccountId);
+                StringAssert.Contains(mine, "mine");
+                Assert.IsFalse(mine.Contains("theirs"));
+                Assert.IsFalse(mine.Contains("account1"));
+            }
+            finally
+            {
+                PortalFeedback.Instance = previous;
+                FeedbackController.LookUpSender = lookUp;
+            }
+        }
+    }
+}

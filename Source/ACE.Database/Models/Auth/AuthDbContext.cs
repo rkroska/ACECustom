@@ -33,6 +33,8 @@ public partial class AuthDbContext : DbContext
 
     public virtual DbSet<PortalPlayerTool> PortalPlayerTool { get; set; }
 
+    public virtual DbSet<PortalFeedbackReport> PortalFeedbackReport { get; set; }
+
     private static ServerVersion _cachedServerVersion;
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
@@ -218,6 +220,27 @@ public partial class AuthDbContext : DbContext
             entity.Property(e => e.Html).HasColumnName("html").HasColumnType("mediumtext");
             entity.Property(e => e.HtmlSize).HasColumnName("html_size");
             entity.Property(e => e.UpdatedBy).HasColumnName("updated_by").HasMaxLength(64);
+            entity.Property(e => e.UpdatedAt).HasColumnName("updated_at").HasColumnType("datetime");
+        });
+
+        modelBuilder.Entity<PortalFeedbackReport>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("PRIMARY");
+
+            entity.ToTable("portal_feedback_report");
+
+            entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.AccountId).HasColumnName("account_id");
+            entity.Property(e => e.AccountName).HasColumnName("account_name").HasMaxLength(64);
+            entity.Property(e => e.Type).HasColumnName("type").HasMaxLength(8).IsRequired();
+            entity.Property(e => e.Title).HasColumnName("title").HasMaxLength(120).IsRequired();
+            entity.Property(e => e.Description).HasColumnName("description").HasColumnType("text").IsRequired();
+            entity.Property(e => e.CharacterName).HasColumnName("character_name").HasMaxLength(64);
+            entity.Property(e => e.Page).HasColumnName("page").HasMaxLength(200);
+            entity.Property(e => e.Status).HasColumnName("status").HasMaxLength(8).IsRequired();
+            entity.Property(e => e.Reply).HasColumnName("reply").HasColumnType("text");
+            entity.Property(e => e.UpdatedBy).HasColumnName("updated_by").HasMaxLength(64);
+            entity.Property(e => e.CreatedAt).HasColumnName("created_at").HasColumnType("datetime");
             entity.Property(e => e.UpdatedAt).HasColumnName("updated_at").HasColumnType("datetime");
         });
 

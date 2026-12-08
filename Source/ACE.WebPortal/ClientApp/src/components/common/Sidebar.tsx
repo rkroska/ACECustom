@@ -1,7 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 import { NavLink, useLocation } from 'react-router-dom';
-import { User, LogOut, ChevronDown, MessageCircle } from 'lucide-react';
+import { User, LogOut, ChevronDown, MessageCircle, Bug } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
 import { getRoleName } from '../../utils/auth';
 import { cn } from '../../utils/cn';
@@ -9,6 +9,7 @@ import { ADMIN_HEADINGS, PLAYER_MENUS, PORTAL_ROUTES, PortalRouteDefinition, bui
 import { SERVER_LINKS } from '../beyond-retail/links';
 import { ModPage, groupByHeading, headingKey, modPageIcon, modPagePath, useModPages } from '../../modPages';
 import logo from '../../assets/logo.svg';
+import { useNewFeedbackCount } from '../feedback/shared';
 
 const OPEN_PANELS_KEY = 'portal.menuPanels';
 const STAFF_PANEL = 'staff';
@@ -46,6 +47,14 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
   );
 
   const adminRoutes = visibleRoutes.filter(r => !r.menu);
+
+  // New bug reports waiting for staff, checked again as they move around the portal.
+  const staffReports = canAccessPage('feedback-admin');
+  const { count: newReports, refresh: refreshReports } = useNewFeedbackCount();
+  useEffect(() => {
+    if (staffReports) refreshReports();
+  }, [staffReports, pathname, refreshReports]);
+  const reportBadge = staffReports ? newReports : 0;
 
   // Pages added by server mods, already placed and ordered by the server (mod's registration, or Menu Layout).
   const { pages: modPages } = useModPages();
@@ -142,7 +151,10 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
               aria-expanded={staff.open}
               className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-[13px] font-black text-blue-400 uppercase tracking-[0.1em] hover:bg-neutral-900 disabled:hover:bg-transparent cursor-pointer disabled:cursor-default"
             >
-              Staff Tools
+              <span className="flex items-center gap-2">
+                Staff Tools
+                {!staff.open && <CountBadge count={reportBadge} />}
+              </span>
               <ChevronDown className={cn('w-4 h-4 transition-transform', staff.open && 'rotate-180', staff.locked && 'opacity-30')} />
             </button>
 
@@ -153,8 +165,11 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
                     key={section}
                     label={section}
                     {...panelState('admin:' + headingKey(section), holdsCurrentPage(routes, mods))}
+                    badge={routes.some(r => r.key === 'feedback-admin') ? reportBadge : 0}
                   >
-                    {routes.map(route => <RouteItem key={route.key} route={route} />)}
+                    {routes.map(route => (
+                      <RouteItem key={route.key} route={route} badge={route.key === 'feedback-admin' ? reportBadge : 0} />
+                    ))}
                     {mods.map(page => <ModPageItem key={`${page.mod}/${page.key}`} page={page} />)}
                   </NavPanel>
                 ))}
@@ -192,6 +207,22 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
         )}
 
         <div className="space-y-1">
+          {user && (
+            <NavLink
+              to="/feedback"
+              end
+              // The report form fills in the page you came from.
+              state={pathname.startsWith('/feedback') ? undefined : { from: pathname }}
+              onClick={onNavigate}
+              className={({ isActive }) => cn(
+                'w-full flex items-center gap-3 px-4 py-2.5 rounded-xl',
+                isActive ? 'bg-blue-600 text-white' : 'text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'
+              )}
+            >
+              <Bug className="w-4 h-4" />
+              <span className="text-sm font-medium">Report a bug</span>
+            </NavLink>
+          )}
           <a
             href={SERVER_LINKS.discordUrl}
             target="_blank"
@@ -232,7 +263,15 @@ const ownsPath = (pathname: string, path: string) =>
   pathMatches(pathname, path)
   && !PORTAL_ROUTES.some(r => r.path !== path && r.path.startsWith(`${path}/`) && pathMatches(pathname, r.path));
 
-const SidebarItem: React.FC<{ to: string; icon: React.ReactNode; label: string }> = ({ to, icon, label }) => {
+const CountBadge: React.FC<{ count: number }> = ({ count }) =>
+  count > 0 ? (
+    <span className="px-1.5 min-w-[1.25rem] text-center rounded-full bg-amber-500 text-neutral-950 text-[10px] font-black leading-5 tracking-normal">
+      <span className="sr-only">New reports: </span>
+      {count > 99 ? '99+' : count}
+    </span>
+  ) : null;
+
+const SidebarItem: React.FC<{ to: string; icon: React.ReactNode; label: string; badge?: number }> = ({ to, icon, label, badge = 0 }) => {
   const { pathname } = useLocation();
   // A nested portal route (e.g. /audit/pyreals under /audit) owns the highlight; the parent item stays inactive.
   const nestedRouteActive = PORTAL_ROUTES.some(
@@ -255,15 +294,16 @@ const SidebarItem: React.FC<{ to: string; icon: React.ReactNode; label: string }
             {icon}
           </div>
           <span className="text-sm font-medium">{label}</span>
+          {badge > 0 && <span className="ml-auto"><CountBadge count={badge} /></span>}
         </>
       )}
     </NavLink>
   );
 };
 
-const RouteItem: React.FC<{ route: PortalRouteDefinition }> = ({ route }) => {
+const RouteItem: React.FC<{ route: PortalRouteDefinition; badge?: number }> = ({ route, badge }) => {
   const Icon = route.icon;
-  return <SidebarItem to={route.path} icon={Icon ? <Icon className="w-4 h-4" /> : null} label={route.label} />;
+  return <SidebarItem to={route.path} icon={Icon ? <Icon className="w-4 h-4" /> : null} label={route.label} badge={badge} />;
 };
 
 const ModPageItem: React.FC<{ page: ModPage }> = ({ page }) => {
@@ -276,8 +316,9 @@ const NavPanel: React.FC<{
   open: boolean;
   locked: boolean;
   onToggle: (open: boolean) => void;
+  badge?: number;
   children: React.ReactNode;
-}> = ({ label, open, locked, onToggle, children }) => (
+}> = ({ label, open, locked, onToggle, badge = 0, children }) => (
   <div>
     <button
       type="button"
@@ -287,6 +328,7 @@ const NavPanel: React.FC<{
       className="w-full flex items-center justify-between gap-2 px-4 py-2.5 rounded-xl text-[11px] font-bold text-neutral-400 uppercase tracking-[0.15em] text-left hover:bg-neutral-900 hover:text-neutral-200 disabled:hover:bg-transparent disabled:text-white cursor-pointer disabled:cursor-default"
     >
       <span className="min-w-0 truncate">{label}</span>
+      {!open && <span className="ml-auto"><CountBadge count={badge} /></span>}
       <ChevronDown className={cn('w-4 h-4 shrink-0 transition-transform', open && 'rotate-180', locked && 'opacity-30')} />
     </button>
     {open && <div className="space-y-0.5 pb-2">{children}</div>}

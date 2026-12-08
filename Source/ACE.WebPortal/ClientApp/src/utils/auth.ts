@@ -21,6 +21,8 @@ export const canAccessPage = (userLevel: number | null, pageAccess: Record<strin
   if (userLevel === null) return false;
   // Every signed-in visitor has a dashboard; each card checks its own page.
   if (pageKey === 'dashboard') return true;
+  // Anyone signed in can report a bug and see their own reports.
+  if (pageKey === 'feedback') return true;
   // Admins only, whatever Portal Security says: the server fixes it too (ModMenuLayoutController).
   if (pageKey === 'menu-layout') return userLevel === 5;
   if (pageAccess && pageKey in pageAccess) return pageAccess[pageKey];
