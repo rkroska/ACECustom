@@ -11,6 +11,7 @@ import LookupTables from './components/LookupTables'
 import ServerParams from './components/ServerParams'
 
 import ZoneControl from './components/ZoneControl'
+import Bounties from './components/Bounties'
 
 import ServerEvents from './components/ServerEvents'
 
@@ -382,6 +383,9 @@ function App() {
         } />
 
 
+
+        <Route path="/bounties" element={<ProtectedRoute pageKey="bounties"><Bounties /></ProtectedRoute>} />
+        <Route path="/bounties/:tab" element={<ProtectedRoute pageKey="bounties"><Bounties /></ProtectedRoute>} />
 
         <Route path="/zone-control" element={
 

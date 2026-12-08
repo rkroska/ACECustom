@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeftRight, BookOpen, Coins, Package, ChevronDown, Columns2, ChevronRight, History, Info, RotateCcw, Save, Search, SlidersHorizontal, X } from 'lucide-react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { ArrowLeftRight, BookOpen, Coins, ChevronDown, Columns2, ChevronRight, History, Info, RotateCcw, Save, Search, SlidersHorizontal, X } from 'lucide-react'
 import { api } from '../services/api'
 import PageHeader from './common/PageHeader'
 import AdminToast, { AdminToastVariant } from './common/AdminToast'
-import BountiesPanel, { type BountyMode } from './ZoneControlBounties'
+import { useAuthStore } from '../store/useAuthStore'
 import { Example, V } from './ZoneControlExamples'
 
 interface ZoneSummary {
@@ -299,8 +300,10 @@ const ZoneControl = () => {
   const [openHelp, setOpenHelp] = useState<Record<string, boolean>>({})
   const [showGuide, setShowGuide] = useState(false)
   const [showCompare, setShowCompare] = useState(false)
-  // Kill Rewards or Bounty Items: two different systems, two buttons (null = neither open)
-  const [bountyMode, setBountyMode] = useState<BountyMode | null>(null)
+  // the bounties moved to their own page (2026-12-06); Zone Control only links to it
+  const canSeeBounties = useAuthStore(s => s.canAccessPage('bounties'))
+  const location = useLocation()
+  const navigate = useNavigate()
   const [ladders, setLadders] = useState<Record<string, LadderSlot>>({})
   const [pending, setPending] = useState<PendingEdit | null>(null)
   // History: this zone or tier only, or every change (server-wide lists such as gear lock spots belong to no zone)
@@ -425,12 +428,24 @@ const ZoneControl = () => {
   const selectScope = (next: Scope) => {
     setShowGuide(false)
     setShowCompare(false)
-    setBountyMode(null)
     setScope(next)
     setRank('default')
     setWcid(null)
     setWcidText('')
   }
+
+  // the Bounties page's "open the stat" link: that tier's defaults, the stat searched, then the state is dropped so a
+  // reload or Back doesn't apply it again
+  useEffect(() => {
+    const open = (location.state as { openStat?: { variation: number; stat: string } } | null)?.openStat
+    if (!open) return
+    selectScope({ kind: 'default', variation: open.variation })
+    setView('stats')
+    setOnlySet(false)
+    setSearch(open.stat)
+    navigate(location.pathname, { replace: true, state: null })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.state])
 
   const selectedZone = scope?.kind === 'zone' ? overview?.zones.find(z => z.name === scope.zone) : undefined
 
@@ -653,18 +668,15 @@ const ZoneControl = () => {
       <PageHeader title="Zone Control" icon={SlidersHorizontal}>
         <div className="flex items-center gap-3">
           {overview && !canEdit && <span className="text-xs text-amber-400">Read only: editing needs Developer access</span>}
-          <button type="button" className={tabClass(showCompare)} onClick={() => { setShowCompare(c => !c); setShowGuide(false); setBountyMode(null) }}>
+          <button type="button" className={tabClass(showCompare)} onClick={() => { setShowCompare(c => !c); setShowGuide(false) }}>
             <Columns2 className="w-3.5 h-3.5 inline mr-1 -mt-0.5" aria-hidden />Compare
           </button>
-          <button type="button" className={tabClass(bountyMode === 'kill')} title="Automatic: every N kills in an area pays an item"
-            onClick={() => { setBountyMode(m => (m === 'kill' ? null : 'kill')); setShowGuide(false); setShowCompare(false) }}>
-            <Coins className="w-3.5 h-3.5 inline mr-1 -mt-0.5" aria-hidden />Kill Rewards
-          </button>
-          <button type="button" className={tabClass(bountyMode === 'items')} title="Lootable bounty items: drop chance, drop mix, mystery rewards"
-            onClick={() => { setBountyMode(m => (m === 'items' ? null : 'items')); setShowGuide(false); setShowCompare(false) }}>
-            <Package className="w-3.5 h-3.5 inline mr-1 -mt-0.5" aria-hidden />Bounty Items
-          </button>
-          <button type="button" className={tabClass(showGuide)} onClick={() => { setShowGuide(g => !g); setShowCompare(false); setBountyMode(null) }}>
+          {canSeeBounties && (
+            <Link to="/bounties" className={tabClass(false)} title="Kill rewards, bounty items, drop chances and mystery rewards: now a page of their own">
+              <Coins className="w-3.5 h-3.5 inline mr-1 -mt-0.5" aria-hidden />Bounties
+            </Link>
+          )}
+          <button type="button" className={tabClass(showGuide)} onClick={() => { setShowGuide(g => !g); setShowCompare(false) }}>
             <BookOpen className="w-3.5 h-3.5 inline mr-1 -mt-0.5" aria-hidden />How Zone Control works
           </button>
         </div>
@@ -719,27 +731,7 @@ const ZoneControl = () => {
         </aside>
 
         <section className="min-h-0 flex flex-col bg-neutral-900/30 border border-neutral-800/50 rounded-2xl overflow-hidden">
-          {bountyMode ? (
-            <BountiesPanel
-              key={bountyMode}
-              mode={bountyMode}
-              onClose={() => setBountyMode(null)}
-              notify={(message, variant) => setToast({ message, variant })}
-              onOpenStat={variation => {
-                selectScope({ kind: 'default', variation })
-                setView('stats')
-                setOnlySet(false)
-                setSearch('bounty_odds')
-              }}
-              onOpenHistory={() => {
-                // bounty parts belong to no zone: History only lists them with "Show every change" on
-                if (!scope) selectScope({ kind: 'default', variation: 11 })
-                else setBountyMode(null)
-                setView('history')
-                setHistoryAll(true)
-              }}
-            />
-          ) : showGuide ? (
+          {showGuide ? (
             <GuidePanel help={help} onClose={() => setShowGuide(false)} />
           ) : showCompare ? (
             <ComparePanel
