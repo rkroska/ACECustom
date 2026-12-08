@@ -36,7 +36,7 @@ namespace ACE.Server.Tests
         }
 
         private static AccountKillRates.Report Build(IEnumerable<KillRateStore.HourRecord> memory, params KillRateStore.HourRecord[] saved)
-            => AccountKillRates.Build(Own, h => memory.Where(r => r.Hour == h), (_, _, _) => saved.ToList(), Now);
+            => AccountKillRates.Build(Own, h => memory.Where(r => r.Hour == h), (_, _, _) => saved.ToList(), (_, _, _) => new(), Now);
 
         [TestMethod]
         public void OtherAccountsCharactersNeverAppear_FromMemoryOrDatabase()
@@ -57,7 +57,7 @@ namespace ACE.Server.Tests
             {
                 (from, to, asked) = (f, t, ids);
                 return new List<KillRateStore.HourRecord>();
-            }, Now);
+            }, (_, _, _) => new(), Now);
 
             CollectionAssert.AreEquivalent(new[] { Mine, AlsoMine }, asked.ToArray());
             Assert.AreEqual(NowHour - 1, to, "the running hour is not asked for");
@@ -68,7 +68,8 @@ namespace ACE.Server.Tests
         public void AccountWithoutCharactersReadsNothing()
         {
             var report = AccountKillRates.Build(new Dictionary<uint, string>(),
-                _ => throw new AssertFailedException("memory read"), (_, _, _) => throw new AssertFailedException("database read"), Now);
+                _ => throw new AssertFailedException("memory read"), (_, _, _) => throw new AssertFailedException("database read"),
+                (_, _, _) => throw new AssertFailedException("luminance read"), Now);
 
             Assert.AreEqual(0, report.Characters.Count);
             Assert.AreEqual(0, KillRateHistory.LoadFor(0, 1, Array.Empty<uint>()).Count);
@@ -106,10 +107,110 @@ namespace ACE.Server.Tests
         public void UnreadableHistoryStillShowsMemory()
         {
             var report = AccountKillRates.Build(Own, h => h == NowHour - 1 ? new[] { Hour(Mine, h, 4) } : Array.Empty<KillRateStore.HourRecord>(),
-                (_, _, _) => throw new InvalidOperationException("down"), Now);
+                (_, _, _) => throw new InvalidOperationException("down"), (_, _, _) => new(), Now);
 
             Assert.IsTrue(report.HistoryUnavailable);
             Assert.AreEqual(4, report.Characters.Single().Week);
+        }
+
+        private static AccountKillRates.Report WithLuminance(IEnumerable<KillRateStore.HourRecord> kills,
+            params (long Hour, uint Guid, long Amount)[] rows)
+            => AccountKillRates.Build(Own, h => kills.Where(r => r.Hour == h), (_, _, _) => new(), (_, _, _) => rows.ToList(), Now);
+
+        private static (long Hour, uint Guid, long Amount) Covered(long hour) => (hour, LumRateStore.CoverageId, 0);
+
+        [TestMethod]
+        public void LuminanceHours_NotRecordedIsNotZero()
+        {
+            var c = WithLuminance(new[] { Hour(Mine, NowHour - 1, 5), Hour(Mine, NowHour - 3, 5) },
+                Covered(NowHour - 1), Covered(NowHour - 2), (NowHour - 1, Mine, 700)).Characters.Single();
+
+            Assert.AreEqual(700L, c.Recent[^1].Luminance);
+            Assert.AreEqual(0L, c.Recent[^2].Luminance, "recorded and nothing earned");
+            Assert.IsNull(c.Recent[^3].Luminance, "kills from before recording");
+            Assert.AreEqual(700L, c.TodayLuminance);
+        }
+
+        [TestMethod]
+        public void LuminanceFromFellowsAloneStillListsTheCharacter_OnlyForThisAccount()
+        {
+            var report = WithLuminance(Array.Empty<KillRateStore.HourRecord>(),
+                Covered(NowHour - 1), (NowHour - 1, AlsoMine, 40), (NowHour - 1, Theirs, 900), (NowHour, Mine, 5));
+
+            var c = report.Characters.Single();
+            Assert.AreEqual(AlsoMine, c.Guid);
+            Assert.AreEqual(0, c.Week);
+            Assert.AreEqual(0, c.AveragePerHour);
+            Assert.AreEqual(40L, c.Recent[^1].Luminance);
+        }
+
+        [TestMethod]
+        public void UnreadableLuminanceStillShowsKills()
+        {
+            var report = AccountKillRates.Build(Own, h => h == NowHour - 1 ? new[] { Hour(Mine, h, 4) } : Array.Empty<KillRateStore.HourRecord>(),
+                (_, _, _) => new(), (_, _, _) => throw new InvalidOperationException("down"), Now);
+
+            Assert.IsTrue(report.HistoryUnavailable);
+            Assert.AreEqual(4, report.Characters.Single().Week);
+            Assert.IsNull(report.Characters.Single().TodayLuminance);
+        }
+
+        private sealed class MemoryLum : ILumRateStorage
+        {
+            public readonly Dictionary<(long Hour, uint Guid), long> Rows = new();
+            public bool Down;
+
+            public void Add(IReadOnlyCollection<(long Hour, uint Guid, long Amount)> amounts, IReadOnlyCollection<long> covered)
+            {
+                if (Down)
+                    throw new InvalidOperationException("down");
+                foreach (var (hour, guid, amount) in amounts)
+                    Rows[(hour, guid)] = Rows.GetValueOrDefault((hour, guid)) + amount;
+                foreach (var hour in covered)
+                    Rows.TryAdd((hour, LumRateStore.CoverageId), 0);
+            }
+
+            public List<(long Hour, uint Guid, long Amount)> Load(long fromHour, long toHour, IReadOnlyCollection<uint> characterIds)
+                => Rows.Select(r => (r.Key.Hour, r.Key.Guid, r.Value)).ToList();
+        }
+
+        [TestMethod]
+        public void LuminanceRecorder_AddsUpPerHourAndKeepsAmountsWhileTheDatabaseIsDown()
+        {
+            var storage = new MemoryLum { Down = true };
+            var store = new LumRateStore(storage);
+            var hour = NowHour * 3600;
+            store.Record(Mine, 10, hour);
+            store.Record(Mine, 5, hour + 1);
+            store.Record(Mine, -3, hour + 1);
+            store.Record(Mine, 7, hour + 3600);
+            store.Flush(hour + 3601);
+            Assert.AreEqual(0, storage.Rows.Count);
+
+            storage.Down = false;
+            store.Record(Mine, 1, hour + 3602);
+            store.Flush(hour + 3603);
+            store.Flush(hour + 3604);
+
+            Assert.AreEqual(15, storage.Rows[(NowHour, Mine)]);
+            Assert.AreEqual(8, storage.Rows[(NowHour + 1, Mine)]);
+        }
+
+        [TestMethod]
+        public void LuminanceRecorder_CoversOnlyHoursItSawTheStartOf()
+        {
+            var storage = new MemoryLum { Down = true };
+            var store = new LumRateStore(storage);
+            var hour = NowHour * 3600;
+            store.Start(hour + 600);
+            store.Flush(hour + 660);
+            // two hours pass without a successful write: nothing is lost
+            store.Flush(hour + 3660);
+            storage.Down = false;
+            store.Flush(hour + 7260);
+
+            var covered = storage.Rows.Keys.Where(k => k.Guid == LumRateStore.CoverageId).Select(k => k.Hour).OrderBy(h => h).ToArray();
+            CollectionAssert.AreEqual(new[] { NowHour + 1, NowHour + 2 }, covered);
         }
 
         [TestMethod]

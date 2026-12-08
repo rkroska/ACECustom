@@ -35,7 +35,7 @@ namespace ACE.Server.Controllers
             ("MythicalKeys", PropertyInt64.BankedMythicalKeys),
         };
 
-        /// <summary>Each of the account's characters with its tier standing, and the account's bank totals.</summary>
+        /// <summary>Each of the account's characters with its tier, and the account's bank totals.</summary>
         [HttpGet("dashboard")]
         public IActionResult Dashboard()
         {
@@ -86,15 +86,13 @@ namespace ACE.Server.Controllers
                     level,
                     enlightenment,
                     ownTier = standing.OwnTier,
-                    // Enlightenment holding the reward tier back comes first; otherwise what the next hit tier asks.
-                    nextTier = standing.NextReward ?? standing.NextHit,
                 });
             }
 
             return Ok(new { characters, bank });
         }
 
-        /// <summary>The account's own kills per finished hour (see <see cref="AccountKillRates"/>), kept for a minute.</summary>
+        /// <summary>The account's own kills and luminance per finished hour (see <see cref="AccountKillRates"/>), kept for a minute.</summary>
         [HttpGet("kill-rates")]
         public IActionResult KillRates()
         {
@@ -111,6 +109,7 @@ namespace ACE.Server.Controllers
                 var report = AccountKillRates.Build(own,
                     hour => KillRateTracker.Store.Snapshot(hour, KillRateTracker.RunId, partial: false),
                     KillRateHistory.LoadFor,
+                    LumRateTracker.Store.Load,
                     DateTimeOffset.UtcNow.ToUnixTimeSeconds());
                 if (report.HistoryUnavailable)
                     Log.Warn($"[DASHBOARD] saved kill history unavailable for account {accountId.Value}");

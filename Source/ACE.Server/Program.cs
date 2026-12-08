@@ -458,6 +458,8 @@ namespace ACE.Server
             log.Info("Initializing WorldManager...");
             WorldManager.Initialize();
 
+            ACE.Server.Managers.ZoneControl.LumRateTracker.Start();
+
             log.Info("Initializing EventManager...");
             EventManager.Initialize();
 

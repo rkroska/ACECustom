@@ -80,20 +80,12 @@ const Failed = ({ what, retry }: { what: string; retry: () => void }) => (
 
 const row = 'flex items-center gap-3 px-3 py-2.5 rounded-lg bg-neutral-950 border border-neutral-800/80 hover:border-blue-500/40 transition-colors'
 
-interface Shortfall { tier: number; creature: number; item: number; life: number; enlightenment: number }
 interface AccountCharacter {
-  guid: number; name: string; online: boolean; level: number; enlightenment: number; ownTier: number; nextTier: Shortfall | null
+  guid: number; name: string; online: boolean; level: number; enlightenment: number; ownTier: number
 }
 interface Account { characters: AccountCharacter[]; bank: Record<string, number> }
 
 const num = (n: number) => n.toLocaleString()
-
-const stillShort = (s: Shortfall) => [
-  s.creature > 0 && `${num(s.creature)} Creature`,
-  s.item > 0 && `${num(s.item)} Item`,
-  s.life > 0 && `${num(s.life)} Life`,
-  s.enlightenment > 0 && `${num(s.enlightenment)} Enlightenment`,
-].filter(Boolean).join(', ')
 
 function CharactersCard({ account }: { account: Load<Account> }) {
   const { data, failed, reload } = account
@@ -107,9 +99,7 @@ function CharactersCard({ account }: { account: Load<Account> }) {
         : sorted.length === 0 ? <Empty>No characters on this account yet. Log in to the game to create one.</Empty>
         : (
           <div className="flex flex-col gap-1.5">
-            {sorted.slice(0, CHARACTERS_SHOWN).map(c => {
-              const short = c.nextTier ? stillShort(c.nextTier) : ''
-              return (
+            {sorted.slice(0, CHARACTERS_SHOWN).map(c => (
                 <Link key={c.guid} to={`/characters/${c.guid}/general`} className={row}>
                   <span className={`w-2 h-2 rounded-full shrink-0 ${c.online ? 'bg-green-500' : 'bg-neutral-700'}`} aria-hidden="true" />
                   <span className="min-w-0 flex-1">
@@ -120,12 +110,10 @@ function CharactersCard({ account }: { account: Load<Account> }) {
                     <span className="block text-xs text-neutral-400">
                       Level {c.level} - Enlightenment {c.enlightenment} - {c.ownTier > 0 ? `Tier ${c.ownTier}` : 'No T11+ tier yet'}
                     </span>
-                    {c.nextTier && short && <span className="block text-xs text-amber-200/80">For T{c.nextTier.tier}: {short} short</span>}
                   </span>
                   <ChevronRight className="w-4 h-4 shrink-0 text-neutral-600" />
                 </Link>
-              )
-            })}
+            ))}
           </div>
         )}
     </Card>
@@ -189,10 +177,14 @@ function LiveCard() {
   )
 }
 
-interface KillHour { start: number; kills: number }
+interface KillHour { start: number; kills: number; luminance: number | null }
 interface KillCharacter {
-  guid: number; name: string; recent: KillHour[]; today: number; week: number; averagePerHour: number; styles: Record<string, number>
+  guid: number; name: string; recent: KillHour[]; today: number; week: number; averagePerHour: number
+  todayLuminance: number | null; styles: Record<string, number>
 }
+
+// Luminance runs into the billions: short on screen, in full on hover.
+const short = (n: number) => n.toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 1 })
 
 const clock = (unix: number) => new Date(unix * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
 
@@ -204,22 +196,33 @@ const styleSplit = (styles: Record<string, number>) => {
     .join(', ')
 }
 
-function HourBars({ hours }: { hours: KillHour[] }) {
-  const most = Math.max(1, ...hours.map(h => h.kills))
+// A null value is an hour that was not recorded: a dash, never a zero.
+function HourBars({ hours, label, unit, values, color }: {
+  hours: KillHour[]; label: string; unit: string; values: (number | null)[]; color: string
+}) {
+  const most = Math.max(1, ...values.map(v => v ?? 0))
+  const last = values[values.length - 1]
+  const said = (v: number | null) => v === null ? 'not recorded' : num(v)
   return (
     <div>
       <div className="flex items-end gap-0.5 h-10" role="img"
-        aria-label={`Kills in each of the last ${hours.length} finished hours, oldest first: ${hours.map(h => h.kills).join(', ')}`}>
-        {hours.map(h => (
-          <div key={h.start} className="flex-1 h-full flex items-end" title={`${clock(h.start)}: ${num(h.kills)} kills`}>
-            <div className={`w-full rounded-sm ${h.kills > 0 ? 'bg-blue-500' : 'bg-neutral-800'}`}
-              style={{ height: h.kills > 0 ? `${Math.max(8, (h.kills / most) * 100)}%` : '2px' }} />
-          </div>
-        ))}
+        aria-label={`${label} in each of the last ${hours.length} finished hours, oldest first: ${values.map(said).join(', ')}`}>
+        {hours.map((h, i) => {
+          const v = values[i]
+          return (
+            <div key={h.start} className="flex-1 h-full flex items-end"
+              title={`${clock(h.start)}: ${v === null ? 'not recorded' : `${num(v)} ${unit}`}`}>
+              {v === null
+                ? <div className="w-full border-b border-dashed border-neutral-700" />
+                : <div className={`w-full rounded-sm ${v > 0 ? color : 'bg-neutral-800'}`}
+                    style={{ height: v > 0 ? `${Math.max(8, (v / most) * 100)}%` : '2px' }} />}
+            </div>
+          )
+        })}
       </div>
-      <div className="flex justify-between text-[10px] text-neutral-600 mt-0.5">
+      <div className="flex justify-between gap-2 text-[10px] text-neutral-600 mt-0.5">
         <span>{hours.length > 0 && clock(hours[0].start)}</span>
-        <span>last finished hour: {hours.length > 0 ? num(hours[hours.length - 1].kills) : 0}</span>
+        <span>{label}, last finished hour: {hours.length > 0 ? said(last) : 0}</span>
       </div>
     </div>
   )
@@ -229,26 +232,35 @@ function KillRatesCard() {
   const { data, failed, reload } = useLoad<{ characters: KillCharacter[]; historyUnavailable: boolean }>('/api/character/kill-rates', REFRESH_MS)
 
   return (
-    <Card title="My kills per hour" icon={Swords}>
-      <p className="text-xs text-neutral-500 -mt-2">Kills you landed, in T10 and T11+ zones only. Counts finished hours.</p>
+    <Card title="Kills and luminance" icon={Swords}>
+      <p className="text-xs text-neutral-500 -mt-2">
+        Kills you landed, in T10 and T11+ zones only. Luminance is what you banked from your kills and fellowship shares, anywhere.
+        Using earned T11+ aug gems costs none, so it is savings. Counts finished hours.
+      </p>
       {!data ? (failed ? <Failed what="your kill rates" retry={reload} /> : <Loading />)
         : (
           <div className="flex flex-col gap-1.5">
-            {data.historyUnavailable && <p className="text-xs text-amber-300">Older hours could not be read, so these totals may be low.</p>}
-            {data.characters.length === 0 && <Empty>No kills in those zones in the last 7 days.</Empty>}
+            {data.historyUnavailable && <p className="text-xs text-amber-300">Some hours could not be read, so these totals may be low.</p>}
+            {data.characters.length === 0 && <Empty>No kills in those zones, and no kill luminance, in the last 7 days.</Empty>}
             {data.characters.map(c => (
               <div key={c.guid} className="px-3 py-2.5 rounded-lg bg-neutral-950 border border-neutral-800/80 flex flex-col gap-2">
                 <span className="text-sm font-bold text-white break-all">{c.name}</span>
-                <div className="grid grid-cols-3 gap-2">
-                  {([['Today', c.today], ['Per hour (7 days)', c.averagePerHour], ['Last 7 days', c.week]] as const).map(([label, value]) => (
-                    <div key={label}>
-                      <div className="text-lg font-black text-white leading-tight">{num(value)}</div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {([
+                    ['Kills today', num(c.today), num(c.today)],
+                    ['Kills per hour (7 days)', num(c.averagePerHour), num(c.averagePerHour)],
+                    ['Kills, 7 days', num(c.week), num(c.week)],
+                    ['Lum today', c.todayLuminance === null ? '-' : short(c.todayLuminance), c.todayLuminance === null ? 'Not recorded' : num(c.todayLuminance)],
+                  ] as const).map(([label, value, full]) => (
+                    <div key={label} title={full}>
+                      <div className="text-lg font-black text-white leading-tight">{value}</div>
                       <div className="text-[10px] uppercase tracking-wider text-neutral-500">{label}</div>
                     </div>
                   ))}
                 </div>
-                <HourBars hours={c.recent} />
-                <p className="text-xs text-neutral-400">{styleSplit(c.styles)}</p>
+                <HourBars hours={c.recent} label="Kills" unit="kills" values={c.recent.map(h => h.kills)} color="bg-blue-500" />
+                <HourBars hours={c.recent} label="Luminance" unit="luminance" values={c.recent.map(h => h.luminance)} color="bg-amber-400" />
+                {c.week > 0 && <p className="text-xs text-neutral-400">{styleSplit(c.styles)}</p>}
               </div>
             ))}
           </div>
