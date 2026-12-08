@@ -275,182 +275,185 @@ export default function TieredColosseum() {
     />
   )
 
+  // the portal's content area does not scroll, so the page has to
   return (
-    <div className="p-4 md:p-8 max-w-4xl">
-      {header}
+    <div className="h-full min-h-0 overflow-y-auto custom-scrollbar">
+      <div className="p-4 md:p-8 max-w-4xl">
+        {header}
 
-      <p className="text-sm text-neutral-300 rounded-xl bg-neutral-900 px-4 py-3 mb-6">
-        A Colosseum copy exists for each open tier. Players enter through that tier's portal and clear rooms {firstRoom} to {lastRoom} in
-        order, within {data.runMinutes} minutes. Then they talk to the Arena Arbitrator to claim a reward. Runs are unlimited; reward
-        claims are not.
-      </p>
+        <p className="text-sm text-neutral-300 rounded-xl bg-neutral-900 px-4 py-3 mb-6">
+          A Colosseum copy exists for each open tier. Players enter through that tier's portal and clear rooms {firstRoom} to {lastRoom} in
+          order, within {data.runMinutes} minutes. Then they talk to the Arena Arbitrator to claim a reward. Runs are unlimited; reward
+          claims are not.
+        </p>
 
-      <Group title="Who can play">
-        <Row
-          title="Colosseum is open"
-          help="Master switch. Off stops entry to every tier copy. The original Colosseum is never affected."
-          {...rowState(ENABLED, fallback(ENABLED) === 'true' ? 'On' : 'Off')}
-        >
-          <button type="button" aria-pressed={enabled} disabled={locked} className={chip(enabled)} onClick={() => set(ENABLED, String(!enabled))}>
-            {enabled ? 'On' : 'Off'}
-          </button>
-        </Row>
-        <Row
-          title="Which tiers are open"
-          help="Click a tier to open or close its copy. A tier also needs its Zone Control zone and entry portal set up first."
-          {...rowState(TIERS)}
-        >
-          <div className="flex flex-wrap gap-1.5">
-            {allTiers.map(tier => (
-              <button
-                key={tier}
-                type="button"
-                aria-pressed={tiers.has(tier)}
+        <Group title="Who can play">
+          <Row
+            title="Colosseum is open"
+            help="Master switch. Off stops entry to every tier copy. The original Colosseum is never affected."
+            {...rowState(ENABLED, fallback(ENABLED) === 'true' ? 'On' : 'Off')}
+          >
+            <button type="button" aria-pressed={enabled} disabled={locked} className={chip(enabled)} onClick={() => set(ENABLED, String(!enabled))}>
+              {enabled ? 'On' : 'Off'}
+            </button>
+          </Row>
+          <Row
+            title="Which tiers are open"
+            help="Click a tier to open or close its copy. A tier also needs its Zone Control zone and entry portal set up first."
+            {...rowState(TIERS)}
+          >
+            <div className="flex flex-wrap gap-1.5">
+              {allTiers.map(tier => (
+                <button
+                  key={tier}
+                  type="button"
+                  aria-pressed={tiers.has(tier)}
+                  disabled={locked}
+                  className={chip(tiers.has(tier))}
+                  onClick={() => {
+                    const next = new Set(tiers)
+                    if (!next.delete(tier)) next.add(tier)
+                    set(TIERS, formatTiers(next))
+                  }}
+                >
+                  T{tier}
+                </button>
+              ))}
+            </div>
+          </Row>
+        </Group>
+
+        <Group title="How hard it is">
+          <Row
+            title={`Monster damage in the first room (room ${firstRoom})`}
+            help="Times the normal damage of monsters at the same tier. 1 means no harder than outside. 0.1 to 10."
+            {...rowState(DAMAGE)}
+          >
+            {number(DAMAGE, 'Monster damage multiplier')} <span className="text-xs text-neutral-500">times normal</span>
+          </Row>
+          <Row
+            title="Damage growth by the last room"
+            help={`Damage climbs evenly from room ${firstRoom} to room ${lastRoom}. 2 means room ${lastRoom} hits twice as hard as room ${firstRoom}. 1 turns growth off.`}
+            example={damage > 0 && damageRamp > 0
+              ? `Result: room ${firstRoom} hits ${times(damage)}x normal, room ${middleRoom} hits ${times(damage * between(damageRamp))}x, room ${lastRoom} hits ${times(damage * damageRamp)}x.`
+              : undefined}
+            {...rowState(DAMAGE_RAMP)}
+          >
+            {number(DAMAGE_RAMP, 'Damage growth')}
+          </Row>
+          <Row
+            title="Monster health growth by the last room"
+            help="Same idea, for health. Applies to monsters that spawn after you save."
+            example={healthRamp > 0
+              ? `Result: room ${middleRoom} monsters have ${times(between(healthRamp))}x the health of room ${firstRoom}, room ${lastRoom} has ${times(healthRamp)}x.`
+              : undefined}
+            {...rowState(HEALTH_RAMP)}
+          >
+            {number(HEALTH_RAMP, 'Health growth')}
+          </Row>
+          <Row
+            title="How much a player must help to get credit for a room"
+            help="Percent of the room's kills a player must have had a part in: damaging a monster (their pet counts), or healing another player. Stops people standing around for rewards."
+            example={share > 0 && share <= 100
+              ? `Example: in a room with 20 monsters, a player needs to help with ${Math.ceil(20 * share / 100 - 1e-9)}.`
+              : value(SHARE) === '0' ? 'Result: just being in the room is enough.' : undefined}
+            {...rowState(SHARE, `${fallback(SHARE)} percent`)}
+          >
+            {number(SHARE, 'Percent of kills needed')} <span className="text-xs text-neutral-500">percent</span>
+          </Row>
+        </Group>
+
+        <Group title="Rewards">
+          <Row
+            title="What players get"
+            help="The item the Arena Arbitrator hands out."
+            {...rowState(REWARD, fallback(REWARD) === QB_STIPEND ? 'QB Stipend' : fallback(REWARD))}
+          >
+            <div className="flex flex-wrap gap-2">
+              <select
+                aria-label="Reward"
+                className={input}
+                value={rewardChoice}
                 disabled={locked}
-                className={chip(tiers.has(tier))}
-                onClick={() => {
-                  const next = new Set(tiers)
-                  if (!next.delete(tier)) next.add(tier)
-                  set(TIERS, formatTiers(next))
-                }}
+                onChange={e => set(REWARD, e.target.value === 'other' ? '' : e.target.value)}
               >
-                T{tier}
-              </button>
-            ))}
-          </div>
-        </Row>
-      </Group>
+                <option value={QB_STIPEND}>QB Stipend</option>
+                <option value={PRESTIGE_COINS}>Prestige Coins (more on higher tiers)</option>
+                <option value="other">Another item (enter its ID)</option>
+              </select>
+              {rewardChoice === 'other' && number(REWARD, 'Item ID (wcid)', 'w-40')}
+            </div>
+          </Row>
+          <Row
+            title="How many, based on the last room cleared"
+            help={`One claim pays only the number under the furthest room reached; rooms are not added together. 0 pays nothing.${reward === PRESTIGE_COINS ? ' These are T11 coin amounts; higher tiers pay more.' : ''}`}
+            example={`Example: ${payExample}.`}
+            {...rowState(PAY_TABLE, describePayTable(fallback(PAY_TABLE)))}
+          >
+            <div className="flex flex-wrap gap-1.5">
+              {rooms.map(room => (
+                <label key={room} className="flex flex-col items-center gap-1 text-xs text-neutral-500">
+                  Room {room}
+                  <input
+                    className={`${input} w-14 px-1 text-center`}
+                    inputMode="numeric"
+                    value={pays(room)}
+                    disabled={locked}
+                    onFocus={e => e.target.select()}
+                    onChange={e => setPay(room, e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, ''))}
+                  />
+                </label>
+              ))}
+            </div>
+          </Row>
+          <Row
+            title="Players above the Colosseum's tier"
+            warning={same(PERCENTS, value(PERCENTS), fallback(PERCENTS)) ? undefined : `Not the launch value (${fallback(PERCENTS)})`}
+            help="Percent of the reward a stronger player gets for running a lower copy. Tiers not listed get nothing. Amounts round down, so with a reward of 1, anything under 100 pays nothing. A stronger helper in the group can also lower everyone's share."
+            {...rowState(PERCENTS)}
+          >
+            <div className="flex flex-wrap items-end gap-1.5">
+              {percents.map((percent, i) => (
+                <label key={i} className="flex flex-col items-center gap-1 text-xs text-neutral-500">
+                  {i === 0 ? 'Own tier' : `${i} above`}
+                  <input
+                    className={`${input} w-16 px-1 text-center`}
+                    inputMode="numeric"
+                    value={percent}
+                    disabled={locked}
+                    onChange={e => setPercents(percents.map((p, j) => j === i ? e.target.value.replace(/\D/g, '') : p))}
+                  />
+                </label>
+              ))}
+              {!locked && percents.length < allTiers.length && (
+                <button type="button" className={chip(false)} onClick={() => setPercents([...percents, '0'])}>Add tier</button>
+              )}
+              {!locked && percents.length > 1 && (
+                <button type="button" className={chip(false)} onClick={() => setPercents(percents.slice(0, -1))}>Remove last</button>
+              )}
+            </div>
+          </Row>
+          <Row
+            title="Most reward claims an account can hold"
+            help="Shared by all characters on the account and all tiers. One claim uses one. 1 to 20."
+            {...rowState(CHARGES)}
+          >
+            {number(CHARGES, 'Reward claims per account')}
+          </Row>
+          <Row
+            title="Hours to get one claim back"
+            help="Claims return one at a time."
+            example={charges > 0 && refill > 0
+              ? `Example: after using all ${times(charges)}, an account waits ${times(refill)} hours for the next one, and ${times(charges * refill)} hours to refill completely.`
+              : undefined}
+            {...rowState(REFILL)}
+          >
+            {number(REFILL, 'Hours per claim')}
+          </Row>
+        </Group>
 
-      <Group title="How hard it is">
-        <Row
-          title={`Monster damage in the first room (room ${firstRoom})`}
-          help="Times the normal damage of monsters at the same tier. 1 means no harder than outside. 0.1 to 10."
-          {...rowState(DAMAGE)}
-        >
-          {number(DAMAGE, 'Monster damage multiplier')} <span className="text-xs text-neutral-500">times normal</span>
-        </Row>
-        <Row
-          title="Damage growth by the last room"
-          help={`Damage climbs evenly from room ${firstRoom} to room ${lastRoom}. 2 means room ${lastRoom} hits twice as hard as room ${firstRoom}. 1 turns growth off.`}
-          example={damage > 0 && damageRamp > 0
-            ? `Result: room ${firstRoom} hits ${times(damage)}x normal, room ${middleRoom} hits ${times(damage * between(damageRamp))}x, room ${lastRoom} hits ${times(damage * damageRamp)}x.`
-            : undefined}
-          {...rowState(DAMAGE_RAMP)}
-        >
-          {number(DAMAGE_RAMP, 'Damage growth')}
-        </Row>
-        <Row
-          title="Monster health growth by the last room"
-          help="Same idea, for health. Applies to monsters that spawn after you save."
-          example={healthRamp > 0
-            ? `Result: room ${middleRoom} monsters have ${times(between(healthRamp))}x the health of room ${firstRoom}, room ${lastRoom} has ${times(healthRamp)}x.`
-            : undefined}
-          {...rowState(HEALTH_RAMP)}
-        >
-          {number(HEALTH_RAMP, 'Health growth')}
-        </Row>
-        <Row
-          title="How much a player must help to get credit for a room"
-          help="Percent of the room's kills a player must have had a part in: damaging a monster (their pet counts), or healing another player. Stops people standing around for rewards."
-          example={share > 0 && share <= 100
-            ? `Example: in a room with 20 monsters, a player needs to help with ${Math.ceil(20 * share / 100 - 1e-9)}.`
-            : value(SHARE) === '0' ? 'Result: just being in the room is enough.' : undefined}
-          {...rowState(SHARE, `${fallback(SHARE)} percent`)}
-        >
-          {number(SHARE, 'Percent of kills needed')} <span className="text-xs text-neutral-500">percent</span>
-        </Row>
-      </Group>
-
-      <Group title="Rewards">
-        <Row
-          title="What players get"
-          help="The item the Arena Arbitrator hands out."
-          {...rowState(REWARD, fallback(REWARD) === QB_STIPEND ? 'QB Stipend' : fallback(REWARD))}
-        >
-          <div className="flex flex-wrap gap-2">
-            <select
-              aria-label="Reward"
-              className={input}
-              value={rewardChoice}
-              disabled={locked}
-              onChange={e => set(REWARD, e.target.value === 'other' ? '' : e.target.value)}
-            >
-              <option value={QB_STIPEND}>QB Stipend</option>
-              <option value={PRESTIGE_COINS}>Prestige Coins (more on higher tiers)</option>
-              <option value="other">Another item (enter its ID)</option>
-            </select>
-            {rewardChoice === 'other' && number(REWARD, 'Item ID (wcid)', 'w-40')}
-          </div>
-        </Row>
-        <Row
-          title="How many, based on the last room cleared"
-          help={`One claim pays only the number under the furthest room reached; rooms are not added together. 0 pays nothing.${reward === PRESTIGE_COINS ? ' These are T11 coin amounts; higher tiers pay more.' : ''}`}
-          example={`Example: ${payExample}.`}
-          {...rowState(PAY_TABLE, describePayTable(fallback(PAY_TABLE)))}
-        >
-          <div className="flex flex-wrap gap-1.5">
-            {rooms.map(room => (
-              <label key={room} className="flex flex-col items-center gap-1 text-xs text-neutral-500">
-                Room {room}
-                <input
-                  className={`${input} w-14 px-1 text-center`}
-                  inputMode="numeric"
-                  value={pays(room)}
-                  disabled={locked}
-                  onFocus={e => e.target.select()}
-                  onChange={e => setPay(room, e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, ''))}
-                />
-              </label>
-            ))}
-          </div>
-        </Row>
-        <Row
-          title="Players above the Colosseum's tier"
-          warning={same(PERCENTS, value(PERCENTS), fallback(PERCENTS)) ? undefined : `Not the launch value (${fallback(PERCENTS)})`}
-          help="Percent of the reward a stronger player gets for running a lower copy. Tiers not listed get nothing. Amounts round down, so with a reward of 1, anything under 100 pays nothing. A stronger helper in the group can also lower everyone's share."
-          {...rowState(PERCENTS)}
-        >
-          <div className="flex flex-wrap items-end gap-1.5">
-            {percents.map((percent, i) => (
-              <label key={i} className="flex flex-col items-center gap-1 text-xs text-neutral-500">
-                {i === 0 ? 'Own tier' : `${i} above`}
-                <input
-                  className={`${input} w-16 px-1 text-center`}
-                  inputMode="numeric"
-                  value={percent}
-                  disabled={locked}
-                  onChange={e => setPercents(percents.map((p, j) => j === i ? e.target.value.replace(/\D/g, '') : p))}
-                />
-              </label>
-            ))}
-            {!locked && percents.length < allTiers.length && (
-              <button type="button" className={chip(false)} onClick={() => setPercents([...percents, '0'])}>Add tier</button>
-            )}
-            {!locked && percents.length > 1 && (
-              <button type="button" className={chip(false)} onClick={() => setPercents(percents.slice(0, -1))}>Remove last</button>
-            )}
-          </div>
-        </Row>
-        <Row
-          title="Most reward claims an account can hold"
-          help="Shared by all characters on the account and all tiers. One claim uses one. 1 to 20."
-          {...rowState(CHARGES)}
-        >
-          {number(CHARGES, 'Reward claims per account')}
-        </Row>
-        <Row
-          title="Hours to get one claim back"
-          help="Claims return one at a time."
-          example={charges > 0 && refill > 0
-            ? `Example: after using all ${times(charges)}, an account waits ${times(refill)} hours for the next one, and ${times(charges * refill)} hours to refill completely.`
-            : undefined}
-          {...rowState(REFILL)}
-        >
-          {number(REFILL, 'Hours per claim')}
-        </Row>
-      </Group>
-
-      {toast && <AdminToast message={toast.message} variant={toast.variant} onDismiss={dismissToast} />}
+        {toast && <AdminToast message={toast.message} variant={toast.variant} onDismiss={dismissToast} />}
+      </div>
     </div>
   )
 }
