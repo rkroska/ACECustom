@@ -34,8 +34,8 @@ export default function HowToPlay() {
               <CopyRow label="Port" value={SERVER.port} />
               <CopyRow label="Launcher format" value={`${SERVER.host}:${SERVER.port}`} />
             </div>
-            <ExternalButton href={SERVER.discordUrl} className="bg-violet-600 hover:bg-violet-500 text-white sm:flex-col sm:px-8">
-              <MessageCircle className="w-5 h-5" /> Join the Discord
+            <ExternalButton href={SERVER.discordUrl} className="bg-violet-600 hover:bg-violet-500 text-white text-center sm:flex-col sm:max-w-48">
+              <MessageCircle className="w-5 h-5 shrink-0" /> Join the {SERVER.name} Discord
             </ExternalButton>
           </div>
         </header>
