@@ -1068,6 +1068,8 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
 
   // Interactive Curation States
   const [curations, setCurations] = useState<Record<string, number>>({});
+  // Shown beside the narrow-screen buttons, where the session log is hidden.
+  const [curationError, setCurationError] = useState('');
 
   // Session Audit Log States
   type LogEntry = {
@@ -1381,6 +1383,8 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
       rating: rating
     };
 
+    setCurationError('');
+
     // Curation is a write: the shared api client sends the portal auth cookie.
     api.post('/api/visualizer/curation', payload)
       .then(() => {
@@ -1404,6 +1408,7 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
         console.error("Failed to submit curation: ", e);
         const reason = e instanceof Error ? e.message : 'unknown error';
         appendLog('auto', `⚠️ Curation not saved (${reason}). Sign in with world-viewer access to curate.`);
+        setCurationError(`Not saved (${reason}). Sign in with world-viewer access to curate.`);
       });
   };
 
@@ -2417,6 +2422,9 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
                 Blacklist
               </button>
             </div>
+            {curationError && (
+              <p role="alert" className="text-xs text-red-400 lg:hidden">{curationError}</p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto scrollbar-thin scrollbar-thumb-neutral-600 pr-1">
