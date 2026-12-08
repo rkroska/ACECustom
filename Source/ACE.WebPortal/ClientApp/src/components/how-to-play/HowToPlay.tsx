@@ -82,9 +82,11 @@ export default function HowToPlay() {
                 </ExternalButton>
               )}
             </div>
-            {client.discord && (
-              <p className="text-xs text-neutral-500">For help with the client itself. For anything about our server, use our Discord above.</p>
-            )}
+            <p className="text-xs text-neutral-500">
+              {client.discord
+                ? `${client.discord.name} is a Discord for help with this client. For anything about our server, use our Discord above.`
+                : 'For help, use our Discord above.'}
+            </p>
           </div>
 
           {client.note && (

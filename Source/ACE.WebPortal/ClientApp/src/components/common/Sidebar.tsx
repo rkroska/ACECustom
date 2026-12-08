@@ -11,6 +11,14 @@ import logo from '../../assets/logo.svg';
 
 const STAFF_OPEN_KEY = 'portal.staffMenuOpen';
 
+// Browsers that block site storage throw on access; the menu must still render, it just forgets the choice.
+const readStaffOpen = () => {
+  try { return localStorage.getItem(STAFF_OPEN_KEY) === '1'; } catch { return false; }
+};
+const saveStaffOpen = (open: boolean) => {
+  try { localStorage.setItem(STAFF_OPEN_KEY, open ? '1' : '0'); } catch { /* not saved */ }
+};
+
 const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
   const { user, logout, accessLevel, canAccessPage } = useAuthStore();
   const isStaff = accessLevel !== null && accessLevel > 0;
@@ -24,10 +32,10 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
   const adminRoutes = visibleRoutes.filter(r => !r.menu);
 
   // Staff Tools is long, so it folds away; it is always open while you are on one of its pages.
-  const [staffOpen, setStaffOpen] = useState(() => localStorage.getItem(STAFF_OPEN_KEY) === '1');
+  const [staffOpen, setStaffOpen] = useState(readStaffOpen);
   const toggleStaff = (open: boolean) => {
     setStaffOpen(open);
-    localStorage.setItem(STAFF_OPEN_KEY, open ? '1' : '0');
+    saveStaffOpen(open);
   };
 
   // Pages added by server mods, already placed and ordered by the server (mod's registration, or Menu Layout).

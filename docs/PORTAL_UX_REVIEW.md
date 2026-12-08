@@ -16,7 +16,7 @@ Branch `feature/portal-howto-mobile` (local only, not pushed). Client-side chang
 
 Server address and port (with copy buttons) and the server's Discord at the top, then a client picker. Each client shows where to get it, its own Discord, its setup steps, and its plugins and problems if it has any. Clients are grouped by what they are. The original game with add-ons: ThwargLauncher (optional Decal) and Rynth. Full replacements: AC:Unreal, Vitaeum and ACGodot. Each card says what it replaces and what you still need. `#/how-to-play?client=unreal` links straight to one. It is linked from the menu, the login page and Beyond Retail.
 
-Client Discords come from each project's own pages: Thwargle's (`discord.gg/Jb7r59GCjS`, thwargle.com and thwargle.com/unreal/) for the classic client and AC:Unreal, and Vitaeum's (`discord.gg/VpnYCsGZr6`, its site and README). Rynth and ACGodot show no Discord (none on their pages). Rynth, AC:Unreal, Vitaeum and ACGodot carry a note that we have not walked through their steps.
+The page top has only the Infinite Leaftide Discord. Each client has at most one extra help link, named after the Discord server it opens: none for ThwargLauncher + Decal, AC-NewStuff (`discord.gg/VpnYCsGZr6`) for Rynth, Vitaeum and ACGodot, and AC Unreal and VR (`discord.gg/Jb7r59GCjS`) for AC:Unreal. Rynth, AC:Unreal, Vitaeum and ACGodot carry a note that we have not walked through their steps.
 
 To add a client, add an entry to `CLIENTS` in `components/how-to-play/content.ts`. Changing the text needs a portal rebuild.
 

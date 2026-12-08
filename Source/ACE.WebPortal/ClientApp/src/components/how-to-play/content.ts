@@ -59,11 +59,9 @@ const END_OF_RETAIL_FILES: FileDownload = {
   host: 'About 500 MB, from MEGA. Opens the MEGA page; choose Download there.',
 }
 
-/** The invite shown on thwargle.com and thwargle.com/unreal/. */
-const THWARGLE_DISCORD = { name: "Thwargle's Discord", url: 'https://discord.gg/Jb7r59GCjS' }
-
-/** The invite shown on Vitaeum's own site and README. */
-const VITAEUM_DISCORD = { name: "Vitaeum's Discord", url: 'https://discord.gg/VpnYCsGZr6' }
+// Help communities, named after the Discord server each invite opens. Both invites are permanent.
+const AC_UNREAL_DISCORD = { name: 'AC Unreal and VR', url: 'https://discord.gg/Jb7r59GCjS' }
+const AC_NEWSTUFF_DISCORD = { name: 'AC-NewStuff', url: 'https://discord.gg/VpnYCsGZr6' }
 
 const UNTESTED_NOTE = "These steps come from the client's own pages. We have not walked through them on this server yet, so some labels may differ."
 
@@ -113,7 +111,7 @@ export interface GameClient {
   /** A caution shown above the steps, for example when we have not tried them ourselves. */
   note?: string
   download: Link
-  /** The client's own community, only if its own website links to it. */
+  /** One extra place to get help with this client, besides our own Discord. Leave out to point people at ours. */
   discord?: { name: string; url: string }
   needs: string[]
   steps: Step[]
@@ -148,7 +146,6 @@ export const CLIENTS: GameClient[] = [
     summary: 'Adds a launcher, and plugins if you install Decal. You still need the original game and its End of Retail files.',
     about: "The original Asheron's Call client. ThwargLauncher starts it and points it at this server, and Decal adds plugins if you want them.",
     download: { label: 'Get ThwargLauncher', url: LINKS.thwargLauncher },
-    discord: THWARGLE_DISCORD,
     needs: [
       'A Windows PC with a few GB of free disk space.',
       "The Asheron's Call client with the End of Retail data files.",
@@ -207,6 +204,7 @@ export const CLIENTS: GameClient[] = [
     about: 'RynthCore runs inside the original game and has its own launcher. Its plugins include RynthAi, which can fight, buff, loot and follow routes for you. Ask in our Discord what is allowed before you automate anything.',
     note: UNTESTED_NOTE,
     download: { label: 'Get Rynth', url: LINKS.rynth },
+    discord: AC_NEWSTUFF_DISCORD,
     needs: [
       'A Windows 10 or 11 PC.',
       "The Asheron's Call client with the End of Retail data files.",
@@ -246,7 +244,7 @@ export const CLIENTS: GameClient[] = [
     summary: 'Replaces the game program, ThwargLauncher and Decal. You still need the End of Retail data files.',
     about: 'A new community client built in Unreal Engine. It is a preview that is still being developed, so expect bugs. It does not need ThwargLauncher, Decal or Unreal Engine.',
     download: { label: 'Get AC:Unreal', url: LINKS.acUnreal },
-    discord: THWARGLE_DISCORD,
+    discord: AC_UNREAL_DISCORD,
     note: UNTESTED_NOTE,
     needs: [
       '64-bit Windows 10 or 11 with DirectX 11.',
@@ -282,7 +280,7 @@ export const CLIENTS: GameClient[] = [
     about: "A new client, written from scratch in Rust, for Windows, Linux and macOS. It is still in development, so expect bugs. It uses the game's data files but does not need the original client or Decal.",
     note: UNTESTED_NOTE,
     download: { label: 'Get Vitaeum', url: LINKS.vitaeumReleases },
-    discord: VITAEUM_DISCORD,
+    discord: AC_NEWSTUFF_DISCORD,
     needs: [
       '64-bit Windows, 64-bit Linux, or macOS.',
       'Graphics from about Intel HD 4000 or GeForce 400-series upwards.',
@@ -333,6 +331,7 @@ export const CLIENTS: GameClient[] = [
     about: "A player-written client built on the Godot engine, for Windows and Linux. MelkTank (a Virindi Tank replacement) and MelksQB (quest tracking and travel routes) are made for it. Ask in our Discord what is allowed before you automate anything.",
     note: "ACGodot's public page says little about game files or server setup, and we have not tried it on this server. Follow the README inside the download.",
     download: { label: 'Get ACGodot', url: LINKS.acGodot },
+    discord: AC_NEWSTUFF_DISCORD,
     needs: [
       'Windows or Linux.',
       'On Linux: Godot 4.7.2 (.NET version) and the .NET 10 runtime.',
