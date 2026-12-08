@@ -33,7 +33,7 @@ export default function PetGuide() {
   useEffect(() => { scroller.current?.scrollTo({ top: 0 }) }, [current.id])
 
   return (
-    <div ref={scroller} className="absolute inset-0 bg-neutral-950 text-neutral-200 overflow-y-auto p-4 md:p-8 font-sans selection:bg-violet-500/30">
+    <div ref={scroller} className="absolute inset-0 bg-neutral-950 text-neutral-200 overflow-y-auto overflow-x-hidden p-4 md:p-8 font-sans selection:bg-violet-500/30">
       <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full bg-violet-500/10 blur-[120px] pointer-events-none" />
       <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full bg-rose-500/10 blur-[120px] pointer-events-none" />
 

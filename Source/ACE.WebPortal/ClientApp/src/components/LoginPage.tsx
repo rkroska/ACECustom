@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
+import { SERVER_LINKS } from './beyond-retail/links';
 import { useAuthStore } from '../store/useAuthStore';
 import { X } from 'lucide-react';
 import logo from '../assets/logo.svg';
@@ -16,17 +18,17 @@ const LoginPage: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-neutral-950 flex flex-col items-center justify-center p-4 font-sans text-neutral-100">
-      <div className="w-full max-w-md">
+    <div className="h-dvh overflow-y-auto bg-neutral-950 flex flex-col items-center p-4 font-sans text-neutral-100">
+      <div className="w-full max-w-md my-auto">
         {/* Logo and Header */}
-        <div className="flex flex-col items-center mb-12">
-          <div className="w-48 h-48 relative">
+        <div className="flex flex-col items-center mb-6 sm:mb-12">
+          <div className="w-28 h-28 sm:w-48 sm:h-48 relative">
             <img src={logo} alt="ACE Logo" className="w-full h-full object-contain" />
           </div>
         </div>
 
         {/* Login Card */}
-        <div className="bg-neutral-900/50 backdrop-blur-xl border border-neutral-800 p-8 rounded-3xl shadow-2xl">
+        <div className="bg-neutral-900/50 backdrop-blur-xl border border-neutral-800 p-6 sm:p-8 rounded-3xl shadow-2xl">
           <form onSubmit={handleSubmit} className="space-y-6">
             {error && (
               <div 
@@ -101,6 +103,17 @@ const LoginPage: React.FC = () => {
               )}
             </button>
           </form>
+        </div>
+
+        <div className="mt-6 text-center space-y-3">
+          <Link to="/how-to-play" className="block w-full bg-violet-600 hover:bg-violet-500 text-white font-bold py-3 rounded-xl">
+            New here? How to play
+          </Link>
+          <nav className="flex flex-wrap justify-center gap-x-5 gap-y-1 text-sm font-semibold text-neutral-400">
+            <Link to="/beyond-retail" className="py-2 hover:text-white">What is different</Link>
+            <Link to="/patch-notes" className="py-2 hover:text-white">Patch notes</Link>
+            <a href={SERVER_LINKS.discordUrl} target="_blank" rel="noopener noreferrer" className="py-2 hover:text-white">Discord</a>
+          </nav>
         </div>
       </div>
     </div>

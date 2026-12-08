@@ -1750,11 +1750,11 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
   }
 
   return (
-    <div className="w-full h-full flex flex-row bg-[#0b0f19] text-[#e2e8f0] font-sans overflow-hidden">
+    <div className="w-full h-full flex flex-col lg:flex-row bg-[#0b0f19] text-[#e2e8f0] font-sans overflow-hidden">
       {renderCompareModal()}
       
       {/* Sidebar Controls */}
-      <div className="w-[360px] min-w-[360px] max-w-[360px] h-full flex-shrink-0 bg-[#111827] border-r border-[#1f2937] p-4 flex flex-col gap-4 overflow-y-auto font-sans z-10 shadow-2xl">
+      <div className="order-2 lg:order-1 w-full lg:w-[360px] lg:min-w-[360px] lg:max-w-[360px] min-h-0 flex-1 lg:flex-none lg:h-full bg-[#111827] border-t lg:border-t-0 lg:border-r border-[#1f2937] p-4 flex flex-col gap-4 overflow-y-auto font-sans z-10 shadow-2xl">
         
         {/* Header */}
         <div className="flex items-center justify-between">
@@ -2901,9 +2901,9 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
       </div>
 
       {/* Main 3D Canvas Area */}
-      <div className="flex-1 relative bg-[#090d16] flex items-center justify-center overflow-hidden">
+      <div className="order-1 lg:order-2 h-[45%] shrink-0 lg:h-auto lg:shrink lg:flex-1 relative bg-[#090d16] flex items-center justify-center overflow-hidden">
         {/* Top Control Bar with Integrated Quality Control & In-Game Command Copy Buttons */}
-        <div className="absolute top-4 left-4 right-4 z-20 flex flex-wrap items-center justify-between bg-[#111827]/90 backdrop-blur-md border border-[#374151] rounded-xl p-3 shadow-2xl gap-3">
+        <div className="hidden lg:flex absolute top-4 left-4 right-4 z-20 flex-wrap items-center justify-between bg-[#111827]/90 backdrop-blur-md border border-[#374151] rounded-xl p-3 shadow-2xl gap-3">
           <div className="flex items-center gap-3">
             <span className="font-bold text-base text-white tracking-wide">
               {PRESET_CREATURES.find(c => c.wcid === wcid)?.name || `WCID ${wcid}`}
@@ -3141,7 +3141,7 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
 
 
         {/* Showroom Session Audit & Chat Box */}
-        <div className="absolute bottom-4 right-4 w-96 max-w-[90vw] bg-[#111827]/95 backdrop-blur-md rounded-xl border border-[#374151] shadow-2xl flex flex-col z-20 overflow-hidden">
+        <div className="hidden lg:flex absolute bottom-4 right-4 w-96 max-w-[90vw] bg-[#111827]/95 backdrop-blur-md rounded-xl border border-[#374151] shadow-2xl flex flex-col z-20 overflow-hidden">
           {/* Header */}
           <div 
             onClick={() => setIsLogOpen(!isLogOpen)}
@@ -3247,7 +3247,7 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
         </div>
 
         {/* Client-side Controls Overlay */}
-        <div className="absolute bottom-4 left-4 bg-[#111827]/80 backdrop-blur-md px-3 py-2 rounded-lg border border-[#1f2937] text-xs text-neutral-400 flex gap-4 select-none">
+        <div className="hidden lg:block absolute bottom-4 left-4 bg-[#111827]/80 backdrop-blur-md px-3 py-2 rounded-lg border border-[#1f2937] text-xs text-neutral-400 flex gap-4 select-none">
           <div><span className="font-semibold text-neutral-300">Left Click + Drag</span>: Rotate</div>
           <div><span className="font-semibold text-neutral-300">Right Click + Drag</span>: Pan</div>
           <div><span className="font-semibold text-neutral-300">Scroll</span>: Zoom</div>

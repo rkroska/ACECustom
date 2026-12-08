@@ -10,7 +10,7 @@ interface PageHeaderProps {
 
 export default function PageHeader({ title, icon: Icon, children, className = '' }: PageHeaderProps) {
   return (
-    <div className={`flex items-center justify-between mb-6 animate-in fade-in slide-in-from-top-4 duration-700 ${className}`}>
+    <div className={`flex flex-wrap items-center justify-between gap-3 mb-6 animate-in fade-in slide-in-from-top-4 duration-700 ${className}`}>
       <div className="flex items-center gap-4">
         {Icon && (
           <div className="w-10 h-10 rounded-xl bg-blue-600/10 border border-blue-500/20 flex items-center justify-center text-blue-500 shadow-lg shadow-blue-500/5 group-hover:scale-110 transition-transform">
@@ -22,7 +22,7 @@ export default function PageHeader({ title, icon: Icon, children, className = ''
         </h1>
       </div>
       {children && (
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           {children}
         </div>
       )}
