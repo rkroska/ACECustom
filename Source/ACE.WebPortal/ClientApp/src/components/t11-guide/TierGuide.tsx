@@ -433,7 +433,7 @@ function Guide({ data }: { data: TierGuideData }) {
 
             <Question q="How do bounties and kill tasks count?" topic="pay" teaser="How bounty items and kill tasks earn credit.">
               {data.features.itemBounties && (
-                <p><b>Bounties:</b> use a bounty item on your Bounty Ledger. Only your own kills in the bounty's tier count. You start with {num(data.bounties.startingSlots)} slots{data.bounties.ledgerGrowth.length > 0 && <>, and the Projection of Silas adds more as you complete bounties, up to {num(data.bounties.startingSlots + data.bounties.ledgerGrowth.length)}</>}.</p>
+                <p><b>Bounties:</b> use a bounty item on your Bounty Ledger. Only your own kills in the bounty's tier or higher count. You start with {num(data.bounties.startingSlots)} slots{data.bounties.ledgerGrowth.length > 0 && <>, and the Projection of Silas adds more as you complete bounties, up to {num(data.bounties.startingSlots + data.bounties.ledgerGrowth.length)}</>}.</p>
               )}
               {data.features.killTaskDecimals ? (
                 <p><b>Kill tasks:</b> T11+ monsters give part-credit. You get full credit if you hit it, or your fellowship share if a fellow killed it, reduced if it's below your tier.</p>

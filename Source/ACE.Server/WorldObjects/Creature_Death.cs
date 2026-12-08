@@ -109,7 +109,7 @@ namespace ACE.Server.WorldObjects
             BountyManager.OnCreatureKilled(this);
 
             // Item bounties (owner 2026-11-10): the top damager's bounties going (slots #1-#4) count a T11+ kill in
-            // exactly their tier, or a kill in their bounty region below T11 (Valley of Death / Thaelaryn Island) - see ItemBounties.
+            // their tier or any higher one, or a kill in their bounty region below T11 (Valley of Death / Thaelaryn Island) - see ItemBounties.
             ItemBounties.OnCreatureKilled(this);
 
             // Tier rewards (owner 2026-10-24): Prestige Coins for the top damager of a T11+ Zone Control kill. Bounties pay none.

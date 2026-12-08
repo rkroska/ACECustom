@@ -409,7 +409,7 @@ function Bounties({ data, tier }: { data: GearData; tier: number }) {
     <div className="space-y-3 text-[14px] text-neutral-300 leading-relaxed">
       <p>
         Bounty items drop from kills. {b.ledger ? 'Double-click one, then click your Bounty Ledger to start it.' : 'Double-click one twice to start it.'}
-        {' '}Only your own kills count, and only in the bounty's tier. The reward goes to your pack when it's done.
+        {' '}Only your own kills count, and only in the bounty's tier or higher. The reward goes to your pack when it's done.
       </p>
       <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">Bounties that drop in T{tier}</h3>
       {here.length === 0 ? <p className="text-neutral-400">None drop in T{tier} right now.</p> : (

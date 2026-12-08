@@ -1653,7 +1653,7 @@ const buildRequest = (r: BountyRequest, ctx: {
   if (r.where === 'tier' && !(tier >= 11 && tier <= 25)) problems.push('Pick a tier from 11 to 25.')
   if (r.where === 'region' && !region) problems.push('Pick a region.')
   if (r.where === 'drop' && !(tierMin >= 11 && tierMax <= 25 && tierMin <= tierMax)) problems.push('Drop tiers must be 11 to 25, lowest first.')
-  const place = r.where === 'region' ? region?.name ?? 'a region' : r.where === 'tier' ? `Tier ${r.tier}` : 'the tier it dropped in'
+  const place = r.where === 'region' ? region?.name ?? 'a region' : r.where === 'tier' ? `Tier ${tier}${tier >= 25 ? '' : ' or higher'}` : 'the tier it dropped in or higher'
 
   // what and how many
   const target = int(r.target)
@@ -2497,7 +2497,7 @@ const RewardTableCard = ({ table, data, canEdit, busy, startAdding, existing, us
           <span className="text-sm font-bold text-white">{table.name}</span>
           <span className="ml-2 text-xs text-neutral-500">
             {suffix
-              ? `${placeSuffixLabel(data, suffix)}-only version of '${base}': used instead of it for bounties that count in ${placeSuffixLabel(data, suffix)}`
+              ? `${placeSuffixLabel(data, suffix)}-only version of '${base}': used instead of it for ${placeSuffixLabel(data, suffix)} bounties`
               : `${table.entries.length} reward${table.entries.length === 1 ? '' : 's'}`}
           </span>
           {usedBy && !suffix && (
@@ -2525,7 +2525,7 @@ const RewardTableCard = ({ table, data, canEdit, busy, startAdding, existing, us
       </div>
       {versionPlace && (
         <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-neutral-800/50 bg-blue-950/20 text-xs text-neutral-300">
-          <span>A version of '{table.name}' used only for bounties that count in</span>
+          <span>A version of '{table.name}' used only for the bounties of</span>
           <select value={versionPlace} onChange={e => setVersionPlace(e.target.value)} className={`${inputClass} py-1`} aria-label="Place">
             {freePlaces.map(p => <option key={p.key} value={p.key}>{p.label}</option>)}
           </select>
@@ -2720,7 +2720,7 @@ const TableExample = ({ tables, placeLabel }: { tables: RewardTable[]; placeLabe
       )}
       {override ? (
         <p>
-          <V>{override.name}</V> is used instead of <V>{override.name.split('.')[0]}</V> for bounties that count in {placeLabel(override.name.split('.')[1])}. If it
+          <V>{override.name}</V> is used instead of <V>{override.name.split('.')[0]}</V> for the bounties of {placeLabel(override.name.split('.')[1])}. If it
           ever has nothing payable, those bounties fall back to {override.name.split('.')[0]}.
         </p>
       ) : (
