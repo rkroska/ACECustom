@@ -443,7 +443,21 @@ namespace ACE.Server.Managers.ZoneControl
         public static void NoteHeldSoon(Player player)
         {
             if (player != null)
-                LandblockManager.RunOnThreadFor(player, ActionType.AugGems_Refresh, () => NoteHeld(player));
+                LandblockManager.RunOnThreadFor(player, ActionType.AugGems_Refresh, () =>
+                {
+                    NoteHeld(player);
+                    // a buy can lift the own tier: the hunting card moves to the new tier's week now, not on the next kill there.
+                    // Online check as TriuneEarning.PushAllOnline; this can run inline in the buy's callback, which must not throw
+                    try
+                    {
+                        if (!player.IsLoggingOut && ReferenceEquals(PlayerManager.GetOnlinePlayer(player.Guid), player))
+                            TriuneEarning.PushHuntState(player, false);
+                    }
+                    catch (Exception ex)
+                    {
+                        WarnOnce("hunt push " + ex.GetType().Name, $"refreshing the hunting card for {player.Name} after a buy failed: {ex}");
+                    }
+                });
         }
 
         /// <summary>

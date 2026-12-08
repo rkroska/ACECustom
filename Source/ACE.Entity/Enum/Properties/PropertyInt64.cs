@@ -110,6 +110,13 @@ namespace ACE.Entity.Enum.Properties
         /// seconds of the last weekly reset). A kill in a newer week resets the count. 50650, free in EVERY Property enum.
         /// </summary>
         TriuneWeekStart        = 50650,
+        /// <summary>
+        /// Hunting rewards (2026-12-06), on a CHARACTER: the highest own tier reached this week, which this week's kill counts
+        /// (PropertyFloat.TriuneWeekKills / TriuneWeekRollKills) belong to. A kill at a higher own tier (a gate passed, a zone tier
+        /// switched on) starts the counts again at 0, so kills below it use up none of its weekly bands; a kill at a lower own
+        /// tier runs on in the same counts. Server-only. 50695, free in EVERY Property enum.
+        /// </summary>
+        TriuneWeekTier         = 50695,
         // RETIRED 2026-11-22 (one stat, owner): the T11-T14 drip counters were never live (TEST only). Earned augs now go
         // straight onto LumAug*; the login move adds any held drip onto LumAug and removes these. 50660-50666, keep the ids.
         /// <summary>T11-T14 drip: Creature augs earned from kills.</summary>
