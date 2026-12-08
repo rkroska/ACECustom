@@ -21,6 +21,10 @@ const LINKS = {
   thwargLauncher: 'https://thwargle.com/',
   /** AC:Unreal's own page. Link the page, not a file: its download addresses change with every version. */
   acUnreal: 'https://thwargle.com/unreal/',
+  /** ACGodot's repository folders, not the zips inside them. */
+  acGodot: 'https://github.com/m3lkor001/AC-Plugins',
+  acGodotWindows: 'https://github.com/m3lkor001/AC-Plugins/tree/main/Windows',
+  acGodotLinux: 'https://github.com/m3lkor001/AC-Plugins/tree/main/Linux',
   /** Rynth's download page, not the installer file. */
   rynth: 'https://rynth.aelrynth.com/download.html',
   vitaeum: 'https://crimsonmage.github.io/Vitaeum_AC/',
@@ -112,8 +116,6 @@ const GAME_FILE_STEPS: Step[] = [
 
 const ACCOUNT_TEXT = 'The account is made the first time you log in. Use a password you do not use anywhere else. The same login signs you in to this website.'
 
-// AcGodot (a player-written replacement client) is not listed yet: it has no public download page that we know of.
-// When there is one, add an entry with id 'acgodot' and kind 'replacement'.
 export const CLIENTS: GameClient[] = [
   {
     id: 'classic',
@@ -295,6 +297,44 @@ export const CLIENTS: GameClient[] = [
       {
         question: 'My antivirus blocks Vitaeum (Windows error 225)',
         answer: 'The launcher explains how to allow it. If you are unsure whether to, ask in the Discord first.',
+      },
+    ],
+  },
+  {
+    id: 'acgodot',
+    name: 'ACGodot',
+    kind: 'replacement',
+    summary: 'A player-written client that replaces the game program, with its own versions of the MelkTank and MelksQB plugins. Expect to need the game data files.',
+    about: "A player-written client built on the Godot engine, for Windows and Linux. MelkTank (a Virindi Tank replacement) and MelksQB (quest tracking and travel routes) are made for it. Ask in our Discord what is allowed before you automate anything.",
+    note: "ACGodot's public page says little about game files or server setup, and we have not tried it on this server. Follow the README inside the download.",
+    download: { label: 'Get ACGodot', url: LINKS.acGodot },
+    needs: [
+      'Windows or Linux.',
+      'On Linux: Godot 4.7.2 (.NET version) and the .NET 10 runtime.',
+      "The game's data files are very likely needed; the download page does not say.",
+    ],
+    steps: [
+      {
+        title: 'Download the client for your system',
+        text: 'Take the client zip from the Windows or Linux folder, and read the README inside it. It holds the install steps.',
+        links: [
+          { label: 'Windows folder (GitHub)', url: LINKS.acGodotWindows },
+          { label: 'Linux folder (GitHub)', url: LINKS.acGodotLinux },
+        ],
+      },
+      {
+        title: 'Start it',
+        text: 'On Windows run `Start ACGodot.bat`, which downloads Godot the first time. On Linux follow the README in the zip.',
+      },
+      {
+        title: 'Add the server and your account',
+        text: `Use these server details. ${ACCOUNT_TEXT}`,
+        settings: [
+          ['Name', SERVER.name],
+          ['Address', SERVER.host],
+          ['Port', SERVER.port],
+          ['Server type', SERVER.emulator],
+        ],
       },
     ],
   },
