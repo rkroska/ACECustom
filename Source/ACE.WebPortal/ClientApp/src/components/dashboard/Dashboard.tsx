@@ -132,8 +132,12 @@ const timeLeft = (end: string, now: number) => {
 
 function LiveCard() {
   const { data, failed, reload } = useLoad<{ bonuses: PublicBonus[]; goals: PublicGoal[] }>('/api/bonuses/public', REFRESH_MS)
-  // The 60 s refresh re-renders the card; a bonus that has ended drops out then.
-  const now = Date.now()
+  // A clock of its own, so an ended bonus drops out even while refreshing fails.
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const clock = setInterval(() => setNow(Date.now()), 30000)
+    return () => clearInterval(clock)
+  }, [])
   const bonuses = data?.bonuses.filter(b => new Date(b.endUtc).getTime() > now) ?? []
   const goals = data?.goals ?? []
 

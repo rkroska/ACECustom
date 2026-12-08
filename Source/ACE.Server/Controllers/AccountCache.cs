@@ -10,7 +10,13 @@ namespace ACE.Server.Controllers
     /// </summary>
     internal sealed class AccountCache<T>
     {
-        private sealed record Entry(DateTime Expires, Lazy<T> Value);
+        private sealed class Entry
+        {
+            public Lazy<T> Value;
+            /// <summary>Set once the answer is ready; one still being built is shared however long it takes.</summary>
+            public long ExpiresTicks = long.MaxValue;
+            public bool Expired(DateTime time) => Interlocked.Read(ref ExpiresTicks) <= time.Ticks;
+        }
 
         private readonly ConcurrentDictionary<uint, Entry> entries = new();
         private readonly TimeSpan life;
@@ -25,8 +31,19 @@ namespace ACE.Server.Controllers
         public T Get(uint accountId, Func<T> build)
         {
             var time = now();
-            var fresh = new Entry(time + life, new Lazy<T>(build, LazyThreadSafetyMode.ExecutionAndPublication));
-            var entry = entries.AddOrUpdate(accountId, fresh, (_, old) => old.Expires > time ? old : fresh);
+            // Accounts that never come back must not be held for good.
+            foreach (var other in entries)
+                if (other.Value.Expired(time))
+                    entries.TryRemove(other);
+
+            var fresh = new Entry();
+            fresh.Value = new Lazy<T>(() =>
+            {
+                var value = build();
+                Interlocked.Exchange(ref fresh.ExpiresTicks, (now() + life).Ticks);
+                return value;
+            }, LazyThreadSafetyMode.ExecutionAndPublication);
+            var entry = entries.GetOrAdd(accountId, fresh);
             try
             {
                 return entry.Value.Value;

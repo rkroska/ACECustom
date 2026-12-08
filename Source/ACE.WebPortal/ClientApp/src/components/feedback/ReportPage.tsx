@@ -1,4 +1,4 @@
-import { FormEvent, useCallback, useEffect, useState } from 'react'
+import { FormEvent, useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { Bug } from 'lucide-react'
 import { api } from '../../services/api'
@@ -32,14 +32,20 @@ export default function ReportPage() {
   const [sending, setSending] = useState(false)
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
 
+  // Only the newest request may fill the list.
+  const latest = useRef(0)
   const load = useCallback(() => {
+    const request = ++latest.current
     setLoadError(null)
     api.get<Mine>('/api/feedback/mine')
       // Reports with a reply still to open come first. Sorted here, so opening one does not move it away.
-      .then(r => setMine(r
-        ? { ...r, reports: [...r.reports].sort((a, b) => Number(b.replyUnread ?? false) - Number(a.replyUnread ?? false)) }
-        : { reports: [], characters: [] }))
-      .catch((e: Error) => setLoadError(e.message))
+      .then(r => {
+        if (request !== latest.current) return
+        setMine(r
+          ? { ...r, reports: [...r.reports].sort((a, b) => Number(b.replyUnread ?? false) - Number(a.replyUnread ?? false)) }
+          : { reports: [], characters: [] })
+      })
+      .catch((e: Error) => { if (request === latest.current) setLoadError(e.message) })
   }, [])
   useEffect(load, [load])
 
@@ -98,12 +104,12 @@ export default function ReportPage() {
 
           <div>
             <label className={label} htmlFor="fb-title">Title</label>
-            <input id="fb-title" className={fieldClass} value={title} onChange={e => setTitle(e.target.value)} maxLength={MAX_TITLE} required placeholder="One line: what is wrong?" />
+            <input id="fb-title" disabled={sending} className={fieldClass} value={title} onChange={e => setTitle(e.target.value)} maxLength={MAX_TITLE} required placeholder="One line: what is wrong?" />
           </div>
 
           <div>
             <label className={label} htmlFor="fb-description">Description</label>
-            <textarea id="fb-description" className={`${fieldClass} min-h-[9rem]`} value={description} onChange={e => setDescription(e.target.value)} maxLength={MAX_DESCRIPTION} required placeholder="What did you do, what happened, and what did you expect?" />
+            <textarea id="fb-description" disabled={sending} className={`${fieldClass} min-h-[9rem]`} value={description} onChange={e => setDescription(e.target.value)} maxLength={MAX_DESCRIPTION} required placeholder="What did you do, what happened, and what did you expect?" />
             <p className="mt-1 text-xs text-neutral-500 text-right">{description.length} / {MAX_DESCRIPTION}</p>
           </div>
 

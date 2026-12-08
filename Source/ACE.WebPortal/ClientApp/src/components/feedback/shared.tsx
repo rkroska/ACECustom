@@ -46,12 +46,17 @@ export const when = (iso: string) => new Date(iso).toLocaleString(undefined, { d
 export const fieldClass =
   'w-full min-w-0 bg-neutral-950 border border-neutral-800 rounded-xl px-3 py-2.5 text-base sm:text-sm text-neutral-100 placeholder-neutral-600 focus:outline-none focus:border-blue-500'
 
+// Only the newest answer for each count is kept.
+let unreadRequest = 0
+let newRequest = 0
+
 /** How many staff replies the signed-in player has not opened. A failed request leaves the last number. */
 export const useUnreadReplies = create<{ count: number; refresh: () => void }>(set => ({
   count: 0,
   refresh: () => {
+    const request = ++unreadRequest
     api.get<{ count: number }>('/api/feedback/mine/unread')
-      .then(r => set({ count: r?.count ?? 0 }))
+      .then(r => { if (request === unreadRequest) set({ count: r?.count ?? 0 }) })
       .catch(() => {})
   },
 }))
@@ -59,10 +64,14 @@ export const useUnreadReplies = create<{ count: number; refresh: () => void }>(s
 /** How many reports are still New, for the staff menu. A failed request leaves the last number. */
 export const useNewFeedbackCount = create<{ count: number; set: (count: number) => void; refresh: () => void }>(set => ({
   count: 0,
-  set: count => set({ count }),
+  set: count => {
+    newRequest++
+    set({ count })
+  },
   refresh: () => {
+    const request = ++newRequest
     api.get<{ count: number }>('/api/feedback/admin/new-count')
-      .then(r => set({ count: r?.count ?? 0 }))
+      .then(r => { if (request === newRequest) set({ count: r?.count ?? 0 }) })
       .catch(() => {})
   },
 }))

@@ -245,7 +245,7 @@ namespace ACE.Server.Web
                 }
                 if (seen != null && (seen.Value.Status != report.Status || (seen.Value.Reply ?? "") != (report.Reply ?? "")))
                 {
-                    error = "Someone else changed this report, so nothing was saved. Their version is shown now.";
+                    error = "Someone else changed this report, so nothing was saved. Check their change before saving again.";
                     return FeedbackResult.Changed;
                 }
                 report.Status = next;

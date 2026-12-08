@@ -38,6 +38,10 @@ export default function FeedbackManage() {
       })
   }, [type, status, page, setNewCount])
   useEffect(load, [load])
+  // A save that finishes after the filters changed must reload the current ones.
+  const current = useRef(load)
+  current.current = load
+  const reload = useCallback(() => current.current(), [])
 
   const pages = listing ? Math.max(1, Math.ceil(listing.total / listing.pageSize)) : 1
   // A status change can empty the last page.
@@ -71,7 +75,7 @@ export default function FeedbackManage() {
         ) : (
           <>
             <p className="text-sm text-neutral-400">{listing.total} report{listing.total === 1 ? '' : 's'}, {listing.newCount} new</p>
-            {listing.items.map(r => <Report key={r.id} report={r} saved={load} />)}
+            {listing.items.map(r => <Report key={r.id} report={r} saved={reload} />)}
             {pages > 1 && (
               <div className="flex items-center justify-center gap-3 text-sm">
                 <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} className="px-3 py-1.5 rounded-lg bg-neutral-800 disabled:opacity-40">Newer</button>
@@ -91,13 +95,18 @@ function Report({ report, saved }: { report: FeedbackReport; saved: () => void }
   const [reply, setReply] = useState(report.reply ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  // A reload can bring somebody else's change: show it rather than the old form.
-  const version = JSON.stringify([report.status, report.reply, report.updatedAt])
-  const [shown, setShown] = useState(version)
-  if (shown !== version) {
-    setShown(version)
-    setStatus(report.status)
-    setReply(report.reply ?? '')
+  // A reload can bring somebody else's change. An untouched form takes it; a draft is kept, with a warning.
+  const [base, setBase] = useState({ status: report.status, reply: report.reply ?? '' })
+  const [clash, setClash] = useState(false)
+  if (base.status !== report.status || base.reply !== (report.reply ?? '')) {
+    const untouched = status === base.status && reply.trim() === base.reply
+    const ours = status === report.status && reply.trim() === (report.reply ?? '')
+    setBase({ status: report.status, reply: report.reply ?? '' })
+    setClash(!untouched && !ours)
+    if (untouched) {
+      setStatus(report.status)
+      setReply(report.reply ?? '')
+    }
   }
   const changed = status !== report.status || reply.trim() !== (report.reply ?? '')
 
@@ -106,6 +115,7 @@ function Report({ report, saved }: { report: FeedbackReport; saved: () => void }
     setError(null)
     try {
       await api.put(`/api/feedback/admin/${report.id}`, { status, reply, seenStatus: report.status, seenReply: report.reply })
+      setClash(false)
       saved()
     } catch (e) {
       setError((e as Error).message)
@@ -141,6 +151,12 @@ function Report({ report, saved }: { report: FeedbackReport; saved: () => void }
           maxLength={MAX_REPLY}
           placeholder="Reply (the player sees this)"
         />
+        {clash && (
+          <p className="text-sm text-amber-300 whitespace-pre-wrap break-words" role="alert">
+            Changed while you were writing. It is now {report.status}, with {report.reply ? `this reply: ${report.reply}` : 'no reply'}
+            {'\n'}Saving replaces it with what you have here.
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-3">
           <select aria-label="New status" className={`${fieldClass} !w-auto`} value={status} onChange={e => setStatus(e.target.value)}>
             {FEEDBACK_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
