@@ -145,6 +145,7 @@ function App() {
           <Route path="/patch-notes/:slug" element={<PatchNoteDetail />} />
           <Route path="/patch-notes/*" element={<Navigate to="/patch-notes" replace />} />
           <Route path="/recipes/:wcid?" element={<RecipeGuide />} />
+          <Route path="/recipes/*" element={<Navigate to="/recipes" replace />} />
           <Route path="/map" element={
             <div className="w-full h-full bg-neutral-950"><WorldViewer /></div>
           } />

@@ -130,7 +130,7 @@ const GAME_FILE_STEPS: Step[] = [
   },
   {
     title: 'Add the End of Retail files',
-    text: "The zip holds an updated `acclient.exe` and three data files: `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat`. Copy all four into your Asheron's Call folder (usually `C:\\Turbine\\Asheron's Call`), replacing the old ones.",
+    text: "The installer's files are out of date. These replace them. Copy all four files in the zip (`acclient.exe`, `client_portal.dat`, `client_cell_1.dat` and `client_local_English.dat`) into your Asheron's Call folder (usually `C:\\Turbine\\Asheron's Call`), replacing the old ones.",
     downloads: [END_OF_RETAIL_FILES],
     links: [{ label: 'Step-by-step guide (emulator.ac)', url: LINKS.emulatorGuide }],
   },
