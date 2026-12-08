@@ -27,6 +27,9 @@ namespace ACE.Server.Web.Controllers
         {
             public string Status { get; set; }
             public string Reply { get; set; }
+            /// <summary>The status and reply the staff page was showing.</summary>
+            public string SeenStatus { get; set; }
+            public string SeenReply { get; set; }
         }
 
         /// <summary>The sender's own reports, and the characters they can name in a new one.</summary>
@@ -127,7 +130,8 @@ namespace ACE.Server.Web.Controllers
             return Guard(() =>
             {
                 var staffName = LookUpSender(accountId.Value).AccountName;
-                var result = PortalFeedback.Instance.Respond(id, input?.Status, input?.Reply, staffName, out var error);
+                var result = PortalFeedback.Instance.Respond(id, input?.Status, input?.Reply, staffName, out var error,
+                    (input?.SeenStatus, input?.SeenReply));
                 return Answer(result, error);
             });
         }
@@ -137,6 +141,7 @@ namespace ACE.Server.Web.Controllers
             FeedbackResult.Saved => Ok(new { saved = true }),
             FeedbackResult.TooMany => StatusCode(429, new { message = error }),
             FeedbackResult.NotFound => NotFound(new { message = error }),
+            FeedbackResult.Changed => Conflict(new { message = error }),
             _ => BadRequest(new { message = error }),
         };
 

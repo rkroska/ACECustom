@@ -169,6 +169,7 @@ CREATE TABLE IF NOT EXISTS `lum_rate_hour` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Luminance banked from kills per character per UTC hour (LumRateTracker); character_id 0 marks a recorded hour';";
 
             private volatile bool schemaReady;
+            private bool createWarned;
 
             public void Add(IReadOnlyCollection<(long Hour, uint Guid, long Amount)> amounts, IReadOnlyCollection<long> covered)
             {
@@ -229,9 +230,20 @@ CREATE TABLE IF NOT EXISTS `lum_rate_hour` (
                     con.Open();
                 if (!schemaReady)
                 {
-                    using var cmd = Command(con, CreateTableSql);
-                    cmd.ExecuteNonQuery();
-                    schemaReady = true;
+                    try
+                    {
+                        using var cmd = Command(con, CreateTableSql);
+                        cmd.ExecuteNonQuery();
+                        schemaReady = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        // It needs CREATE permission even when the table is there (made from the SQL file), so go on:
+                        // the query that follows fails if the table really is missing.
+                        if (!createWarned)
+                            LogManager.GetLogger(typeof(LumRateTracker)).Warn($"[LumRate] could not create the table: {ex.Message}");
+                        createWarned = true;
+                    }
                 }
                 return con;
             }

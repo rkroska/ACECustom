@@ -73,7 +73,8 @@ namespace ACE.Server.Web
         public static void OnLogin(Player player)
         {
             var accountId = player.Session?.AccountId;
-            if (accountId == null)
+            // With the website off there is nowhere to read the reply.
+            if (accountId == null || !ServerConfig.enable_web_portal.Value)
                 return;
 
             _ = Task.Run(async () =>

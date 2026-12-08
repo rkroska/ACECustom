@@ -154,6 +154,18 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Respond_DoesNotOverwriteSomebodyElsesChange()
+        {
+            Send(Input());
+            Assert.AreEqual(FeedbackResult.Saved, feedback.Respond(1, "Looking", "Mine first.", "one", out _, ("New", null)));
+
+            Assert.AreEqual(FeedbackResult.Changed, feedback.Respond(1, "Closed", "", "two", out _, ("New", null)));
+
+            Assert.AreEqual("Mine first.", storage.Rows.Single().Reply);
+            Assert.AreEqual(FeedbackResult.Saved, feedback.Respond(1, "Closed", "", "two", out _, ("Looking", "Mine first.")));
+        }
+
+        [TestMethod]
         public void Reply_IsUnreadUntilItsOwnerOpensIt()
         {
             Send(Input());

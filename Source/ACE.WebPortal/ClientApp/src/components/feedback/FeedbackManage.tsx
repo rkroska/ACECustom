@@ -91,16 +91,25 @@ function Report({ report, saved }: { report: FeedbackReport; saved: () => void }
   const [reply, setReply] = useState(report.reply ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // A reload can bring somebody else's change: show it rather than the old form.
+  const version = JSON.stringify([report.status, report.reply, report.updatedAt])
+  const [shown, setShown] = useState(version)
+  if (shown !== version) {
+    setShown(version)
+    setStatus(report.status)
+    setReply(report.reply ?? '')
+  }
   const changed = status !== report.status || reply.trim() !== (report.reply ?? '')
 
   const save = async () => {
     setSaving(true)
     setError(null)
     try {
-      await api.put(`/api/feedback/admin/${report.id}`, { status, reply })
+      await api.put(`/api/feedback/admin/${report.id}`, { status, reply, seenStatus: report.status, seenReply: report.reply })
       saved()
     } catch (e) {
       setError((e as Error).message)
+      saved() // reload, in case the report has changed or gone
     } finally {
       setSaving(false)
     }

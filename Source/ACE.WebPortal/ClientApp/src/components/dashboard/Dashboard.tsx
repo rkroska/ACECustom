@@ -236,7 +236,7 @@ function KillRatesCard() {
     <Card title="Kills and luminance" icon={Swords}>
       <p className="text-xs text-neutral-500 -mt-2">
         Kills you landed, in T10 and T11+ zones only. Luminance is what you banked from your kills and fellowship shares, anywhere.
-        Using earned T11+ aug gems costs none, so it is savings. Counts finished hours.
+        T11+ aug gems you have earned cost no luminance to use, so this adds to your savings. Counts finished hours; days are UTC.
       </p>
       {!data ? (failed ? <Failed what="your kill rates" retry={reload} /> : <Loading />)
         : (
@@ -248,10 +248,10 @@ function KillRatesCard() {
                 <span className="text-sm font-bold text-white break-all">{c.name}</span>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {([
-                    ['Kills today', num(c.today), num(c.today)],
+                    ['Kills today (UTC)', num(c.today), num(c.today)],
                     ['Kills per hour (7 days)', num(c.averagePerHour), num(c.averagePerHour)],
                     ['Kills, 7 days', num(c.week), num(c.week)],
-                    ['Lum today', c.todayLuminance === null ? '-' : short(c.todayLuminance), c.todayLuminance === null ? 'Not recorded' : num(c.todayLuminance)],
+                    ['Lum today (UTC)', c.todayLuminance === null ? '-' : short(c.todayLuminance), c.todayLuminance === null ? 'Not recorded' : num(c.todayLuminance)],
                   ] as const).map(([label, value, full]) => (
                     <div key={label} title={full}>
                       <div className="text-lg font-black text-white leading-tight">{value}</div>

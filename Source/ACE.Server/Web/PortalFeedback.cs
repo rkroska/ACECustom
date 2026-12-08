@@ -27,6 +27,7 @@ namespace ACE.Server.Web
         Invalid,
         TooMany,
         NotFound,
+        Changed,
     }
 
     /// <summary>Where reports are kept. The server uses the database; tests use memory.</summary>
@@ -203,7 +204,12 @@ namespace ACE.Server.Web
 
         public int UnreadReplies(uint accountId) => storage.CountUnreadReplies(accountId);
 
-        public void MarkReplyRead(uint accountId, int id) => storage.MarkReplyRead(accountId, id);
+        public void MarkReplyRead(uint accountId, int id)
+        {
+            // Not between a staff save's read and write, which would put the marker back.
+            lock (gate)
+                storage.MarkReplyRead(accountId, id);
+        }
 
         public List<string> UnreadReplyTitles(uint accountId) => storage.UnreadReplyTitles(accountId);
 
@@ -214,7 +220,9 @@ namespace ACE.Server.Web
             storage.Search(Match(Types, type), Match(Statuses, status), (Math.Clamp(page, 1, 100_000) - 1) * PageSize, PageSize);
 
         /// <summary>Sets the status and the reply shown to the player (an empty reply removes it).</summary>
-        public FeedbackResult Respond(int id, string status, string reply, string staffName, out string error)
+        /// <param name="seen">What the staff member was looking at; a report that has changed since is not overwritten.</param>
+        public FeedbackResult Respond(int id, string status, string reply, string staffName, out string error,
+            (string Status, string Reply)? seen = null)
         {
             var next = Match(Statuses, status);
             var text = Clean(reply, multiline: true);
@@ -224,23 +232,34 @@ namespace ACE.Server.Web
             if (error != null)
                 return FeedbackResult.Invalid;
 
-            var report = storage.Get(id);
-            if (report == null)
+            PortalFeedbackReport report;
+            bool newReply;
+            // The read, the check and the write are one step.
+            lock (gate)
             {
-                error = "That report no longer exists.";
-                return FeedbackResult.NotFound;
+                report = storage.Get(id);
+                if (report == null)
+                {
+                    error = "That report no longer exists.";
+                    return FeedbackResult.NotFound;
+                }
+                if (seen != null && (seen.Value.Status != report.Status || (seen.Value.Reply ?? "") != (report.Reply ?? "")))
+                {
+                    error = "Someone else changed this report, so nothing was saved. Their version is shown now.";
+                    return FeedbackResult.Changed;
+                }
+                report.Status = next;
+                newReply = text.Length > 0 && text != report.Reply;
+                // Only a new or changed reply is news to the player; a status change alone leaves the marker as it was.
+                if (text.Length == 0)
+                    report.ReplyUnread = false;
+                else if (newReply)
+                    report.ReplyUnread = true;
+                report.Reply = text.Length == 0 ? null : text;
+                report.UpdatedBy = staffName?.Length > 64 ? staffName.Substring(0, 64) : staffName;
+                report.UpdatedAt = now();
+                storage.Update(report);
             }
-            report.Status = next;
-            var newReply = text.Length > 0 && text != report.Reply;
-            // Only a new or changed reply is news to the player; a status change alone leaves the marker as it was.
-            if (text.Length == 0)
-                report.ReplyUnread = false;
-            else if (newReply)
-                report.ReplyUnread = true;
-            report.Reply = text.Length == 0 ? null : text;
-            report.UpdatedBy = staffName?.Length > 64 ? staffName.Substring(0, 64) : staffName;
-            report.UpdatedAt = now();
-            storage.Update(report);
 
             if (newReply)
             {
@@ -299,9 +318,11 @@ namespace ACE.Server.Web
             public List<PortalFeedbackReport> ForAccount(uint accountId, int take)
             {
                 using var context = Open();
+                // Unread replies are kept whatever their age: one that is not listed could never be opened.
                 return context.PortalFeedbackReport.AsNoTracking()
                     .Where(r => r.AccountId == accountId)
-                    .OrderByDescending(r => r.Id).Take(take).ToList();
+                    .OrderByDescending(r => r.ReplyUnread).ThenByDescending(r => r.Id).Take(take)
+                    .AsEnumerable().OrderByDescending(r => r.Id).ToList();
             }
 
             public (List<PortalFeedbackReport> Items, int Total) Search(string type, string status, int skip, int take)
