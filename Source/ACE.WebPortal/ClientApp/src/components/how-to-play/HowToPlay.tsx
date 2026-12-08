@@ -2,7 +2,7 @@ import { Fragment, ReactNode, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Check, Copy, Download, ExternalLink, MessageCircle, Rocket } from 'lucide-react'
 import { copyToClipboard } from '../../utils/clipboard'
-import { CLIENTS, COMMON_PROBLEMS, SERVER } from './content'
+import { CLIENTS, CLIENT_KINDS, COMMON_PROBLEMS, SERVER } from './content'
 
 /**
  * Public "How to Play" page (#/how-to-play): the server details and our Discord, which are the same for everyone,
@@ -41,23 +41,29 @@ export default function HowToPlay() {
         </header>
 
         <Section title="1. Choose your client">
-          <div className="grid gap-3 sm:grid-cols-3">
-            {CLIENTS.map(c => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => setParams({ client: c.id }, { replace: true })}
-                aria-pressed={c.id === client.id}
-                className={`text-left rounded-2xl border p-4 cursor-pointer ${c.id === client.id ? 'border-violet-500 bg-violet-600/15' : 'border-neutral-800 bg-neutral-900 hover:border-neutral-600'}`}
-              >
-                <span className="flex items-center justify-between gap-2 font-black text-white">
-                  {c.name}
-                  {c.id === client.id && <Check className="w-4 h-4 shrink-0 text-violet-300" />}
-                </span>
-                <span className="block mt-1 text-neutral-400">{c.tagline}</span>
-              </button>
-            ))}
-          </div>
+          {CLIENT_KINDS.map(group => (
+            <div key={group.kind} className="space-y-2">
+              <h3 className="font-bold text-white">{group.title}</h3>
+              <p className="text-neutral-400">{group.text}</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {CLIENTS.filter(c => c.kind === group.kind).map(c => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setParams({ client: c.id }, { replace: true })}
+                    aria-pressed={c.id === client.id}
+                    className={`flex flex-col text-left rounded-2xl border p-4 cursor-pointer ${c.id === client.id ? 'border-violet-500 bg-violet-600/15' : 'border-neutral-800 bg-neutral-900 hover:border-neutral-600'}`}
+                  >
+                    <span className="w-full flex items-center justify-between gap-2 font-black text-white">
+                      {c.name}
+                      {c.id === client.id && <Check className="w-4 h-4 shrink-0 text-violet-300" />}
+                    </span>
+                    <span className="mt-1 text-neutral-400">{c.summary}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
         </Section>
 
         <Section title={`2. Set up: ${client.name}`}>

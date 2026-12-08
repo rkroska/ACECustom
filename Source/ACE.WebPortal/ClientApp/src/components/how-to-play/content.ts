@@ -21,6 +21,8 @@ const LINKS = {
   thwargLauncher: 'https://thwargle.com/',
   /** AC:Unreal's own page. Link the page, not a file: its download addresses change with every version. */
   acUnreal: 'https://thwargle.com/unreal/',
+  /** Rynth's download page, not the installer file. */
+  rynth: 'https://rynth.aelrynth.com/download.html',
   vitaeum: 'https://crimsonmage.github.io/Vitaeum_AC/',
   /** Link the releases page, not a file: file names carry the version. */
   vitaeumReleases: 'https://github.com/CrimsonMage/Vitaeum_AC/releases',
@@ -66,12 +68,21 @@ export interface Problem {
   link?: Link
 }
 
+/** `retail` runs the original game program with something added; `replacement` is a different program. */
+export type ClientKind = 'retail' | 'replacement'
+
+export const CLIENT_KINDS: { kind: ClientKind; title: string; text: string }[] = [
+  { kind: 'retail', title: 'The original game, with add-ons', text: 'You play in the original game program. These start it and add to it.' },
+  { kind: 'replacement', title: 'Full replacement clients', text: 'A different program plays the game. These are newer and still in development.' },
+]
+
 export interface GameClient {
   /** Used in the address: #/how-to-play?client=<id> */
   id: string
   name: string
-  /** One line under the name on the picker. */
-  tagline: string
+  kind: ClientKind
+  /** The one line on the picker: what it replaces and what you still need. */
+  summary: string
   about: string
   /** A caution shown above the steps, for example when we have not tried them ourselves. */
   note?: string
@@ -101,11 +112,14 @@ const GAME_FILE_STEPS: Step[] = [
 
 const ACCOUNT_TEXT = 'The account is made the first time you log in. Use a password you do not use anywhere else. The same login signs you in to this website.'
 
+// AcGodot (a player-written replacement client) is not listed yet: it has no public download page that we know of.
+// When there is one, add an entry with id 'acgodot' and kind 'replacement'.
 export const CLIENTS: GameClient[] = [
   {
     id: 'classic',
-    name: 'Classic client',
-    tagline: 'The original game, started with ThwargLauncher. Plugins work.',
+    name: 'ThwargLauncher + Decal',
+    kind: 'retail',
+    summary: 'Adds a launcher, and plugins if you install Decal. You still need the original game and its End of Retail files.',
     about: "The original Asheron's Call client. ThwargLauncher starts it and points it at this server, and Decal adds plugins if you want them.",
     download: { label: 'Get ThwargLauncher', url: LINKS.thwargLauncher },
     discord: THWARGLE_DISCORD,
@@ -160,9 +174,50 @@ export const CLIENTS: GameClient[] = [
     ],
   },
   {
+    id: 'rynth',
+    name: 'Rynth',
+    kind: 'retail',
+    summary: 'Replaces Decal, VTank and UBService, with its own launcher. You still need the original game and its End of Retail files.',
+    about: 'RynthCore runs inside the original game and has its own launcher. Its plugins include RynthAi, which can fight, buff, loot and follow routes for you. Ask in our Discord what is allowed before you automate anything.',
+    note: UNTESTED_NOTE,
+    download: { label: 'Get Rynth', url: LINKS.rynth },
+    needs: [
+      'A Windows 10 or 11 PC.',
+      "The Asheron's Call client with the End of Retail data files.",
+    ],
+    steps: [
+      ...GAME_FILE_STEPS,
+      {
+        title: 'Install RynthCore',
+        text: 'Download `RynthCore-Setup.exe` from the Rynth download page and run it. Then check **Runtime > Paths > AC Client Path** points at your game. Plugins are optional and are added on the **Plugins** tab.',
+        links: [{ label: 'Rynth download page', url: LINKS.rynth }],
+      },
+      {
+        title: 'Add the server and your account',
+        text: `On the **Launcher** tab choose **Add Server** and enter these details, then **Add Account**. ${ACCOUNT_TEXT}`,
+        settings: [
+          ['Name', SERVER.name],
+          ['Address', ADDRESS],
+          ['Server type', SERVER.emulator],
+        ],
+      },
+      {
+        title: 'Launch',
+        text: 'Tick your account under **Launch Targets**, pick its character and press **LAUNCH**.',
+      },
+    ],
+    problems: [
+      {
+        question: 'Rynth plugins do not load',
+        answer: 'Close the game, use **Check for updates**, and check the plugin is ticked on the **Plugins** tab.',
+      },
+    ],
+  },
+  {
     id: 'unreal',
     name: 'AC:Unreal',
-    tagline: 'A new community client. Preview, still in development.',
+    kind: 'replacement',
+    summary: 'Replaces the game program, ThwargLauncher and Decal. You still need the End of Retail data files.',
     about: 'A new community client built in Unreal Engine. It is a preview that is still being developed, so expect bugs. It does not need ThwargLauncher, Decal or Unreal Engine.',
     download: { label: 'Get AC:Unreal', url: LINKS.acUnreal },
     discord: THWARGLE_DISCORD,
@@ -196,7 +251,8 @@ export const CLIENTS: GameClient[] = [
   {
     id: 'vitaeum',
     name: 'Vitaeum',
-    tagline: 'A new client for Windows, Linux and macOS. Still in development.',
+    kind: 'replacement',
+    summary: 'Replaces the game program and Decal, on Windows, Linux or macOS. You still need the End of Retail data files.',
     about: "A new client, written from scratch in Rust, for Windows, Linux and macOS. It is still in development, so expect bugs. It uses the game's data files but does not need the original client or Decal.",
     note: UNTESTED_NOTE,
     download: { label: 'Get Vitaeum', url: LINKS.vitaeumReleases },
