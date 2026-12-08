@@ -43,7 +43,8 @@ namespace ACE.Server.Managers.TieredDungeons
             if (contentChecked)
                 return contentOk;
 
-            var missing = new[] { TieredDungeonRegistry.RoomCreditQuest, TieredDungeonRegistry.TopTierQuest, RunQuest }
+            var missing = new[] { TieredDungeonRegistry.RoomCreditQuest, TieredDungeonRegistry.TopTierQuest, RunQuest,
+                TieredDungeonRegistry.ClaimQuest, TieredDungeonRegistry.ClaimTierQuest }
                 .Where(q => Database.DatabaseManager.World.GetCachedQuest(q) == null).ToList();
             if (WeaponScaling.WeaponScalingManager.GetTier(TieredDungeonRegistry.MinTier) == null)
                 missing.Add("weapon scaling tier rows");
@@ -273,11 +274,34 @@ namespace ACE.Server.Managers.TieredDungeons
                 bits |= 1 << (room - 1);
                 p.QuestManager.SetQuestCompletions(TieredDungeonRegistry.RoomCreditQuest, bits);
                 p.QuestManager.SetQuestCompletions(TieredDungeonRegistry.TopTierQuest, top);
+                KeepBestClaim(p, dungeon, TieredDungeonRegistry.FurthestRoom(bits, dungeon.FirstRoom, dungeon.RoomCount), top);
             }
 
             // balance data: one line per cleared room
             var credited = present.Count == 0 ? "nobody" : string.Join(", ", present.Select(p => $"{p.Name} (T{TieredDungeonRegistry.PlayerTier(p)})"));
             log.Info($"[TIERED] {dungeon.Name} T{TieredDungeonRegistry.ScopeTier} room {room} cleared in 0x{source.Location.LandblockId.Landblock:X4}: {tally?.Kills ?? 0} monsters, credited {credited}, top tier {top}");
+        }
+
+        /// <summary>
+        /// Copies the current run into the player's unclaimed reward when it is worth more than what waits there. The
+        /// run's own flags are reset by the next run; the claim is only cleared when the Arbitrator settles it.
+        /// </summary>
+        private static void KeepBestClaim(Player player, TieredDungeon dungeon, int room, int topTier)
+        {
+            var quests = player.QuestManager;
+            var tier = TieredDungeonRegistry.ScopeTier;
+            var playerTier = TieredDungeonRegistry.PlayerTier(player);
+            int Worth(int r, int top) => TieredDungeonRegistry.ScaleCoins(
+                TieredDungeonRegistry.CoinsForRoom(ServerConfig.tiered_dungeon_pay_table.Value, r),
+                TieredDungeonRegistry.PayPercent(ServerConfig.tiered_dungeon_pay_percents.Value, tier, playerTier, Math.Max(playerTier, top)));
+
+            var claimedRoom = quests.GetCurrentSolves(TieredDungeonRegistry.ClaimQuest);
+            var claimedTier = quests.GetCurrentSolves(TieredDungeonRegistry.ClaimTierQuest);
+            if (!TieredDungeonRegistry.ReplacesClaim(Worth(room, topTier), room, Worth(claimedRoom, claimedTier), claimedRoom))
+                return;
+
+            quests.SetQuestCompletions(TieredDungeonRegistry.ClaimQuest, room);
+            quests.SetQuestCompletions(TieredDungeonRegistry.ClaimTierQuest, topTier);
         }
 
         /// <summary>
@@ -303,10 +327,9 @@ namespace ACE.Server.Managers.TieredDungeons
 
             var quests = player.QuestManager;
 
-            // Credits are only ever written for the current run (OnLocalSignal), and they wait here until claimed -
-            // an account may be out of charges for hours, so they must not expire at the Arbitrator.
-            var bits = quests.GetCurrentSolves(TieredDungeonRegistry.RoomCreditQuest);
-            var furthest = TieredDungeonRegistry.FurthestRoom(bits, dungeon.FirstRoom, dungeon.RoomCount);
+            // The best unclaimed run (OnLocalSignal) waits here until claimed - an account may be out of charges for
+            // hours, so it must not expire at the Arbitrator or be wiped by another run.
+            var furthest = quests.GetCurrentSolves(TieredDungeonRegistry.ClaimQuest);
             if (furthest == 0)
             {
                 Tell(npc, player, "You have no arena rooms to your name. Clear the rooms with your fellowship and return to me.");
@@ -335,7 +358,7 @@ namespace ACE.Server.Managers.TieredDungeons
             }
 
             var playerTier = TieredDungeonRegistry.PlayerTier(player);
-            var topTier = Math.Max(playerTier, quests.GetCurrentSolves(TieredDungeonRegistry.TopTierQuest));
+            var topTier = Math.Max(playerTier, quests.GetCurrentSolves(TieredDungeonRegistry.ClaimTierQuest));
             var percents = ServerConfig.tiered_dungeon_pay_percents.Value;
             if (TieredDungeonRegistry.PayPercent(percents, tier, tier, tier) <= 0)
             {
@@ -401,7 +424,7 @@ namespace ACE.Server.Managers.TieredDungeons
             }
             if (!charge.Spent)
             {
-                Tell(npc, player, $"You have no reward charges left. The next one returns in {Wait(charge.NextIn)}; come back then and I will honor room {furthest}, so long as you do not fight in the arena again first.");
+                Tell(npc, player, $"You have no reward charges left. The next one returns in {Wait(charge.NextIn)}; come back then and I will honor room {furthest}.");
                 return;
             }
 
@@ -448,6 +471,8 @@ namespace ACE.Server.Managers.TieredDungeons
             quests.Erase(TieredDungeonRegistry.RoomCreditQuest);
             quests.Erase(TieredDungeonRegistry.TopTierQuest);
             quests.Erase(RunQuest);
+            quests.Erase(TieredDungeonRegistry.ClaimQuest);
+            quests.Erase(TieredDungeonRegistry.ClaimTierQuest);
         }
 
         /// <summary>A wait in words, in whole minutes, rounded up.</summary>

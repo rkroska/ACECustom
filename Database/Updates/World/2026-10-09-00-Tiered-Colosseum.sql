@@ -9,7 +9,8 @@
 --   78780803  tiered-colosseum-exit        "Tou Tou": exit portal to cell 0xF659000B (variation filled in by the server: the tier of the copy the player leaves)
 --   78780811..78780815  tiered-colosseum-entry-t11 .. -t15  "Tiered Colosseum": entry portals, variation = tier,
 --                 gates: creature augs >= 4000..6000, item augs >= 2000..4000 (T11..T15)
---   quest rows: TieredColoRooms, TieredColoTopTier, TieredColoRun, TieredColoPayTimer
+--   quest rows: TieredColoRooms, TieredColoTopTier, TieredColoRun, TieredColoClaim, TieredColoClaimTier,
+--               TieredColoPayTimer
 --
 -- NOT DONE HERE: the entry portals are NOT placed in the world (no landblock_instance rows). The owner
 -- places them once a home is chosen. The seller, Arbitrator
@@ -693,10 +694,12 @@ INSERT INTO `weenie_properties_position` (`object_Id`, `position_Type`, `obj_Cel
 VALUES (78780815, 2 /* Destination */, 11469080 /* 0x00AF0118 */, 40.0, -13.1651, 0.005, 1.0, 0.0, 0.0, 0.0, 15);
 
 -- Quest rows
-DELETE FROM `quest` WHERE `name` IN ('TieredColoRooms', 'TieredColoTopTier', 'TieredColoRun', 'TieredColoPayTimer');
+DELETE FROM `quest` WHERE `name` IN ('TieredColoRooms', 'TieredColoTopTier', 'TieredColoRun', 'TieredColoClaim', 'TieredColoClaimTier', 'TieredColoPayTimer');
 INSERT INTO `quest` (`name`, `min_Delta`, `max_Solves`, `message`, `last_Modified`, `is_ip_restricted`, `ip_loot_limit`)
 VALUES ('TieredColoRooms', 0, -1, 'Tiered Colosseum: rooms credited this run (bit per room)', NOW(), 0, 2)
      , ('TieredColoTopTier', 0, -1, 'Tiered Colosseum: highest tier credited this run', NOW(), 0, 2)
      , ('TieredColoRun', 0, -1, 'Tiered Colosseum: start of the current run', NOW(), 0, 2)
+     , ('TieredColoClaim', 0, -1, 'Tiered Colosseum: furthest room of the best unclaimed run', NOW(), 0, 2)
+     , ('TieredColoClaimTier', 0, -1, 'Tiered Colosseum: highest tier of the best unclaimed run', NOW(), 0, 2)
      , ('TieredColoPayTimer', 72000, -1, 'Tiered Colosseum: pay timer (20 hours, shared by every tier)', NOW(), 0, 2);
 

@@ -385,7 +385,8 @@ Run tuning (live settings, defaults shown - nothing to type unless you change th
 
 **Rewards.** A claim spends one of the ACCOUNT's reward charges, shared by all its characters and all tiers.
 Runs are unlimited. With no charge, full packs, too much burden or a database error, nothing is spent and the
-room credits are kept (the next run's first room replaces them). Charges are stored in the shard table
+best unclaimed run is kept: a new run replaces it only by paying more, or the same and going further. It is
+cleared when the Arbitrator settles it (quest flags `TieredColoClaim` and `TieredColoClaimTier`). Charges are stored in the shard table
 `tiered_colosseum_charges` (`Database/Updates/Shard/2026-12-07-00-Tiered-Colosseum-Charges.sql`; the server also
 creates it on first use). Every cleared room is logged as a `[TIERED]` info line (monsters, players, tiers).
 

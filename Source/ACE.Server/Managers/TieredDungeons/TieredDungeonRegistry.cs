@@ -78,6 +78,11 @@ namespace ACE.Server.Managers.TieredDungeons
         public const string RoomCreditQuest = "TieredColoRooms";
         /// <summary>The highest tier among the players credited beside this player in the current run (stored as solves).</summary>
         public const string TopTierQuest = "TieredColoTopTier";
+        /// <summary>The furthest room of the best run not yet claimed. Kept until the Arbitrator settles it, so a new run
+        /// never wipes a reward that is waiting (as in the original Colosseum).</summary>
+        public const string ClaimQuest = "TieredColoClaim";
+        /// <summary>The <see cref="TopTierQuest"/> value that belongs to <see cref="ClaimQuest"/>.</summary>
+        public const string ClaimTierQuest = "TieredColoClaimTier";
         /// <summary>The old 20 hour pay timer, replaced by the account reward charges (TieredDungeonCharges). No longer
         /// read; the name stays exempt from tagging because the world content still carries its quest row.</summary>
         public const string PayTimerQuest = "TieredColoPayTimer";
@@ -511,6 +516,10 @@ namespace ACE.Server.Managers.TieredDungeons
 
         /// <summary>Coins after the percent, rounded down.</summary>
         public static int ScaleCoins(int coins, int percent) => (int)((long)coins * percent / 100);
+
+        /// <summary>Whether a run takes the place of the unclaimed one: it pays more, or the same and went further.</summary>
+        public static bool ReplacesClaim(int pay, int room, int claimedPay, int claimedRoom)
+            => room > 0 && (claimedRoom <= 0 || pay > claimedPay || (pay == claimedPay && room > claimedRoom));
 
         /// <summary>
         /// The pay table is written in T11 coins; each tier above pays <paramref name="tierStep"/> times the tier below

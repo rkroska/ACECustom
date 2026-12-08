@@ -295,6 +295,19 @@ namespace ACE.Server.Tests
             Assert.AreEqual(0, TieredDungeonRegistry.RoomAt(Colo, -1560f + 90 * 18));
         }
 
+        // ------------------------------------------------------------------ unclaimed reward
+
+        [TestMethod]
+        public void UnclaimedReward_IsReplacedOnlyByABetterRun()
+        {
+            Assert.IsTrue(TieredDungeonRegistry.ReplacesClaim(0, 6, 0, 0));    // nothing waiting yet
+            Assert.IsTrue(TieredDungeonRegistry.ReplacesClaim(1, 9, 0, 8));    // the first run that pays
+            Assert.IsTrue(TieredDungeonRegistry.ReplacesClaim(1, 12, 1, 9));   // same pay, further
+            Assert.IsFalse(TieredDungeonRegistry.ReplacesClaim(0, 6, 1, 9));   // a new run's first room wipes nothing
+            Assert.IsFalse(TieredDungeonRegistry.ReplacesClaim(0, 12, 1, 9));  // a carried run pays nothing
+            Assert.IsFalse(TieredDungeonRegistry.ReplacesClaim(0, 0, 0, 0));   // no room reached
+        }
+
         // ------------------------------------------------------------------ FurthestRoom
 
         private static int Bits(params int[] rooms) => rooms.Aggregate(0, (acc, r) => acc | (1 << (r - 1)));

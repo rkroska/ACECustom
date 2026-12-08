@@ -366,6 +366,8 @@ QUESTS = [
     ('TieredColoRooms', 0, -1, 'Tiered Colosseum: rooms credited this run (bit per room)'),
     ('TieredColoTopTier', 0, -1, 'Tiered Colosseum: highest tier credited this run'),
     ('TieredColoRun', 0, -1, 'Tiered Colosseum: start of the current run'),
+    ('TieredColoClaim', 0, -1, 'Tiered Colosseum: furthest room of the best unclaimed run'),
+    ('TieredColoClaimTier', 0, -1, 'Tiered Colosseum: highest tier of the best unclaimed run'),
     ('TieredColoPayTimer', 72000, -1, 'Tiered Colosseum: pay timer (20 hours, shared by every tier)'),
 ]
 
