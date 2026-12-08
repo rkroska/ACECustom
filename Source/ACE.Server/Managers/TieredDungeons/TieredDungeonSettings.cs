@@ -101,6 +101,19 @@ namespace ACE.Server.Managers.TieredDungeons
             return error == null;
         }
 
+        /// <summary>
+        /// Whether a player of the arena's own tier would get anything for at least one room. Each value can pass on its
+        /// own while the two together pay nobody: 1 percent of a reward of 1 rounds down to nothing.
+        /// </summary>
+        public static bool PaysSomeone(string payTable, string percents)
+        {
+            var tier = TieredDungeonRegistry.MinTier;
+            var percent = TieredDungeonRegistry.PayPercent(percents, tier, tier, tier);
+            var dungeon = TieredDungeonRegistry.Colosseum;
+            return Enumerable.Range(dungeon.FirstRoom, dungeon.RoomCount - dungeon.FirstRoom + 1)
+                .Any(room => TieredDungeonRegistry.ScaleCoins(TieredDungeonRegistry.CoinsForRoom(payTable, room), percent) > 0);
+        }
+
         private static string Num(double d) => d.ToString("0.##", CultureInfo.InvariantCulture);
 
         private static string[] Tokens(string text) => text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);

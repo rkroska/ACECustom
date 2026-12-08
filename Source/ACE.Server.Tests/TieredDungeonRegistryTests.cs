@@ -439,8 +439,8 @@ namespace ACE.Server.Tests
             Assert.AreEqual(20, TieredDungeonRegistry.ClampCharges(long.MaxValue));
             foreach (var bad in new[] { 0, -1, double.NaN, double.PositiveInfinity })
                 Assert.AreEqual(Refill, TieredDungeonRegistry.RefillPeriod(bad));
-            Assert.AreEqual(9, TieredDungeonRegistry.LowestPayRoom("13:1,9:1,6:0", 18));
-            Assert.AreEqual(0, TieredDungeonRegistry.LowestPayRoom("junk", 18));
+            Assert.AreEqual(9, TieredDungeonRegistry.LowestPayRoom("13:1,9:1,6:0,1:10", 6, 18));
+            Assert.AreEqual(0, TieredDungeonRegistry.LowestPayRoom("junk", 6, 18));
         }
 
         // ------------------------------------------------------------------ BuildTierRows
@@ -741,6 +741,15 @@ namespace ACE.Server.Tests
         public void IsStaleTally_PastTheRunWindow_StartsFresh()
         {
             Assert.IsTrue(TieredDungeonRuns.IsStaleTally(1000, 1000 + TieredDungeonRuns.RunWindowSeconds, 1001 + TieredDungeonRuns.RunWindowSeconds));
+        }
+
+        [TestMethod]
+        public void RewardSettings_ThatRoundEveryRoomToNothing_PayNobody()
+        {
+            Assert.IsTrue(TieredDungeonSettings.PaysSomeone("9:1", "100,0,0"));
+            Assert.IsTrue(TieredDungeonSettings.PaysSomeone("9:100", "1"));
+            Assert.IsFalse(TieredDungeonSettings.PaysSomeone("9:1,10:1", "99,0,0"));
+            Assert.IsFalse(TieredDungeonSettings.PaysSomeone("1:5", "100"));
         }
     }
 }

@@ -536,10 +536,10 @@ namespace ACE.Server.Managers.TieredDungeons
             return (int)Math.Clamp(Math.Round(value, MidpointRounding.AwayFromZero), 0, 100_000);
         }
 
-        /// <summary>The lowest room the pay table gives anything for, or 0 when it lists none.</summary>
-        public static int LowestPayRoom(string table, int roomCount)
+        /// <summary>The lowest room a run can reach that the pay table gives anything for, or 0 when it lists none.</summary>
+        public static int LowestPayRoom(string table, int firstRoom, int roomCount)
         {
-            for (var room = 1; room <= roomCount; room++)
+            for (var room = firstRoom; room <= roomCount; room++)
                 if (CoinsForRoom(table, room) > 0)
                     return room;
             return 0;

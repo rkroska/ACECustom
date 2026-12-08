@@ -36,7 +36,8 @@ const QB_STIPEND = '867530128'
 const PRESTIGE_COINS = '0'
 
 // The server keeps the credit share as 0-1; the page shows it as a percent.
-const tidy = (n: number) => String(Math.round(n * 10000) / 10000)
+// trims floating point noise only: rounding to fixed decimals would turn a tiny share into 0
+const tidy = (n: number) => String(Number(n.toPrecision(12)))
 const toForm = (key: string, value: string) => key === SHARE && value !== '' ? tidy(Number(value) * 100) : value
 const toServer = (key: string, text: string) => {
   if (key !== SHARE) return text
@@ -44,12 +45,16 @@ const toServer = (key: string, text: string) => {
   return text.trim() === '' || !Number.isFinite(n) ? '' : tidy(n / 100)
 }
 
+// the server's tier range; it also clamps, so a huge typed range cannot hang the page
+const MIN_TIER = 11
+const MAX_TIER = 25
+
 const parseTiers = (text: string) => {
   const tiers = new Set<number>()
   for (const part of text.split(',')) {
     const [from, to] = part.split('-').map(p => Number(p.trim()))
     if (!from) continue
-    for (let tier = from; tier <= (to || from); tier++) tiers.add(tier)
+    for (let tier = Math.max(Math.ceil(from), MIN_TIER); tier <= Math.min(to || from, MAX_TIER); tier++) tiers.add(tier)
   }
   return tiers
 }

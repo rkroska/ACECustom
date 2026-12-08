@@ -5,6 +5,7 @@ using System.Linq;
 using ACE.Common;
 using ACE.Common.Extensions;
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
 using ACE.Entity.Models;
 using ACE.Server.Entity;
 using ACE.Server.WorldObjects;
@@ -337,7 +338,7 @@ namespace ACE.Server.Managers.TieredDungeons
             }
 
             var table = ServerConfig.tiered_dungeon_pay_table.Value;
-            var lowest = TieredDungeonRegistry.LowestPayRoom(table, dungeon.RoomCount);
+            var lowest = TieredDungeonRegistry.LowestPayRoom(table, dungeon.FirstRoom, dungeon.RoomCount);
             if (lowest == 0)
             {
                 log.Error($"[TIERED] tiered_dungeon_pay_table \"{table}\" lists no room with a reward - nothing paid, credits kept.");
@@ -402,6 +403,14 @@ namespace ACE.Server.Managers.TieredDungeons
                 }
                 rewardName = amount > 1 ? weenie.GetPluralName() : weenie.GetName();
 
+                // a carry limit would stop the hand-over part way through and the rest would be lost
+                var carryLimit = weenie.GetProperty(PropertyInt.Unique);
+                if (carryLimit != null && player.GetNumInventoryItemsOfWCID((uint)rewardWcid) + amount > carryLimit)
+                {
+                    Tell(npc, player, $"You cannot carry {amount} more {rewardName}. Use or store what you have and ask me again; your rooms are kept.");
+                    return;
+                }
+
                 var toReceive = new ItemsToReceive(player);
                 toReceive.Add((uint)rewardWcid, amount, true);
                 if (toReceive.PlayerExceedsLimits)
@@ -448,7 +457,10 @@ namespace ACE.Server.Managers.TieredDungeons
                     return;
                 }
                 if (given < amount)
+                {
                     log.Error($"[TIERED] {player.Name} received only {given} of {amount} of {rewardWcid}");
+                    player.SendMessage($"Only {given} of your {amount} {rewardName} could be handed over. Tell a staff member.", ChatMessageType.Broadcast);
+                }
                 amount = given;
             }
 

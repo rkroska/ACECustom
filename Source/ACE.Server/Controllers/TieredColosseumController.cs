@@ -56,6 +56,13 @@ namespace ACE.Server.Web.Controllers
                 parsed.Add((field, value));
             }
 
+            // the pay table and percents only make sense together, so judge what they would be after this save
+            string After(string key, string current) => parsed.Where(p => p.field.Key == key).Select(p => (string)p.value).FirstOrDefault() ?? current;
+            if (parsed.Any(p => p.field.Kind is TieredDungeonSettings.Kind.PayTable or TieredDungeonSettings.Kind.Percents)
+                && !TieredDungeonSettings.PaysSomeone(After("tiered_dungeon_pay_table", ServerConfig.tiered_dungeon_pay_table.Value),
+                    After("tiered_dungeon_pay_percents", ServerConfig.tiered_dungeon_pay_percents.Value)))
+                return BadRequest(new { message = "With this reward table and these percents nobody would be paid: amounts round down, so raise the own tier percent or the reward counts." });
+
             foreach (var (field, value) in parsed)
             {
                 var before = Text(Current(field.Key).value);
@@ -112,7 +119,6 @@ namespace ACE.Server.Web.Controllers
         private static string Text(object value) => value switch
         {
             bool b => b ? "true" : "false",
-            double d => d.ToString("0.####", CultureInfo.InvariantCulture),
             _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "",
         };
 
