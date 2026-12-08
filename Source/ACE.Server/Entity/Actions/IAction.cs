@@ -505,6 +505,8 @@ namespace ACE.Server.Entity.Actions
         AugGems_Refresh,                    // augmentation gems: the hunting card sent again once a picked-up gem is in the pack
         AugGems_Owed,                       // augmentation gems: gems the server holds for a character written on its thread, or given at its login
         ItemBounty_LoginNote,               // item bounties: a player told, a few seconds after login, that their bounties were folded into stacks
+        Market_PlayerAction,                // player market: a deposit, withdrawal, listing move or claim run on the character's own thread
+        Market_World,                       // player market: a sweep result or message handed to the world queue
     }
     public static class ActionTypeConverter
     {

@@ -152,6 +152,27 @@ namespace ACE.Server.Managers
                 }
             }
 
+            // player market (2026-12-08): the market may be moving one of this character's items into escrow from the web while
+            // it is offline. Wait for that to finish, and hold off any new move until this login has put the player online.
+            if (!ACE.Server.Market.MarketService.TryBeginLogin(character.Id))
+            {
+                if (loginRetryCount >= 10)
+                {
+                    log.Warn($"[LOGIN BLOCK] {character.Name} rejected: a market move is still running");
+                    session.SendCharacterError(Network.Enum.CharacterError.EnterGameGeneric);
+                    return;
+                }
+                var marketRetry = new ACE.Server.Entity.Actions.ActionChain();
+                marketRetry.AddDelaySeconds(1.0);
+                marketRetry.AddAction(WorldManager.ActionQueue, ActionType.WorldManager_PlayerEnterWorld, () =>
+                {
+                    if (session != null && session.Player == null && session.State != Network.Enum.SessionState.TerminationStarted)
+                        PlayerEnterWorld(session, character, loginRetryCount + 1);
+                });
+                marketRetry.EnqueueChain();
+                return;
+            }
+
             DatabaseManager.Shard.GetCharacter(character.Id, fullCharacter =>
             {
                 var start = DateTime.UtcNow;
@@ -164,8 +185,16 @@ namespace ACE.Server.Managers
                     // which hands back what to make it from - read again after a fold). The login fails, back to character
                     // select, only if the possessions can't be read again after a fold that committed.
                     ItemBounties.FoldAtLoad(character.Id, character.Name, session, offlinePlayer, biotas,
-                        possessed => ActionQueue.EnqueueAction(new ActionEventDelegate(ActionType.WorldManager_DoPlayerEnterWorld, () => DoPlayerEnterWorld(session, fullCharacter, offlinePlayer.Biota, possessed), ActionPriority.High)),
-                        () => ActionQueue.EnqueueAction(new ActionEventDelegate(ActionType.WorldManager_PlayerEnterWorld, () => session.SendCharacterError(Network.Enum.CharacterError.EnterGameGeneric))));
+                        possessed => ActionQueue.EnqueueAction(new ActionEventDelegate(ActionType.WorldManager_DoPlayerEnterWorld, () =>
+                        {
+                            try { DoPlayerEnterWorld(session, fullCharacter, offlinePlayer.Biota, possessed); }
+                            finally { ACE.Server.Market.MarketService.EndLogin(character.Id); }
+                        }, ActionPriority.High)),
+                        () => ActionQueue.EnqueueAction(new ActionEventDelegate(ActionType.WorldManager_PlayerEnterWorld, () =>
+                        {
+                            ACE.Server.Market.MarketService.EndLogin(character.Id);
+                            session.SendCharacterError(Network.Enum.CharacterError.EnterGameGeneric);
+                        })));
                 });
             });            
         }
