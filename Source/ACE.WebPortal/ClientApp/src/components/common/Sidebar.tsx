@@ -54,11 +54,14 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
     [modPages]
   );
 
+  // The dashboard stands on its own above the panels.
+  const dashboard = visibleRoutes.find(r => r.key === 'dashboard');
+
   // The player menu: the portal's groups, each followed by mod pages under the same heading, then the mods' own headings.
   const playerGroups = [
     ...PLAYER_MENUS.map(menu => ({
       label: menu.label,
-      routes: visibleRoutes.filter(r => r.menu === menu.id),
+      routes: visibleRoutes.filter(r => r.menu === menu.id && r !== dashboard),
       mods: modSections.find(([heading]) => headingKey(heading) === headingKey(menu.label))?.[1] ?? [],
     })),
     ...modSections
@@ -113,6 +116,11 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
         className="flex-1 min-h-0 p-3 overflow-y-auto custom-scrollbar"
         onClick={e => { if ((e.target as HTMLElement).closest('a')) onNavigate?.(); }}
       >
+        {dashboard && (
+          <div className="pb-3">
+            <RouteItem route={dashboard} />
+          </div>
+        )}
         {playerGroups.map(group => (
           <NavPanel
             key={group.label}

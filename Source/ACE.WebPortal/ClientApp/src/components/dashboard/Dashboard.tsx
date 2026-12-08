@@ -1,16 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronRight, ExternalLink, FileText, FlaskConical, LayoutDashboard, Link2, MessageCircle, Mountain, PawPrint, Rocket, Sparkles, Users } from 'lucide-react'
+import { AlertTriangle, ChevronRight, FileText, Landmark, LayoutDashboard, Sparkles, Swords, Target, Users } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { api } from '../../services/api'
 import { useAuthStore } from '../../store/useAuthStore'
-import { Character } from '../../types'
 import { PatchNotePublic, PatchNotesPaged } from '../../types/patchNotes'
 import { SERVER_LINKS } from '../beyond-retail/links'
 import PageHeader from '../common/PageHeader'
 
-// Levels come from one stats request per character, so only the characters shown are asked for.
 const CHARACTERS_SHOWN = 6
 const NOTES_SHOWN = 3
 const REFRESH_MS = 60000
@@ -82,67 +80,52 @@ const Failed = ({ what, retry }: { what: string; retry: () => void }) => (
 
 const row = 'flex items-center gap-3 px-3 py-2.5 rounded-lg bg-neutral-950 border border-neutral-800/80 hover:border-blue-500/40 transition-colors'
 
-function CharacterRow({ character }: { character: Character }) {
-  const [level, setLevel] = useState<number | null>(null)
-
-  // The level is extra detail: if it cannot be read, the row simply has none.
-  useEffect(() => {
-    let live = true
-    api.get<{ level: number }>(`/api/character/stats/${character.guid}`)
-      .then(s => { if (live && s?.level) setLevel(s.level) })
-      .catch(() => {})
-    return () => { live = false }
-  }, [character.guid])
-
-  return (
-    <Link to={`/characters/${character.guid}/general`} className={row}>
-      <span className={`w-2 h-2 rounded-full shrink-0 ${character.isOnline ? 'bg-green-500' : 'bg-neutral-700'}`} aria-hidden="true" />
-      <span className="min-w-0 truncate text-sm font-bold text-white">{character.name}</span>
-      <span className="ml-auto shrink-0 text-xs text-neutral-400">{level != null && `Level ${level}`}</span>
-      <span className={`shrink-0 w-12 text-right text-xs font-semibold ${character.isOnline ? 'text-green-400' : 'text-neutral-600'}`}>
-        {character.isOnline ? 'Online' : 'Offline'}
-      </span>
-      <ChevronRight className="w-4 h-4 shrink-0 text-neutral-600" />
-    </Link>
-  )
+interface Shortfall { tier: number; creature: number; item: number; life: number; enlightenment: number }
+interface AccountCharacter {
+  guid: number; name: string; online: boolean; level: number; enlightenment: number; ownTier: number; nextTier: Shortfall | null
 }
+interface Account { characters: AccountCharacter[]; bank: Record<string, number> }
 
-function CharactersCard() {
-  const { data, failed, reload } = useLoad<Character[]>('/api/character/list', REFRESH_MS)
-  // Online characters first, then by name.
-  const sorted = [...(data ?? [])].sort((a, b) => Number(b.isOnline) - Number(a.isOnline) || a.name.localeCompare(b.name))
+const num = (n: number) => n.toLocaleString()
+
+const stillShort = (s: Shortfall) => [
+  s.creature > 0 && `${num(s.creature)} Creature`,
+  s.item > 0 && `${num(s.item)} Item`,
+  s.life > 0 && `${num(s.life)} Life`,
+  s.enlightenment > 0 && `${num(s.enlightenment)} Enlightenment`,
+].filter(Boolean).join(', ')
+
+function CharactersCard({ account }: { account: Load<Account> }) {
+  const { data, failed, reload } = account
+  // Online characters first, then the furthest along.
+  const sorted = [...(data?.characters ?? [])].sort((a, b) =>
+    Number(b.online) - Number(a.online) || b.enlightenment - a.enlightenment || b.level - a.level || a.name.localeCompare(b.name))
 
   return (
-    <Card title="Your characters" icon={Users} to="/characters" toLabel={sorted.length > CHARACTERS_SHOWN ? `All ${sorted.length}` : 'Open'}>
+    <Card title="My characters" icon={Users} to="/characters" toLabel={sorted.length > CHARACTERS_SHOWN ? `All ${sorted.length}` : 'Open'}>
       {!data ? (failed ? <Failed what="your characters" retry={reload} /> : <Loading />)
         : sorted.length === 0 ? <Empty>No characters on this account yet. Log in to the game to create one.</Empty>
-        : <div className="flex flex-col gap-1.5">{sorted.slice(0, CHARACTERS_SHOWN).map(c => <CharacterRow key={c.guid} character={c} />)}</div>}
-    </Card>
-  )
-}
-
-const formatDate = (iso: string | null) => {
-  if (!iso) return ''
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, { dateStyle: 'medium' })
-}
-
-function PatchNotesCard() {
-  const { data, failed, reload } = useLoad<PatchNotesPaged<PatchNotePublic>>(`/api/patch-notes?page=1&pageSize=${NOTES_SHOWN}`)
-
-  return (
-    <Card title="Latest patch notes" icon={FileText} to="/patch-notes" toLabel="All notes">
-      {!data ? (failed ? <Failed what="patch notes" retry={reload} /> : <Loading />)
-        : data.items.length === 0 ? <Empty>No patch notes have been posted yet.</Empty>
         : (
           <div className="flex flex-col gap-1.5">
-            {data.items.slice(0, NOTES_SHOWN).map(n => (
-              <Link key={n.id} to={`/patch-notes/${encodeURIComponent(n.slug)}`} className={`${row} !items-start flex-col !gap-0.5`}>
-                <span className="text-sm font-bold text-white">{n.title}</span>
-                <span className="text-xs text-neutral-500">{formatDate(n.publishedAt)}</span>
-                {n.summary && <span className="text-xs text-neutral-400 line-clamp-2">{n.summary}</span>}
-              </Link>
-            ))}
+            {sorted.slice(0, CHARACTERS_SHOWN).map(c => {
+              const short = c.nextTier ? stillShort(c.nextTier) : ''
+              return (
+                <Link key={c.guid} to={`/characters/${c.guid}/general`} className={row}>
+                  <span className={`w-2 h-2 rounded-full shrink-0 ${c.online ? 'bg-green-500' : 'bg-neutral-700'}`} aria-hidden="true" />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-baseline gap-x-2">
+                      <span className="text-sm font-bold text-white break-all">{c.name}</span>
+                      <span className={`text-xs font-semibold ${c.online ? 'text-green-400' : 'text-neutral-600'}`}>{c.online ? 'Online' : 'Offline'}</span>
+                    </span>
+                    <span className="block text-xs text-neutral-400">
+                      Level {c.level} - Enlightenment {c.enlightenment} - {c.ownTier > 0 ? `Tier ${c.ownTier}` : 'No T11+ tier yet'}
+                    </span>
+                    {c.nextTier && short && <span className="block text-xs text-amber-200/80">For T{c.nextTier.tier}: {short} short</span>}
+                  </span>
+                  <ChevronRight className="w-4 h-4 shrink-0 text-neutral-600" />
+                </Link>
+              )
+            })}
           </div>
         )}
     </Card>
@@ -150,25 +133,27 @@ function PatchNotesCard() {
 }
 
 interface PublicBonus { name: string; endUtc: string; rewards: { label: string; mult: number; isFlag: boolean }[] }
+interface PublicGoal { name: string; state: string; progress: number; target: number; activeUntilUtc?: string | null }
 
 const timeLeft = (end: string, now: number) => {
-  const ms = new Date(end).getTime() - now
+  const ms = Math.max(0, new Date(end).getTime() - now)
   const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000)
   return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h left` : `${h}h ${m}m left`
 }
 
-function BonusesCard() {
-  const { data, failed, reload } = useLoad<{ bonuses: PublicBonus[] }>('/api/bonuses/public', REFRESH_MS)
+function LiveCard() {
+  const { data, failed, reload } = useLoad<{ bonuses: PublicBonus[]; goals: PublicGoal[] }>('/api/bonuses/public', REFRESH_MS)
   // The 60 s refresh re-renders the card; a bonus that has ended drops out then.
   const now = Date.now()
   const bonuses = data?.bonuses.filter(b => new Date(b.endUtc).getTime() > now) ?? []
+  const goals = data?.goals ?? []
 
   return (
-    <Card title="Bonuses right now" icon={Sparkles} to="/active-bonuses" toLabel="Details">
+    <Card title="Live now" icon={Sparkles} to="/active-bonuses" toLabel="Details">
       {!data ? (failed ? <Failed what="bonuses" retry={reload} /> : <Loading />)
-        : bonuses.length === 0 ? <Empty>No bonuses are running right now.</Empty>
         : (
           <div className="flex flex-col gap-1.5">
+            {bonuses.length === 0 && <Empty>No bonuses are running right now.</Empty>}
             {bonuses.map((b, i) => (
               <div key={i} className="px-3 py-2.5 rounded-lg bg-neutral-950 border border-blue-500/30">
                 <div className="flex items-baseline gap-3">
@@ -182,39 +167,171 @@ function BonusesCard() {
                 </ul>
               </div>
             ))}
+            {goals.map((g, i) => (
+              <div key={`goal-${i}`} className="px-3 py-2.5 rounded-lg bg-neutral-950 border border-neutral-800/80">
+                <div className="flex items-baseline gap-2">
+                  <Target className="w-3.5 h-3.5 self-center shrink-0 text-amber-300" />
+                  <span className="min-w-0 truncate text-sm font-bold text-white">{g.name}</span>
+                  <span className="ml-auto shrink-0 text-xs text-neutral-400">
+                    {g.state === 'active' && g.activeUntilUtc ? `Reached! ${timeLeft(g.activeUntilUtc, now)}`
+                      : g.state === 'waiting' ? 'Reached! Starting soon'
+                      : `${num(g.progress)} / ${num(g.target)}`}
+                  </span>
+                </div>
+                <div className="w-full h-1.5 mt-2 rounded-full bg-neutral-800 overflow-hidden">
+                  <div className="h-full bg-amber-400" style={{ width: `${Math.min(100, (g.progress / Math.max(1, g.target)) * 100)}%` }} />
+                </div>
+              </div>
+            ))}
           </div>
         )}
     </Card>
   )
 }
 
-const QUICK_LINKS: { key: string; to: string; label: string; icon: LucideIcon }[] = [
-  { key: 'how-to-play', to: '/how-to-play', label: 'How to Play', icon: Rocket },
-  { key: 'recipes', to: '/recipes', label: 'Recipes', icon: FlaskConical },
-  { key: 't11-guide', to: '/t11', label: 'T11+ Guide', icon: Mountain },
-  { key: 'pet-guide', to: '/pets', label: 'Pet Guide', icon: PawPrint },
-]
+interface KillHour { start: number; kills: number }
+interface KillCharacter {
+  guid: number; name: string; recent: KillHour[]; today: number; week: number; averagePerHour: number; styles: Record<string, number>
+}
 
-function QuickLinksCard() {
-  const { canAccessPage } = useAuthStore()
+const clock = (unix: number) => new Date(unix * 1000).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+
+const styleSplit = (styles: Record<string, number>) => {
+  const total = Object.values(styles).reduce((a, b) => a + b, 0)
+  return Object.entries(styles)
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, kills]) => `${name} ${Math.round((kills / total) * 100)}%`)
+    .join(', ')
+}
+
+function HourBars({ hours }: { hours: KillHour[] }) {
+  const most = Math.max(1, ...hours.map(h => h.kills))
+  return (
+    <div>
+      <div className="flex items-end gap-0.5 h-10" role="img"
+        aria-label={`Kills in each of the last ${hours.length} finished hours, oldest first: ${hours.map(h => h.kills).join(', ')}`}>
+        {hours.map(h => (
+          <div key={h.start} className="flex-1 h-full flex items-end" title={`${clock(h.start)}: ${num(h.kills)} kills`}>
+            <div className={`w-full rounded-sm ${h.kills > 0 ? 'bg-blue-500' : 'bg-neutral-800'}`}
+              style={{ height: h.kills > 0 ? `${Math.max(8, (h.kills / most) * 100)}%` : '2px' }} />
+          </div>
+        ))}
+      </div>
+      <div className="flex justify-between text-[10px] text-neutral-600 mt-0.5">
+        <span>{hours.length > 0 && clock(hours[0].start)}</span>
+        <span>last finished hour: {hours.length > 0 ? num(hours[hours.length - 1].kills) : 0}</span>
+      </div>
+    </div>
+  )
+}
+
+function KillRatesCard() {
+  const { data, failed, reload } = useLoad<{ characters: KillCharacter[]; historyUnavailable: boolean }>('/api/character/kill-rates', REFRESH_MS)
 
   return (
-    <Card title="Quick links" icon={Link2}>
-      <div className="grid grid-cols-2 gap-1.5">
-        {QUICK_LINKS.filter(l => canAccessPage(l.key)).map(({ key, to, label, icon: Icon }) => (
-          <Link key={key} to={to} className={row}>
-            <Icon className="w-4 h-4 shrink-0 text-blue-400" />
-            <span className="min-w-0 text-sm font-semibold text-white">{label}</span>
-          </Link>
-        ))}
-        <a href={SERVER_LINKS.discordUrl} target="_blank" rel="noopener noreferrer"
-          className="col-span-2 flex items-center justify-center gap-2 px-3 py-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-sm font-bold text-white">
-          <MessageCircle className="w-4 h-4 shrink-0" />
-          Join the Infinite Leaftide Discord
-          <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-70" />
-        </a>
-      </div>
+    <Card title="My kills per hour" icon={Swords}>
+      <p className="text-xs text-neutral-500 -mt-2">Kills you landed, in T10 and T11+ zones only. Counts finished hours.</p>
+      {!data ? (failed ? <Failed what="your kill rates" retry={reload} /> : <Loading />)
+        : (
+          <div className="flex flex-col gap-1.5">
+            {data.historyUnavailable && <p className="text-xs text-amber-300">Older hours could not be read, so these totals may be low.</p>}
+            {data.characters.length === 0 && <Empty>No kills in those zones in the last 7 days.</Empty>}
+            {data.characters.map(c => (
+              <div key={c.guid} className="px-3 py-2.5 rounded-lg bg-neutral-950 border border-neutral-800/80 flex flex-col gap-2">
+                <span className="text-sm font-bold text-white break-all">{c.name}</span>
+                <div className="grid grid-cols-3 gap-2">
+                  {([['Today', c.today], ['Per hour (7 days)', c.averagePerHour], ['Last 7 days', c.week]] as const).map(([label, value]) => (
+                    <div key={label}>
+                      <div className="text-lg font-black text-white leading-tight">{num(value)}</div>
+                      <div className="text-[10px] uppercase tracking-wider text-neutral-500">{label}</div>
+                    </div>
+                  ))}
+                </div>
+                <HourBars hours={c.recent} />
+                <p className="text-xs text-neutral-400">{styleSplit(c.styles)}</p>
+              </div>
+            ))}
+          </div>
+        )}
     </Card>
+  )
+}
+
+const BANK: [string, string][] = [
+  ['Luminance', 'Luminance'],
+  ['Pyreals', 'Pyreals'],
+  ['EnlightenedCoins', 'Enlightened Coins'],
+  ['WeaklyEnlightenedCoins', 'Weakly Enlightened Coins'],
+  ['LegendaryKeys', 'Legendary Keys'],
+  ['MythicalKeys', 'Mythical Keys'],
+]
+
+function BankCard({ account }: { account: Load<Account> }) {
+  const { data, failed, reload } = account
+  return (
+    <Card title="Account bank" icon={Landmark}>
+      <p className="text-xs text-neutral-500 -mt-2">Totals across all your characters.</p>
+      {!data ? (failed ? <Failed what="your bank" retry={reload} /> : <Loading />)
+        : (
+          <dl className="flex flex-col divide-y divide-neutral-800/60">
+            {BANK.map(([key, label]) => (
+              <div key={key} className="flex items-baseline justify-between gap-3 py-1.5">
+                <dt className="text-sm text-neutral-400">{label}</dt>
+                <dd className="text-sm font-bold text-white tabular-nums break-all text-right">{num(data.bank[key] ?? 0)}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+    </Card>
+  )
+}
+
+function PatchNotesCard() {
+  const { data, failed, reload } = useLoad<PatchNotesPaged<PatchNotePublic>>(`/api/patch-notes?page=1&pageSize=${NOTES_SHOWN}`)
+
+  return (
+    <Card title="Patch notes" icon={FileText} to="/patch-notes" toLabel="All notes">
+      {!data ? (failed ? <Failed what="patch notes" retry={reload} /> : <Loading />)
+        : data.items.length === 0 ? <Empty>No patch notes have been posted yet.</Empty>
+        : (
+          <div className="flex flex-col gap-1.5">
+            {data.items.slice(0, NOTES_SHOWN).map(n => (
+              <Link key={n.id} to={`/patch-notes/${encodeURIComponent(n.slug)}`} className={row}>
+                <span className="min-w-0 flex-1 text-sm font-semibold text-white">{n.title}</span>
+                <ChevronRight className="w-4 h-4 shrink-0 text-neutral-600" />
+              </Link>
+            ))}
+          </div>
+        )}
+    </Card>
+  )
+}
+
+/** Only appears when the connection diagnosis has found a problem; silent while loading, on errors and when all is well. */
+function ConnectionCard() {
+  const { data } = useLoad<{ enabled: boolean; findings: { code: string; title: string }[] }>('/api/connectionhistory/diagnosis')
+  if (!data?.enabled || data.findings.length === 0) return null
+
+  return (
+    <Card title="Connection trouble" icon={AlertTriangle} to="/connection-history" toLabel="What to do">
+      <ul className="flex flex-col gap-1.5">
+        {data.findings.slice(0, 3).map(f => (
+          <li key={f.code} className="px-3 py-2.5 rounded-lg border border-amber-500/30 bg-amber-500/5 text-sm text-white">{f.title}</li>
+        ))}
+      </ul>
+    </Card>
+  )
+}
+
+function AccountCards() {
+  const account = useLoad<Account>('/api/character/dashboard', REFRESH_MS)
+  return (
+    <>
+      <CharactersCard account={account} />
+      <LiveCard />
+      <KillRatesCard />
+      <BankCard account={account} />
+    </>
   )
 }
 
@@ -227,11 +344,16 @@ export default function Dashboard() {
       <div className="max-w-5xl mx-auto w-full">
         <PageHeader title="Welcome back" icon={LayoutDashboard} />
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-          {canAccessPage('characters') && <CharactersCard />}
-          <QuickLinksCard />
+          {canAccessPage('characters') ? <AccountCards /> : <LiveCard />}
           {canAccessPage('patch-notes') && <PatchNotesCard />}
-          {canAccessPage('active-bonuses') && <BonusesCard />}
+          {canAccessPage('connection-history') && <ConnectionCard />}
         </div>
+        <p className="mt-6 text-center text-sm text-neutral-500">
+          Questions or trouble?{' '}
+          <a href={SERVER_LINKS.discordUrl} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:text-blue-300 font-semibold">
+            Join the Infinite Leaftide Discord
+          </a>
+        </p>
       </div>
     </div>
   )

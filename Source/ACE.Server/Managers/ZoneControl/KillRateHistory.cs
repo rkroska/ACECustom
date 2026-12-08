@@ -132,6 +132,24 @@ namespace ACE.Server.Managers.ZoneControl
         /// empty report; an hourly one (KillRateTracker.Report) shows this run's hours from memory and flags HistoryUnavailable.
         /// </summary>
         public static List<KillRateStore.HourRecord> Load(long fromHour, long toHour)
+            => Read(fromHour, toHour, null);
+
+        /// <summary>
+        /// <see cref="Load"/> for some characters only (a player's own, on the portal dashboard). No characters means no rows:
+        /// it never falls back to everyone's.
+        /// </summary>
+        public static List<KillRateStore.HourRecord> LoadFor(long fromHour, long toHour, IReadOnlyCollection<uint> characterIds)
+        {
+            if (characterIds == null || characterIds.Count == 0)
+                return new List<KillRateStore.HourRecord>();
+            return Read(fromHour, toHour, characterIds);
+        }
+
+        /// <summary>The SQL condition limiting a read to <paramref name="count"/> characters, as parameters @c0, @c1 and so on.</summary>
+        internal static string CharacterFilter(int count)
+            => $" AND character_id IN ({string.Join(", ", Enumerable.Range(0, count).Select(i => $"@c{i}"))})";
+
+        private static List<KillRateStore.HourRecord> Read(long fromHour, long toHour, IReadOnlyCollection<uint> characterIds)
         {
             EnsureSchema();
             using var ctx = new ShardDbContext();
@@ -142,6 +160,13 @@ namespace ACE.Server.Managers.ZoneControl
                 FROM `{Table}` WHERE hour_utc BETWEEN @from AND @to";
             AddParam(cmd, "@from", KillRateStore.HourStartUtc(fromHour));
             AddParam(cmd, "@to", KillRateStore.HourStartUtc(toHour));
+            if (characterIds != null)
+            {
+                cmd.CommandText += CharacterFilter(characterIds.Count);
+                var i = 0;
+                foreach (var id in characterIds)
+                    AddParam(cmd, $"@c{i++}", id);
+            }
 
             var list = new List<KillRateStore.HourRecord>();
             using var r = cmd.ExecuteReader();
