@@ -70,7 +70,7 @@ Not checked:
 2. **Accounts.** The page says an account is created the first time you log in. That is true of the local configuration; production was not checked.
 3. **DAT files.** The page assumes stock End of Retail DATs and no custom download.
 4. **Plugin and macro rules.** The page only says to ask in Discord. Add your rules if you have them.
-5. **Downloads.** Client and DAT downloads send people to the emulator.ac guide, because the old Turbine installer link is dead.
+5. **Downloads.** The page has direct buttons for the game installer (Archive.org) and the End of Retail files (MEGA), the links emulator.ac publishes. Those are third-party copies of the game files, and if either moves the page needs a new link.
 6. **Server address.** `infiniteleaftide.online`, port `9000`, taken from your ThwargLauncher server list.
 7. **Approved clients.** The page lists ThwargLauncher + Decal, Rynth, AC:Unreal, Vitaeum and ACGodot. Nobody has walked through the last four on this server for this page, and some of their server field names were not documented. ACGodot's install steps and game-file needs are only in the README inside its zip, which was not downloaded.
 8. **Public server list.** ThwargLauncher's list shows InfiniteLeaftide as `game.infiniteleaftide.online:9000` (same machine as the page's address), with Discord `discord.gg/KtNxP8CaZt` and status Development. Check that entry is how you want it, since the classic steps now send players to it.

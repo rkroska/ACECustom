@@ -108,6 +108,14 @@ export default function HowToPlay() {
                       ))}
                     </dl>
                   )}
+                  {step.downloads?.map(d => (
+                    <div key={d.url} className="space-y-1">
+                      <ExternalButton href={d.url} className="bg-blue-600 hover:bg-blue-500 text-white">
+                        <Download className="w-4 h-4 shrink-0" /> {d.label}
+                      </ExternalButton>
+                      <p className="text-xs text-neutral-500">{d.host}</p>
+                    </div>
+                  ))}
                   {step.links?.map(l => <OutLink key={l.label} href={l.url}>{l.label}</OutLink>)}
                 </div>
               </li>

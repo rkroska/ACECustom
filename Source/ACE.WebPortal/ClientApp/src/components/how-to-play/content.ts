@@ -39,6 +39,25 @@ const LINKS = {
   directXFix: 'https://emulator.ac/how-do-players-fix-the-directx-error/',
 }
 
+export interface FileDownload {
+  label: string
+  url: string
+  /** Who serves the file, and anything worth knowing before clicking. */
+  host: string
+}
+
+// The two game downloads, as published on emulator.ac/how-to-play/. If one stops working, take the new link from there.
+const GAME_INSTALLER: FileDownload = {
+  label: 'Download the original game installer',
+  url: 'https://web.archive.org/web/20201121104423/http://content.turbine.com/sites/clientdl/ac1/ac1install.exe',
+  host: "About 600 MB, from Archive.org's saved copy of Turbine's installer.",
+}
+const END_OF_RETAIL_FILES: FileDownload = {
+  label: 'Download the End of Retail data files',
+  url: 'https://mega.nz/#!Q98n0BiR!p5IugPS8ZkQ7uX2A_LdN3Un2_wMX4gZBHowgs1Qomng',
+  host: 'About 500 MB, from MEGA. Opens the MEGA page; choose Download there.',
+}
+
 /** The invite shown on thwargle.com and thwargle.com/unreal/. */
 const THWARGLE_DISCORD = { name: "Thwargle's Discord", url: 'https://discord.gg/Jb7r59GCjS' }
 
@@ -57,6 +76,8 @@ export interface Step {
   text: string
   /** Name and value pairs to type into the client. */
   settings?: [string, string][]
+  /** Files to fetch, shown as buttons. */
+  downloads?: FileDownload[]
   links?: Link[]
 }
 
@@ -103,14 +124,16 @@ export interface GameClient {
 // The classic client and AC:Unreal both start from an installed game with the End of Retail files.
 const GAME_FILE_STEPS: Step[] = [
   {
-    title: "Install the Asheron's Call client",
-    text: 'Download the installer from the ACEmulator guide and keep the default install folder. Use its **Archive.org** link; the other installer links there did not work when we last checked.',
-    links: [{ label: 'Client download and guide (emulator.ac)', url: LINKS.emulatorGuide }],
+    title: "Install the original Asheron's Call game",
+    text: 'Download the installer, run it and keep the default install folder.',
+    downloads: [GAME_INSTALLER],
+    links: [{ label: 'Step-by-step guide (emulator.ac)', url: LINKS.emulatorGuide }],
   },
   {
     title: 'Add the End of Retail data files',
-    text: "From the same guide, download the End of Retail files and copy all of them into your Asheron's Call folder (usually `C:\\Turbine\\Asheron's Call`), replacing the old ones. They are named like `client_portal.dat` and `client_cell_1.dat`.",
-    links: [{ label: 'End of Retail files (emulator.ac)', url: LINKS.emulatorGuide }],
+    text: "Download them and copy all of the files inside into your Asheron's Call folder (usually `C:\\Turbine\\Asheron's Call`), replacing the old ones. They are named like `client_portal.dat` and `client_cell_1.dat`.",
+    downloads: [END_OF_RETAIL_FILES],
+    links: [{ label: 'Step-by-step guide (emulator.ac)', url: LINKS.emulatorGuide }],
   },
 ]
 
@@ -268,8 +291,9 @@ export const CLIENTS: GameClient[] = [
       {
         title: 'Get the End of Retail data files',
         text: 'Download them and put the three DAT files in a folder of your choice. You will point Vitaeum at that folder.',
+        downloads: [END_OF_RETAIL_FILES],
         links: [
-          { label: 'End of Retail files (emulator.ac)', url: LINKS.emulatorGuide },
+          { label: 'Step-by-step guide (emulator.ac)', url: LINKS.emulatorGuide },
           { label: "Vitaeum's own site", url: LINKS.vitaeum },
         ],
       },
@@ -314,6 +338,12 @@ export const CLIENTS: GameClient[] = [
       "The game's data files are very likely needed; the download page does not say.",
     ],
     steps: [
+      {
+        title: 'Get the End of Retail data files',
+        text: "ACGodot's page does not say, but you will very likely need these. Its README should say where they go.",
+        downloads: [END_OF_RETAIL_FILES],
+        links: [{ label: 'Step-by-step guide (emulator.ac)', url: LINKS.emulatorGuide }],
+      },
       {
         title: 'Download the client for your system',
         text: 'Take the client zip from the Windows or Linux folder, and read the README inside it. It holds the install steps.',
