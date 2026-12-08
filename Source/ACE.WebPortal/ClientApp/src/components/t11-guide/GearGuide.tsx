@@ -414,7 +414,11 @@ function Bounties({ data, tier }: { data: GearData; tier: number }) {
       <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">Bounties that drop in T{tier}</h3>
       {here.length === 0 ? <p className="text-neutral-400">None drop in T{tier} right now.</p> : (
         <Rows head={['Bounty', 'Task', 'Reward', 'Drops in']}
-          rows={here.map(x => row(x, x.tierOfDrop ? `T${tier}` : `T${x.tiers[0]}`, tierSpan(x.tiers), `t${x.tierOfDrop ? tier : x.tiers[0]}`))} />
+          rows={here.map(x => {
+            // kills in the bounty's tier or any higher one count (T25 has none above)
+            const t = x.tierOfDrop ? tier : x.tiers[0]
+            return row(x, t >= 25 ? `T${t}` : `T${t} or higher`, tierSpan(x.tiers), `t${t}`)
+          })} />
       )}
       {regional.length > 0 && (
         <>
