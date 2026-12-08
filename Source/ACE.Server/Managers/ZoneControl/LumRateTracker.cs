@@ -228,6 +228,10 @@ CREATE TABLE IF NOT EXISTS `lum_rate_hour` (
                 var con = ctx.Database.GetDbConnection();
                 if (con.State != ConnectionState.Open)
                     con.Open();
+                // Looked up first: a login without CREATE (SQL file run by hand) is then never asked for it.
+                if (!schemaReady)
+                    using (var find = Command(con, "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'lum_rate_hour'"))
+                        schemaReady = Convert.ToInt64(find.ExecuteScalar()) > 0;
                 if (!schemaReady)
                 {
                     try
@@ -238,8 +242,7 @@ CREATE TABLE IF NOT EXISTS `lum_rate_hour` (
                     }
                     catch (Exception ex)
                     {
-                        // It needs CREATE permission even when the table is there (made from the SQL file), so go on:
-                        // the query that follows fails if the table really is missing.
+                        // The query that follows fails while the table is missing.
                         if (!createWarned)
                             LogManager.GetLogger(typeof(LumRateTracker)).Warn($"[LumRate] could not create the table: {ex.Message}");
                         createWarned = true;

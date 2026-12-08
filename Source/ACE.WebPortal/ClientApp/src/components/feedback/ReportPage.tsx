@@ -34,6 +34,8 @@ export default function ReportPage() {
 
   // Only the newest request may fill the list.
   const latest = useRef(0)
+  // Replies opened on this page, so a list asked for earlier cannot hide one again.
+  const opened = useRef(new Map<number, string>())
   const load = useCallback(() => {
     const request = ++latest.current
     setLoadError(null)
@@ -41,9 +43,10 @@ export default function ReportPage() {
       // Reports with a reply still to open come first. Sorted here, so opening one does not move it away.
       .then(r => {
         if (request !== latest.current) return
-        setMine(r
-          ? { ...r, reports: [...r.reports].sort((a, b) => Number(b.replyUnread ?? false) - Number(a.replyUnread ?? false)) }
-          : { reports: [], characters: [] })
+        const reports = (r?.reports ?? [])
+          .map(x => x.reply && opened.current.get(x.id) === x.reply ? { ...x, replyUnread: false } : x)
+          .sort((a, b) => Number(b.replyUnread ?? false) - Number(a.replyUnread ?? false))
+        setMine({ characters: r?.characters ?? [], reports })
       })
       .catch((e: Error) => { if (request === latest.current) setLoadError(e.message) })
   }, [])
@@ -52,6 +55,7 @@ export default function ReportPage() {
   const refreshUnread = useUnreadReplies(s => s.refresh)
   // Opening a reply shows it and clears its marker; if that cannot be saved the marker simply comes back later.
   const openReply = (id: number, reply: string) => {
+    opened.current.set(id, reply)
     setMine(m => m && { ...m, reports: m.reports.map(r => r.id === id ? { ...r, replyUnread: false } : r) })
     api.post<{ saved: boolean }>(`/api/feedback/mine/${id}/read`, { reply })
       .then(r => {

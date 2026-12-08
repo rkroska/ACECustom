@@ -44,8 +44,10 @@ namespace ACE.Server.Web
         int CountWithStatus(string status);
         /// <summary>How many of the account's reports have a reply it has not opened.</summary>
         int CountUnreadReplies(uint accountId);
-        /// <summary>Marks the reply as opened, if the report is that account's. Changes nothing else.</summary>
-        /// <summary>Clears the marker only while the reply is still <paramref name="reply"/>. False when it is not.</summary>
+        /// <summary>
+        /// Marks the reply as opened, if the report is that account's and its reply is still <paramref name="reply"/>.
+        /// False when it is not. Changes nothing else.
+        /// </summary>
         bool MarkReplyRead(uint accountId, int id, string reply);
         /// <summary>The titles of the account's reports with an unopened reply, newest first.</summary>
         List<string> UnreadReplyTitles(uint accountId);
@@ -120,7 +122,7 @@ namespace ACE.Server.Web
 
             // Only a portal path is kept; anything else (a full address, script) is dropped, not refused.
             var page = Clean(input.Page, multiline: false);
-            if (page.Length == 0 || page.Length > MaxPage || page[0] != '/')
+            if (page.Length == 0 || page.Length > MaxPage || page[0] != '/' || page.StartsWith("//"))
                 page = null;
 
             PortalFeedbackReport report;
@@ -366,8 +368,12 @@ namespace ACE.Server.Web
             public bool MarkReplyRead(uint accountId, int id, string reply)
             {
                 using var context = Open();
-                return context.PortalFeedbackReport.Where(r => r.Id == id && r.AccountId == accountId && r.Reply == reply)
-                    .ExecuteUpdate(s => s.SetProperty(r => r.ReplyUnread, false)) > 0;
+                var report = context.PortalFeedbackReport.Where(r => r.Id == id && r.AccountId == accountId);
+                // Compared here: the column's collation would call a change of case or accents the same text.
+                if (reply == null || !string.Equals(report.Select(r => r.Reply).FirstOrDefault(), reply, StringComparison.Ordinal))
+                    return false;
+                report.ExecuteUpdate(s => s.SetProperty(r => r.ReplyUnread, false));
+                return true;
             }
 
             public List<string> UnreadReplyTitles(uint accountId)
