@@ -2,6 +2,7 @@ import {
   LucideIcon,
   User,
   Rocket,
+  LayoutDashboard,
   Users,
   Globe,
   Swords,
@@ -60,6 +61,7 @@ export const PLAYER_MENUS: { id: PlayerMenuId; label: string }[] = [
 ]
 
 export const PORTAL_ROUTES: PortalRouteDefinition[] = [
+  { key: 'dashboard', path: '/dashboard', label: 'Dashboard', section: 'Player', icon: LayoutDashboard, menu: 'start' },
   { key: 'how-to-play', path: '/how-to-play', label: 'How to Play', section: 'Player', icon: Rocket, menu: 'start' },
   { key: 'characters', path: '/characters', label: 'Characters', icon: User, menu: 'account' },
   { key: 'beyond-retail', path: '/beyond-retail', label: 'Beyond Retail', section: 'Player', icon: Sparkles, menu: 'start' },
