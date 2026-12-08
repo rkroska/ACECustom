@@ -41,7 +41,7 @@ export default function HowToPlay() {
         </header>
 
         <Section title="1. Choose your client">
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-3">
             {CLIENTS.map(c => (
               <button
                 key={c.id}
@@ -80,6 +80,10 @@ export default function HowToPlay() {
               <p className="text-xs text-neutral-500">For help with the client itself. For anything about our server, use our Discord above.</p>
             )}
           </div>
+
+          {client.note && (
+            <p className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-amber-200">{client.note}</p>
+          )}
 
           <ol className="space-y-3">
             {client.steps.map((step, i) => (

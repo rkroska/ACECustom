@@ -14,9 +14,9 @@ Branch `feature/portal-howto-mobile` (local only, not pushed). Client-side chang
 
 ### How to Play page (`#/how-to-play`, open to everyone)
 
-Server address and port (with copy buttons) and the server's Discord at the top, then a client picker. Each client shows where to get it, its own Discord, its setup steps, and its plugins and problems if it has any. Two clients so far: the classic client (ThwargLauncher, optional Decal) and AC:Unreal. `#/how-to-play?client=unreal` links straight to one. It is linked from the menu, the login page and Beyond Retail.
+Server address and port (with copy buttons) and the server's Discord at the top, then a client picker. Each client shows where to get it, its own Discord, its setup steps, and its plugins and problems if it has any. Three clients: the classic client (ThwargLauncher, optional Decal), AC:Unreal and Vitaeum. `#/how-to-play?client=unreal` links straight to one. It is linked from the menu, the login page and Beyond Retail.
 
-Both client Discord buttons point to Thwargle's invite (`discord.gg/Jb7r59GCjS`), as shown on thwargle.com and thwargle.com/unreal/.
+Client Discords come from each project's own pages: Thwargle's (`discord.gg/Jb7r59GCjS`, thwargle.com and thwargle.com/unreal/) for the classic client and AC:Unreal, and Vitaeum's (`discord.gg/VpnYCsGZr6`, its site and README). AC:Unreal and Vitaeum carry a note that we have not walked through their steps.
 
 To add a client, add an entry to `CLIENTS` in `components/how-to-play/content.ts`. Changing the text needs a portal rebuild.
 
@@ -72,7 +72,8 @@ Not checked:
 4. **Plugin and macro rules.** The page only says to ask in Discord. Add your rules if you have them.
 5. **Downloads.** Client and DAT downloads send people to the emulator.ac guide, because the old Turbine installer link is dead.
 6. **Server address.** `infiniteleaftide.online`, port `9000`, taken from your ThwargLauncher server list.
-7. **Approved clients.** The page lists the classic client and AC:Unreal. Which clients you approve is your call. Nobody has tried AC:Unreal against this server yet.
+7. **Approved clients.** The page lists the classic client, AC:Unreal and Vitaeum. Nobody has tried AC:Unreal or Vitaeum against this server yet. Vitaeum's server and account field names were not documented on its pages.
+8. **Public server list.** ThwargLauncher's list shows InfiniteLeaftide as `game.infiniteleaftide.online:9000` (same machine as the page's address), with Discord `discord.gg/KtNxP8CaZt` and status Development. Check that entry is how you want it, since the classic steps now send players to it.
 
 ## Merging with other portal work
 

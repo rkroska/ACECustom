@@ -21,6 +21,9 @@ const LINKS = {
   thwargLauncher: 'https://thwargle.com/',
   /** AC:Unreal's own page. Link the page, not a file: its download addresses change with every version. */
   acUnreal: 'https://thwargle.com/unreal/',
+  vitaeum: 'https://crimsonmage.github.io/Vitaeum_AC/',
+  /** Link the releases page, not a file: file names carry the version. */
+  vitaeumReleases: 'https://github.com/CrimsonMage/Vitaeum_AC/releases',
   decalInstaller: 'https://www.decaldev.com/releases/2983/Decal.msi',
   decal: 'https://www.decaldev.com/',
   vcRuntime: 'https://aka.ms/vs/17/release/vc_redist.x86.exe',
@@ -32,6 +35,11 @@ const LINKS = {
 
 /** The invite shown on thwargle.com and thwargle.com/unreal/. */
 const THWARGLE_DISCORD = { name: "Thwargle's Discord", url: 'https://discord.gg/Jb7r59GCjS' }
+
+/** The invite shown on Vitaeum's own site and README. */
+const VITAEUM_DISCORD = { name: "Vitaeum's Discord", url: 'https://discord.gg/VpnYCsGZr6' }
+
+const UNTESTED_NOTE = "These steps come from the client's own pages. We have not walked through them on this server yet, so some labels may differ."
 
 export interface Link {
   label: string
@@ -65,6 +73,8 @@ export interface GameClient {
   /** One line under the name on the picker. */
   tagline: string
   about: string
+  /** A caution shown above the steps, for example when we have not tried them ourselves. */
+  note?: string
   download: Link
   /** The client's own community, only if its own website links to it. */
   discord?: { name: string; url: string }
@@ -75,7 +85,7 @@ export interface GameClient {
   problems?: Problem[]
 }
 
-// Both clients read the same game files, so both start with these two steps.
+// The classic client and AC:Unreal both start from an installed game with the End of Retail files.
 const GAME_FILE_STEPS: Step[] = [
   {
     title: "Install the Asheron's Call client",
@@ -112,16 +122,12 @@ export const CLIENTS: GameClient[] = [
         links: [{ label: 'Download ThwargLauncher (thwargle.com)', url: LINKS.thwargLauncher }],
       },
       {
-        title: 'Optional: install Decal',
-        text: 'Only needed for plugins. Install the Visual C++ runtime first, then Decal, both to their default folders. Open Decal and let it update, then choose **Add**, **Browse** and pick `ThwargFilter.dll` from your ThwargLauncher folder.',
-        links: [
-          { label: 'Visual C++ runtime, x86 (Microsoft)', url: LINKS.vcRuntime },
-          { label: 'Decal 2.9.8.3 installer (decaldev.com)', url: LINKS.decalInstaller },
-        ],
+        title: 'Pick the server, log in and launch',
+        text: `Click **Browse Servers** and select **InfiniteLeaftide**. Enter an account name and password, press **Launch**, then create a character. ${ACCOUNT_TEXT}`,
       },
       {
-        title: 'Add the server in ThwargLauncher',
-        text: 'Add a new server with these settings:',
+        title: 'Optional: Decal, for plugins and advanced mode',
+        text: "Skip this if you do not want plugins. Install the Visual C++ runtime first, then Decal, both to their default folders. Open Decal and let it update, then choose **Add**, **Browse** and pick `ThwargFilter.dll` from your ThwargLauncher folder. In ThwargLauncher's advanced mode you can also add the server by hand:",
         settings: [
           ['Name', SERVER.name],
           ['Address', ADDRESS],
@@ -129,10 +135,10 @@ export const CLIENTS: GameClient[] = [
           ['Read-only DATs', 'Off'],
           ['Secure logon', 'Off'],
         ],
-      },
-      {
-        title: 'Add your account and launch',
-        text: `Add an account in the launcher. ${ACCOUNT_TEXT} Tick your account and the server, press **Launch**, then create a character.`,
+        links: [
+          { label: 'Visual C++ runtime, x86 (Microsoft)', url: LINKS.vcRuntime },
+          { label: 'Decal 2.9.8.3 installer (decaldev.com)', url: LINKS.decalInstaller },
+        ],
       },
     ],
     plugins: [
@@ -160,6 +166,7 @@ export const CLIENTS: GameClient[] = [
     about: 'A new community client built in Unreal Engine. It is a preview that is still being developed, so expect bugs. It does not need ThwargLauncher, Decal or Unreal Engine.',
     download: { label: 'Get AC:Unreal', url: LINKS.acUnreal },
     discord: THWARGLE_DISCORD,
+    note: UNTESTED_NOTE,
     needs: [
       '64-bit Windows 10 or 11 with DirectX 11.',
       "The Asheron's Call client with the End of Retail data files.",
@@ -183,6 +190,55 @@ export const CLIENTS: GameClient[] = [
       {
         title: 'Add your account and launch',
         text: `${ACCOUNT_TEXT} Press **Launch**, then create a character. Later versions install from **Updates** on the same screen.`,
+      },
+    ],
+  },
+  {
+    id: 'vitaeum',
+    name: 'Vitaeum',
+    tagline: 'A new client for Windows, Linux and macOS. Still in development.',
+    about: "A new client, written from scratch in Rust, for Windows, Linux and macOS. It is still in development, so expect bugs. It uses the game's data files but does not need the original client or Decal.",
+    note: UNTESTED_NOTE,
+    download: { label: 'Get Vitaeum', url: LINKS.vitaeumReleases },
+    discord: VITAEUM_DISCORD,
+    needs: [
+      '64-bit Windows, 64-bit Linux, or macOS.',
+      'Graphics from about Intel HD 4000 or GeForce 400-series upwards.',
+      'The End of Retail data files.',
+    ],
+    steps: [
+      {
+        title: 'Get the End of Retail data files',
+        text: 'Download them and put the three DAT files in a folder of your choice. You will point Vitaeum at that folder.',
+        links: [
+          { label: 'End of Retail files (emulator.ac)', url: LINKS.emulatorGuide },
+          { label: "Vitaeum's own site", url: LINKS.vitaeum },
+        ],
+      },
+      {
+        title: 'Install the Vitaeum Launcher',
+        text: 'Take the file for your system from the releases page: the `.exe` on Windows, the `.AppImage` or `.tar.gz` on Linux, the `.dmg` on macOS. It installs and updates the client. The Windows build is not signed, so Windows may warn about an unknown publisher. On macOS, try to open it once, then use **System Settings > Privacy & Security > Open Anyway**.',
+        links: [{ label: 'Vitaeum releases (GitHub)', url: LINKS.vitaeumReleases }],
+      },
+      {
+        title: 'Add the server',
+        text: 'On the **Servers** page choose **Add custom server** and enter these details. You can also look for us in its server list.',
+        settings: [
+          ['Name', SERVER.name],
+          ['Address', SERVER.host],
+          ['Port', SERVER.port],
+          ['Server type', SERVER.emulator],
+        ],
+      },
+      {
+        title: 'Add your account and play',
+        text: `${ACCOUNT_TEXT} Press **Play**, then create a character.`,
+      },
+    ],
+    problems: [
+      {
+        question: 'My antivirus blocks Vitaeum (Windows error 225)',
+        answer: 'The launcher explains how to allow it. If you are unsure whether to, ask in the Discord first.',
       },
     ],
   },
