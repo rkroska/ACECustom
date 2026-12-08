@@ -122,7 +122,7 @@ function Report({ report, saved }: { report: FeedbackReport; saved: () => void }
         <p className="text-sm text-neutral-300 whitespace-pre-wrap break-words">{report.description}</p>
         <p className="text-xs text-neutral-400">
           Your reply is shown to the player on the website, on their Report a bug page, with a marker until they open it.
-          No Discord or in-game message is sent.
+          They also get a short in-game notice (not your text): at once if online, and at each login until they open it.
         </p>
         <textarea
           aria-label="Reply to the player"

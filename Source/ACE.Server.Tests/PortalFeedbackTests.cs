@@ -35,6 +35,8 @@ namespace ACE.Server.Tests
             public void Update(PortalFeedbackReport report) { }
             public int CountWithStatus(string status) => Rows.Count(r => r.Status == status);
             public int CountUnreadReplies(uint accountId) => Rows.Count(r => r.AccountId == accountId && r.ReplyUnread);
+            public List<string> UnreadReplyTitles(uint accountId) =>
+                Rows.Where(r => r.AccountId == accountId && r.ReplyUnread).OrderByDescending(r => r.Id).Select(r => r.Title).ToList();
             public void MarkReplyRead(uint accountId, int id)
             {
                 var row = Rows.FirstOrDefault(r => r.Id == id && r.AccountId == accountId);
@@ -209,6 +211,43 @@ namespace ACE.Server.Tests
             Assert.IsFalse(text.Contains("]("), "no masked links");
             Assert.IsFalse(text.Contains(" **now**"), "formatting is escaped");
             Assert.IsTrue(text.Length < 1000);
+        }
+
+        [TestMethod]
+        public void Reply_TellsTheSenderOnlyWhenTheReplyIsNew_AndSurvivesAFailure()
+        {
+            var told = new List<(uint, string)>();
+            feedback = new PortalFeedback(storage, () => time, onReply: r =>
+            {
+                told.Add((r.AccountId, r.Title));
+                throw new InvalidOperationException("world not running");
+            });
+            Send(Input(), account: 7);
+
+            Assert.AreEqual(FeedbackResult.Saved, feedback.Respond(1, "Looking", null, "staff", out _));
+            Assert.AreEqual(0, told.Count, "a status change alone says nothing");
+            Assert.AreEqual(FeedbackResult.Saved, feedback.Respond(1, "Looking", "On it.", "staff", out _));
+            feedback.Respond(1, "Fixed", "On it.", "staff", out _);
+            feedback.Respond(1, "Fixed", "", "staff", out _);
+
+            Assert.AreEqual((7u, "Door stuck"), told.Single());
+        }
+
+        [TestMethod]
+        public void InGameNotice_IsPlainAsciiAndNeverTheReply()
+        {
+            Assert.AreEqual("Staff replied to your report \"Door stuck\". Read it on the website under Report a bug.",
+                PortalFeedbackNotices.Text(new[] { "Door stuck" }));
+
+            var hostile = PortalFeedbackNotices.Text(new[] { "a\r\nb \u2014 \"c\" <Tell:IIDString:1:x>d\t" + new string('z', 200) });
+            Assert.IsTrue(hostile.All(ch => ch >= ' ' && ch <= '~'), hostile);
+            Assert.IsFalse(hostile.Contains('<'));
+            StringAssert.Contains(hostile, "a b 'c' Tell:IIDString:1:xd z");
+            StringAssert.Contains(hostile, "...\". Read it");
+            Assert.IsTrue(hostile.Length < 160);
+
+            StringAssert.StartsWith(PortalFeedbackNotices.Text(new[] { "\u00e9\u00e8" }), "Staff replied to your report. ");
+            StringAssert.StartsWith(PortalFeedbackNotices.Text(new[] { "one", "two" }), "Staff replied to 2 of your reports.");
         }
 
         [TestMethod]

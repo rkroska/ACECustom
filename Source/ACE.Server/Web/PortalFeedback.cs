@@ -45,6 +45,8 @@ namespace ACE.Server.Web
         int CountUnreadReplies(uint accountId);
         /// <summary>Marks the reply as opened, if the report is that account's. Changes nothing else.</summary>
         void MarkReplyRead(uint accountId, int id);
+        /// <summary>The titles of the account's reports with an unopened reply, newest first.</summary>
+        List<string> UnreadReplyTitles(uint accountId);
     }
 
     /// <summary>
@@ -70,17 +72,21 @@ namespace ACE.Server.Web
         public const int DiscordExcerpt = 300;
 
         public static PortalFeedback Instance { get; internal set; } =
-            new PortalFeedback(new DatabaseStorage(), onSaved: PostToDiscord);
+            new PortalFeedback(new DatabaseStorage(), onSaved: PostToDiscord,
+                onReply: r => PortalFeedbackNotices.ReplySaved(r.AccountId, r.Title));
 
         private static readonly log4net.ILog serviceLog = log4net.LogManager.GetLogger(typeof(PortalFeedback));
 
         private readonly IFeedbackStorage storage;
         private readonly Func<DateTime> now;
         private readonly Action<PortalFeedbackReport> onSaved;
+        private readonly Action<PortalFeedbackReport> onReply;
         private readonly object gate = new object();
 
-        public PortalFeedback(IFeedbackStorage storage, Func<DateTime> now = null, Action<PortalFeedbackReport> onSaved = null)
+        public PortalFeedback(IFeedbackStorage storage, Func<DateTime> now = null, Action<PortalFeedbackReport> onSaved = null,
+            Action<PortalFeedbackReport> onReply = null)
         {
+            this.onReply = onReply;
             this.onSaved = onSaved;
             this.storage = storage;
             this.now = now ?? (() => DateTime.UtcNow);
@@ -199,6 +205,8 @@ namespace ACE.Server.Web
 
         public void MarkReplyRead(uint accountId, int id) => storage.MarkReplyRead(accountId, id);
 
+        public List<string> UnreadReplyTitles(uint accountId) => storage.UnreadReplyTitles(accountId);
+
         public List<PortalFeedbackReport> Mine(uint accountId) => storage.ForAccount(accountId, MineShown);
 
         /// <summary>The staff list. An empty or unknown filter matches everything.</summary>
@@ -223,15 +231,28 @@ namespace ACE.Server.Web
                 return FeedbackResult.NotFound;
             }
             report.Status = next;
+            var newReply = text.Length > 0 && text != report.Reply;
             // Only a new or changed reply is news to the player; a status change alone leaves the marker as it was.
             if (text.Length == 0)
                 report.ReplyUnread = false;
-            else if (text != report.Reply)
+            else if (newReply)
                 report.ReplyUnread = true;
             report.Reply = text.Length == 0 ? null : text;
             report.UpdatedBy = staffName?.Length > 64 ? staffName.Substring(0, 64) : staffName;
             report.UpdatedAt = now();
             storage.Update(report);
+
+            if (newReply)
+            {
+                try
+                {
+                    onReply?.Invoke(report);
+                }
+                catch (Exception ex)
+                {
+                    serviceLog.Warn($"[FEEDBACK] Could not tell the player about the reply to report {report.Id}: {ex.Message}");
+                }
+            }
             return FeedbackResult.Saved;
         }
 
@@ -324,6 +345,13 @@ namespace ACE.Server.Web
                 using var context = Open();
                 context.PortalFeedbackReport.Where(r => r.Id == id && r.AccountId == accountId)
                     .ExecuteUpdate(s => s.SetProperty(r => r.ReplyUnread, false));
+            }
+
+            public List<string> UnreadReplyTitles(uint accountId)
+            {
+                using var context = Open();
+                return context.PortalFeedbackReport.Where(r => r.AccountId == accountId && r.ReplyUnread)
+                    .OrderByDescending(r => r.Id).Select(r => r.Title).ToList();
             }
 
             private AuthDbContext Open()
