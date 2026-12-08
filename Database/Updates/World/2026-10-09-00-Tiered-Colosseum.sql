@@ -7,7 +7,7 @@
 --   78780801  tiered-colosseum-ticket       "Tiered Colosseum Ticket": clone of Colosseum Ticket 34449
 --   78780802  tiered-colosseum-ticket-seller "Tiered Colosseum Ticket Seller": clone of 34442, new emotes (100 x Trade Note 20630 -> 1 ticket)
 --   78780803  tiered-colosseum-exit        "Tou Tou": exit portal to cell 0xF659000B (variation filled in by the server: the tier of the copy the player leaves)
---   78780811..78780815  tiered-colosseum-entry-t11 .. -t15  "Tiered Colosseum": entry portals, variation = tier,
+--   78780811..78780815  tiered-colosseum-entry-t11 .. -t15  "T11 Colosseum" .. "T15 Colosseum": entry portals, variation = tier,
 --                 gates: creature augs >= 4000..6000, item augs >= 2000..4000 (T11..T15)
 --   quest rows: TieredColoRooms, TieredColoTopTier, TieredColoRun, TieredColoClaim, TieredColoClaimTier,
 --               TieredColoPayTimer
@@ -574,7 +574,7 @@ INSERT INTO `weenie_properties_string` (`object_Id`, `type`, `value`)
 INSERT INTO `weenie_properties_d_i_d` (`object_Id`, `type`, `value`)
   SELECT 78780811, `type`, `value` FROM `weenie_properties_d_i_d` WHERE `object_Id` = 777705100;
 
-UPDATE `weenie_properties_string` SET `value` = 'Tiered Colosseum' WHERE `object_Id` = 78780811 AND `type` = 1;
+UPDATE `weenie_properties_string` SET `value` = 'T11 Colosseum' WHERE `object_Id` = 78780811 AND `type` = 1;
 INSERT INTO `weenie_properties_int` (`object_Id`, `type`, `value`) VALUES
   (78780811, 111, 49) /* PortalBitmask: Unrestricted | NoSummon | NoRecall (no tie) */
   , (78780811, 9019, 1) /* PortalReqType = CreatureAug */
@@ -601,7 +601,7 @@ INSERT INTO `weenie_properties_string` (`object_Id`, `type`, `value`)
 INSERT INTO `weenie_properties_d_i_d` (`object_Id`, `type`, `value`)
   SELECT 78780812, `type`, `value` FROM `weenie_properties_d_i_d` WHERE `object_Id` = 777705100;
 
-UPDATE `weenie_properties_string` SET `value` = 'Tiered Colosseum' WHERE `object_Id` = 78780812 AND `type` = 1;
+UPDATE `weenie_properties_string` SET `value` = 'T12 Colosseum' WHERE `object_Id` = 78780812 AND `type` = 1;
 INSERT INTO `weenie_properties_int` (`object_Id`, `type`, `value`) VALUES
   (78780812, 111, 49) /* PortalBitmask: Unrestricted | NoSummon | NoRecall (no tie) */
   , (78780812, 9019, 1) /* PortalReqType = CreatureAug */
@@ -628,7 +628,7 @@ INSERT INTO `weenie_properties_string` (`object_Id`, `type`, `value`)
 INSERT INTO `weenie_properties_d_i_d` (`object_Id`, `type`, `value`)
   SELECT 78780813, `type`, `value` FROM `weenie_properties_d_i_d` WHERE `object_Id` = 777705100;
 
-UPDATE `weenie_properties_string` SET `value` = 'Tiered Colosseum' WHERE `object_Id` = 78780813 AND `type` = 1;
+UPDATE `weenie_properties_string` SET `value` = 'T13 Colosseum' WHERE `object_Id` = 78780813 AND `type` = 1;
 INSERT INTO `weenie_properties_int` (`object_Id`, `type`, `value`) VALUES
   (78780813, 111, 49) /* PortalBitmask: Unrestricted | NoSummon | NoRecall (no tie) */
   , (78780813, 9019, 1) /* PortalReqType = CreatureAug */
@@ -655,7 +655,7 @@ INSERT INTO `weenie_properties_string` (`object_Id`, `type`, `value`)
 INSERT INTO `weenie_properties_d_i_d` (`object_Id`, `type`, `value`)
   SELECT 78780814, `type`, `value` FROM `weenie_properties_d_i_d` WHERE `object_Id` = 777705100;
 
-UPDATE `weenie_properties_string` SET `value` = 'Tiered Colosseum' WHERE `object_Id` = 78780814 AND `type` = 1;
+UPDATE `weenie_properties_string` SET `value` = 'T14 Colosseum' WHERE `object_Id` = 78780814 AND `type` = 1;
 INSERT INTO `weenie_properties_int` (`object_Id`, `type`, `value`) VALUES
   (78780814, 111, 49) /* PortalBitmask: Unrestricted | NoSummon | NoRecall (no tie) */
   , (78780814, 9019, 1) /* PortalReqType = CreatureAug */
@@ -682,7 +682,7 @@ INSERT INTO `weenie_properties_string` (`object_Id`, `type`, `value`)
 INSERT INTO `weenie_properties_d_i_d` (`object_Id`, `type`, `value`)
   SELECT 78780815, `type`, `value` FROM `weenie_properties_d_i_d` WHERE `object_Id` = 777705100;
 
-UPDATE `weenie_properties_string` SET `value` = 'Tiered Colosseum' WHERE `object_Id` = 78780815 AND `type` = 1;
+UPDATE `weenie_properties_string` SET `value` = 'T15 Colosseum' WHERE `object_Id` = 78780815 AND `type` = 1;
 INSERT INTO `weenie_properties_int` (`object_Id`, `type`, `value`) VALUES
   (78780815, 111, 49) /* PortalBitmask: Unrestricted | NoSummon | NoRecall (no tie) */
   , (78780815, 9019, 1) /* PortalReqType = CreatureAug */

@@ -349,7 +349,7 @@ def build_entries():
         drop = dict(PORTAL_DROP)
         drop['int'] = ('type', PORTAL_DROP_INT + [PORTAL_BITMASK_INT])
         clone_props(wcid, RETAIL_PORTAL_TEMPLATE, drop=drop)
-        emit(f"UPDATE `weenie_properties_string` SET `value` = 'Tiered Colosseum' WHERE `object_Id` = {wcid} AND `type` = 1;")
+        emit(f"UPDATE `weenie_properties_string` SET `value` = 'T{tier} Colosseum' WHERE `object_Id` = {wcid} AND `type` = 1;")
         emit('INSERT INTO `weenie_properties_int` (`object_Id`, `type`, `value`) VALUES')
         emit(f'  ({wcid}, 111, {BITMASK_TIER_ENTRY}) /* PortalBitmask: Unrestricted | NoSummon | NoRecall (no tie) */')
         emit(f'  , ({wcid}, 9019, 1) /* PortalReqType = CreatureAug */')
@@ -399,7 +399,7 @@ def main():
 --   {TICKET}  tiered-colosseum-ticket       "Tiered Colosseum Ticket": clone of Colosseum Ticket {RETAIL_TICKET}
 --   {SELLER}  tiered-colosseum-ticket-seller "Tiered Colosseum Ticket Seller": clone of {RETAIL_SELLER}, new emotes (100 x Trade Note {TRADE_NOTE_250K} -> 1 ticket)
 --   {EXIT_PORTAL}  tiered-colosseum-exit        "Tou Tou": exit portal to cell 0xF659000B (variation filled in by the server: the tier of the copy the player leaves)
---   {ENTRY_PORTAL[11]}..{ENTRY_PORTAL[15]}  tiered-colosseum-entry-t11 .. -t15  "Tiered Colosseum": entry portals, variation = tier,
+--   {ENTRY_PORTAL[11]}..{ENTRY_PORTAL[15]}  tiered-colosseum-entry-t11 .. -t15  "T11 Colosseum" .. "T15 Colosseum": entry portals, variation = tier,
 --                 gates: creature augs >= {MIN_WIELD_CREATURE[11]}..{MIN_WIELD_CREATURE[15]}, item augs >= {MIN_WIELD_AUGS[11]}..{MIN_WIELD_AUGS[15]} (T11..T15)
 --   quest rows: {', '.join(n for n, *_ in QUESTS)}
 --
