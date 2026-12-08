@@ -29,6 +29,7 @@
 
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
 
@@ -415,9 +416,12 @@ namespace ACE.Server.Physics
             double L = -.5f * G;
 
             // Quartic Coeffecients
+            // From (H+P*t)^2 + (J+R*t)^2 + (K+Q*t-L*t^2)^2 = S^2*t^2, which matches the vertical velocity rebuilt below
+            // ((K+Q*t-L*t*t)/t). The L terms used to have the opposite sign (as if gravity pointed up), so for targets
+            // moving vertically or far below/above, the chosen arc launched at the wrong speed (e.g. 26 or 33 for 30).
             double c0 = L * L;
-            double c1 = 2 * Q * L;
-            double c2 = Q * Q + 2 * K * L - S * S + P * P + R * R;
+            double c1 = -2 * Q * L;
+            double c2 = Q * Q - 2 * K * L - S * S + P * P + R * R;
             double c3 = 2 * K * Q + 2 * H * P + 2 * J * R;
             double c4 = K * K + H * H + J * J;
 
@@ -425,8 +429,18 @@ namespace ACE.Server.Physics
             double[] times = new double[4];
             int numTimes = SolveQuartic(c0, c1, c2, c3, c4, out times[0], out times[1], out times[2], out times[3]);
 
-            // Sort so faster collision is found first
-            Array.Sort(times);
+            // Only the first numTimes slots are roots. The other slots can be NaN (which Array.Sort puts FIRST, so the old
+            // sort-then-read-numTimes picked NaN and gave a NaN velocity: 2026-11-23, 441 in 20,000 probe shots at targets up
+            // to 60 m/s, ~128 destroyed split arrows a day), or stale values: SolveQuartic's early "return 0" paths leave
+            // resolvent-cubic roots in s0..s2, which are not impact times and would give a velocity of the wrong speed.
+            // Keep only the finite roots SolveQuartic reported, then sort so the faster collision is found first.
+            var realTimes = new List<double>(4);
+            for (int i = 0; i < numTimes && i < times.Length; i++)
+            {
+                if (double.IsFinite(times[i]))
+                    realTimes.Add(times[i]);
+            }
+            realTimes.Sort();
 
             // Plug quartic solutions into base equations
             // There should never be more than 2 positive, real roots.
@@ -434,9 +448,9 @@ namespace ACE.Server.Physics
             int numSolutions = 0;
 
             time = 0.0f;
-            for (int i = 0; i < numTimes && numSolutions < 2; ++i)
+            for (int i = 0; i < realTimes.Count && numSolutions < 2; ++i)
             {
-                double t = times[i];
+                double t = realTimes[i];
                 if (t <= 0)
                     continue;
 

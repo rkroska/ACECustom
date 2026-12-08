@@ -183,6 +183,8 @@ namespace ACE.Server.Web.Controllers
                 MaxActiveSetting = ServerConfig.item_bounty_max_active.Value,
                 MaxActive = ItemBounties.MaxActiveNow,
                 MaxSlots = ItemBounties.MaxSlots,
+                // the steps the ledger grows by (item_bounty_ledger_growth as the server reads it; empty = it doesn't grow)
+                LedgerGrowth = ItemBounties.GrowthSteps,
                 LedgerSetting = ServerConfig.item_bounty_ledger_wcid.Value,
                 LedgerWcid = ledgerWcid,
                 LedgerExists = ledger != null,

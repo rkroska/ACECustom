@@ -57,6 +57,7 @@ namespace ACE.Server.Command.Handlers
                 case ModCommand.Restart:
                     Log($"Restarting {match.Meta.Name}", session);
                     match.Restart();
+                    ReportRefusal(session, match);
                     return;
                 case ModCommand.Toggle:
                     if (match.Status == ModStatus.Inactive || match.Status == ModStatus.Unloaded)
@@ -140,6 +141,13 @@ namespace ACE.Server.Command.Handlers
             match.Meta.Enabled = true;
             match.SaveMetadata();
             match.Enable();
+            ReportRefusal(session, match);
+        }
+
+        private static void ReportRefusal(Session session, ModContainer match)
+        {
+            if (match.EnableRefusal is not null)
+                Log(match.EnableRefusal, session);
         }
 
         private static void Log(string message, Session session)

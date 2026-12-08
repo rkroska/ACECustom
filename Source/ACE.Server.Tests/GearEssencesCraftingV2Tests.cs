@@ -310,7 +310,7 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void BaneNote_AReplacingBagAlwaysWarns_ASingleAddOnlyWhileABaneIsLeft()
         {
-            const string warning = " Each new property has a 33.3% chance to be a bane.";
+            const string warning = " Each new property has a 33.3% chance to be a Jinx.";
             var sword = Sword("-13:500");
             sword.ImbuedEffect = ImbuedEffectType.SlashRending;
             Assert.AreEqual(warning, GearEssences.BaneNoteText(sword, 1.0 / 3.0, replacing: false));
@@ -330,7 +330,7 @@ namespace ACE.Server.Tests
             Assert.AreEqual("", GearEssences.BaneNoteText(sword, 0.0, replacing: true));
             Assert.AreEqual("", GearEssences.BaneNoteText(sword, double.NaN, replacing: true));
             Assert.AreEqual("", GearEssences.BaneNoteText(Helm("28:500"), 1.0 / 3.0, replacing: true));
-            Assert.AreEqual(" Each new property has a 10% chance to be a bane.", GearEssences.BaneNoteText(Sword(""), 0.1, replacing: false));
+            Assert.AreEqual(" Each new property has a 10% chance to be a Jinx.", GearEssences.BaneNoteText(Sword(""), 0.1, replacing: false));
         }
 
         [TestMethod]
@@ -812,15 +812,15 @@ namespace ACE.Server.Tests
             CollectionAssert.AreEqual(new[]
             {
                 "- Scholar: +5% kill XP", "- Fortunate: +10% Salvage Bag drops", "- Chronicler: 48,213 slain",
-                "- Bane, Impoverished: -10% kill XP", "- Bane, Unlucky: -5% Salvage Bag drops",
-                "- Bane, Feeble: -3% damage dealt", "- Bane, Vulnerable: +3% damage taken",
+                "- Jinx, Impoverished: -10% kill XP", "- Jinx, Unlucky: -5% Salvage Bag drops",
+                "- Jinx, Feeble: -3% damage dealt", "- Jinx, Vulnerable: +3% damage taken",
             }, WeaponTraits.AppraisalLines(sword, false, WeaponTraits.Defaults));
 
             // where the weapon's Zone power is off its traits are off too; the kill count is still a fact
             var locked = WeaponTraits.AppraisalLines(sword, true, WeaponTraits.Defaults);
             Assert.AreEqual("- Scholar: +5% kill XP (off here)", locked[0]);
             Assert.AreEqual("- Chronicler: 48,213 slain", locked[2]);
-            Assert.AreEqual("- Bane, Feeble: -3% damage dealt (off here)", locked[5]);
+            Assert.AreEqual("- Jinx, Feeble: -3% damage dealt (off here)", locked[5]);
             // the client draws only plain ASCII
             foreach (var line in locked)
                 Assert.IsFalse(line.Any(c => c > 126 || c < 32), line);

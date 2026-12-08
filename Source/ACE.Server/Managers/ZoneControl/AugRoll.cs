@@ -13,8 +13,11 @@ namespace ACE.Server.Managers.ZoneControl
     /// The kill roll (owner 2026-11-28). T11-T14: replaces the weekly-band aug pool on a tier whose row has RollOdds set.
     /// T15+ (step 2, same night: "Starting at T15 and beyond, we remove the floor"): the same roll replaces the Creature / Item /
     /// Life rewards and the attack-school gains (no 4,000 floor), inside the tier's two weekly kill bands (RollOdds, then
-    /// RollOdds2, then nothing) - the bands keep each tier at 6-8 weeks; a player who skipped buying skills climbs slower while
-    /// the 80% catches those skills up (the owner's penalty), and no spec is locked in.
+    /// RollOdds2) - the bands keep each tier at 6-8 weeks; a player who skipped buying skills climbs slower while
+    /// the 80% catches those skills up (the owner's penalty), and no spec is locked in. Past both bands (owner 2026-12-03: "remove
+    /// the stop on schools only, not the slowdown, just the hard stop") the RollOdds2 roll goes on for the attack skills only -
+    /// a hit that picks Creature / Item / Life is lost, so each skill keeps its band-2 chance and Creature / Item / Life still stop
+    /// (SkillOnlyOddsFor; '/zonecontrol triune skillstop on' or 'rollattack 0' = nothing past the bands, as before).
     ///   - each own-tier kill (top damager, the same kills the pool counts) has a 1 in RollOdds chance to add +1 to ONE of the
     ///     seven augs - no weekly bands, no weekly limit;
     ///   - the pick is weighted to the attack skills (War / Void / Melee / Missile share Config.RollAttackShare, default 80%,
@@ -42,7 +45,7 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>
         /// The odds for the next kill. T11-T14 (<paramref name="noBands"/>): always the row's odds. T15+ (step 2, owner
         /// 2026-11-28): the week's count BEFORE this kill picks the band - the first FloorKph x 168 kills roll at RollOdds, the
-        /// next (CeilingKph - FloorKph) x 168 at RollOdds2, past that nothing (0).
+        /// next (CeilingKph - FloorKph) x 168 at RollOdds2, past that nothing (0; the attack skills go on there at SkillOnlyOddsFor).
         /// </summary>
         public static double OddsFor(TriuneTierRow row, bool noBands, double killsBefore)
         {
@@ -54,6 +57,21 @@ namespace ACE.Server.Managers.ZoneControl
             if (killsBefore < b1)
                 return row.RollOdds;
             return killsBefore < b1 + TriuneEarning.Band2Kills(row) ? row.RollOdds2 : 0;
+        }
+
+        /// <summary>
+        /// T15+ past both weekly bands (owner 2026-12-03): the odds of the skills-only roll for the next kill - the second band's
+        /// odds (RollOdds2) once the week's count BEFORE this kill has passed both bands, where OddsFor gives 0. Only a hit that
+        /// picks an attack skill counts (PickSkillOnly), so each skill keeps its band-2 chance and Creature / Item / Life keep the
+        /// weekly stop. 0 inside the bands, on T11-T14 (<paramref name="noBands"/>), with the roll off or no band-2 odds, with
+        /// 'skillstop on' (Config.SkillsStopWeekly), and with 'rollattack 0': the attack skills then weigh nothing in the pick
+        /// while Creature, Item or Life is open, and with all three full the tier is done (CilDone), so no hit could add.
+        /// </summary>
+        public static double SkillOnlyOddsFor(TriuneEarning.Config cfg, TriuneTierRow row, bool noBands, double killsBefore)
+        {
+            if (noBands || !IsOn(row) || cfg == null || cfg.SkillsStopWeekly || !(cfg.RollAttackShare > 0) || !(row.RollOdds2 >= 1))
+                return 0;
+            return killsBefore >= TriuneEarning.Band1Kills(row) + TriuneEarning.Band2Kills(row) ? row.RollOdds2 : 0;
         }
 
         /// <summary>Does a uniform <paramref name="roll"/> in [0, 1) hit a 1 in <paramref name="odds"/> chance?</summary>
@@ -101,6 +119,37 @@ namespace ACE.Server.Managers.ZoneControl
         }
 
         /// <summary>
+        /// The aug a skills-only hit goes to (past the T15+ week's bands, SkillOnlyOddsFor; and every hit on a tier whose Creature /
+        /// Item / Life earn on a weekly pace of their own, TriuneEarning.CilOnBands): the usual pick over the open augs (Pick), kept
+        /// only when it lands on an attack skill; -1 = lost (a Creature / Item / Life pick, or nothing open). No re-roll onto the
+        /// skills: each open skill keeps exactly the share it has in the full roll.
+        /// </summary>
+        public static int PickSkillOnly(double roll, bool[] open, AugPool.Counter[] counters, double attackShare)
+        {
+            var pick = Pick(roll, open, counters, attackShare);
+            return pick >= 0 && counters[pick].IsSchool ? pick : -1;
+        }
+
+        /// <summary>True when at least one attack skill is still OPEN (under the tier's end).</summary>
+        public static bool AnySchoolOpen(bool[] open, AugPool.Counter[] counters)
+        {
+            for (var i = 0; i < counters.Length; i++)
+                if (open[i] && counters[i].IsSchool)
+                    return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Does the T15+ kill roll still roll past both weekly bands for these augs (owner 2026-12-03)? Only with odds there
+        /// (SkillOnlyOddsFor), the tier not done (Roll stops once Creature / Item / Life are full, CilDone) and an attack skill
+        /// still open (Roll's skills-only check). /aug, the band-end chat line and the client card offer those odds only then.
+        /// Pure; <paramref name="open"/> in the order of <paramref name="counters"/> (OpenMask).
+        /// </summary>
+        public static bool RollsPastBands(TriuneEarning.Config cfg, TriuneTierRow row, bool[] open, AugPool.Counter[] counters)
+            => row != null && SkillOnlyOddsFor(cfg, row, TriuneEarning.IsDripTier(row.Tier), double.PositiveInfinity) >= 1
+                && !CilDone(open, counters) && AnySchoolOpen(open, counters);
+
+        /// <summary>
         /// Which counters are still OPEN: under this tier's end (count below target). Pure; the same order as
         /// <paramref name="counts"/> and <paramref name="targets"/> (AugPool.Counters).
         /// </summary>
@@ -112,11 +161,12 @@ namespace ACE.Server.Managers.ZoneControl
             return open;
         }
 
-        /// <summary>The player's open counters at this tier (each aug's count against AugPool.Target).</summary>
-        public static bool[] OpenMask(Player player, TriuneEarning.Config cfg, int tier)
+        /// <summary>The player's open counters at this tier (each aug's count against AugPool.Target). While gems drop ('gemloot
+        /// on') the count holds the player's own carried gems and this kill's <paramref name="drop"/> so far (AugGems.EarnCounts).</summary>
+        public static bool[] OpenMask(Player player, TriuneEarning.Config cfg, int tier, AugGems.Drop drop = null)
         {
             var counters = AugPool.Counters;
-            return OpenMask(counters.Select(c => c.Power(player)).ToArray(), counters.Select(c => AugPool.Target(cfg, tier, c)).ToArray());
+            return OpenMask(AugGems.EarnCounts(player, cfg, drop), counters.Select(c => AugPool.Target(cfg, tier, c)).ToArray());
         }
 
         /// <summary>
@@ -137,7 +187,7 @@ namespace ACE.Server.Managers.ZoneControl
         /// The tier is done for this player: Creature, Item and Life at its end (CilDone - also true when all seven are). Kills
         /// here then add nothing - no kill roll, no T11-T14 pool share, no T15+ attack-skill gain or gem (owner 2026-11-29).
         /// </summary>
-        public static bool TierDone(Player player, TriuneEarning.Config cfg, int tier) => CilDone(OpenMask(player, cfg, tier), AugPool.Counters);
+        public static bool TierDone(Player player, TriuneEarning.Config cfg, int tier, AugGems.Drop drop = null) => CilDone(OpenMask(player, cfg, tier, drop), AugPool.Counters);
 
         /// <summary>The clock hour (UTC) a moment falls in.</summary>
         public static long HourOf(DateTime utc) => new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc)).ToUnixTimeSeconds() / 3600;
@@ -184,26 +234,39 @@ namespace ACE.Server.Managers.ZoneControl
         // ---- the player (player thread) ---------------------------------------------------------------------------------
 
         /// <summary>One own-tier kill on a roll tier at <paramref name="odds"/> (OddsFor): the hourly cap, the chance, the pick,
-        /// +1 onto the aug and one chat line. Odds below 1 (a T15+ kill past the week's bands) roll nothing.</summary>
-        public static void Roll(Player player, TriuneEarning.Config cfg, int tier, TriuneTierRow row, double odds)
+        /// +1 onto the aug and one chat line. Odds below 1 roll nothing. <paramref name="skillsOnly"/> (a T15+ kill past the week's
+        /// bands, at SkillOnlyOddsFor; or any kill on a tier whose Creature / Item / Life earn on a weekly pace of their own,
+        /// TriuneEarning.CilOnBands, owner 2026-12-04): only a pick that lands on an attack skill adds (PickSkillOnly). With
+        /// 'gemloot on' (<paramref name="drop"/> given, owner 2026-12-04) the hit drops a gem of the picked aug instead of the +1,
+        /// and the open augs are read with the player's carried gems counted.</summary>
+        public static void Roll(Player player, TriuneEarning.Config cfg, int tier, TriuneTierRow row, double odds, bool skillsOnly = false, AugGems.Drop drop = null)
         {
             if (!IsOn(row) || !(odds >= 1))
                 return;
 
             var counters = AugPool.Counters;
-            var open = OpenMask(player, cfg, tier);
+            var open = OpenMask(player, cfg, tier, drop);
             if (CilDone(open, counters))
                 return;   // Creature / Item / Life at the tier's end (or all seven): the tier is done, the attack skills are never
                           // farmed here (and no hour slot used)
+            if (skillsOnly && !AnySchoolOpen(open, counters))
+                return;   // past the week's bands only the attack skills can gain: all four at the tier's end = nothing (no hour slot)
 
             if (!TakeHourSlot(player.Guid.Full, cfg.RollMaxPerHour, DateTime.UtcNow))
                 return;
             if (!Hits(ThreadSafeRandom.Next(0.0f, 1.0f), odds))
                 return;
 
-            var pick = Pick(ThreadSafeRandom.Next(0.0f, 1.0f), open, counters, cfg.RollAttackShare);
+            var pickRoll = ThreadSafeRandom.Next(0.0f, 1.0f);
+            var pick = skillsOnly ? PickSkillOnly(pickRoll, open, counters, cfg.RollAttackShare) : Pick(pickRoll, open, counters, cfg.RollAttackShare);
             if (pick < 0)
                 return;
+
+            if (drop != null)
+            {
+                drop.Add(pick);   // a gem for the corpse instead of the +1
+                return;
+            }
 
             var c = counters[pick];
             var stored = (player.GetProperty(c.AugProperty) ?? 0) + 1;

@@ -81,6 +81,8 @@ namespace ACE.Server.Network.Managers
                     if (session != null)
                     {
                         session.State = SessionState.AuthConnected;
+                        session.HandshakeCompleted = true;
+                        session.HandshakeCompletedUtc ??= DateTime.UtcNow;
                         session.Network.sendResync = true;
                         AuthenticationHandler.HandleConnectResponse(session);
                     }
@@ -412,6 +414,20 @@ namespace ACE.Server.Network.Managers
             try
             {
                 return sessionMap.SingleOrDefault(s => s != null && s.Account == account);
+            }
+            finally
+            {
+                sessionLock.ExitReadLock();
+            }
+        }
+
+        /// <summary>All active sessions from one IP address (any port). Read-only snapshot.</summary>
+        public static List<Session> FindAllByAddress(IPAddress address)
+        {
+            sessionLock.EnterReadLock();
+            try
+            {
+                return sessionMap.Where(s => s != null && s.EndPoint != null && s.EndPoint.Address.Equals(address)).ToList();
             }
             finally
             {

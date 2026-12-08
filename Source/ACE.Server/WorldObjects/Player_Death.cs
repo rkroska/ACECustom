@@ -571,6 +571,10 @@ namespace ACE.Server.WorldObjects
                         Session.Network.EnqueueSend(new GameMessageSetStackSize(stack));
 
                         var dropItem = WorldObjectFactory.CreateNewWorldObject(deathItem.WorldObject.WeenieClassId);
+                        // an earned augmentation gem keeps its stamp when one drops off its stack (stacks of 1,000, AugGems)
+                        ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, dropItem);
+                        // an item bounty keeps its terms when one drops off its stack (stacks since 2026-12-04)
+                        ItemBounties.CopyTerms(stack, dropItem);
                         dropItem.SetStackSize(1);
 
                         //Console.WriteLine("Dropping " + deathItem.WorldObject.Name + " (stack)");

@@ -119,6 +119,9 @@ namespace ACE.Server.Managers
                 // full. A kill worth nothing counts toward no reward here. Zone Control bounties only (owner 2026-10-28): the
                 // all-zones and per-zone bounties; a dungeon's own bounty counts every kill in full even inside a T11+ zone.
                 var credit = IsZoneArea(areaKey) ? TierRewardScale.CreditFor(player, killTier) : 1.0;
+                // bonus engine (Bounty Week): kills count for more toward the bounty, the reward stays the same; T11+ kills only
+                if (credit > 0)
+                    credit *= Bonuses.BonusEngine.Mult(Bonuses.BonusReward.BountyKills, killTier);
                 if (!(credit > 0))
                 {
                     Tell(player, "This kill is too far below your tier to count toward your bounty. (/tierdip)");
@@ -181,7 +184,7 @@ namespace ACE.Server.Managers
                 {
                     try
                     {
-                        Award(player, reward, now);
+                        Award(player, reward, now, !areaKey.StartsWith("region:", StringComparison.Ordinal));
                     }
                     catch (Exception ex)
                     {
@@ -634,19 +637,23 @@ namespace ACE.Server.Managers
         ///   completed: "Bounty complete! +1 Ascension Coin gained."  /  "Next bounty unlocks in 5 min - 100 kills required."
         ///   held:      "Bounty: Your inventory is full. +1 Ascension Coin gained (3 total). They're safe until you make room."
         /// </summary>
-        private static void Award(Player player, BountyEntry reward, double awardedUnix)
+        private static void Award(Player player, BountyEntry reward, double awardedUnix, bool bonusArea)
         {
             var given = 0;
             var names = new ItemNames(reward.Wcid);
             var result = DeliverResult.Broken;
 
+            // bonus engine (bounty): luminance bounty tokens in any area but a region bounty, multiplied ONCE here, into the one
+            // amount delivered and held. Owed tokens re-delivered later (TryDeliverOwed) are never multiplied again.
+            var amount = BonusAmount(player, reward.Wcid, reward.Amount, bonusArea);
+
             try
             {
-                result = Deliver(player, reward.Wcid, reward.Amount, ref given, names);
+                result = Deliver(player, reward.Wcid, amount, ref given, names);
             }
             finally
             {
-                var left = reward.Amount - given;
+                var left = amount - given;
                 if (left > 0)
                     AddOwed(player, reward.Wcid, left);
             }
@@ -654,7 +661,7 @@ namespace ACE.Server.Managers
             if (given > 0)
                 Tell(player, $"Bounty complete! +{given:N0} {names.For(given)} gained.");
 
-            var held = reward.Amount - given;
+            var held = amount - given;
             if (held > 0)
                 Tell(player, HeldLine(player, reward.Wcid, held, names, result));
 
@@ -668,6 +675,8 @@ namespace ACE.Server.Managers
         /// </summary>
         public static void PayItemBounty(Player player, uint wcid, int amount, string completeLine)
         {
+            // the Bounty bonus on item bounty tokens is a Bonuses page setting (default on)
+            amount = BonusAmount(player, wcid, amount, ACE.Server.Managers.Bonuses.BonusEngine.ItemBountyTokensBoosted);
             var given = 0;
             var names = new ItemNames(wcid);
             var result = DeliverResult.Broken;
@@ -688,6 +697,15 @@ namespace ACE.Server.Managers
             var held = amount - given;
             if (held > 0)
                 Tell(player, HeldLine(player, wcid, held, names, result));
+        }
+
+        /// <summary>A bounty reward amount after a live bounty bonus: only the bounty token wcids (Bonuses page), else unchanged.</summary>
+        private static int BonusAmount(Player player, uint wcid, int amount, bool bonusArea)
+        {
+            if (!bonusArea || amount <= 0 || !ACE.Server.Managers.Bonuses.BonusEngine.IsBountyToken(wcid))
+                return amount;
+            var boosted = ACE.Server.Managers.Bonuses.BonusEngine.Apply(ACE.Server.Managers.Bonuses.BonusReward.Bounty, 99, amount, player.Account?.AccountId ?? 0);
+            return (int)Math.Clamp(boosted, amount, int.MaxValue);
         }
 
         /// <summary>The held line, with the real reason (review 2026-09-24: "inventory is full" was said for every failure).</summary>

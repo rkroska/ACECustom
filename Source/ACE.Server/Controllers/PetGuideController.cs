@@ -412,7 +412,7 @@ namespace ACE.Server.Controllers
         }
 
         /// <summary>True when the landblock has buildings on the overworld, the same test Landblock.IsDungeon uses.</summary>
-        private static bool IsBuildingLandblock(uint landblock)
+        internal static bool IsBuildingLandblock(uint landblock)
         {
             var info = DatManager.CellDat.ReadFromDat<LandblockInfo>(landblock << 16 | 0xFFFE);
             return info?.Buildings != null && info.Buildings.Count > 0;

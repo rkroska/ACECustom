@@ -40,12 +40,22 @@ namespace ACE.Server.Physics.Common
                 ?? variationOverride;
         }
 
+        /// <summary>
+        /// Whether a and b may be linked here (known, visible, a known player, a target): the same variation - and, for a
+        /// private object (WorldObject.PrivateToPlayer, 2026-12-04), only that object and its own player, so no other player
+        /// ever learns of it and nothing it broadcasts reaches them (WorldObject_Private.cs).
+        /// </summary>
         private static bool SameVariationForVisibility(PhysicsObj a, PhysicsObj b, int? aOverride = null, int? bOverride = null)
         {
             return VariationManager.SameVariationForVisibility(
                 GetVariationForVisibility(a, aOverride),
-                GetVariationForVisibility(b, bOverride));
+                GetVariationForVisibility(b, bOverride))
+                && PrivateAllows(a, b);
         }
+
+        /// <summary>WorldObject.PrivateAllows for two physics objects: a private object is linked with its own player only.</summary>
+        private static bool PrivateAllows(PhysicsObj a, PhysicsObj b)
+            => WorldObject.PrivateAllows(a?.WeenieObj?.WorldObject, b?.WeenieObj?.WorldObject);
 
         /// <summary>The identity test for removals (variant review item 3, tightened by review 2026-09-13): the stored
         /// instance is the same PhysicsObj, OR an older PhysicsObj of the same WorldObject (a failed AddPhysicsObj re-inits
@@ -1031,6 +1041,9 @@ namespace ACE.Server.Physics.Common
                 log.Debug($"{PhysicsObj.Name}.ObjectMaint.AddKnownPlayer({obj.Name}): tried to add player for dat object");
                 return false;
             }
+            // a private object and another player (checked first, so the variation diagnostic below never reports it)
+            if (!PrivateAllows(PhysicsObj, obj))
+                return false;
             if (!SameVariationForVisibility(PhysicsObj, obj))
             {
                 // Ghost-mob diagnostic (2026-07-17): this refusal is the primary tear point for one-way

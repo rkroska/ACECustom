@@ -54,6 +54,28 @@ namespace ACE.Server.Tests
                 Assert.AreEqual(t - 1 < 11 ? 0 : t - 1, At(t, lifeDelta: -1), $"Life one short of T{t}");
         }
 
+        /// <summary>
+        /// Held gems count for pay (owner 2026-12-05): TierHitGate.PayTier is this, with each of Creature, Item and Life raised by
+        /// how far the player's own gems reach (AugGems.HeldCounts). A T15 player holding the gems that finish T15 is paid as T16,
+        /// while the hit gate (used augs) still keeps them out of T16 until the gems are used.
+        /// </summary>
+        [TestMethod]
+        public void Gems_That_Finish_A_Tier_Pay_As_The_Next_Tier_But_Never_Stand_In_For_Enlightenment()
+        {
+            var cfg = TriuneEarning.Defaults();
+            long WithGems(int kind, long count, long gems, int tier = 15)
+                => AugGems.Reach(count, new[] { (AugGems.Ceiling(cfg, tier, AugGems.Kinds[kind]), gems) });
+
+            // 200 short in each of Creature / Item / Life, carrying the 200 T15 gems of each that finish T15
+            Assert.AreEqual(15, TierHitGate.HighestTier(6300, 4300, 4300, Rows(), 325), "used augs alone: T15");
+            Assert.AreEqual(15, TierHitGate.HighestTier(6300, 4300, 4300, Rows()), "the hit gate reads used augs: T16 is still shut");
+            Assert.AreEqual(16, TierHitGate.HighestTier(WithGems(0, 6300, 200), WithGems(1, 4300, 200), WithGems(2, 4300, 200), Rows(), 325), "paid as T16");
+            Assert.AreEqual(15, TierHitGate.HighestTier(WithGems(0, 6300, 199), WithGems(1, 4300, 200), WithGems(2, 4300, 200), Rows(), 325), "one Creature gem short: still T15");
+            Assert.AreEqual(15, TierHitGate.HighestTier(WithGems(0, 6300, 200), WithGems(1, 4300, 200), WithGems(2, 4300, 200), Rows(), 324), "T16 also asks Enlightenment 325: gems never stand in for it");
+            Assert.AreEqual(16, TierHitGate.HighestTier(WithGems(0, 6300, 9000), WithGems(1, 4300, 9000), WithGems(2, 4300, 9000), Rows(), 325), "T15 gems stop at T15's end: never T17");
+            Assert.AreEqual(14, TierHitGate.HighestTier(WithGems(0, 5600, 400, 14), WithGems(1, 3600, 400, 14), WithGems(2, 3600, 399, 14), Rows(), 325), "T14: one Life gem short of T15");
+        }
+
         [TestMethod]
         public void SchoolLadder_MatchesItemAndLife_AtEveryTier()
         {

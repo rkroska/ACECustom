@@ -19,8 +19,12 @@ const Sidebar: React.FC = () => {
 
   const charactersRoute = visibleRoutes.find(r => r.key === 'characters');
   const leaderboardsRoute = visibleRoutes.find(r => r.key === 'leaderboards');
+  const t11GuideRoute = visibleRoutes.find(r => r.key === 't11-guide');
   const petGuideRoute = visibleRoutes.find(r => r.key === 'pet-guide');
+  const playerToolsRoute = visibleRoutes.find(r => r.key === 'player-tools');
   const dressingRoomRoute = visibleRoutes.find(r => r.key === 'dressing-room');
+  const beyondRetailRoute = visibleRoutes.find(r => r.key === 'beyond-retail');
+  const recipesRoute = visibleRoutes.find(r => r.key === 'recipes');
   const adminRoutes = visibleRoutes.filter(r => !TOP_LEVEL_ROUTE_KEYS.includes(r.key));
 
   // Pages added by server mods, already placed and ordered by the server (mod's registration, or Menu Layout).
@@ -59,6 +63,12 @@ const Sidebar: React.FC = () => {
       </div>
       
       <nav className="flex-1 p-4 space-y-2 overflow-y-auto custom-scrollbar">
+        {beyondRetailRoute && (
+          <SidebarItem to={beyondRetailRoute.path} icon={(() => {
+            const Icon = beyondRetailRoute.icon;
+            return Icon ? <Icon className="w-4 h-4" /> : null;
+          })()} label={beyondRetailRoute.label} />
+        )}
         {charactersRoute && (
           <SidebarItem to={charactersRoute.path} icon={<User className="w-4 h-4" />} label={charactersRoute.label} />
         )}
@@ -68,17 +78,35 @@ const Sidebar: React.FC = () => {
             return Icon ? <Icon className="w-4 h-4" /> : null;
           })()} label={leaderboardsRoute.label} />
         )}
+        {t11GuideRoute && (
+          <SidebarItem to={t11GuideRoute.path} icon={(() => {
+            const Icon = t11GuideRoute.icon;
+            return Icon ? <Icon className="w-4 h-4" /> : null;
+          })()} label={t11GuideRoute.label} />
+        )}
         {petGuideRoute && (
           <SidebarItem to={petGuideRoute.path} icon={(() => {
             const Icon = petGuideRoute.icon;
             return Icon ? <Icon className="w-4 h-4" /> : null;
           })()} label={petGuideRoute.label} />
         )}
+        {playerToolsRoute && (
+          <SidebarItem to={playerToolsRoute.path} icon={(() => {
+            const Icon = playerToolsRoute.icon;
+            return Icon ? <Icon className="w-4 h-4" /> : null;
+          })()} label={playerToolsRoute.label} />
+        )}
         {dressingRoomRoute && (
           <SidebarItem to={dressingRoomRoute.path} icon={(() => {
             const Icon = dressingRoomRoute.icon;
             return Icon ? <Icon className="w-4 h-4" /> : null;
           })()} label={dressingRoomRoute.label} />
+        )}
+        {recipesRoute && (
+          <SidebarItem to={recipesRoute.path} icon={(() => {
+            const Icon = recipesRoute.icon;
+            return Icon ? <Icon className="w-4 h-4" /> : null;
+          })()} label={recipesRoute.label} />
         )}
 
         {modSections.map(([section, pages]) => (

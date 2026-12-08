@@ -153,21 +153,25 @@ namespace ACE.Entity.Enum.Properties
         /// <summary>Kills a week at the full pace (the first band ends here: 33,600 at the defaults).</summary>
         [SendOnLogin]
         AugHuntBand1Kills      = 50673,
-        /// <summary>Kills a week after which nothing is earned (the second band ends here: 67,200 at the defaults).</summary>
+        /// <summary>Kills a week after which Creature / Item / Life earn nothing (the second band ends here: 67,200 at the
+        /// defaults). T15+ attack skills go on past it at AugHuntSchoolsPastBands (0 = they stop here too).</summary>
         [SendOnLogin]
         AugHuntBand2Kills      = 50674,
-        /// <summary>Kills per reward in the first band, rounded (134 at T15). 0 = no rewards here right now.</summary>
+        /// <summary>Kills per reward in the first band, rounded (134 at T15). 0 = no rewards here right now. The kill roll (mode
+        /// 3): its 1 in N; with Creature / Item / Life on a weekly pace of their own ('cilpace') the roll grows the attack skills
+        /// only (0 once all of them are full) and their pace is AugHuntCilKillsPerReward1 / 2.</summary>
         [SendOnLogin]
         AugHuntKillsPerReward1 = 50675,
-        /// <summary>Kills per reward in the second band, rounded (269 at T15). 0 = none.</summary>
+        /// <summary>Kills per reward in the second band, rounded (269 at T15). 0 = none. The kill roll: as AugHuntKillsPerReward1.</summary>
         [SendOnLogin]
         AugHuntKillsPerReward2 = 50676,
-        /// <summary>Rolls each school has this tier (500 at the defaults). 0 = no rewards here right now.</summary>
+        /// <summary>Rolls each school has this tier (500 at the defaults). 0 = no rewards here right now (also the plain kill roll,
+        /// which takes no rolls; with 'cilpace' Creature / Item / Life take rolls again).</summary>
         [SendOnLogin]
         AugHuntRollsPerSchool  = 50677,
         // T11-T14 aug pool (owner 2026-11-25): own-tier kills fill one value pool that grows all seven augs together, priced like
         // the luminance NPC (attack schools at half). T15+ keeps the random Creature / Item / Life rolls; the attack schools gain
-        // +1 straight onto the aug at the gem pace. PropertyInt64 50678-50691, all a copy for the client (written + sent with the
+        // +1 straight onto the aug at the gem pace. PropertyInt64 50678-50692, all a copy for the client (written + sent with the
         // hunting numbers above), so a plugin can draw the augmentation card live.
         /// <summary>How this tier earns: 0 = nothing here, 1 = the T11-T14 pool, 2 = T15+ rolls + school gains, 3 = the kill roll.</summary>
         [SendOnLogin]
@@ -211,6 +215,21 @@ namespace ACE.Entity.Enum.Properties
         /// <summary>The kill roll (mode 3): the share of hits that go to the attack skills, per mille (800 = 80%, 'rollattack'); 0 elsewhere.</summary>
         [SendOnLogin]
         AugRollAttackPermille  = 50691,
+        /// <summary>T15+ attack skills past both weekly bands (owner 2026-12-03: no hard stop for them, the slowdown stays): kills
+        /// per +1 on one attack school there, rounded (the second band's pace); the kill roll (mode 3): its 1 in N for the rest of
+        /// the week, where only a hit that picks an attack skill counts. 0 = none past the bands ('/zonecontrol triune skillstop
+        /// on', no second-band pace, 'rollattack 0' under the kill roll, the tier done, or no skill can grow here).</summary>
+        [SendOnLogin]
+        AugHuntSchoolsPastBands = 50692,
+        /// <summary>The T15+ kill roll (mode 3) with Creature / Item / Life on a weekly pace of their own (owner 2026-12-04,
+        /// '/zonecontrol triune cilpace'): kills per Creature / Item / Life reward in the first band, rounded. The roll's odds
+        /// (AugHuntKillsPerReward1 / 2) then grow the attack skills only. 0 = Creature / Item / Life ride the roll (or the tier
+        /// is done).</summary>
+        [SendOnLogin]
+        AugHuntCilKillsPerReward1 = 50693,
+        /// <summary>The same in the second band, rounded (0 = none there).</summary>
+        [SendOnLogin]
+        AugHuntCilKillsPerReward2 = 50694,
         // Levelled charm coin ledger (owner 2026-10-24): the PLAYER keeps the Prestige Coins put into each levelled charm
         // with Charm Infusion Gems; the level (1-100) is worked out from them by the charm's live price curve, so a retune
         // re-levels everyone without touching what they spent. The charm item only shows the level (PropertyInt.CharmLevel

@@ -73,6 +73,10 @@ namespace ACE.Server.WorldObjects
             if (worldObject.Visibility && !Adminvision)
                 return;
 
+            // A private object (WorldObject_Private.cs) goes to its own player only - not even admin vision shows it to anyone else.
+            if (!PrivateAllows(this, worldObject))
+                return;
+
             if (!VariationManager.SameVariationForVisibility(
                     VariationManager.GetEffectiveVariationForVisibility(this),
                     VariationManager.GetEffectiveVariationForVisibility(worldObject)))

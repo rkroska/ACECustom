@@ -197,7 +197,7 @@ namespace ACE.Server.Tests
             Assert.AreEqual(96, AugRoll.OddsFor(row, false, 41_999));
             Assert.AreEqual(285, AugRoll.OddsFor(row, false, 42_000));
             Assert.AreEqual(285, AugRoll.OddsFor(row, false, 83_999));
-            Assert.AreEqual(0, AugRoll.OddsFor(row, false, 84_000));      // past the ceiling: nothing until the week turns
+            Assert.AreEqual(0, AugRoll.OddsFor(row, false, 84_000));      // past the ceiling: the full roll stops (SkillOnlyOddsFor goes on)
             // no band-2 odds: nothing after band 1
             row.RollOdds2 = 0;
             Assert.AreEqual(0, AugRoll.OddsFor(row, false, 50_000));
@@ -311,7 +311,7 @@ namespace ACE.Server.Tests
             // the week's count picks the band (Credit sets it to 0 when the week turns): 0 kills = band 1, past both = nothing
             var row = new TriuneTierRow { Tier = 16, FloorKph = 250, CeilingKph = 500, RollOdds = 96, RollOdds2 = 285 };
             var b1 = TriuneEarning.Band1Kills(row);
-            Assert.AreEqual(0, AugRoll.OddsFor(row, false, b1 + TriuneEarning.Band2Kills(row)), "past both bands: nothing");
+            Assert.AreEqual(0, AugRoll.OddsFor(row, false, b1 + TriuneEarning.Band2Kills(row)), "past both bands: the full roll stops (SkillOnlyOddsFor goes on)");
             Assert.AreEqual(96, AugRoll.OddsFor(row, false, 0), "the week turned: band 1 again");
         }
 
@@ -323,6 +323,117 @@ namespace ACE.Server.Tests
             Assert.IsFalse(AugRoll.IsOn(cfg.Tiers.Single(r => r.Tier == 11)));
             Assert.AreEqual(0.8, cfg.RollAttackShare, 1e-12);
             Assert.AreEqual(1000, cfg.RollMaxPerHour);
+        }
+
+        // -- T15+ past both weekly bands (owner 2026-12-03): the attack skills keep the second band's odds, Creature / Item /
+        //    Life keep the stop --
+
+        private static TriuneTierRow BandRollRow() => new TriuneTierRow { Tier = 16, FloorKph = 250, CeilingKph = 500, RollOdds = 96, RollOdds2 = 285 };
+
+        [TestMethod]
+        public void Past_Both_Bands_The_Skills_Keep_The_Second_Bands_Odds()
+        {
+            // floor 250 / ceiling 500 kph: the bands end at 42,000 and 84,000 kills
+            var cfg = TriuneEarning.Defaults();
+            var row = BandRollRow();
+            Assert.AreEqual(0, AugRoll.SkillOnlyOddsFor(cfg, row, false, 0), "band 1: the full roll");
+            Assert.AreEqual(0, AugRoll.SkillOnlyOddsFor(cfg, row, false, 83_999), "band 2: the full roll");
+            Assert.AreEqual(285, AugRoll.SkillOnlyOddsFor(cfg, row, false, 84_000));
+            Assert.AreEqual(285, AugRoll.SkillOnlyOddsFor(cfg, row, false, 10_000_000), "no hard stop");
+            Assert.AreEqual(285, AugRoll.SkillOnlyOddsFor(cfg, row, false, double.PositiveInfinity), "the rest of the week (the card, /aug)");
+            Assert.AreEqual(0, AugRoll.OddsFor(row, false, 84_000), "the full roll (Creature / Item / Life too) still stops");
+            // every kill rolls one way or the other, never both, never neither
+            foreach (var k in new double[] { 0, 41_999, 42_000, 83_999, 84_000, 1e9 })
+                Assert.IsTrue((AugRoll.OddsFor(row, false, k) >= 1) != (AugRoll.SkillOnlyOddsFor(cfg, row, false, k) >= 1), $"kill {k}");
+        }
+
+        [TestMethod]
+        public void The_Skills_Only_Roll_Is_Off_With_Skillstop_No_Band_2_Odds_No_Bands_Or_No_Roll()
+        {
+            var cfg = TriuneEarning.Defaults();
+            cfg.SkillsStopWeekly = true;
+            Assert.AreEqual(0, AugRoll.SkillOnlyOddsFor(cfg, BandRollRow(), false, 84_000), "'skillstop on' = the old hard stop");
+            cfg.SkillsStopWeekly = false;
+            var noBand2 = BandRollRow();
+            noBand2.RollOdds2 = 0;
+            Assert.AreEqual(0, AugRoll.SkillOnlyOddsFor(cfg, noBand2, false, 84_000), "no band-2 odds: nothing past it either");
+            Assert.AreEqual(0, AugRoll.SkillOnlyOddsFor(cfg, BandRollRow(), true, 84_000), "T11-T14 have no bands (OddsFor rolls every kill)");
+            Assert.AreEqual(0, AugRoll.SkillOnlyOddsFor(cfg, new TriuneTierRow { Tier = 16, RollOdds2 = 285 }, false, 1e9), "the roll off");
+            Assert.AreEqual(0, AugRoll.SkillOnlyOddsFor(null, BandRollRow(), false, 84_000));
+            Assert.AreEqual(0, AugRoll.SkillOnlyOddsFor(cfg, null, false, 84_000));
+        }
+
+        [TestMethod]
+        public void A_Skills_Only_Hit_Keeps_Each_Skills_Band_2_Share_And_Loses_The_Rest()
+        {
+            // each open skill lands exactly as often as in band 2; a Creature / Item / Life pick adds nothing (no re-roll onto
+            // the skills, which would speed them up past the bands)
+            const int n = 70_000;
+            foreach (var open in new[] { AllOpen(), Open("Item", "War", "Missile"), Open("Creature", "Void") })
+            {
+                var full = new int[Cs.Length];
+                var only = new int[Cs.Length];
+                var lost = 0;
+                for (var k = 0; k < n; k++)
+                {
+                    var roll = (k + 0.5) / n;
+                    full[AugRoll.Pick(roll, open, Cs, 0.8)]++;
+                    var p = AugRoll.PickSkillOnly(roll, open, Cs, 0.8);
+                    if (p < 0) lost++; else only[p]++;
+                }
+                for (var i = 0; i < Cs.Length; i++)
+                    Assert.AreEqual(Cs[i].IsSchool ? full[i] : 0, only[i], Cs[i].Name);
+                Assert.AreEqual(Enumerable.Range(0, Cs.Length).Where(i => !Cs[i].IsSchool).Sum(i => full[i]), lost);
+            }
+            Assert.AreEqual(-1, AugRoll.PickSkillOnly(0.3, Open("Creature", "Item", "Life"), Cs, 0.8), "no skill open: nothing");
+            Assert.AreEqual(-1, AugRoll.PickSkillOnly(0.3, Open(), Cs, 0.8));
+        }
+
+        [TestMethod]
+        public void Any_School_Open()
+        {
+            Assert.IsTrue(AugRoll.AnySchoolOpen(AllOpen(), Cs));
+            Assert.IsTrue(AugRoll.AnySchoolOpen(Open("Missile"), Cs));
+            Assert.IsFalse(AugRoll.AnySchoolOpen(Open("Creature", "Item", "Life"), Cs));
+            Assert.IsFalse(AugRoll.AnySchoolOpen(Open(), Cs));
+        }
+
+        [TestMethod]
+        public void Rollattack_0_Has_No_Skills_Only_Roll()
+        {
+            // with no share for the attack skills every pick lands on Creature, Item or Life while one of them is open (and with
+            // all three full the tier is done), so no hit past the bands could add: no odds there at all
+            var cfg = TriuneEarning.Defaults();
+            cfg.RollAttackShare = 0;
+            Assert.AreEqual(0, AugRoll.SkillOnlyOddsFor(cfg, BandRollRow(), false, 84_000));
+            const int n = 10_000;
+            foreach (var open in new[] { AllOpen(), Open("Item", "War", "Missile"), Open("Life", "Void") })
+                for (var k = 0; k < n; k++)
+                    Assert.AreEqual(-1, AugRoll.PickSkillOnly((k + 0.5) / n, open, Cs, 0), $"roll {k}");
+            cfg.RollAttackShare = 0.01;
+            Assert.AreEqual(285, AugRoll.SkillOnlyOddsFor(cfg, BandRollRow(), false, 84_000), "any share at all: the odds go on");
+        }
+
+        [TestMethod]
+        public void Rolls_Past_Bands_Only_While_Roll_Would_Grant_A_Skill()
+        {
+            // what /aug, the band-end chat line and the card read: Roll's own checks past the bands (owner 2026-12-03)
+            var cfg = TriuneEarning.Defaults();
+            var row = BandRollRow();
+            Assert.IsTrue(AugRoll.RollsPastBands(cfg, row, AllOpen(), Cs));
+            Assert.IsTrue(AugRoll.RollsPastBands(cfg, row, Open("Life", "Missile"), Cs), "one of C/I/L and one skill open");
+            Assert.IsFalse(AugRoll.RollsPastBands(cfg, row, Open("War", "Void", "Melee", "Missile"), Cs), "C/I/L full: the tier is done, Roll stops");
+            Assert.IsFalse(AugRoll.RollsPastBands(cfg, row, Open("Creature", "Item", "Life"), Cs), "every skill at the tier's end");
+            Assert.IsFalse(AugRoll.RollsPastBands(cfg, row, Open(), Cs));
+            Assert.IsFalse(AugRoll.RollsPastBands(cfg, null, AllOpen(), Cs));
+            var pool = BandRollRow();
+            pool.Tier = 12;
+            Assert.IsFalse(AugRoll.RollsPastBands(cfg, pool, AllOpen(), Cs), "T11-T14: no weekly bands");
+            cfg.SkillsStopWeekly = true;
+            Assert.IsFalse(AugRoll.RollsPastBands(cfg, row, AllOpen(), Cs), "'skillstop on'");
+            cfg.SkillsStopWeekly = false;
+            cfg.RollAttackShare = 0;
+            Assert.IsFalse(AugRoll.RollsPastBands(cfg, row, AllOpen(), Cs), "'rollattack 0'");
         }
     }
 }

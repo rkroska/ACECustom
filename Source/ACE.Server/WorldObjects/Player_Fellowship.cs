@@ -28,6 +28,7 @@ namespace ACE.Server.WorldObjects
         public string ZoneFellowLockedKey;
         /// <summary>The area whose fellowship this player was told cannot be closed (told once per area, then ignored quietly).</summary>
         public string ZoneFellowOpenToldKey;
+        private string ZoneFellowRefusedKey;
         /// <summary>The auto fellowship area this player stands in (ZoneFellowshipManager, refreshed every 2 s whatever their
         /// /autofellow setting), or null. Fellowship.GetDistanceScalar reads it: fellows in one area share in full, across tiers.</summary>
         public string AutoFellowAreaKey;
@@ -42,10 +43,20 @@ namespace ACE.Server.WorldObjects
         public string ZoneFellowBarredKey;
         public string ZoneFellowFullKey;   // the area fellowship this player was last told is full (fellowship_max_size)
 
+        /// <summary>True the first time in a row this refusal is due in this area.</summary>
+        private bool FirstZoneRefusal(string what)
+        {
+            var key = Fellowship.ZoneKey + "|" + what;
+            if (ZoneFellowRefusedKey == key) return false;
+            ZoneFellowRefusedKey = key;
+            return true;
+        }
+
         /// <summary>A zone fellowship cannot be changed by its members (2026-11-05): say so and refuse.</summary>
         private bool RefuseZoneFellowship(string what)
         {
             if (Fellowship?.ZoneKey == null) return false;
+            if (!FirstZoneRefusal(what)) return true;   // the shown leader's client offers these buttons: say it once, then quietly
             Session.Network.EnqueueSend(new GameMessageSystemChat($"The {Fellowship.FellowshipName} fellowship {what}. Everyone here is in it while /autofellow is on.", ChatMessageType.Broadcast));
             return true;
         }
@@ -191,7 +202,8 @@ namespace ACE.Server.WorldObjects
             // sent every member's full list to every member, each time)
             if (Fellowship.ZoneKey != null)
             {
-                Session.Network.EnqueueSend(new GameMessageSystemChat("The lead of an area fellowship cannot be passed.", ChatMessageType.Broadcast));
+                if (FirstZoneRefusal("lead"))
+                    Session.Network.EnqueueSend(new GameMessageSystemChat("The lead of an area fellowship cannot be passed.", ChatMessageType.Broadcast));
                 return;
             }
 

@@ -35,6 +35,29 @@ namespace ACE.Server.Network
 
         public SessionState State { get; set; }
 
+        /// <summary>
+        /// True once the client answered the server's connect request (the three-way handshake finished). Connection History
+        /// uses it to tell "this port can connect" from "logins on this port never finish".
+        /// </summary>
+        public bool HandshakeCompleted { get => Volatile.Read(ref handshakeCompletedFlag) != 0; set => Volatile.Write(ref handshakeCompletedFlag, value ? 1 : 0); }
+        private int handshakeCompletedFlag;
+
+        /// <summary>When the handshake completed (Connection History: was this connection up during another's failures).</summary>
+        public DateTime? HandshakeCompletedUtc
+        {
+            // written by the network thread, read by portal requests: one atomic value, never a half-written date
+            get { var ticks = Volatile.Read(ref handshakeCompletedTicks); return ticks == 0 ? null : new DateTime(ticks, DateTimeKind.Utc); }
+            set { Volatile.Write(ref handshakeCompletedTicks, value.HasValue ? value.Value.ToUniversalTime().Ticks : 0); }
+        }
+        private long handshakeCompletedTicks;
+
+        /// <summary>
+        /// A login refused for a wrong password never gets SetAccount, so its session-end row would carry no account and the
+        /// owner's Connection History could never show it. AuthenticationHandler notes the account here for that record only.
+        /// </summary>
+        public uint RefusedAccountId { get; set; }
+        public string RefusedAccountName { get; set; }
+
         public uint AccountId { get; private set; }
 
         public string Account { get; private set; }
@@ -251,9 +274,23 @@ namespace ACE.Server.Network
             AccessLevel = accountAccesslevel;
         }
 
+        /// <summary>
+        /// The last character this session played. Kept after logoff clears Player (a shutdown logs everyone off
+        /// before their sessions drop), so Connection History can still say which character it was.
+        /// </summary>
+        public string LastCharacterName { get; private set; }
+
+        /// <summary>True once any character entered the world in this session; never cleared (back at character select included).</summary>
+        public bool EnteredWorld { get; private set; }
+
         public void SetPlayer(Player player)
         {
             Player = player;
+            if (player != null)
+            {
+                LastCharacterName = player.Name;
+                EnteredWorld = true;
+            }
         }
 
 
@@ -299,7 +336,11 @@ namespace ACE.Server.Network
             Player = null;
 
             if (!ServerManager.ShutdownInProgress)
-            { 
+            {
+                // back at character select: no character is in the world, so a later session end must not name one
+                // (a shutdown skips this branch and keeps the name, which is what LastCharacterName is for)
+                LastCharacterName = null;
+
                 Network.EnqueueSend(new GameMessageCharacterLogOff());
 
                 CheckCharactersForDeletion();
@@ -350,6 +391,12 @@ namespace ACE.Server.Network
                     log.Info($"Session {Network?.ClientId}\\{EndPoint} dropped. Account: {Account}, Player: {Player?.Name}{reas}");
                 else
                     log.Debug($"Session {Network?.ClientId}\\{EndPoint} dropped. Account: {Account}, Player: {Player?.Name}{reas}");
+
+                // why it ended, in plain words, for the player's Connection History page on the portal
+                var historyAccountId = AccountId != 0 ? AccountId : RefusedAccountId;
+                var historyAccount = AccountId != 0 ? Account : RefusedAccountName;
+                ConnectionHistory.RecordSessionEnd(historyAccountId, historyAccount, Player?.Name ?? LastCharacterName, EndPoint?.Address?.ToString(),
+                    reason.ToString(), PendingTermination.ExtraReason, EndPoint?.Port, HandshakeCompleted, EnteredWorld);
             }
 
             if (Player != null)

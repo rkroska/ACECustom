@@ -536,6 +536,108 @@ namespace ACE.Database
             return result;
         }
 
+        /// <summary>
+        /// Folds stacks of items into other stacks in ONE transaction (item bounties at login, 2026-12-05: ItemBounties.FoldAtLoad).
+        /// Each fold's target gets its new StackSize, EncumbranceVal and Value, and the stacks folded into it are deleted - their
+        /// property rows with them (ON DELETE CASCADE), as RemoveBiota deletes one. Every stack must still be as the fold read
+        /// it - there, in the same container, at the same size - and every fold must add up (its new size the target's and its
+        /// sources' sizes together, no stack named twice), else nothing changes. The check and the change share one SERIALIZABLE
+        /// transaction, so no stack can change between them. Returns true only when it committed.
+        /// </summary>
+        public virtual bool FoldStacks(IReadOnlyList<StackFold> folds)
+        {
+            if (folds == null || folds.Count == 0)
+                return false;
+
+            // what every stack must still be; a plan that names a stack twice, folds nothing or doesn't add up changes nothing
+            var expected = new Dictionary<uint, (uint Container, int Size)>();
+            foreach (var fold in folds)
+            {
+                var addsUp = fold?.Sources != null && fold.Sources.Count > 0
+                    && fold.NewSize == fold.TargetSize + fold.Sources.Sum(s => (long)s.Size)
+                    && expected.TryAdd(fold.TargetId, (fold.TargetContainer, fold.TargetSize));
+                if (addsUp)
+                {
+                    foreach (var source in fold.Sources)
+                        addsUp &= expected.TryAdd(source.Id, (source.Container, source.Size));
+                }
+                if (!addsUp)
+                {
+                    log.Error($"[DATABASE] FoldStacks refused a fold into 0x{(fold?.TargetId ?? 0):X8} that does not add up; nothing changed");
+                    return false;
+                }
+            }
+
+            var ids = expected.Keys.ToList();
+            var targetIds = folds.Select(f => f.TargetId).ToList();
+
+            try
+            {
+                using (var context = new ShardDbContext())
+                {
+                    // this context retries transient errors (EnableRetryOnFailure), so a transaction of its own runs inside the
+                    // execution strategy, which runs it again whole - the change tracker cleared first
+                    return context.Database.CreateExecutionStrategy().Execute(() =>
+                    {
+                        context.ChangeTracker.Clear();
+
+                        using (var transaction = context.Database.BeginTransaction(System.Data.IsolationLevel.Serializable))
+                        {
+                            var found = context.Biota.AsNoTracking().Where(r => ids.Contains(r.Id)).Select(r => r.Id).ToHashSet();
+                            var containers = context.BiotaPropertiesIID.AsNoTracking()
+                                .Where(r => ids.Contains(r.ObjectId) && r.Type == (ushort)PropertyInstanceId.Container)
+                                .ToDictionary(r => r.ObjectId, r => r.Value);
+                            var sizes = context.BiotaPropertiesInt.AsNoTracking()
+                                .Where(r => ids.Contains(r.ObjectId) && r.Type == (ushort)PropertyInt.StackSize)
+                                .ToDictionary(r => r.ObjectId, r => r.Value);
+
+                            foreach (var (id, was) in expected)
+                            {
+                                if (!found.Contains(id) || !containers.TryGetValue(id, out var container) || container != was.Container
+                                    || (sizes.TryGetValue(id, out var size) ? size : 1) != was.Size)
+                                {
+                                    log.Warn($"[DATABASE] FoldStacks: 0x{id:X8} is not as it was read; nothing changed");
+                                    return false;
+                                }
+                            }
+
+                            var rows = context.BiotaPropertiesInt
+                                .Where(r => targetIds.Contains(r.ObjectId) && (r.Type == (ushort)PropertyInt.StackSize
+                                    || r.Type == (ushort)PropertyInt.EncumbranceVal || r.Type == (ushort)PropertyInt.Value))
+                                .ToList();
+                            foreach (var fold in folds)
+                            {
+                                SetFoldedInt(context, rows, fold.TargetId, PropertyInt.StackSize, fold.NewSize);
+                                SetFoldedInt(context, rows, fold.TargetId, PropertyInt.EncumbranceVal, fold.NewBurden);
+                                SetFoldedInt(context, rows, fold.TargetId, PropertyInt.Value, fold.NewValue);
+                                foreach (var source in fold.Sources)
+                                    context.Biota.Remove(new Biota { Id = source.Id });
+                            }
+
+                            context.SaveChanges();
+                            transaction.Commit();
+                            return true;
+                        }
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[DATABASE] FoldStacks failed; nothing changed: {ex.GetFullMessage()}");
+                return false;
+            }
+        }
+
+        /// <summary>FoldStacks: one of a target's int properties set - its row added when it had none.</summary>
+        private static void SetFoldedInt(ShardDbContext context, List<BiotaPropertiesInt> rows, uint id, PropertyInt property, int value)
+        {
+            var row = rows.FirstOrDefault(r => r.ObjectId == id && r.Type == (ushort)property);
+            if (row != null)
+                row.Value = value;
+            else
+                context.BiotaPropertiesInt.Add(new BiotaPropertiesInt { ObjectId = id, Type = (ushort)property, Value = value });
+        }
+
 
         public PossessedBiotas GetPossessedBiotasInParallel(uint id)
         {

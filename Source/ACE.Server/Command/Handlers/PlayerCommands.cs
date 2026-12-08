@@ -337,7 +337,12 @@ namespace ACE.Server.Command.Handlers
                                         // Check if this player is the leader
                                         bool isLeader = fellowship.FellowshipLeaderGuid == player.Guid.Full;
                                         
-                                        if (!fellowshipsInLandblock.TryGetValue(fellowshipGuid, out (Fellowship fellowship, Player leader, bool leaderInRange) current))
+                                        if (fellowship.IsServerLed)
+                                        {
+                                            // an Auto Fellow area fellowship: the server leads it, there is no leader player to find
+                                            fellowshipsInLandblock.TryAdd(fellowshipGuid, (fellowship, null, true));
+                                        }
+                                        else if (!fellowshipsInLandblock.TryGetValue(fellowshipGuid, out (Fellowship fellowship, Player leader, bool leaderInRange) current))
                                         {
                                             // Find the leader (might not be in the candidate set)
                                             if (PlayerManager.FindByGuid(fellowshipGuid) is not Player leader)
@@ -377,7 +382,7 @@ namespace ACE.Server.Command.Handlers
                                     var statusText = isFull ? " (FULL)" : "";
                                     var leaderStatus = leaderInRange ? "" : " (Leader not in area)";
                                     
-                                    var leaderName = leader?.Name ?? "Unknown";
+                                    var leaderName = fellowship.IsServerLed ? "the server" : leader?.Name ?? "Unknown";
                                     session.Network.EnqueueSend(new GameMessageSystemChat($"  '{fellowship.FellowshipName}' led by {leaderName}{statusText}{leaderStatus}", ChatMessageType.Broadcast));
                                 }
                                 catch (Exception ex)
@@ -510,6 +515,19 @@ namespace ACE.Server.Command.Handlers
             // one message per line: the client is not relied on to break a line inside one message
             foreach (var line in ACE.Server.Managers.ZoneControl.TriuneEarning.StatusLines(player))
                 Say(line);
+
+            // earned augmentation gems carried (owner 2026-12-04): /usegems uses them all
+            var gemsLine = ACE.Server.Managers.ZoneControl.AugGems.CarriedLine(player);
+            if (gemsLine != null)
+                Say(gemsLine);
+            // ... and any the server holds for this character until its next login (PR #662)
+            var owedLine = ACE.Server.Managers.ZoneControl.AugGems.OwedLine(player);
+            if (owedLine != null)
+                Say(owedLine);
+            // gems that would finish a tier make the player that tier for pay (owner 2026-12-05): say so, and how to fight there
+            var payLine = ACE.Server.Managers.ZoneControl.AugGems.PayTierLine(player);
+            if (payLine != null)
+                Say(payLine);
         }
 
         [CommandHandler("augs", AccessLevel.Player, CommandHandlerFlag.None, "Shows your augmentations and this week's hunting rewards", "")]
@@ -1245,6 +1263,8 @@ namespace ACE.Server.Command.Handlers
             }
 
             var redCoinsAwarded = (long)Math.Round(redComboCount * coinMult, MidpointRounding.AwayFromZero);
+            // bonus engine (clap): capped per account per event (Bonuses page, default 2,000 extra coins)
+            redCoinsAwarded = ACE.Server.Managers.Bonuses.BonusEngine.Apply(ACE.Server.Managers.Bonuses.BonusReward.Clap, 99, redCoinsAwarded, session.Player.Account?.AccountId ?? 0);
             session.Player.BankedEnlightenedCoins += redCoinsAwarded;
 
             // Blue Aetheria + Falatacot Trinkets
@@ -1284,6 +1304,7 @@ namespace ACE.Server.Command.Handlers
 
             // Award 3 Weakly Enlightened Coins per crafting unit
             var blueCoinsAwarded = (long)Math.Round(blueComboCount * 3 * coinMult, MidpointRounding.AwayFromZero);
+            blueCoinsAwarded = ACE.Server.Managers.Bonuses.BonusEngine.Apply(ACE.Server.Managers.Bonuses.BonusReward.Clap, 99, blueCoinsAwarded, session.Player.Account?.AccountId ?? 0);
             session.Player.BankedWeaklyEnlightenedCoins += blueCoinsAwarded; // Replace with the actual property for Weakly Enlightened Coins
 
 

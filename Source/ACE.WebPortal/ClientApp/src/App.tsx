@@ -26,6 +26,7 @@ import CharacterList from './components/CharacterList'
 import CharacterDetail from './components/CharacterDetail'
 
 import Leaderboards from './components/Leaderboards'
+import ConnectionHistory from './components/ConnectionHistory'
 
 import { useAuthStore } from './store/useAuthStore'
 
@@ -34,7 +35,13 @@ import PlayerList from './components/PlayerList'
 import CombatCalculator from './components/CombatCalculator'
 import PetBreedingCalculator from './components/PetBreedingCalculator'
 import PetGuide from './components/pet-guide/PetGuide'
+import RecipeGuide from './components/recipe-guide/RecipeGuide'
 import DressingRoomGuide from './components/dressing-room/DressingRoomGuide'
+import TierGuide from './components/t11-guide/TierGuide'
+import Bonuses from './components/Bonuses'
+import BonusesPublic from './components/BonusesPublic'
+import BeyondRetail from './components/beyond-retail/BeyondRetail'
+import BeyondRetailPublicShell from './components/beyond-retail/BeyondRetailPublicShell'
 
 import QuestBuilder from './components/quest-builder/QuestBuilder'
 
@@ -62,6 +69,10 @@ import PatchNotesList from './components/patch-notes/PatchNotesList'
 import PatchNoteDetail from './components/patch-notes/PatchNoteDetail'
 
 import PatchNotesManage from './components/patch-notes/PatchNotesManage'
+
+import PlayerTools from './components/player-tools/PlayerTools'
+import PlayerToolView from './components/player-tools/PlayerToolView'
+import PlayerToolsManage from './components/player-tools/PlayerToolsManage'
 
 import { isPublicPatchNotesPath } from './utils/patchNotesPaths'
 
@@ -135,10 +146,35 @@ function App() {
 
   const isPetGuidePath = normalizedPath === '/pets' || normalizedPath.startsWith('/pets/');
 
+  // The showcase is the page adverts link to: guests get it full width, without the portal sidebar.
+  if (!isAuthenticated && normalizedPath === '/beyond-retail') {
+    return (
+      <BeyondRetailPublicShell>
+        <BeyondRetail />
+      </BeyondRetailPublicShell>
+    );
+  }
+
+  // Recipes: players look things up on their phones, so guests get it full width too.
+  const isRecipesPath = normalizedPath === '/recipes' || normalizedPath.startsWith('/recipes/');
+  if (!isAuthenticated && isRecipesPath) {
+    return (
+      <BeyondRetailPublicShell>
+        <Routes>
+          <Route path="/recipes/:wcid?" element={<RecipeGuide />} />
+          <Route path="*" element={<Navigate to="/recipes" replace />} />
+        </Routes>
+      </BeyondRetailPublicShell>
+    );
+  }
+
+  // Player Tools: guests see the tools open to everyone. Managing them needs a login, so that page goes to sign-in.
+  const isPlayerToolsPath = normalizedPath === '/tools' || (normalizedPath.startsWith('/tools/') && normalizedPath !== '/tools/manage');
+
   // Pages from server mods: guests see the public ones (the server only lists what this login may see).
   const isModPagePath = normalizedPath.startsWith('/mod/');
 
-  if (!isAuthenticated && (isModPagePath || normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || isPetGuidePath)) {
+  if (!isAuthenticated && (isModPagePath || normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || normalizedPath === '/t11' || normalizedPath === '/active-bonuses' || isPetGuidePath || isPlayerToolsPath)) {
     return (
       <MainLayout>
         <Routes>
@@ -147,7 +183,11 @@ function App() {
           } />
           <Route path="/pet-breeding" element={<PetBreedingCalculator />} />
           <Route path="/pets/:section?" element={<PetGuide />} />
+          <Route path="/tools" element={<PlayerTools />} />
+          <Route path="/tools/:id" element={<PlayerToolView />} />
           <Route path="/dressing-room" element={<DressingRoomGuide />} />
+          <Route path="/t11" element={<TierGuide />} />
+          <Route path="/active-bonuses" element={<BonusesPublic />} />
           <Route path="/mod/:mod/:key" element={<ModPageFrame />} />
           <Route path="*" element={<Navigate to="/map" replace />} />
         </Routes>
@@ -217,6 +257,12 @@ function App() {
         } />
 
 
+
+        <Route path="/connection-history" element={
+          <ProtectedRoute pageKey="connection-history">
+            <ConnectionHistory />
+          </ProtectedRoute>
+        } />
 
         <Route path="/players" element={
 
@@ -407,6 +453,41 @@ function App() {
             <PetGuide />
           </ProtectedRoute>
         } />
+
+        <Route path="/tools" element={
+          <ProtectedRoute pageKey="player-tools">
+            <PlayerTools />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/tools/manage" element={
+          <ProtectedRoute pageKey="player-tools-admin">
+            <PlayerToolsManage />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/tools/:id" element={
+          <ProtectedRoute pageKey="player-tools">
+            <PlayerToolView />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/active-bonuses" element={
+          <ProtectedRoute pageKey="active-bonuses">
+            <BonusesPublic />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/bonuses" element={
+          <ProtectedRoute pageKey="bonuses">
+            <Bonuses />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/beyond-retail" element={<BeyondRetail />} />
+
+        <Route path="/t11" element={<TierGuide />} />
+        <Route path="/recipes/:wcid?" element={<RecipeGuide />} />
 
         <Route path="/dressing-room" element={
           <ProtectedRoute pageKey="dressing-room">

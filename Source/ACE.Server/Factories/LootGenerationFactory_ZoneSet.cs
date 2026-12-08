@@ -1180,7 +1180,7 @@ namespace ACE.Server.Factories
                     var wcid = WeenieClassName.undef;
                     var fromClothing = false;
 
-                    for (var attempt = 0; attempt < 50; attempt++)
+                    for (var attempt = 0; attempt < ZoneSetRejectSampleAttempts; attempt++)
                     {
                         // owner 2026-10-06: cowls, caps, shoes and gloves from the retail clothing table "fall into the armor bucket" - a
                         // share of each slot's draws comes from that table, accepted only for the one slot it covers
@@ -1253,12 +1253,21 @@ namespace ACE.Server.Factories
         }
 
         /// <summary>
+        /// Tries for the reject-sampling pickers below (shield, armor slot, clothing piece). Each try is a normal table roll
+        /// kept only if it fits, so the relative odds of every item are exactly the stock tables'; the count only decides how
+        /// often a picker runs out. At 50, a shield (~4.6% of an armor roll) was missed 0.954^50 = ~9.6% of the time - about
+        /// 4,700 empty shield slots a day on prod (2026-11-23 log watch). At 500 a miss is ~6 in 100 billion; a hit still takes
+        /// ~22 tries on average, and every try is a table roll plus a cached weenie lookup (no object is created).
+        /// </summary>
+        internal const int ZoneSetRejectSampleAttempts = 500;
+
+        /// <summary>
         /// Shields carry no ClothingPriority, so they can never satisfy an armor slot and are
         /// rolled separately here.
         /// </summary>
         private static void AddZoneSetShield(List<WorldObject> items, TreasureDeath profile)
         {
-            for (var attempt = 0; attempt < 50; attempt++)
+            for (var attempt = 0; attempt < ZoneSetRejectSampleAttempts; attempt++)
             {
                 var armorType = ArmorTypeChance.Roll(profile.Tier);
                 var wcid = ArmorWcids.Roll(profile, ref armorType);
@@ -1545,7 +1554,7 @@ namespace ACE.Server.Factories
         /// feet, chest, helm" - AddZoneSetArmorSlots draws them from the same table for the slot they cover.</summary>
         private static void AddZoneSetClothingPiece(List<WorldObject> items, TreasureDeath profile)
         {
-            for (var attempt = 0; attempt < 50; attempt++)
+            for (var attempt = 0; attempt < ZoneSetRejectSampleAttempts; attempt++)
             {
                 var wcid = ClothingWcids.Roll(profile);
                 if (wcid == WeenieClassName.undef)

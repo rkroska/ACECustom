@@ -188,9 +188,9 @@ namespace ACE.Server.WorldObjects
         }
 
         /// <summary>
-        /// Called 5x per second for passive pets
+        /// Called 5x per second for passive pets (virtual: the Projection of Silas follows his player his own way)
         /// </summary>
-        public void Tick(double currentUnixTime)
+        public virtual void Tick(double currentUnixTime)
         {
             NextMonsterTickTime = currentUnixTime + monsterTickInterval;
 

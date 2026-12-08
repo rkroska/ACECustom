@@ -132,6 +132,34 @@ namespace ACE.Server.Physics
         public ObjectMaint ObjMaint;
         public bool IsPlayer => ID >= 0x50000001 && ID <= 0x5FFFFFFF;
 
+        /// <summary>ILT: at most one "avoided CurCell=null" warning per object in this many seconds.</summary>
+        public const double CurCellNullLogSeconds = 300;
+
+        private double nextCurCellNullLog;
+        private int curCellNullHeldBack;
+
+        /// <summary>
+        /// ILT: a creature stuck where every move fails retries every tick, which logged thousands of identical lines a
+        /// minute. Each object's first one is logged at once, then at most one per CurCellNullLogSeconds with the number
+        /// held back since, so every stuck object still shows up and a new one is never hidden by another's flood.
+        /// </summary>
+        private void LogAvoidedCurCellNull(double quantum, Position newPos)
+        {
+            var now = PhysicsTimer.CurrentTime;
+
+            if (now < nextCurCellNullLog)
+            {
+                curCellNullHeldBack++;
+                return;
+            }
+
+            var heldBack = curCellNullHeldBack > 0 ? $" ({curCellNullHeldBack} more since the last one)" : "";
+            log.Warn($"{Name} ({ID:X8}).UpdateObjectInternal({quantum}) - avoided CurCell=null from {Position} to {newPos}{heldBack}");
+
+            curCellNullHeldBack = 0;
+            nextCurCellNullLog = now + CurCellNullLogSeconds;
+        }
+
         public static readonly int UpdateTimeLength = 9;
 
         public bool IsSticky => PositionManager?.StickyManager != null && PositionManager.StickyManager.TargetID != 0;
@@ -413,6 +441,11 @@ namespace ACE.Server.Physics
                 return false;
 
             if (IsPetVsPlayerCollision(obstacle, mover))
+                return false;
+
+            // The Projection of Silas (private to one player): no one else can see him, so he must never stop a monster or be
+            // stopped by one - ethereal, he passes through like he does through players.
+            if (obstacle.WeenieObj?.WorldObject is SilasProjection || mover.WeenieObj?.WorldObject is SilasProjection)
                 return false;
 
             return true;
@@ -1632,7 +1665,7 @@ namespace ACE.Server.Physics
                         if (IsPlayer)
                             log.Debug($"{Name} ({ID:X8}).UpdateObjectInternal({quantum}) - failed transition from {Position} to {newPos}");
                         else if (transit != null && transit.SpherePath.CurCell == null)
-                            log.Warn($"{Name} ({ID:X8}).UpdateObjectInternal({quantum}) - avoided CurCell=null from {Position} to {newPos}");
+                            LogAvoidedCurCellNull(quantum, newPos);
 
                         newPos.Frame.Origin = Position.Frame.Origin;
                         set_initial_frame(newPos.Frame);

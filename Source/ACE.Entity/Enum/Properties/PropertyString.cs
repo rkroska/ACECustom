@@ -190,7 +190,7 @@ namespace ACE.Entity.Enum.Properties
         /// "%s's Reflection".</summary>
         ReflectionNameFormat = 59201,
 
-        /// <summary>Item bounties (2026-11-10), on the CHARACTER: the bounties going, slots #1-#4 (keys "1".."8"; R1, R2, B1,
+        /// <summary>Item bounties (2026-11-10), on the CHARACTER: the bounties going, slots #1-#4, up to #10 as the ledger grows (keys "1".."10"; R1, R2, B1,
         /// B2 before the 2026-11-12 Bounty Ledger rework, still read as #1-#4), one entry per filled slot (ItemBounties.cs owns
         /// the format). 57700, free in EVERY Property enum.</summary>
         ItemBountySlots = 57700,
@@ -234,5 +234,17 @@ namespace ACE.Entity.Enum.Properties
         /// broadcasts still go out. Admin vision sees it always. Player_Tracking owns the rule; a quest
         /// stamp or erase, and the player heartbeat (timers running out), show or hide it. 59300, free in EVERY Property enum.</summary>
         VisibleWithQuest = 59300,
+
+        /// <summary>Community goals (2026-11-29), on an NPC: the id of the community goal it serves (CommunityGoalManager). Items
+        /// handed to it go to that goal (every item of a stack counted) instead of its Give emotes, and using it shows the
+        /// goal's progress before its Use emotes run. Server-only. 59400, free in EVERY Property enum.</summary>
+        CommunityGoalId = 59400,
+
+        /// <summary>Augmentation gems (PR #662), on a CHARACTER: earned gems the server holds for this character because they
+        /// could not be handed over - it was offline when they came (a delayed hand-off, or a kill credit that ran after its
+        /// logout), its pack was full with nowhere to drop them, or the gem could not be made. Given at its next login
+        /// (AugGems.PayOwedSoon). "wcid:tier:count" entries joined by ';' - AugGems owns the format (ParseOwed / OwedText).
+        /// Server-only. 59500, free in EVERY Property enum.</summary>
+        AugGemsOwed = 59500,
     }
 }

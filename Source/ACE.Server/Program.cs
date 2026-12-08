@@ -361,6 +361,11 @@ namespace ACE.Server
             log.Info("Starting PropertyManager...");
             PropertyManager.Initialize();
 
+            // after PropertyManager: connection_history_enabled must be the stored value, not the code default
+            log.Info("Initializing Connection History...");
+            ConnectionHistory.Initialize();
+            ACE.Server.Network.StunResponder.Start();
+
             log.Info("Ensuring enlightenment tier database table...");
             EnlightenmentTierManager.EnsureTableCreated();
 
@@ -429,6 +434,12 @@ namespace ACE.Server
 
             log.Info("Initializing PowerballManager...");
             PowerballManager.Initialize();
+
+            // after the server settings are loaded: a bonus that was on when the server stopped is put back
+            log.Info("Initializing CommunityGoalManager...");
+            ACE.Server.Managers.CommunityGoals.CommunityGoalManager.Initialize();
+            log.Info("Initializing BonusManager...");
+            ACE.Server.Managers.Bonuses.BonusManager.Initialize();
 
             log.Info("Initializing InboundMessageManager...");
             InboundMessageManager.Initialize();

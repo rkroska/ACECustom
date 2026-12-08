@@ -728,7 +728,8 @@ namespace ACE.Server.WorldObjects
                     // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on the mirror path the wand's card leaves the race
                     // against the floor and multiplies the final crit in DamageTarget instead
                     weaponCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, attackSkill, target, zcCritMirror);
-                    zcCrushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, zcCritMirror);
+                    zcCrushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, zcCritMirror)
+                        * (sourceCreature?.GetSetCritDamageMult() ?? 1f);   // + Dexterous set, on the final crit
                     // Zone Control spell crits mirror melee for LIFE projectiles too (owner 2026-10-04): the crit floor and the
                     // aug crit term with the caster's LIFE augs, as war / void take theirs below
                     if (zcCritMirror)
@@ -837,7 +838,8 @@ namespace ACE.Server.WorldObjects
                     // Crushing Blow as a crit-damage bonus (owner 2026-11-26): on the mirror path (never PvP) the wand's card leaves the
                     // race against the floor (the unified block below) and multiplies the final crit in DamageTarget instead
                     weaponCritDamageMod = GetWeaponCritDamageMod(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, attackSkill, target, zcCritMirror);
-                    zcCrushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, zcCritMirror);
+                    zcCrushCritMult = CrushCritFinalMult(HandCastParityWeapon(weapon, sourceCreature), sourceCreature, zcCritMirror)
+                        * (sourceCreature?.GetSetCritDamageMult() ?? 1f);   // + Dexterous set, on the final crit
 
                     if (isPVP) // PvP: 50% of the MIN damage added to normal damage roll
                         critDamageBonus = Spell.MinDamage * 0.5f * weaponCritDamageMod;
@@ -1480,10 +1482,10 @@ namespace ACE.Server.WorldObjects
                     heritageMod = sourcePlayer.GetHeritageBonus(sourcePlayer.GetEquippedWand()) ? 1.05f : 1.0f;
                 }
 
-                var damageRating = sourceCreature?.GetDamageRating() ?? 0;
+                var damageRating = sourceCreature?.GetDamageRating(CombatType.Magic) ?? 0;   // + Adept's set
                 damageRatingMod = Creature.AdditiveCombine(Creature.GetPositiveRatingMod(damageRating), heritageMod, sneakAttackMod);
 
-                damageResistRatingMod = target.GetDamageResistRatingMod(CombatType.Magic);
+                damageResistRatingMod = target.GetDamageResistRatingMod(CombatType.Magic, true, Spell.DamageType);   // + T11+ proof set vs this element
 
                 // Zone Control spell crits mirror melee (owner 2026-10-04): Crit Damage Rating multiplies the crit on its
                 // own, exactly as DamageEvent does (DamageBeforeMitigation *= crit DR mod), instead of folding into
@@ -1999,7 +2001,7 @@ namespace ACE.Server.WorldObjects
 
             // (CodeRabbit #632) the same line DamageEvent.ShowInfo prints for a melee or missile crit
             if (crushCritBonusMod != 1.0f)
-                info += $"CrushCritBonusMod: {crushCritBonusMod:F4} (Crushing Blow, on the final crit)\n";
+                info += $"CrushCritBonusMod: {crushCritBonusMod:F4} (Crushing Blow x Dexterous set, on the final crit)\n";
 
             info += $"Final damage: {damage}";
 

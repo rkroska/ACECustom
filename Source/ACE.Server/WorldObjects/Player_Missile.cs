@@ -248,7 +248,9 @@ namespace ACE.Server.WorldObjects
 
             //Console.WriteLine($"Velocity: {velocity}");
 
-            if (velocity == Vector3.Zero)
+            // a NaN or infinite velocity (the solver's old fast-target bug, Trajectory.solve_ballistic_arc) would launch a
+            // broken arrow: treat it like no solution, as the split arrows already do
+            if (velocity == Vector3.Zero || !ACE.Server.Physics.Extensions.Vector3Extensions.IsFinite(velocity))
             {
                 // pre-check succeeded, but actual velocity calculation failed
                 SendWeenieError(WeenieError.MissileOutOfRange);

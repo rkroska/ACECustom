@@ -34,20 +34,48 @@ namespace ACE.Server.Command.Handlers
 
             var playerTier = TierHitGate.PlayerTier(player);
             var rewardTier = TierHitGate.RewardTier(player);
-            var ownTier = TierRewardScale.OwnTier(player);
+            var huntTier = TierRewardScale.OwnTier(player);
+            // the dip reads the pay tier: the player's own earned gems count as used (owner 2026-12-05)
+            var payTier = TierRewardScale.PayTier(player);
 
             Msg($"Your tier: {TierText(playerTier)} (the highest tier whose monsters you can hit).");
             // 2026-11-29: rewards also ask each tier's Enlightenment (the envoys' numbers)
             if (rewardTier < playerTier)
                 Msg($"Rewards count you at {TierText(rewardTier)}: T{rewardTier + 1} also asks Enlightenment {TierHitGate.MinEnlightenment(rewardTier + 1):N0} (you have {player.Enlightenment:N0}).");
-            if (ownTier != rewardTier)
-                Msg($"Your own tier for rewards: {TierText(ownTier)} (the highest tier at or below yours that has a zone).");
+            if (huntTier != rewardTier)
+                Msg($"Your own tier for rewards: {TierText(huntTier)} (the highest tier at or below yours that has a zone).");
+            var gemsLine = AugGems.PayTierLine(huntTier, payTier);
+            if (gemsLine != null)
+                Msg(gemsLine);
+            // luminance bank cap (zc_lum_bank_max_tier, 2026-12-06): read on the reward tier, everywhere - not only in a zone
+            if (ServerConfig.zc_lum_bank_max_tier.Value > 0)
+            {
+                if (LumBankRule.Blocks(rewardTier, ServerConfig.zc_lum_bank_max_tier.Value))
+                    Msg($"Luminance: not banked above {LumBankRule.CapText()}. Your kills still give your fellows their usual share.");
+                else if (rewardTier >= TierRewardScale.MinTier)
+                    Msg($"Luminance: banked as normal up to {LumBankRule.CapText()}; above it you stop banking luminance.");
+            }
 
             var here = ZoneControlManager.GetEffectiveVariation(player);
             var inZone = here >= TierRewardScale.MinTier && here <= ZoneRare.MaxTier && ZoneControlManager.ResolveZoneDefaultForPlayer(player) != null;
             if (!inZone)
             {
-                Msg("You are not in a T11+ zone: kills here give their normal rewards.");
+                var t10Here = ServerConfig.zc_t10_dip_enabled.Value && TierRewardScale.IsT10Location(player.Location);
+                var t10 = t10Here
+                    ? TierRewardScale.BelowZoneCredit(payTier, ServerConfig.zc_t10_dip_step.Value, ServerConfig.zc_t10_dip_max_tier.Value)
+                    : 1.0;
+                // is the cut doing anything at all (a step of 0 or a max tier below 11 leaves every tier at full credit)
+                var t10Active = TierRewardScale.BelowZoneCredit((int)Math.Clamp(ServerConfig.zc_t10_dip_max_tier.Value, 0, int.MaxValue),
+                    ServerConfig.zc_t10_dip_step.Value, ServerConfig.zc_t10_dip_max_tier.Value) < 1.0;
+                if (!t10Here || !t10Active)
+                    Msg("You are not in a T11+ zone: kills here give their normal rewards.");
+                else if (payTier < TierRewardScale.MinTier)
+                    Msg("You are in T10 content: your own kills here give full XP and luminance, but a fellowship share of a T11+ member's kill is cut by that member's tier.");
+                else
+                {
+                    var keep = (t10 * 100).ToString("0.#", CultureInfo.InvariantCulture);
+                    Msg($"You are in T10 content: as a {TierText(payTier)} player you keep {keep} pct of the XP and luminance from kills here, fellowship shares included.");
+                }
                 return;
             }
 
@@ -56,7 +84,7 @@ namespace ACE.Server.Command.Handlers
             if (!ServerConfig.zc_tier_dip_enabled.Value)
                 Msg("The tier dip is off: every kill gives full credit.");
             else
-                ShowTierDip(ownTier, here, Msg);
+                ShowTierDip(payTier, here, Msg);
 
             ShowFalloff(player, here, Msg);
         }

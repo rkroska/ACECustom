@@ -100,7 +100,7 @@ namespace ACE.Server.WorldObjects
             var crushAsBonus = ACE.Server.Managers.ZoneControl.CrushCritBonus.SpellFlag(mirror,
                 ACE.Server.WorldObjects.Managers.EnchantmentManager.ZcDotFromProc);
             var critMod = GetWeaponCritDamageMod(wand, caster, skill, this, crushAsBonus);
-            var crushMult = CrushCritFinalMult(wand, caster, crushAsBonus);
+            var crushMult = CrushCritFinalMult(wand, caster, crushAsBonus) * caster.GetSetCritDamageMult();   // + Dexterous set
             if (mirror)
             {
                 critMod = Math.Max(critMod, ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.GetSpellCritDamageBonus(wand, caster, augs));
@@ -108,7 +108,7 @@ namespace ACE.Server.WorldObjects
             }
 
             var heritageMod = caster.GetHeritageBonus(caster.GetEquippedWand()) ? 1.05f : 1.0f;
-            var damageRatingMod = AdditiveCombine(GetPositiveRatingMod(caster.GetDamageRating()), heritageMod);
+            var damageRatingMod = AdditiveCombine(GetPositiveRatingMod(caster.GetDamageRating(CombatType.Magic)), heritageMod);   // + Adept's set
             var critDamageRatingMod = GetPositiveRatingMod(caster.GetCritDamageRating());
 
             // Deeds damage steps (review 2026-10-24, steps 2026-11-10): the separate x1.02-x1.10 every other attack style gets against monsters. The ticks use

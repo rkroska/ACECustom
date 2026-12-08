@@ -25,14 +25,14 @@ namespace ACE.Server.WorldObjects
 
         private bool onDeathEntered = false;
 
-        /// <summary>School gems (CodeRabbit #590): the killer's Triune week count BEFORE this kill, taken by TriuneEarning in
-        /// OnDeath ahead of its credit, for SchoolGems.AddToCorpse's roll later on the same death. Not saved; null = not taken.</summary>
-        internal double? TriuneWeekKillsAtDeath;
+        /// <summary>Earned augmentation gems (owner 2026-12-04, 'gemloot on'): the gems the killer's credit made for this death,
+        /// waiting for the corpse (AugGems.Hand fills it, AugGems.AddToCorpse empties it into the corpse - or, when the creature
+        /// leaves without one, AugGems.OnVictimGone to the earner). Guarded by AugGems' lock. Not saved.</summary>
+        internal List<ACE.Server.Managers.ZoneControl.AugGems.GemSpec> PendingAugGems;
 
-        /// <summary>The Triune settings TriuneEarning read at this death (null = not read): SchoolGems.AddToCorpse uses the same
-        /// ones, so a settings edit between the death and the corpse cannot give a kill both the direct gain and a corpse gem,
-        /// or neither.</summary>
-        internal ACE.Server.Managers.ZoneControl.TriuneEarning.Config TriuneConfigAtDeath;
+        /// <summary>True once the corpse (or the creature's Destroy) has taken this death's gems: a credit that runs later hands
+        /// its gems to the player.</summary>
+        internal bool AugGemsClosed;
 
         /// <summary>
         /// Called when a monster or player dies, in conjunction with Die()
@@ -114,6 +114,7 @@ namespace ACE.Server.WorldObjects
             ItemBounties.OnCreatureKilled(this);
 
             // Tier rewards (owner 2026-10-24): Prestige Coins for the top damager of a T11+ Zone Control kill. Bounties pay none.
+            // It also counts T10 and T11+ kills for staff kill rates (KillRateTracker); T10 kills earn no coins.
             ACE.Server.Managers.ZoneControl.TierRewards.OnCreatureKilled(this);
 
             // Triune earning (owner 2026-11-01): Triune Weave per own-tier T15+ kill, weekly floor / ceiling bands per tier.
@@ -334,8 +335,10 @@ namespace ACE.Server.WorldObjects
 
             // Tier rewards (owner 2026-10-24): monsterTier above is the retired prestige tier, always 0 at v11-v25 (it counts from a
             // 1000 offset). A T11+ Zone Control kill passes its real tier separately, down to the per-recipient XP / luminance slots,
-            // which only act on it when zc_tier_dip_xp_enabled is on (TierRewardScale.ScaleXp). 0 for every other kill.
-            var zcKillTier = ACE.Server.Managers.ZoneControl.TierRewardScale.KillTier(this);
+            // which only act on it when zc_tier_dip_xp_enabled is on (TierRewardScale.ScaleXp). A kill in a T10 landblock (Thaelaryn
+            // Island + zc_t10_dip_extra_landblocks) passes BelowZoneTier (10) for the T10 dip (zc_t10_dip_enabled, owner 2026-12-03);
+            // any other kill, and a player victim, passes 0.
+            var zcKillTier = ACE.Server.Managers.ZoneControl.TierRewardScale.XpKillTier(this);
 
             var baseXp = WeenieKillXp;
             long? luminanceAward = LuminanceAward;
@@ -414,6 +417,10 @@ namespace ACE.Server.WorldObjects
                 // (the common case: the killer is standing here) it runs on the world queue, between landblock ticks.
                 var xpGrant = baseXp > 0 ? (long)Math.Round(baseXp * damagePercent) : 0L;
                 var lumGrant = luminanceAward != null ? (long)Math.Round(luminanceAward.Value * damagePercent) : 0L;
+                // bonus engine (kill_lum, T11+ only): this damager's share, before the fellowship / allegiance split, so every
+                // share of it comes out multiplied. Nothing live = unchanged.
+                if (lumGrant > 0)
+                    lumGrant = ACE.Server.Managers.Bonuses.BonusEngine.ApplyLum(ACE.Server.Managers.Bonuses.BonusReward.KillLum, zcKillTier, lumGrant, player.Account?.AccountId ?? 0);
                 var hasLum = luminanceAward != null;
                 var tierForGrant = monsterTier;
                 var killTierForGrant = zcKillTier;
@@ -818,6 +825,35 @@ namespace ACE.Server.WorldObjects
         }
 
         /// <summary>
+        /// Second try for a monster corpse that physics refused at the death spot: place it at the killing
+        /// player's position, same landblock and same layer only. Runs only on the failure path, so a corpse
+        /// that spawns normally is never moved. Loot rights (KillerId) are unchanged. True when the corpse entered the world.
+        /// </summary>
+        private bool TrySpawnCorpseAtKiller(Corpse corpse, DamageHistoryInfo killer)
+        {
+            if (corpse.Location == null || killer?.TryGetPetOwnerOrAttacker() is not Player looter || looter.Location == null)
+                return false;
+
+            if (looter.Location.LandblockId.Landblock != corpse.Location.LandblockId.Landblock
+                || VariationManager.NormalizeBase(looter.Location.Variation) != VariationManager.NormalizeBase(corpse.Location.Variation))
+                return false;
+
+            var original = corpse.Location;
+            corpse.Location = new Position(looter.Location) { Variation = original.Variation };
+
+            if (corpse.PhysicsObj != null)
+                corpse.PhysicsObj.Velocity = System.Numerics.Vector3.Zero;
+
+            if (corpse.EnterWorld())
+            {
+                log.Warn($"[CORPSE] {corpse.Name} (0x{corpse.Guid}) could not spawn at {original}; placed at {looter.Name}'s position {corpse.Location} instead");
+                return true;
+            }
+            log.Warn($"[CORPSE] {corpse.Name} (0x{corpse.Guid}) could not spawn at {original} or at {looter.Name}'s position {corpse.Location}");
+            return false;
+        }
+
+        /// <summary>
         /// Create a corpse for both creatures and players currently
         /// </summary>
         protected void CreateCorpse(DamageHistoryInfo killer, bool hadVitae = false)
@@ -1093,7 +1129,15 @@ namespace ACE.Server.WorldObjects
             // persist the original creature velocity (only used for falling) to corpse
             corpse.PhysicsObj.Velocity = PhysicsObj.Velocity;
 
-            corpse.EnterWorld();
+            // Monster corpses only: when the death spot can't hold the corpse (e.g. a large model wedged into a wall),
+            // retry once at the killing player's feet so the loot isn't lost. Player corpses keep the old behaviour.
+            var placed = corpse.EnterWorld();
+            if (!placed && player == null)
+                placed = TrySpawnCorpseAtKiller(corpse, killer);
+
+            // placed nowhere: the earned augmentation gems inside go to their earners instead (CodeRabbit #662)
+            if (!placed && player == null)
+                ACE.Server.Managers.ZoneControl.AugGems.RescueFromCorpse(corpse);
 
             if (player != null)
             {
@@ -1161,7 +1205,9 @@ namespace ACE.Server.WorldObjects
         private List<WorldObject> GenerateTreasure(DamageHistoryInfo killer, Corpse corpse)
         {
             // QB Deeds (15k QB): the killer's loot luck - every quality / grade roll of this kill rolled twice, the better kept
-            using var deedsLuck = DeedsLootLuck.Scope(Player.RollDeedsLootLuck(killer));   // (deeds_loot_luck_chance: one roll per kill)
+            // (deeds_loot_luck_chance: one roll per kill); a live Luck bonus (bonus engine, T11+) adds one more roll: best of 3
+            using var deedsLuck = DeedsLootLuck.Scope(ACE.Server.Managers.Bonuses.BonusEngine.LuckRolls(Player.RollDeedsLootLuck(killer),
+                ACE.Server.Managers.ZoneControl.TierRewardScale.KillTier(this)));
 
             var droppedItems = new List<WorldObject>();
             var tier = PrestigeManager.GetKillScalingMonsterTier(this);
@@ -1642,9 +1688,9 @@ namespace ACE.Server.WorldObjects
             // Zone Scaler: inject the custom bonus-currency token (independent of the loot table).
             InjectZoneBonusCurrency(zoneLoot, killer, corpse, droppedItems);
 
-            // School gems past the cap (owner 2026-11-01): the corpse owner's earned +1 school gems, on the corpse only.
-            // TriuneWeekKillsAtDeath (set by TriuneEarning in OnDeath, before its credit) is the killer's week count before this kill.
-            ACE.Server.Managers.ZoneControl.SchoolGems.AddToCorpse(this, corpse);
+            // Earned augmentation gems (owner 2026-12-04, 'gemloot on'): the gems the killer's credit handed over for this death,
+            // into the corpse (no corpse, or a full one: to their earner, not onto the ground here)
+            ACE.Server.Managers.ZoneControl.AugGems.AddToCorpse(this, corpse);
 
             return droppedItems;
         }

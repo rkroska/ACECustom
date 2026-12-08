@@ -77,10 +77,18 @@ namespace ACE.Server.WorldObjects
         /// A monster that goes without dying - a despawn, a reset, a landblock unload - sends the lines it still holds first
         /// (CodeRabbit #590: the delayed flush is dropped with its action queue, and only OnDeath forced one). Nothing pending =
         /// nothing sent (players, pets and a monster already flushed by its death).
+        /// A killed monster that leaves before its corpse is made (a death emote that deletes it, a landblock unload) hands the
+        /// earned augmentation gems still waiting for that corpse to their earner (AugGems.OnVictimGone, CodeRabbit #662). Only
+        /// a creature whose OnDeath ran can have any: the kill credit that hands them over starts there.
         /// </summary>
         public override void Destroy(bool raiseNotifyOfDestructionEvent = true, bool fromLandblockUnload = false, bool enqueueDatabaseRemove = true)
         {
             DotSpellLineFlushSafe(force: true);
+            if (onDeathEntered)
+            {
+                try { ACE.Server.Managers.ZoneControl.AugGems.OnVictimGone(this); }
+                catch (System.Exception ex) { log.Error($"[AugGems] OnVictimGone for {Name} (0x{Guid}): {ex}"); }
+            }
             base.Destroy(raiseNotifyOfDestructionEvent, fromLandblockUnload, enqueueDatabaseRemove);
         }
 

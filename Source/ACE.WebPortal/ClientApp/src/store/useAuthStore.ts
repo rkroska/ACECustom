@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { canAccessPage as checkPageAccess } from '../utils/auth';
-import { resetPortalHash } from '../utils/portalNavigation';
+import { resetPortalHash, takeLoginReturn } from '../utils/portalNavigation';
 
 interface AuthState {
   isAuthenticated: boolean;
@@ -64,7 +64,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         ...applyAuthPayload(data),
         isLoading: false 
       });
-      resetPortalHash('/characters');
+      resetPortalHash(takeLoginReturn() ?? '/characters');
     } catch (err) {
       set({ error: 'Connection error. Please check your internet and try again.', isLoading: false });
     }

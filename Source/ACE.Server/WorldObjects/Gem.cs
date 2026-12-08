@@ -39,6 +39,12 @@ namespace ACE.Server.WorldObjects
         }
 
         /// <summary>
+        /// Earned augmentation gems (owner 2026-12-04) are used by ActOnUse (AugGems.TryUse: its checks and a Yes / No first),
+        /// so their Use emote must not run as well - the attack-school gems still carry the old PromptAddAugment emote.
+        /// </summary>
+        protected override bool RunsUseEmote(WorldObject activator) => !ACE.Server.Managers.ZoneControl.AugGems.IsAugGem(this);
+
+        /// <summary>
         /// This is raised by Player.HandleActionUseItem.<para />
         /// The item should be in the players possession.
         /// 
@@ -81,6 +87,15 @@ namespace ACE.Server.WorldObjects
             if (player.IsJumping)
             {
                 player.SendWeenieError(WeenieError.YouCantDoThatWhileInTheAir);
+                return;
+            }
+
+            // Earned augmentation gems (owner 2026-12-04): their own checks and a Yes / No with what the gem saves; used up only on
+            // Yes (AugGems.TryUse), never by UseGem. An old unstamped one does nothing and is kept
+            if (ACE.Server.Managers.ZoneControl.AugGems.IsAugGem(this))
+            {
+                if (!ACE.Server.Managers.ZoneControl.AugGems.TryUse(player, this))
+                    player.SendMessage(ACE.Server.Managers.ZoneControl.AugGems.RetiredGemLine, ChatMessageType.Broadcast);
                 return;
             }
 

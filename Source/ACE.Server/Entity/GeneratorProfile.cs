@@ -318,7 +318,12 @@ namespace ACE.Server.Entity
                     if (Generator.Location != null)
                         wo.Location = new ACE.Entity.Position(Generator.Location);
 
-                    CreatureVariantHelper.MaybeApplyRandomVariant(creature, (float)ServerConfig.creature_variant_chance.Value);
+                    // bonus engine (shiny): the spawn-time shiny chance x a live Shiny bonus, never above 1
+                    var variantChance = ServerConfig.creature_variant_chance.Value;
+                    var shinyMult = ACE.Server.Managers.Bonuses.BonusEngine.Mult(ACE.Server.Managers.Bonuses.BonusReward.Shiny, generatorVariation ?? 0);
+                    if (shinyMult > 1.0)
+                        variantChance = Math.Min(1.0, variantChance * shinyMult);
+                    CreatureVariantHelper.MaybeApplyRandomVariant(creature, (float)variantChance);
                     PrestigeManager.ApplyPrestigeScaling(creature, generatorVariation);
                     Managers.ZoneControl.ZoneSpawnScaler.ApplyToSpawn(creature);
                     Managers.Rifts.RiftManager.TryApplyRiftScaling(creature, generatorVariation);

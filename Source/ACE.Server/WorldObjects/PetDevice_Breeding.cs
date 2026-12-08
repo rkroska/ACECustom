@@ -1123,6 +1123,11 @@ namespace ACE.Server.WorldObjects
                 // pure function the parity tests and @breed-replay run. This method only gathers its
                 // inputs from the devices and config, and applies the side effects afterwards.
                 var config = BreedingMath.BreedingConfig.FromServerConfig();
+                // bonus engine (mutation): stat mutation chance only (potency stays x1, owner 2026-12-01); applied here, not in
+                // FromServerConfig, so guide / trace pages keep showing the base. The chance is clamped to 1 by StatMutationChance.
+                var mutationMult = ACE.Server.Managers.Bonuses.BonusEngine.Mult(ACE.Server.Managers.Bonuses.BonusReward.Mutation);
+                if (mutationMult > 1.0)
+                    config.BaseMutationChance = Math.Min(1.0, config.BaseMutationChance * mutationMult);
                 var genetics1 = device1.ReadBreedingGenetics(config);
                 var genetics2 = device2.ReadBreedingGenetics(config);
 

@@ -89,6 +89,8 @@ namespace ACE.Server.WorldObjects
 
             var secs = PortalSpaceEnteredUtc.HasValue ? (DateTime.UtcNow - PortalSpaceEnteredUtc.Value).TotalSeconds : -1;
             log.Warn($"[PORTAL STUCK] {Name} (0x{Guid}) forcing server materialize after {secs:F0}s ({reason}). Landblock={CurrentLandblock?.Id.Raw:X8}");
+            ConnectionHistory.RecordStuckLoading(Session?.AccountId ?? 0, Account?.AccountName, Name, Session?.EndPoint?.Address?.ToString(),
+                CurrentLandblock != null ? $"{CurrentLandblock.Id.Landblock:X4}" : null, Session?.EndPoint?.Port);
 
             // what this client was sent before it went quiet, and whether many players are stuck in this area
             LogPortalStuckDiagnostics();

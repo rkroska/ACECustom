@@ -279,6 +279,93 @@ namespace ACE.Server.Tests
             Assert.AreEqual(1234L, TierRewardScale.ScaleXp(1234L, null, 0));
         }
 
+        // -- T10 dip (owner 2026-12-03, option A) --
+
+        [TestMethod]
+        public void Defaults_T10DipShipsOffAtTenPctCappedAtT15()
+        {
+            Assert.IsFalse(ServerConfig.zc_t10_dip_enabled.Default, "the T10 dip ships OFF");
+            Assert.AreEqual(0.03, ServerConfig.zc_t10_dip_step.Default, 1e-9);
+            Assert.AreEqual(0.55, TierRewardScale.BelowZoneCredit(15, ServerConfig.zc_t10_dip_step.Default, ServerConfig.zc_t10_dip_max_tier.Default), 1e-9, "default: T15 keeps 55");
+            Assert.AreEqual(0.97, TierRewardScale.BelowZoneCredit(11, ServerConfig.zc_t10_dip_step.Default, ServerConfig.zc_t10_dip_max_tier.Default), 1e-9, "default: T11 keeps 97");
+            Assert.AreEqual(15L, ServerConfig.zc_t10_dip_max_tier.Default);
+        }
+
+        [TestMethod]
+        public void BelowZoneCredit_GrowingStepAboveT10_CappedAtMaxTier()
+        {
+            Assert.AreEqual(1.0, TierRewardScale.BelowZoneCredit(0, 0.02, 15), 1e-9, "not yet T11: no cut");
+            Assert.AreEqual(0.98, TierRewardScale.BelowZoneCredit(11, 0.02, 15), 1e-9);
+            Assert.AreEqual(0.94, TierRewardScale.BelowZoneCredit(12, 0.02, 15), 1e-9);
+            Assert.AreEqual(0.88, TierRewardScale.BelowZoneCredit(13, 0.02, 15), 1e-9);
+            Assert.AreEqual(0.80, TierRewardScale.BelowZoneCredit(14, 0.02, 15), 1e-9);
+            Assert.AreEqual(0.70, TierRewardScale.BelowZoneCredit(15, 0.02, 15), 1e-9);
+            Assert.AreEqual(0.70, TierRewardScale.BelowZoneCredit(25, 0.02, 15), 1e-9, "T16+ (T25 by aug reqs) is cut as T15");
+            Assert.AreEqual(0.58, TierRewardScale.BelowZoneCredit(16, 0.02, 16), 1e-9, "max tier raised: T16 keeps 58");
+            Assert.AreEqual(0.0, TierRewardScale.BelowZoneCredit(25, 0.02, 25), 1e-9, "uncapped, T25 would lose everything");
+        }
+
+        [TestMethod]
+        public void BelowZoneCredit_OffValuesNeverCut()
+        {
+            Assert.AreEqual(1.0, TierRewardScale.BelowZoneCredit(15, 0, 15), 1e-9);
+            Assert.AreEqual(1.0, TierRewardScale.BelowZoneCredit(15, -0.1, 15), 1e-9);
+            Assert.AreEqual(1.0, TierRewardScale.BelowZoneCredit(15, double.NaN, 15), 1e-9);
+            Assert.AreEqual(1.0, TierRewardScale.BelowZoneCredit(15, 0.02, 10), 1e-9, "max tier below 11 = off");
+            Assert.AreEqual(0.0, TierRewardScale.BelowZoneCredit(15, 0.5, 15), 1e-9, "never below 0");
+        }
+
+        [TestMethod]
+        public void BelowZoneShareCredit_ReceiverOwnTierElseKillersCutForSubT11()
+        {
+            const int own = TierRewardScale.NoKiller;
+            // own kill: own tier
+            Assert.AreEqual(0.98, TierRewardScale.BelowZoneShareCredit(11, own, 0.02, 15), 1e-9);
+            Assert.AreEqual(1.0, TierRewardScale.BelowZoneShareCredit(0, own, 0.02, 15), 1e-9, "a sub-T11 player's own kill is never cut");
+            // a T11+ receiver keeps their own cut whoever killed
+            Assert.AreEqual(0.98, TierRewardScale.BelowZoneShareCredit(11, 25, 0.02, 15), 1e-9);
+            Assert.AreEqual(0.70, TierRewardScale.BelowZoneShareCredit(15, 11, 0.02, 15), 1e-9);
+            // a sub-T11 receiver (mule) takes the killer's cut
+            Assert.AreEqual(0.70, TierRewardScale.BelowZoneShareCredit(0, 25, 0.02, 15), 1e-9);
+            Assert.AreEqual(0.88, TierRewardScale.BelowZoneShareCredit(0, 13, 0.02, 15), 1e-9);
+            Assert.AreEqual(1.0, TierRewardScale.BelowZoneShareCredit(0, 0, 0.02, 15), 1e-9, "sub-T11 killer: nothing to pass on");
+        }
+
+        [TestMethod]
+        public void ScaleXp_BelowZoneKillWithNoPlayerLeftAlone()
+        {
+            Assert.AreEqual(1234L, TierRewardScale.ScaleXp(1234L, null, TierRewardScale.BelowZoneTier));
+            Assert.AreEqual(10, TierRewardScale.BelowZoneTier);
+            Assert.AreEqual(0, TierRewardScale.XpKillTier(null));
+        }
+
+        [TestMethod]
+        public void IsT10Landblock_IslandAndExtraListOnly()
+        {
+            Assert.IsTrue(TierRewardScale.IsT10Landblock(0xF76C, ""), "Thaelaryn Island counts");
+            Assert.IsFalse(TierRewardScale.IsT10Landblock(0x01C9, ""), "a dungeon off the island does not, unless listed");
+            Assert.IsTrue(TierRewardScale.IsT10Landblock(0x01C9, "01C9, 0xEAE5"));
+            Assert.IsTrue(TierRewardScale.IsT10Landblock(0xEAE5, "01C9, 0xEAE5"));
+            Assert.IsFalse(TierRewardScale.IsT10Landblock(0xA9B4, "01C9 junk ;EAE5"), "bad entries are skipped");
+            Assert.IsTrue(TierRewardScale.IsT10Landblock(0xEAE5, "01C9 junk ;EAE5"));
+            Assert.IsFalse(TierRewardScale.IsT10Landblock(0x01C9, null));
+            Assert.IsTrue(TierRewardScale.IsT10Landblock(0x01C9, "0x01C90123"), "a full cell id from @loc counts as its landblock");
+            Assert.IsTrue(TierRewardScale.IsT10Landblock(0xEAE5, "EAE5	01C9"), "tab separated");
+            Assert.IsFalse(TierRewardScale.IsT10Landblock(0x01C9, "0x01C9012345"), "too long: skipped");
+        }
+
+        [TestMethod]
+        public void IsT10Location_BaseAndLowVariationsOnly()
+        {
+            var island = 0xF76C0001u;
+            Assert.IsTrue(TierRewardScale.IsT10Location(new ACE.Entity.Position(island, 0, 0, 0, 0, 0, 0, 1, false, null)));
+            Assert.IsTrue(TierRewardScale.IsT10Location(new ACE.Entity.Position(island, 0, 0, 0, 0, 0, 0, 1, false, 3)));
+            Assert.IsFalse(TierRewardScale.IsT10Location(new ACE.Entity.Position(island, 0, 0, 0, 0, 0, 0, 1, false, 11)), "a T11+ zone variation");
+            Assert.IsFalse(TierRewardScale.IsT10Location(new ACE.Entity.Position(island, 0, 0, 0, 0, 0, 0, 1, false, -1000)), "a rift");
+            Assert.IsFalse(TierRewardScale.IsT10Location(new ACE.Entity.Position(0xA9B40001u, 0, 0, 0, 0, 0, 0, 1, false, null)), "retail content");
+            Assert.IsFalse(TierRewardScale.IsT10Location(null));
+        }
+
         private static (int, double) Round((int Count, double Fraction) r) => (r.Count, System.Math.Round(r.Fraction, 6));
     }
 }

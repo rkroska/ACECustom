@@ -2788,7 +2788,10 @@ namespace ACE.Server.WorldObjects
             if (creatureSource != null)
             {
                 // damage rating mod
-                var damageRating = creatureSource.GetDamageRating();
+                // + Adept's set on the nether spell DoTs only; a Dirty Fighting bleed is a melee/missile effect, not a spell
+                var damageRating = spell.Category == SpellCategory.DFBleedDamage
+                    ? creatureSource.GetDamageRating()
+                    : creatureSource.GetDamageRating(CombatType.Magic);
 
                 if (player != null)
                 {

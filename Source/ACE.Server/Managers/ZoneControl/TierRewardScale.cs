@@ -13,8 +13,9 @@ namespace ACE.Server.Managers.ZoneControl
     /// without a tier are never touched).
     ///
     /// "Own tier" is AUG-BASED: the highest tier whose monsters the player can hit AND whose portal gem lets them in
-    /// (TierHitGate.RewardTier, 2026-11-17) narrowed to the highest tier that has an enabled zone (ZoneRare.OwnTier) - the same
-    /// own tier the rare odds use.
+    /// (TierHitGate.RewardTier, 2026-11-17) narrowed to the highest tier that has an enabled zone (ZoneRare.OwnTier). The dip
+    /// reads it with the player's own earned gems counted as used (PayTier, owner 2026-12-05) - the same tier the rare odds use -
+    /// so holding the gems that finish a tier does not keep a full share there.
     ///
     /// The credit scales Prestige Coins per kill, kill-task credit and bounty kills (and, behind zc_tier_dip_xp_enabled, kill XP and
     /// luminance). Rares keep their own ZoneRare.BelowTierScale. The rules here are pure functions so they can be tested
@@ -22,6 +23,8 @@ namespace ACE.Server.Managers.ZoneControl
     /// </summary>
     public static class TierRewardScale
     {
+        private static readonly log4net.ILog log = log4net.LogManager.GetLogger(typeof(TierRewardScale));
+
         /// <summary>The lowest tier the dip applies to.</summary>
         public const int MinTier = TierHitGate.MinGatedVariation;
 
@@ -51,7 +54,8 @@ namespace ACE.Server.Managers.ZoneControl
             return Credit(ownTier, killTier, ServerConfig.zc_tier_dip_step.Value, ServerConfig.zc_tier_dip_floor.Value);
         }
 
-        /// <summary>This player's own tier for the dip: the tier they can hit and enter, narrowed to the enabled zone tiers. 0 = none.</summary>
+        /// <summary>This player's own tier by their USED augs: the tier they can hit and enter (TierHitGate.RewardTier), narrowed to
+        /// the enabled zone tiers. 0 = none. What hunting progress reads (which tier's augs a kill earns); pay reads PayTier.</summary>
         public static int OwnTier(Player player)
         {
             if (player == null)
@@ -60,20 +64,172 @@ namespace ACE.Server.Managers.ZoneControl
             return ZoneRare.OwnTier(TierHitGate.RewardTier(player), ZoneControlManager.EnabledZoneTiers);
         }
 
-        /// <summary>The live credit for this player on a kill at <paramref name="killTier"/>.</summary>
-        public static double CreditFor(Player player, int killTier) => Credit(OwnTier(player), killTier);
+        /// <summary>This player's own tier for PAY - the tier dip and the T10 dip (owner 2026-12-05): OwnTier with their own earned
+        /// gems counted as used (TierHitGate.PayTier), so holding the gems that finish a tier does not keep a full share there.
+        /// 0 = none.</summary>
+        public static int PayTier(Player player)
+        {
+            if (player == null)
+                return 0;
+
+            return ZoneRare.OwnTier(TierHitGate.PayTier(player), ZoneControlManager.EnabledZoneTiers);
+        }
+
+        /// <summary>The live credit for this player on a kill at <paramref name="killTier"/>, at their pay tier.</summary>
+        public static double CreditFor(Player player, int killTier) => Credit(PayTier(player), killTier);
 
         /// <summary>
-        /// Kill XP / luminance through the tier dip - the per-recipient multiplier slot (owner 2026-10-24: built, OFF by default).
-        /// Unchanged unless zc_tier_dip_xp_enabled is on and <paramref name="killTier"/> is a T11+ tier; call it on
-        /// <paramref name="player"/>'s own thread (it reads their augmentation counters).
+        /// Kill XP / luminance through the tier dip - the per-recipient multiplier slot. A T11+ <paramref name="killTier"/> is
+        /// cut by the zone tier dip when zc_tier_dip_xp_enabled is on (owner 2026-10-24: built, OFF by default). A
+        /// <paramref name="killTier"/> of <see cref="BelowZoneTier"/> is a kill in a T10 landblock (<see cref="XpKillTier"/>) and
+        /// goes through the T10 dip instead when zc_t10_dip_enabled is on (owner 2026-12-03). Any other kill is unchanged.
+        /// <paramref name="killerOwnTier"/> is the killer's own tier when <paramref name="player"/> receives a fellowship / Zone
+        /// Share share of someone else's kill (read on the killer's thread with <see cref="KillerTierForShares"/>),
+        /// <see cref="NoKiller"/> for their own kill. Call it on <paramref name="player"/>'s own thread (it reads their
+        /// augmentation counters).
         /// </summary>
-        public static long ScaleXp(long amount, Player player, int killTier)
+        public static long ScaleXp(long amount, Player player, int killTier, int killerOwnTier = NoKiller)
         {
-            if (!ServerConfig.zc_tier_dip_xp_enabled.Value || amount <= 0 || player == null || killTier < MinTier || killTier > ZoneRare.MaxTier)
+            if (amount <= 0 || player == null)
+                return amount;
+
+            if (killTier == BelowZoneTier)
+            {
+                if (!ServerConfig.zc_t10_dip_enabled.Value)
+                    return amount;
+
+                var credit = BelowZoneShareCredit(PayTier(player), killerOwnTier, ServerConfig.zc_t10_dip_step.Value, ServerConfig.zc_t10_dip_max_tier.Value);
+                return credit >= 1.0 ? amount : (long)Math.Round(amount * credit);
+            }
+
+            if (!ServerConfig.zc_tier_dip_xp_enabled.Value || killTier < MinTier || killTier > ZoneRare.MaxTier)
                 return amount;
 
             return (long)Math.Round(amount * CreditFor(player, killTier));
+        }
+
+        // ---- T10 dip (owner 2026-12-03, "option A") ----------------------------------------------------------------------
+
+        /// <summary>The kill tier passed down the XP / luminance grant for a kill that is not a T11+ zone kill.</summary>
+        public const int BelowZoneTier = MinTier - 1;
+
+        /// <summary>"No killer tier": the recipient is the killer (or the grant is not a share).</summary>
+        public const int NoKiller = -1;
+
+        /// <summary>
+        /// Share of a T10 kill's XP / luminance a player of <paramref name="ownTier"/> keeps. The cut grows by one more step each
+        /// tier (owner 2026-12-03: T11 97, T12 91, T13 82, T14 70, T15 55 pct at the 0.03 default step): 1 - step x n(n+1)/2 with n = tier - 10, the tier
+        /// counted no higher than <paramref name="maxTier"/>. 1.0 for a player below T11, for a step of 0 or less (or NaN) and
+        /// for a max tier below 11. Never below 0.
+        /// </summary>
+        public static double BelowZoneCredit(int ownTier, double step, long maxTier)
+        {
+            if (ownTier < MinTier || maxTier < MinTier || double.IsNaN(step) || step <= 0)
+                return 1.0;
+
+            var counted = Math.Min(ownTier, (int)Math.Min(maxTier, int.MaxValue));
+            var n = (double)(counted - BelowZoneTier);
+            return Math.Clamp(1.0 - step * n * (n + 1) / 2.0, 0.0, 1.0);
+        }
+
+        /// <summary>
+        /// The T10 dip for one recipient: a T11+ recipient is cut by their own tier (on their own kill and on shares alike); a
+        /// recipient below T11 receiving a share of someone else's kill takes the killer's cut, so a sub-T11 mule in the
+        /// fellowship collects no more than the killer's tier allows. <paramref name="killerOwnTier"/> = <see cref="NoKiller"/>
+        /// for the recipient's own kill.
+        /// </summary>
+        public static double BelowZoneShareCredit(int receiverOwnTier, int killerOwnTier, double step, long maxTier)
+        {
+            if (receiverOwnTier < MinTier && killerOwnTier != NoKiller)
+                return BelowZoneCredit(killerOwnTier, step, maxTier);
+
+            return BelowZoneCredit(receiverOwnTier, step, maxTier);
+        }
+
+        /// <summary>
+        /// The kill tier for the XP / luminance grant of a creature's death: its T11+ zone tier (<see cref="KillTier"/>), else
+        /// <see cref="BelowZoneTier"/> for a T10 kill (<see cref="IsT10Landblock"/>, owner 2026-12-03: "cut t10 only"), else 0 -
+        /// rifts, world bosses, events, retail content and PK kills are never touched by the T10 dip.
+        /// </summary>
+        public static int XpKillTier(Creature creature)
+        {
+            if (creature == null || creature is Player)
+                return 0;
+
+            var tier = KillTier(creature);
+            if (tier > 0)
+                return tier;
+
+            return IsT10Location(creature.Location) ? BelowZoneTier : 0;
+        }
+
+        /// <summary>A position in T10 content: a T10 landblock (<see cref="IsT10Landblock"/>) on the base world or a variation
+        /// below T11 - never a rift (negative variation) or a T11+ zone variation.</summary>
+        public static bool IsT10Location(ACE.Entity.Position location)
+        {
+            if (location == null || location.Variation is < 0 or >= MinTier)
+                return false;
+
+            return IsT10Landblock((ushort)location.Landblock, ServerConfig.zc_t10_dip_extra_landblocks.Value);
+        }
+
+        /// <summary>
+        /// Is this landblock T10 content: Thaelaryn Island (LandblockCollections.ThaelarynIslandLandblocks - the same list the
+        /// fellowship share range and the "t10" bounty region use) or one of <paramref name="extraLandblocks"/> (the
+        /// zc_t10_dip_extra_landblocks setting: hex landblock ids, comma or space separated, for T10 dungeons off the island).
+        /// </summary>
+        public static bool IsT10Landblock(ushort landblock, string extraLandblocks)
+        {
+            if (ACE.Server.Entity.LandblockCollections.ThaelarynIslandLandblocks.Contains(landblock))
+                return true;
+
+            return ParseLandblocks(extraLandblocks).Contains(landblock);
+        }
+
+        // the last parsed list, swapped as one object so a reader never pairs one text with another text's set
+        private static Tuple<string, HashSet<ushort>> _extraCache = Tuple.Create("", new HashSet<ushort>());
+
+        /// <summary>
+        /// Hex landblock ids ("01C9, EAE5", "0x01C9") to a set. A full 8-digit cell id copied from @loc ("0x01C90123") counts as
+        /// its landblock (the top 4 digits). Entries that are not hex are skipped and logged once per new text. Cached by the text.
+        /// </summary>
+        internal static HashSet<ushort> ParseLandblocks(string text)
+        {
+            text ??= "";
+            var cache = _extraCache;
+            if (cache.Item1 == text)
+                return cache.Item2;
+
+            var set = new HashSet<ushort>();
+            var skipped = new List<string>();
+            foreach (var raw in text.Split(new[] { ',', ' ', ';', '\t' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                var s = raw.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? raw.Substring(2) : raw;
+                if (s.Length <= 4 && ushort.TryParse(s, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var lb))
+                    set.Add(lb);
+                else if (s.Length <= 8 && uint.TryParse(s, System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out var cell))
+                    set.Add((ushort)(cell >> 16));
+                else
+                    skipped.Add(raw);
+            }
+            if (skipped.Count > 0)
+                log.Warn($"[T10 DIP] zc_t10_dip_extra_landblocks: skipped {string.Join(", ", skipped)} (not a hex landblock or cell id)");
+            _extraCache = Tuple.Create(text, set);
+            return set;
+        }
+
+        /// <summary>
+        /// The killer's own tier for the T10 dip on the shares their kill hands out, or <see cref="NoKiller"/> when this is not
+        /// a below-T11 kill. Read whether the dip is on or not: a share queued while it is off can be granted after it is
+        /// switched on, and <see cref="ScaleXp"/> does the on / off check. Call it on the killer's thread, before the shares are
+        /// queued to each member.
+        /// </summary>
+        public static int KillerTierForShares(Player killer, int killTier)
+        {
+            if (killer == null || killTier != BelowZoneTier)
+                return NoKiller;
+
+            return PayTier(killer);
         }
 
         /// <summary>

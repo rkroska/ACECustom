@@ -82,7 +82,7 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>The current name of a key (an old renamed name maps to its new one).</summary>
-        private static string CanonicalKey(string key) => key != null && RenamedKeys.TryGetValue(key, out var renamed) ? renamed : key;
+        public static string CanonicalKey(string key) => key != null && RenamedKeys.TryGetValue(key, out var renamed) ? renamed : key;
 
         /// <summary>Retrieve the property info by key (an old renamed key resolves to its current name).</summary>
         private static PropertyInfo? GetPropertyInfo<T>(string key) where T : notnull
@@ -230,6 +230,22 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
+        /// Runs a read-modify-write of a setting while no save or reload pass is running, so a reload that read the
+        /// database earlier can't put the old value back. False, without running it, when a pass holds on for 2 s.
+        /// </summary>
+        public static bool TryChange(Action change)
+        {
+            if (!System.Threading.Monitor.TryEnter(FlushLock, TimeSpan.FromSeconds(2)))
+                return false;
+            try
+            {
+                change();
+                return true;
+            }
+            finally { System.Threading.Monitor.Exit(FlushLock); }
+        }
+
+        /// <summary>
         /// For an admin command (often on the world thread): write the queued rows now. It waits at most 2 s for a pass that is
         /// already running (the property worker's) instead of queueing behind it; its own write is synchronous, as it always
         /// was. Returns true only when THIS key has really been written; false = not saved yet (the write failed, or the
@@ -290,6 +306,18 @@ namespace ACE.Server.Managers
                     return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// True when the database holds this key's latest value: not queued, and no save pass is running (a running pass has
+        /// already taken its row off the queue but may not have written it yet). False = not sure yet; never blocks.
+        /// </summary>
+        public static bool IsSavedNow(string key)
+        {
+            if (!System.Threading.Monitor.TryEnter(FlushLock))
+                return false;
+            try { return !IsPendingSave(key); }
+            finally { System.Threading.Monitor.Exit(FlushLock); }
         }
 
         /// <summary>True while a change to this config key is queued and not yet in the database.</summary>
@@ -603,6 +631,9 @@ namespace ACE.Server.Managers
         public static ConfigProperty<bool> myquest_throttle_enabled { get; private set; } = new(true, "if TRUE, then the player will be limited in their calls to this");
         public static ConfigProperty<bool> zc_weapon_zone_lock { get; private set; } = new(false, "if TRUE, ZC-stamped weapons (ZcTier 11+) only apply their CUSTOM power - aug-scaling damage, modifier cards, procs - while their PLAYER wielder stands inside an enabled Zone Control area; outside, the weapon performs at its base T11 stats (the fallback). FALSE (default) = full power everywhere. Applies live, no restart. Use /modifybool zc_weapon_zone_lock <true/false>. Surfaced as the GM Tools > Combat 'Only in Authored Areas' toggle.");
         public static ConfigProperty<bool> zc_armor_zone_lock { get; private set; } = new(false, "if TRUE, worn ZC-stamped gear (ZcTier 11+) only contributes its Modifier LINES - the 50200-block bonuses and the ZC portion of the Gear* rating sums - while the PLAYER wearing it stands inside an enabled Zone Control area; outside, the gear falls back to its base stats (AL/protections stay). FALSE (default) = full power everywhere. Applies live. Use /modifybool zc_armor_zone_lock <true/false>. GM Tools > Shard Combat 'Armor Zone Lock'.");
+        public static ConfigProperty<bool> set_ratings_enabled { get; private set; } = new(false, "T9+ ARMOUR SET BONUSES (owner 2026-11-30): if TRUE, wearing 2+ T9+ pieces of one retail armour set gives a flat percent in its stat, the same at every tier (full set: Soldier's / Archer's / Adept's +10% melee / missile / spell damage, Defender's 10% less damage taken, Dexterous +12% on the final crit damage, Swift +5 crit chance points, Hearty +10% max health, Wise +10% healing received, Hardened 10% less crit damage taken, Reinforced 10% fewer crits taken, Interlocking 10% less nether damage, the proof sets 20% less damage of their element). Converted to the matching rating on top of what the player has, outside the gear caps. T11+ pieces stop counting under the armor zone lock; T9/T10 pieces count everywhere. Retail set spells are unchanged. Applies live. Use /modifybool set_ratings_enabled <true/false>.");
+        public static ConfigProperty<string> set_ratings_count_factors { get; private set; } = new("0.25,0.5,0.75,1.0", "T9+ ARMOUR SET BONUSES: share of the full-set percent for 2, 3, 4, 5 pieces (one value per count from 2 up; the last value is the full set and the piece count where counting stops). Applies live.");
+        public static ConfigProperty<string> set_ratings_pct_overrides { get; private set; } = new("", "T9+ ARMOUR SET BONUSES: per-set override of the full-set percent, as Name=value pairs separated by commas (e.g. Hearty=8,Swift=4). Defaults: Soldiers/Archers/Adepts/Defenders/Hearty/Wise/Hardened/Reinforced/Interlocking 10, Dexterous 12, Swift 5 (crit chance points), Flameproof/Acidproof/Coldproof/Lightningproof 20. Reductions are held under 90. Empty = all defaults. Applies live.");
         public static ConfigProperty<long> zc_lock_t10_damage { get; private set; } = new(211, "while the armor zone lock holds T11+ worn gear (outside a T11 zone), the Damage rating a FULL 18-piece T11 kit counts as - each worn T11 piece gives 1/18 of it. Default = max T10 gear.");
         public static ConfigProperty<long> zc_lock_t10_damage_resist { get; private set; } = new(92, "while the armor zone lock holds T11+ worn gear (outside a T11 zone), the Damage Resist rating a FULL 18-piece T11 kit counts as - each worn T11 piece gives 1/18 of it. Default = max T10 gear.");
         public static ConfigProperty<long> zc_lock_t10_crit { get; private set; } = new(28, "while the armor zone lock holds T11+ worn gear (outside a T11 zone), the Crit rating a FULL 18-piece T11 kit counts as - each worn T11 piece gives 1/18 of it. Default = max T10 gear.");
@@ -816,6 +847,7 @@ namespace ACE.Server.Managers
         public static ConfigProperty<bool> pet_maturity_enabled { get; private set; } = new(true, "If TRUE, bred pet essences are born juvenile: smaller, weaker, unable to breed, and grow by kills. Existing essences are unaffected.");
         public static ConfigProperty<long> pet_maturity_kills_required { get; private set; } = new(300, "Kills a juvenile needs to reach adulthood. Only creatures at or above the essence tier count.");
         public static ConfigProperty<long> pet_maturity_stages { get; private set; } = new(5, "Growth stages between birth and adulthood; each stage steps size and strength toward adult.");
+        public static ConfigProperty<string> recipe_guide_hidden_wcids { get; private set; } = new("", "RECIPES PAGE: item ids (weenie class ids) hidden from players on the portal Recipes page, separated by commas or spaces. Admins tick 'Hide from players' on the page to change it; a hidden item drops out of search, quick picks and the enlightenment ladder, along with every recipe that needs it or makes only it (a turn-in with other rewards is listed without it). Applies live.");
         public static ConfigProperty<string> pet_maturity_stage_names { get; private set; } = new("Newborn,Whelp,Juvenile,Adolescent,Young Adult", "Comma-separated growth stage names, first = newborn. Used in the pet's name, growth messages and the ID panel. Missing entries fall back to 'Stage N'.");
         public static ConfigProperty<double> pet_maturity_min_damage_share { get; private set; } = new(0.10, "Fraction of a creature's health the juvenile must have dealt for the kill to count (0.10 = 10%).");
         public static ConfigProperty<double> pet_maturity_juvenile_scale { get; private set; } = new(0.5, "Size of a stage-1 juvenile relative to adult (0.5 = half size). Grows per stage.");
@@ -837,6 +869,8 @@ namespace ACE.Server.Managers
         public static ConfigProperty<bool> forge_hone_enabled { get; private set; } = new(false, "Honing with hone stones (and flux). Needs forge_enabled too. FALSE = a hone stone does nothing, even at a grindstone.");
         public static ConfigProperty<bool> forge_dye_enabled { get; private set; } = new(false, "Dyes at a dye vat. Needs forge_enabled too. FALSE = a dye does nothing.");
         public static ConfigProperty<bool> forge_unbind_enabled { get; private set; } = new(false, "Unbinding oil. Needs forge_enabled too. FALSE = the oil does nothing.");
+        // Community goals (2026-11-29, CommunityGoalManager): server-wide item / quest goals that switch settings on for a while.
+        public static ConfigProperty<bool> community_goals_enabled { get; private set; } = new(true, "COMMUNITY GOALS: if FALSE, nothing counts toward any community goal and goal NPCs take nothing. Bonuses already on still end on time. Change live: /modifybool community_goals_enabled false");
         // Paragon Collector NPC (PropertyBool 56100 ParagonCollector, ParagonCollectorService). Luminance is banked as-is: no quest / enlightenment / enchantment multipliers.
         public static ConfigProperty<bool> paragon_collector_enabled { get; private set; } = new(true, "PARAGON COLLECTOR: if FALSE, every Paragon Collector NPC turns all items away. Change live: /modifybool paragon_collector_enabled false");
         public static ConfigProperty<long> paragon_collector_lum_armor { get; private set; } = new(2_000_000_000_000, "PARAGON COLLECTOR: luminance banked for one finished Paragon armor piece (level 50, ParagonArmorCompleted). 0 = the collector refuses armor. Change live: /modifylong paragon_collector_lum_armor <amount>");
@@ -1213,6 +1247,11 @@ namespace ACE.Server.Managers
         public static ConfigProperty<bool> zc_low_tier_item_spell_resist { get; private set; } = new(true, "T11+ LOW-TIER PROC RESIST (owner 2026-10-06): when TRUE a monster Zone Control governs at variation 11+ ALWAYS resists a harmful PROC from gear below T11 - weapon Cast on Strike, jewelry and cloak procs. Hand-casts (any wand, bare hands) and gems are never affected. Shows the normal resist message; Overpower cannot land it. T11+ gear (ZcTier or WeaponAugScaleTier >= 11) lands normally; aetheria surges are exempt (no T11 aetheria exists). Retail variations never affected. See TierHitGate.BlockLowTierCast.");
         public static ConfigProperty<bool> zc_tier_hit_gate_enabled { get; private set; } = new(true, "T11+ HIT GATE: when TRUE a player's melee, missile and spell attacks MISS OUTRIGHT against a monster at variation 11+ unless their augmentation counters meet that tier's requirement (WeaponScalingTier MinWieldCreature / MinWieldAugs / MinWieldLife; the attack skills are never asked). All-or-nothing, no partial damage. Player -> monster only; monsters are never gated. Retail variations are never affected. Defaults TRUE since 2026-09-01 (owner): per-tier tuning depends on it - the gate, not the stat curve, is what guarantees a player cannot fight a tier they have not earned, so monster scaling only has to stay consistent with the aug ladder rather than track measured player power. Gates ONLY monsters Zone Control actually governs (ResolveForCreature), so ExemptFromZoneScaling still opts a vendor or quest NPC out.");
 
+        // SET PIECES: how often a dropped armour piece gets an equipment set (EquipmentSetChance.RollsSetPiece). T7/T8 keep the retail table.
+        public static ConfigProperty<double> zc_set_piece_chance_t9 { get; private set; } = new(0.50, "T9 LOOT: chance (0 to 1) that a dropped armour piece which can carry an equipment set gets one. 0.50 = 50 pct (before 2026-12-05 almost every T9 piece had a set: T9 profiles skipped the miss). 0 = no new set pieces, 1 = every eligible piece. Read when the item drops; items already dropped do not change. The loot profile's quality mod does not change it.");
+
+        public static ConfigProperty<double> zc_set_piece_chance_t10 { get; private set; } = new(0.40, "T10 LOOT: chance (0 to 1) that a dropped armour piece which can carry an equipment set gets one. 0.40 = 40 pct (before 2026-12-05 about 46 pct: some T10 profiles always gave a set). 0 = no new set pieces, 1 = every eligible piece. Read when the item drops; items already dropped do not change. The loot profile's quality mod does not change it.");
+        public static ConfigProperty<double> zc_set_piece_chance { get; private set; } = new(0.34, "T11+ LOOT: chance (0 to 1) that a dropped armour piece which can carry an equipment set gets one. 0.34 = 34 pct (the default; set it live, for example 0.25). 0 = no new set pieces, 1 = every eligible piece. Changes nothing else about the drop. Read when the item drops; items already dropped do not change. The loot profile's quality mod does not change it (before 2026-12-05 a profile with quality above the miss share always gave a set).");
         // T11+ RARES (owner 2026-10-08). A T11+ kill can upgrade ONE item of its own loot to a rare - no new item class. Two tiers, each
         // with its own odds; 0 = that tier is off, which is how both ship. All five are read live on every eligible kill, so a rate can
         // be tuned from the audit log without a restart. The odds were set from 20 characters farming around the clock at 300 kills an
@@ -1258,6 +1297,20 @@ namespace ACE.Server.Managers
         // the stock kill-task code. Taggers get a full kill, non-damaging fellowship / Zone Share sharers the fellowship share, everyone x their
         // own tier-dip credit; progress is decimal and saved on the character (PropertyString.KillTaskFractions). See TierRewards.
         public static ConfigProperty<bool> zc_tier_dip_xp_enabled { get; private set; } = new(false, "TIER DIP for kill XP and luminance: when TRUE each player's share of a T11+ Zone Control kill's XP and luminance (killer, fellows and Zone Share members alike) is also multiplied by their tier-dip credit. FALSE (default) = XP and luminance are never cut. Coins and kill tasks follow zc_tier_dip_enabled alone.");
+        // T10 DIP (owner 2026-12-03, "option A"): a T11+ player's kill XP and luminance from any kill that is NOT a T11+ Zone
+        // Control kill (T10 and lower content) shrink by step x (own tier - 10), counting the own tier no higher than max_tier
+        // (T11 keeps 90 pct, T15 and up 50 pct at the defaults). Each fellow / Zone Share member is cut by their OWN tier on the
+        // share they receive; a member below T11 takes the KILLER's cut instead, so a sub-T11 mule cannot collect uncut shares.
+        // Read live. See TierRewardScale.BelowZoneCredit.
+        public static ConfigProperty<bool> zc_t10_dip_enabled { get; private set; } = new(false, "T10 DIP: when TRUE a T11+ player's kill XP and luminance from kills in T10 landblocks (Thaelaryn Island plus zc_t10_dip_extra_landblocks, variations 0-10; never rifts, other world content or T11+ zones) are cut by a growing step for each tier their own tier is above T10 (see zc_t10_dip_step; counted up to zc_t10_dip_max_tier). Fellowship and Zone Share shares are cut by the receiver's own tier; a receiver below T11 takes the killer's cut. FALSE (default) = no cut. See /tierdip.");
+        public static ConfigProperty<double> zc_t10_dip_step { get; private set; } = new(0.03, "T10 DIP: the cut grows by this much more with each tier above T10: cut = step x n(n+1)/2 with n = own tier - 10 (0.03 = T11 keeps 97 pct, T12 91, T13 82, T14 70, T15 55; 0.02 = 98, 94, 88, 80, 70). 0 = no cut.");
+        public static ConfigProperty<long> zc_t10_dip_max_tier { get; private set; } = new(15, "T10 DIP: the highest own tier the cut counts - players above it are cut as if they were this tier (15 = never more than a 45 pct cut at a 0.03 step). Below 11 = no cut.");
+        public static ConfigProperty<string> zc_t10_dip_extra_landblocks { get; private set; } = new("", "T10 DIP: extra T10 landblocks off Thaelaryn Island whose kills the T10 dip also cuts, as hex landblock ids separated by commas or spaces (for example 01C9,EAE5). Empty (default) = Thaelaryn Island only.");
+        // LUMINANCE BANK CAP (owner 2026-12-06): a player whose reward tier (TierHitGate.RewardTier) is above this banks no award
+        // luminance - kills, fellowship / Zone Share shares, quest rewards from NPCs, allegiance pass-up received - and passes none
+        // up. Their kills still make luminance and their fellows still get their usual share; only their own share is not banked.
+        // Sales for luminance (Paragon Collector), admin grants and bank deposits are untouched. Read live. See LumBankRule.
+        public static ConfigProperty<long> zc_lum_bank_max_tier { get; private set; } = new(15, "LUMINANCE BANK CAP: players whose reward tier is above this bank no luminance from kills, fellowship or Zone Share shares, NPC quest rewards or allegiance pass-up (pass-up waits until they can bank), and pass none up. Their kills still pay their fellows the usual share. 15 = T11-T15 bank as normal, T16+ do not. 0 = off, everyone banks. See /tierdip.");
         public static ConfigProperty<bool> zc_kt_decimal_credit_enabled { get; private set; } = new(true, "T11+ KILL TASKS: when TRUE a kill of a T11+ Zone Control monster gives decimal kill-task credit - full for anyone who damaged it (pets count for the owner), the fellowship share for fellows / Zone Share members who did not, everyone x their tier-dip credit; capped at the task target, shown with decimals. FALSE = the stock kill-task rules for every kill. Other kills always use the stock rules.");
 
         // ITEM BOUNTIES (owner 2026-11-10, ItemBounties.cs; Bounty Ledger rework 2026-11-12): a bounty ITEM used on the player's
@@ -1265,11 +1318,19 @@ namespace ACE.Server.Managers
         // the ledger opens as a book showing every bounty and its progress. Only that character's own kills in the bounty's tier (or,
         // for a region bounty, in its region below T11) count; the reward is paid automatically. Confirmations are the same thing done
         // again (the same /bounty abandon, or a second use), never a popup: custom clients may not show popups. The rework replaced item_bounty_slots
-        // ('rings,bracelets') with item_bounty_max_active.
+        // ('rings,bracelets') with item_bounty_max_active. The LEDGER GROWS (owner 2026-12-04): one more slot at each step of
+        // item_bounty_ledger_growth, counted per character from the last time their ledger grew, up to 10 slots in all. Each step
+        // is a QUEST (owner 2026-12-04): the Projection of Silas (item_bounty_silas_wcid), seen only by that player, brings it and
+        // comes back with the slot once it is done.
+        // STACKS (owner 2026-12-04, fixed for CraftTool bounties 2026-12-05): bounty items stack to 1,000, one set of terms per stack;
+        // at a character's first login the bounties it carries are combined into stacks, once (item_bounty_restack_at_login).
         public static ConfigProperty<bool> item_bounty_enabled { get; private set; } = new(true, "ITEM BOUNTIES: when TRUE a bounty item can be started (used on the Bounty Ledger; with ledgers off, double-clicked twice), bounties going count kills and pay out, and bounties drop from monsters. FALSE = starting is refused, no kill counts, nothing is paid out and no bounty drops from monsters (T11+ or regions); bounties already going are kept and resume when it is turned back on.");
-        public static ConfigProperty<long> item_bounty_max_active { get; private set; } = new(4, "ITEM BOUNTIES: how many bounties a character can have going at once (slots #1 to #N), 1 to 8. Lowering it never removes a bounty already going - it keeps counting and paying out - but no new one starts until the character is under the new cap.");
+        public static ConfigProperty<long> item_bounty_max_active { get; private set; } = new(4, "ITEM BOUNTIES: how many bounties a character can have going at once (slots #1 to #N), 1 to 10, before their Bounty Ledger grows (item_bounty_ledger_growth adds its slots on top, up to 10 in all). Lowering it never removes a bounty already going - it keeps counting and paying out - but no new one starts until the character is under the new cap.");
+        public static ConfigProperty<string> item_bounty_ledger_growth { get; private set; } = new("100,500,1500,4000,10000,25000", "ITEM BOUNTIES: the Bounty Ledger grows one more bounty slot at each step, on top of item_bounty_max_active, up to 10 slots in all. Each step is a quest from the Projection of Silas (item_bounty_silas_wcid): he comes at a character's first completed bounty with the quest for the next slot, and once it is done he comes back with the slot and the next quest. Each number is how many bounties a character must complete for their next slot, counted from the moment Silas gives that quest - not in all: with the default, 100 completed bounties grow the 5th slot, then 500 more the 6th, 1,500 more the 7th, 4,000 more the 8th, 10,000 more the 9th and 25,000 more the 10th (41,100 in all). Later steps weigh more because each slot grown lets a player complete bounties faster: counted per slot held while earning it, each step takes at least twice the hunting of the one before. Comma-separated whole numbers above 0, without thousands separators; at most 9 steps are read. Empty = the ledger doesn't grow; an entry that isn't such a number stops it growing too, and is logged. Slots already grown are always kept, and so is each character's count toward the next one. A step lowered below a character's count is done at their next completed bounty. Edit: /modifystring item_bounty_ledger_growth 100,500,1500,4000,10000,25000");
+        public static ConfigProperty<long> item_bounty_silas_wcid { get; private set; } = new(98760485, "ITEM BOUNTIES: the Projection of Silas's weenie (Database/Updates/World/2026-12-04-00-Projection-Of-Silas.sql), who brings each Bounty Ledger growth quest (item_bounty_ledger_growth) to one player: only that player can see him or use him. He appears at a character's next completed bounty with the quest for their next slot, follows them (across portals and logins) until they double-click him, then leaves; when the quest is done he comes back and follows them until they double-click him again, and their ledger grows. 0 (or a weenie missing from the world database) = no projection: the same quests start and the same slots grow at once, told by chat.");
         public static ConfigProperty<long> item_bounty_confirm_seconds { get; private set; } = new(60, "ITEM BOUNTIES: how long a confirmation stays open - typing the same /bounty abandon <#> again, and the second use that starts a bounty without a ledger, or on the ledger while standing in another tier or region. After this the request expires and nothing changes. 10 to 600.");
         public static ConfigProperty<long> item_bounty_ledger_wcid { get; private set; } = new(98760483, "ITEM BOUNTIES: the Bounty Ledger's weenie (a Book; Database/Updates/World/2026-11-12-00-Bounty-Ledger.sql). A bounty used on the ledger starts; the ledger opens as a book with a page per bounty and its progress, and its description lists them. One is handed to any player with bounties and no ledger (when a bounty is used, and at login). 0 = no ledgers: a bounty is started with two double-clicks. Bounties a player carries switch over at their next login.");
+        public static ConfigProperty<bool> item_bounty_restack_at_login { get; private set; } = new(true, "ITEM BOUNTIES: when TRUE, the bounties a character carries with the very same terms (target, tier, kill count, reward, place and name) are combined into stacks of up to 1,000 at its first login with this on - once per character: the ones carried from before bounties stacked were each a stack of 1. A bounty joins the first stack with the same terms and room for all of it, in the order the pack shows (the main pack, then each side pack); bounties with different terms are never combined, and nothing outside the character's packs (a house chest) is touched. It is done in the database in one step before the character loads - all of it or, if anything there changed meanwhile, none of it, tried again at the next login - and the player is told a few seconds after logging in. FALSE = bounties stay as they are carried; players can still drag them together, and a character not combined yet is combined at its first login after this is turned back on.");
 
         public static ConfigProperty<string> nolog_landblocks { get; private set; } = new("", "Overrides for the no-log landblock list (log out here, log back in at your lifestone). Comma-separated tokens, each [-]HEX[:base|all|<variation>] - e.g. \"016C:11, 0007:all, -0002\". A bare token or one starting '+' ADDS; one starting '-' SUPPRESSES, including entries from the built-in retail list. Variation omitted means base only; 'all' means base and every variation. Edit with /nolog rather than by hand.");
         public static ConfigProperty<bool> tiered_dungeons_enabled { get; private set; } = new(false, "TIERED DUNGEONS master switch (owner 2026-10-09). ON = a registered retail dungeon (the Colosseum, 0x00AF-0x00B4) can also be entered as a per-tier copy at variation 11+, built in memory from the retail spawn rows, with its own tier-tagged locks, timers and events. OFF = no tier copy is built or entered; a copy that is already occupied keeps its own tagged state and can still pay out. Retail (variation null) is never touched either way.");
@@ -1339,6 +1400,16 @@ namespace ACE.Server.Managers
 
         // Discord Configuration
         public static ConfigProperty<bool> discord_mirror_enabled { get; private set; } = new(true, "Master toggle for mirroring in-game chat (General/Trade/LFG/Society) to Discord.");
+
+        // Connection History (portal page): why each connection ended, in plain words, for the player to look up
+        public static ConfigProperty<bool> connection_history_enabled { get; private set; } = new(true, "Record why each connection ended (and stuck-loading rescues and server starts) in the shard table connection_event, shown to players on the portal's Connection History page. Read at startup. Use /modifybool connection_history_enabled <true|false>.");
+        public static ConfigProperty<bool> connection_check_enabled { get; private set; } = new(false, "Connection History: offer the downloadable connection check (one-time links, one report per link, kept in memory). Also needs connection_check_exe_path and connection_check_exe_sha256, and an HTTPS portal. Use /modifybool connection_check_enabled <true|false>.");
+        public static ConfigProperty<string> connection_check_exe_path { get; private set; } = new("", "Connection History: full path on the server of the released LeaftideCheck.exe from github.com/Schneebs/LeaftideConnectionCheck. It is only served to download, never run. Use /modifystring connection_check_exe_path <path>.");
+        public static ConfigProperty<string> connection_check_exe_sha256 { get; private set; } = new("", "Connection History: the SHA-256 published with that release. The file is offered only if it matches. Use /modifystring connection_check_exe_sha256 <hash>.");
+        public static ConfigProperty<bool> connection_test_stun_enabled { get; private set; } = new(false, "Connection History troubleshooter: answer STUN binding requests on connection_test_stun_port so the portal's browser check can tell whether game-style (UDP) traffic gets out of a player's network. Answer-only, rate-limited, no sessions. The port must be open in the host firewall. It starts with the server when this is true, and applies live: the responder starts or stops on the next Connection History page load. Use /modifybool connection_test_stun_enabled <true|false>.");
+        public static ConfigProperty<long> connection_test_stun_port { get; private set; } = new(9050, "Connection History troubleshooter: UDP port for the STUN responder (connection_test_stun_enabled). Applies on the next Connection History page load. Use /modifylong connection_test_stun_port <port>.");
+        public static ConfigProperty<string> connection_test_stun_host { get; private set; } = new("", "Connection History troubleshooter: host name or address the browser sends its STUN test to. Empty = the host the portal was opened on; set it to the game server's public name when the portal is served through a proxy or CDN that doesn't carry UDP. Applies live. Use /modifystring connection_test_stun_host <host>.");
+        public static ConfigProperty<long> connection_history_retention_days { get; private set; } = new(14, "Connection History: days of connection_event rows kept; older rows are pruned once a day. Use /modifylong connection_history_retention_days <days>.");
         public static ConfigProperty<long> discord_audit_level { get; private set; } = new(1, "Controls Admin Audit logs. 0=None, 1=Info (Bans/Kicks), 2=Verbose (All commands).");
         public static ConfigProperty<long> discord_broadcast_level { get; private set; } = new(1, "Controls World Broadcasts. 0=None, 1=Info (@broadcast/@event), 2=Verbose.");
         public static ConfigProperty<long> discord_performance_level { get; private set; } = new(1, "Controls Performance Alerts. 0=None, 1=Info (Overload/Queue), 2=Verbose (ActionLag/SlowSave).");

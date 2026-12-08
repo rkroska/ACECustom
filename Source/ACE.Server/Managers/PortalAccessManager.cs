@@ -13,6 +13,7 @@ namespace ACE.Server.Managers
     {
         public const string Characters = "characters";
         public const string Leaderboards = "leaderboards";
+        public const string ConnectionHistory = "connection-history";
         public const string Players = "players";
         public const string Map = "map";
         public const string CombatCalculator = "combat-calculator";
@@ -36,7 +37,10 @@ namespace ACE.Server.Managers
         public const string ZoneControl = "zone-control";
         public const string TieredColosseum = "tiered-colosseum";
         public const string KillRates = "kill-rates";
+        public const string Bonuses = "bonuses";
         public const string DiscordRoles = "discord-roles";
+        /// <summary>Manage Player Tools: add, change, hide and order the tools on the public Player Tools page.</summary>
+        public const string PlayerToolsAdmin = "player-tools-admin";
     }
 
     public sealed class PortalPageDefinition
@@ -129,6 +133,7 @@ namespace ACE.Server.Managers
         {
             new(PortalPages.Characters, "Characters", "/characters", "Player", DefaultPublicPageMinLevel),
             new(PortalPages.Leaderboards, "Leaderboards", "/leaderboards", "Player", DefaultPublicPageMinLevel),
+            new(PortalPages.ConnectionHistory, "Connection History", "/connection-history", "Player", DefaultPublicPageMinLevel),
             new(PortalPages.PatchNotes, "Patch Notes", "/patch-notes", "Player", DefaultPublicPageMinLevel),
             new(PortalPages.Players, "Player List", "/players", "Monitoring", DefaultRestrictedPageMinLevel),
             new(PortalPages.AuditLog, "Audit Log", "/audit", "Monitoring", DefaultRestrictedPageMinLevel),
@@ -147,12 +152,15 @@ namespace ACE.Server.Managers
             new(PortalPages.Console, "Console", "/console", "Server Management", DefaultRestrictedPageMinLevel),
             new(PortalPages.Params, "Server Params", "/params", "Server Management", DefaultRestrictedPageMinLevel),
             new(PortalPages.ZoneControl, "Zone Control", "/zone-control", "Server Management", DefaultRestrictedPageMinLevel),
+            new(PortalPages.Bonuses, "Bonuses", "/bonuses", "Server Management", DefaultRestrictedPageMinLevel),
             new(PortalPages.TieredColosseum, "Tiered Colosseum", "/tiered-colosseum", "Server Management", DefaultRestrictedPageMinLevel),
             new(PortalPages.Events, "Server Events", "/events", "Server Management", DefaultRestrictedPageMinLevel),
             new(PortalPages.PortalSecurity, "Portal Security", "/portal-security", "Server Management", DefaultRestrictedPageMinLevel),
             new(PortalPages.PatchNotesAdmin, "Patch Notes", "/patch-notes/manage", "Server Management", DefaultRestrictedPageMinLevel),
             // owner 2026-12-02: admin accounts only by default (Portal Security can change it)
             new(PortalPages.DiscordRoles, "Discord Roles", "/discord-roles", "Server Management", (int)AccessLevel.Admin),
+            // owner 2026-12-03: "allows for the expansion of new player tools to be added by admins" (Portal Security can change it)
+            new(PortalPages.PlayerToolsAdmin, "Manage Player Tools", "/tools/manage", "Server Management", (int)AccessLevel.Admin),
             new(PortalPages.CorpseFinder, "Corpse Finder", "/corpse-finder", "Monitoring", DefaultRestrictedPageMinLevel),
             new(PortalPages.PetNaming, "Name Approvals", "/pet-names", "Monitoring", DefaultRestrictedPageMinLevel),
         };

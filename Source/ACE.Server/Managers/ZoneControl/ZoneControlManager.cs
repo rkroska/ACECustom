@@ -129,7 +129,7 @@ namespace ACE.Server.Managers.ZoneControl
         // The hot combat/effect resolve paths read this immutable snapshot with NO lock. It is rebuilt (copy-on-write)
         // under _lock on every mutation and atomically swapped in. Readers may briefly observe the previous snapshot
         // after an edit (same eventual-consistency the ~2s plugin sync already has) — never a torn/partial state.
-        private sealed class ZoneRef
+        internal sealed class ZoneRef
         {
             public string Name;
             public int Variation;
@@ -2837,15 +2837,75 @@ namespace ACE.Server.Managers.ZoneControl
         /// neither drop nor count, and applied ones wait. The cheap landblock test runs first: most deaths are nowhere near.
         /// </summary>
         public static string BountyRegionAt(WorldObject wo)
+            => ServerConfig.zonecontrol_enabled.Value ? RegionAt(wo) : null;
+
+        /// <summary>
+        /// The BountyRegions key ("vod", "t10") of the region this object stands in, below T11 only; null elsewhere. The same
+        /// area as <see cref="BountyRegionAt"/> without the zonecontrol_enabled switch: staff kill rates count T10 kills
+        /// whether or not Zone Control is on, as they count T11+ kills (TierRewardScale.KillTier ignores the switch too).
+        /// </summary>
+        public static string RegionAt(WorldObject wo)
         {
-            if (wo?.Location == null || !ServerConfig.zonecontrol_enabled.Value)
+            if (wo?.Location == null)
                 return null;
             var landblock = (ushort)wo.Location.Landblock;
+            // the variation (a property read) only for objects inside a region: most deaths are nowhere near one
+            return RegionOfLandblock(landblock) == null ? null : RegionKey(landblock, GetEffectiveVariation(wo));
+        }
+
+        /// <summary>The BountyRegions key whose landblocks hold <paramref name="landblock"/>, at any variation; null if none.</summary>
+        private static string RegionOfLandblock(ushort landblock)
+        {
             foreach (var r in BountyRegions)
                 if (r.Landblocks.Contains(landblock))
-                    return GetEffectiveVariation(wo) >= VariationManager.EndgameMinVariation ? null : r.Key;
+                    return r.Key;
             return null;
         }
+
+        /// <summary>
+        /// The region rule on its own: the BountyRegions key of <paramref name="landblock"/> at
+        /// <paramref name="effectiveVariation"/>, or null - outside every region, or at an endgame variation (T11+), where the
+        /// landblock belongs to a tier, not a region.
+        /// </summary>
+        internal static string RegionKey(ushort landblock, int effectiveVariation)
+            => effectiveVariation >= VariationManager.EndgameMinVariation ? null : RegionOfLandblock(landblock);
+
+        /// <summary>
+        /// Whether a kill at <paramref name="variation"/> can roll a tier bounty at all. A kill's profile comes from the enabled
+        /// zone that governs it (the Default is already merged into it), so only those zones count - each rank, and each
+        /// per-monster bucket - and a Default alone, overridden to zero everywhere, drops nothing.
+        /// </summary>
+        public static bool TierBountyCanDrop(int variation)
+        {
+            EnsureInitialized();
+            return TierBountyCanDrop(variation, _snapshot.ByLandblock.Values);
+        }
+
+        /// <summary>
+        /// The gate over the enabled zones of each landblock (the test seam). Only the zone that WINS a landblock counts (fewest
+        /// landblocks, as FindZoneRef picks it), a zone's Default alone never counts, and a per-monster bucket of a monster the
+        /// zone exempts is skipped (that monster is ungoverned).
+        /// </summary>
+        internal static bool TierBountyCanDrop(int variation, IEnumerable<IEnumerable<ZoneRef>> zonesByLandblock)
+        {
+            var winners = new HashSet<ZoneRef>();
+            foreach (var list in zonesByLandblock)
+            {
+                ZoneRef best = null;
+                foreach (var z in list)
+                    if (z.Variation == variation && (best == null || z.LandblockCount < best.LandblockCount))
+                        best = z;
+                if (best != null)
+                    winners.Add(best);
+            }
+            return AnyBountyOdds(winners.SelectMany(z => (z.ByRank ?? Array.Empty<EvaluatedProfile>())
+                .Concat((z.Wcid ?? new Dictionary<uint, EvaluatedProfile[]>()).Where(kv => z.ExemptWcids == null || !z.ExemptWcids.Contains(kv.Key))
+                    .SelectMany(kv => kv.Value))));
+        }
+
+        /// <summary>True when any of the profiles has item bounty odds of 1 in N kills or better (N at least 1).</summary>
+        internal static bool AnyBountyOdds(IEnumerable<EvaluatedProfile> profiles)
+            => profiles.Any(p => p != null && ZoneStatResolver.OddsToInt(p.Get(ZoneStat.BountyOdds, 0.0)) > 0);
 
         /// <summary>ITEM BOUNTIES: a region's item bounty drop odds (1 in N kills; 0 = none drop), from the snapshot.</summary>
         public static int RegionItemBountyOdds(string key)

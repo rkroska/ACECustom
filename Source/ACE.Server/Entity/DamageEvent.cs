@@ -100,6 +100,7 @@ namespace ACE.Server.Entity
         /// <summary>Crushing Blow as a crit-damage bonus (CrushCritBonus, owner 2026-11-26): the multiplier on a crit's final damage,
         /// after crit compression. 1 = none (no card, not a crit, or off the endgame path).</summary>
         public float CrushCritBonusMod = 1.0f;
+        public float SetCritDamageMod = 1.0f;   // Dexterous set: x on the final crit (Creature.GetSetCritDamageMult)
         /// <summary>Crit compression (Creature.ZcCritResistMod) fired: the crit's final multiple of a max normal hit, which
         /// replaced CriticalDamageResistanceRatingMod. 0 = not compressed.</summary>
         public float ZcCritRatio;
@@ -469,7 +470,7 @@ namespace ACE.Server.Entity
             SlayerMod = WorldObject.GetWeaponCreatureSlayerModifier(Weapon, attacker, defender);
 
             // ratings
-            DamageRatingBaseMod = Creature.GetPositiveRatingMod(attacker.GetDamageRating());
+            DamageRatingBaseMod = Creature.GetPositiveRatingMod(attacker.GetDamageRating(CombatType));   // + T11+ style set for this attack type
             RecklessnessMod = Creature.GetRecklessnessMod(attacker, defender);
             SneakAttackMod = attacker.GetSneakAttackMod(defender);
             HeritageMod = attacker.GetHeritageBonus(Weapon) ? 1.05f : 1.0f;
@@ -556,6 +557,7 @@ namespace ACE.Server.Entity
                     // took the card out of CritX (a player, ZC gear, not locked, not a caster); multiplies the FINAL crit damage
                     // below, after crit compression
                     CrushCritBonusMod = WorldObject.CrushCritFinalMult(Weapon, attacker, spellCrushAsBonus: null);   // null = a swing
+                    SetCritDamageMod = attacker.GetSetCritDamageMult();   // Dexterous set, on the final crit like the card
 
                     // the full non-crit ceiling, ALL flats included, normal rating chain
                     var maxNormalHit = endgameCrit
@@ -708,7 +710,7 @@ namespace ACE.Server.Entity
             DebugAppliedResistanceMod = ResistanceMod;
 
             // damage resistance rating
-            DamageResistanceRatingMod = DamageResistanceRatingBaseMod = defender.GetDamageResistRatingMod(CombatType);
+            DamageResistanceRatingMod = DamageResistanceRatingBaseMod = defender.GetDamageResistRatingMod(CombatType, true, DamageType);   // + T11+ proof set vs this element
 
             if (IsCritical)
             {
@@ -744,7 +746,7 @@ namespace ACE.Server.Entity
             // Crushing Blow as a crit-damage bonus (owner 2026-11-26): x (1 + bonus) on the crit's final damage, after the crit
             // compression folded into DamageResistanceRatingMod above (1 off the endgame path)
             if (IsCritical)
-                Damage *= CrushCritBonusMod;
+                Damage *= CrushCritBonusMod * SetCritDamageMod;
 
             // Shield Arc charm (owner 2026-10-22): sword and shield's own damage bonus on a monster (1 when it does not apply)
             if (playerAttacker != null && playerDefender == null)
@@ -1299,6 +1301,8 @@ namespace ACE.Server.Entity
             else if (CriticalDamageResistanceRatingMod != 0.0f && CriticalDamageResistanceRatingMod != 1.0f)
                 info += $"CriticalDamageResistanceRatingMod: {CriticalDamageResistanceRatingMod}\n";
 
+            if (IsCritical && SetCritDamageMod != 1.0f)
+                info += $"SetCritDamageMod: {SetCritDamageMod:F4} (Dexterous set, on the final crit)\n";
             if (IsCritical && CrushCritBonusMod != 1.0f)
                 info += $"CrushCritBonusMod: {CrushCritBonusMod:F4} (Crushing Blow, on the final crit)\n";
 

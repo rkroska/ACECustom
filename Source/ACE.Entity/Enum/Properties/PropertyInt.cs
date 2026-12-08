@@ -1119,6 +1119,28 @@ namespace ACE.Entity.Enum.Properties
         /// names. The place (tier or region) is never hidden. Unset / 0 = nothing hidden. 57711.</summary>
         [AssessmentProperty]
         ItemBountyMystery = 57711,
+
+        /// <summary>Item bounties, on the CHARACTER (Bounty Ledger growth, owner 2026-12-04): how many bounty slots the
+        /// character's ledger has grown on top of item_bounty_max_active - one at each step of item_bounty_ledger_growth.
+        /// Never taken away. Unset = 0. 57712, free in EVERY Property enum.</summary>
+        ItemBountyExtraSlots = 57712,
+
+        /// <summary>Item bounties, on the CHARACTER: bounties completed toward the ledger's next slot. Starts again at 0 each
+        /// time the ledger grows ("not cumulative": the next step counts from there). Unset = 0. 57713, free in EVERY
+        /// Property enum.</summary>
+        ItemBountyGrowthProgress = 57713,
+
+        /// <summary>Item bounties, on the CHARACTER (owner 2026-12-04): where the character stands in the Bounty Ledger's
+        /// growth quests with the Projection of Silas (ItemBounties.LedgerQuest): unset / 0 = not met yet (the next completed
+        /// bounty brings him), 1 = he has come with the quest for the next slot, 2 = the quest is on (completed bounties count,
+        /// ItemBountyGrowthProgress), 3 = the step is done and he has come with the slot, 4 = every slot grown. 57714, free
+        /// in EVERY Property enum.</summary>
+        ItemBountyLedgerQuest = 57714,
+
+        /// <summary>Item bounties, on the CHARACTER (owner 2026-12-05): the version of the login fold that has run for this
+        /// character (ItemBounties.FoldVersion). Below it - unset - the bounties the character carries with the same terms are
+        /// folded into stacks at its next login, once (ItemBounties.FoldAtLoad). 57715, free in EVERY Property enum.</summary>
+        ItemBountyStacksFolded = 57715,
     }
 
     public static class PropertyIntExtensions

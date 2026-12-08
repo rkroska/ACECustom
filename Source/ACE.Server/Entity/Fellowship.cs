@@ -54,6 +54,43 @@ namespace ACE.Server.Entity
         /// join and leave by walking in and out (/autofellow); nobody can disband, dismiss, lock, open or recruit into it.</summary>
         public string ZoneKey;
 
+        /// <summary>
+        /// Makes the fellowship of an Auto Fellow area (ZoneFellowshipManager): led by the server (owner 2026-12-06: "The server is
+        /// supposed to be the leader in these groups, yet the leader keeps getting passed around"), loot by each killer's own
+        /// option, open (nobody can recruit into it anyway).
+        /// FellowshipLeaderGuid must still always be a REAL member: the client resolves the leader id to an object when it reads a
+        /// full fellowship update, and an id that is no member's (#673 used 0x60000001+) crashed acclient.exe a few seconds after
+        /// joining. So the guid is only the member the client shows as leader. All leader powers stay refused on the server
+        /// (IsServerLed, ZoneKey guards), and when that member leaves another takes the display slot silently (PickShownLeader).
+        /// </summary>
+        public static Fellowship NewAreaFellowship(Player firstMember, string name, string zoneKey) =>
+            new(firstMember, name, true) { ZoneKey = zoneKey, ShareLoot = false, Open = true };
+
+        /// <summary>The server leads this fellowship (an Auto Fellow area's): no player has leader powers, whoever the client shows.</summary>
+        public bool IsServerLed => ZoneKey != null;
+
+        /// <summary>
+        /// The member an area fellowship shows as leader: the current one while still a member, else the lowest member guid, and
+        /// the current value when there is no member at all.
+        /// </summary>
+        public static uint PickShownLeader(uint current, IEnumerable<uint> memberGuids)
+        {
+            var lowest = 0u;
+            foreach (var guid in memberGuids)
+            {
+                if (guid == current) return current;
+                if (lowest == 0 || guid < lowest) lowest = guid;
+            }
+            return lowest == 0 ? current : lowest;
+        }
+
+        /// <summary>
+        /// The leader guid a full update carries, picked from the very member table that packet serializes: for an area fellowship
+        /// no race (a pruned dead member, a quit on another thread) can then send a leader the client was not sent.
+        /// </summary>
+        public uint LeaderGuidFor(IEnumerable<uint> serializedMembers) =>
+            IsServerLed ? PickShownLeader(FellowshipLeaderGuid, serializedMembers) : FellowshipLeaderGuid;
+
         public Dictionary<uint, int> DepartedMembers;
 
         public Dictionary<string, FellowshipLockData> FellowshipLocks;
@@ -350,7 +387,7 @@ namespace ACE.Server.Entity
         {
             if (player == null) return;
 
-            // a zone fellowship is never disbanded by a member, its leader included: "Disband" leaves it like "Quit" (2026-11-05)
+            // a zone fellowship is never disbanded by a member (the server leads it): "Disband" leaves it like "Quit" (2026-11-05)
             if (ZoneKey != null) disband = false;
 
             if (player.Session.AccessLevel >= AccessLevel.Admin)
@@ -442,6 +479,20 @@ namespace ACE.Server.Entity
 
         public void AssignNewLeader(Player oldLeader, Player newLeader)
         {
+            // the server keeps the lead of an area fellowship: a member is never made leader. Only the member the client shows as
+            // leader changes, silently (no "is now the leader" line, no pass-leadership message), and always to a real member.
+            if (IsServerLed)
+            {
+                if (FellowshipMembers.ContainsKey(FellowshipLeaderGuid)) return;   // the shown leader is still in: nothing to do
+
+                var next = PickShownLeader(FellowshipLeaderGuid, GetFellowshipMembers().Keys);
+                if (next == FellowshipLeaderGuid) return;   // empty: the manager drops it
+
+                FellowshipLeaderGuid = next;
+                UpdateAllMembers();
+                return;
+            }
+
             if (newLeader != null)
             {
                 FellowshipLeaderGuid = newLeader.Guid.Full;
@@ -607,6 +658,9 @@ namespace ACE.Server.Entity
         internal static void ShareXpAmong(List<(Player Member, double Scalar)> eligibleMembers, ulong amount, XpType xpType, ShareType shareType, Player player, int monsterTier, int killTier = 0)
         {
             var totalAmount = (ulong)Math.Round(amount * GetMemberSharePercent(eligibleMembers.Count));
+            // T10 dip (off unless zc_t10_dip_enabled): a sub-T11 member's share of a below-T11 kill takes the killer's cut; the
+            // killer's tier is read here, on the killer's thread
+            var killerTier = xpType == XpType.Kill ? ACE.Server.Managers.ZoneControl.TierRewardScale.KillerTierForShares(player, killTier) : ACE.Server.Managers.ZoneControl.TierRewardScale.NoKiller;
 
             foreach (var (member, scalar) in eligibleMembers)
             {
@@ -630,13 +684,14 @@ namespace ACE.Server.Entity
                 var killMember = member;
                 // tier dip (off unless zc_tier_dip_xp_enabled): each member's own credit, read on the member's own thread
                 var dipTier = xpType == XpType.Kill ? killTier : 0;
+                var dipKiller = member == player ? ACE.Server.Managers.ZoneControl.TierRewardScale.NoKiller : killerTier;
                 // weapon traits (2026-11-28): a fellow's share of a KILL takes that fellow's own Scholar / Impoverished here (it
                 // arrives as XpType.Fellowship, which GrantXP does not scale); the earner's own share is still kill XP and is
                 // scaled inside GrantXP - never both
                 var traitShare = xpType == XpType.Kill && fellowXpType != XpType.Kill;
                 GrantOnMemberThread(member, () =>
                 {
-                    var share = ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(killShare, killMember, dipTier);
+                    var share = ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(killShare, killMember, dipTier, dipKiller);
                     if (traitShare)
                         share = WeaponTraits.ScaleKillXp(share, killMember);
                     killMember.GrantXP(share, fellowXpType, shareType);
@@ -693,6 +748,9 @@ namespace ACE.Server.Entity
         internal static void ShareLuminanceAmong(List<(Player Member, double Scalar)> eligibleMembers, ulong amount, XpType xpType, ShareType shareType, Player player, int monsterTier, int killTier = 0)
         {
             var totalAmount = amount * GetMemberSharePercent(eligibleMembers.Count);
+            // T10 dip (off unless zc_t10_dip_enabled): a sub-T11 member's share of a below-T11 kill takes the killer's cut; the
+            // killer's tier is read here, on the killer's thread
+            var killerTier = xpType == XpType.Kill ? ACE.Server.Managers.ZoneControl.TierRewardScale.KillerTierForShares(player, killTier) : ACE.Server.Managers.ZoneControl.TierRewardScale.NoKiller;
 
             // Iterate fellowship members directly without .ToList() allocation
             foreach (var (member, scalar) in eligibleMembers)
@@ -718,7 +776,8 @@ namespace ACE.Server.Entity
                 var lumMember = member;
                 // tier dip (off unless zc_tier_dip_xp_enabled): each member's own credit, read on the member's own thread
                 var dipTier = xpType == XpType.Kill ? killTier : 0;
-                GrantOnMemberThread(member, () => lumMember.GrantLuminance(ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(lumShare, lumMember, dipTier), fellowXpType, shareType));
+                var dipKiller = member == player ? ACE.Server.Managers.ZoneControl.TierRewardScale.NoKiller : killerTier;
+                GrantOnMemberThread(member, () => lumMember.GrantLuminance(ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(lumShare, lumMember, dipTier, dipKiller), fellowXpType, shareType));
             }
         }
 

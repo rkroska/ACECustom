@@ -153,6 +153,9 @@ interface BountyHealth {
   maxActiveSetting: number
   maxActive: number
   maxSlots: number
+  // the steps the Bounty Ledger grows by (item_bounty_ledger_growth): completed bounties for each next slot, counted again
+  // from each new slot; empty = it doesn't grow
+  ledgerGrowth: number[]
   // the Bounty Ledger: the stored item_bounty_ledger_wcid, the wcid in use (0 = ledgers off), and whether that weenie exists
   ledgerSetting: number
   ledgerWcid: number
@@ -832,12 +835,24 @@ const Setup = ({ data, states, oddsError, health, healthError, canEdit, rereadin
     })
   else if (health)
     checks.push({ status: 'ok', text: <>Players start a bounty by using it on their {health.ledgerName ?? 'Bounty Ledger'} ({health.ledgerWcid}), handed out with their first bounty and at login.</> })
+  // the steps that can still add a slot above the starting cap (the rest are never reached)
+  const growthSteps = health ? (health.ledgerGrowth ?? []).slice(0, Math.max(0, health.maxSlots - health.maxActive)) : []
   if (health)
     checks.push({
       status: 'ok',
       text: <>
-        A player can have up to {health.maxActive} {health.maxActive === 1 ? 'bounty' : 'bounties'} going at once (slots #1-#{health.maxActive}, <V>item_bounty_max_active</V>
+        A player starts with up to {health.maxActive} {health.maxActive === 1 ? 'bounty' : 'bounties'} going at once (slots #1-#{health.maxActive}, <V>item_bounty_max_active</V>
         {health.maxActiveSetting !== health.maxActive ? ` is ${health.maxActiveSetting}, held to 1-${health.maxSlots}` : ''}).
+        {health.maxActive >= health.maxSlots
+          ? <> They start with every slot a ledger can hold, so it doesn't grow.</>
+          : growthSteps.length > 0
+          ? <> Their Bounty Ledger grows one more slot at each step of <V>item_bounty_ledger_growth</V>{' '}
+            ({growthSteps.map(n => n.toLocaleString()).join(', ')} completed bounties, the count starting again at each new
+            slot), up to {health.maxActive + growthSteps.length} slots. Each step is a quest from the Projection of Silas
+            (<V>item_bounty_silas_wcid</V>), whom only that player sees: he brings it, and comes back with the slot.
+            With <V>item_bounty_silas_wcid</V> 0, or its weenie missing from the world database, the same quests start and the same
+            slots grow at once, told by chat.</>
+          : <> Their Bounty Ledger doesn't grow (<V>item_bounty_ledger_growth</V> is empty, or can't be read - see the server log).</>}
       </>,
     })
 

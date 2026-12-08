@@ -99,11 +99,19 @@ interface Discovery {
   pages: ModPage[]
   /** The server has answered for this login (an empty list is an answer). */
   loaded: boolean
-  /** The last request failed; another one is scheduled. */
+  /** The last request failed; another one is scheduled unless `gaveUp`. */
   failed: boolean
+  /** Requests in a row that failed for this login. */
+  failures: number
+  /** The server has no mod page support (404): no more automatic retries. */
+  gaveUp: boolean
 }
 
-const useDiscovery = create<Discovery>(() => ({ login: null, pages: [], loaded: false, failed: false }))
+const useDiscovery = create<Discovery>(() => ({ login: null, pages: [], loaded: false, failed: false, failures: 0, gaveUp: false }))
+
+class HttpError extends Error {
+  constructor(readonly status: number) { super(`Mod pages: HTTP ${status}`) }
+}
 
 const RETRY_DELAYS_MS = [2000, 5000, 15000, 60000]
 let pending: { login: string } | null = null
@@ -112,7 +120,7 @@ let failures = 0
 
 async function requestModPages(): Promise<ModPage[]> {
   const response = await fetch('/api/mods/pages', { credentials: 'same-origin', headers: { Accept: 'application/json' } })
-  if (!response.ok) throw new Error(`Mod pages: HTTP ${response.status}`)
+  if (!response.ok) throw new HttpError(response.status)
   const list: unknown = await response.json()
   if (!Array.isArray(list)) throw new Error('Mod pages: not a list')
   return list as ModPage[]
@@ -126,7 +134,7 @@ function discover(login: string, signedIn: boolean) {
   pending = mine
   if (useDiscovery.getState().login !== login) {
     failures = 0
-    useDiscovery.setState({ login, pages: [], loaded: false, failed: false })
+    useDiscovery.setState({ login, pages: [], loaded: false, failed: false, failures: 0, gaveUp: false })
   }
   requestModPages().then(
     list => {
@@ -136,33 +144,47 @@ function discover(login: string, signedIn: boolean) {
       // Signed out, keep only what a guest gets (pages that need no login): right after a sign-out the request can
       // still carry the old cookie, so the server may have answered for the previous login.
       const pages = signedIn ? list : list.filter(p => p.minAccess == null)
-      useDiscovery.setState({ pages, loaded: true, failed: false })
+      useDiscovery.setState({ pages, loaded: true, failed: false, failures: 0, gaveUp: false })
     },
-    () => {
+    err => {
       if (pending !== mine) return
       pending = null
-      // A list already loaded for this login stays as it is.
-      useDiscovery.setState({ failed: true })
+      // A list already loaded for this login stays as it is. A 404 means this server build has no mod pages at all,
+      // so asking again on a timer would only keep a spinner going.
+      const gaveUp = err instanceof HttpError && err.status === 404
       const delay = RETRY_DELAYS_MS[Math.min(failures++, RETRY_DELAYS_MS.length - 1)]
-      retryTimer = setTimeout(() => discover(login, signedIn), delay)
+      useDiscovery.setState({ failed: true, failures, gaveUp })
+      if (!gaveUp) retryTimer = setTimeout(() => discover(login, signedIn), delay)
     },
   )
 }
 
 /** Fetch the list again, after the menu layout was saved. The old list stays up until the answer arrives. */
 export function reloadModPages() {
-  const { isAuthenticated, accessLevel } = useAuthStore.getState()
+  const { isAuthenticated, accessLevel, user } = useAuthStore.getState()
   pending = null
-  discover(`${isAuthenticated}:${accessLevel}`, isAuthenticated)
+  discover(`${isAuthenticated}:${accessLevel}:${user ?? ''}`, isAuthenticated)
+}
+
+let lastSignedIn = false
+
+/** Asks for the list again now (a Retry button), whatever the retry timer says. */
+export function retryModPages() {
+  const login = useDiscovery.getState().login
+  if (login === null) return
+  pending = null
+  discover(login, lastSignedIn)
 }
 
 /** The mod pages this login may see; refetched when the login changes, retried while a request fails. */
-export function useModPages(): { pages: ModPage[]; loaded: boolean; failed: boolean } {
-  const { isAuthenticated, accessLevel } = useAuthStore()
-  const login = `${isAuthenticated}:${accessLevel}`
+export function useModPages(): { pages: ModPage[]; loaded: boolean; failed: boolean; failures: number; gaveUp: boolean } {
+  const { isAuthenticated, accessLevel, user } = useAuthStore()
+  // The account is part of the key: a mod may list pages per account, so another account at the same level refetches.
+  const login = `${isAuthenticated}:${accessLevel}:${user ?? ''}`
   const discovery = useDiscovery()
 
   useEffect(() => {
+    lastSignedIn = isAuthenticated
     discover(login, isAuthenticated)
   }, [login, isAuthenticated])
 
@@ -171,5 +193,7 @@ export function useModPages(): { pages: ModPage[]; loaded: boolean; failed: bool
     pages: current ? discovery.pages : [],
     loaded: current && discovery.loaded,
     failed: current && discovery.failed,
+    failures: current ? discovery.failures : 0,
+    gaveUp: current && discovery.gaveUp,
   }
 }

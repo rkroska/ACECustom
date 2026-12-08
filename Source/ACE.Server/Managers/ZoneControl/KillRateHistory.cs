@@ -128,7 +128,8 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>
         /// Every saved row from <paramref name="fromHour"/> to <paramref name="toHour"/> (UTC hour numbers, both included), all
-        /// server runs. Throws when the database can't be read: the portal turns that into an error, never an empty report.
+        /// server runs. Throws when the database can't be read: a daily report (7d / 30d) then fails with an error, never an
+        /// empty report; an hourly one (KillRateTracker.Report) shows this run's hours from memory and flags HistoryUnavailable.
         /// </summary>
         public static List<KillRateStore.HourRecord> Load(long fromHour, long toHour)
         {
@@ -176,7 +177,7 @@ namespace ACE.Server.Managers.ZoneControl
             return JsonConvert.SerializeObject(map);
         }
 
-        /// <summary>The stored JSON back to kills per tier (index tier - MinTier); tiers outside T11-T25 and bad values are ignored.</summary>
+        /// <summary>The stored JSON back to kills per tier (index tier - MinTier); tiers outside T10-T25 and bad values are ignored.</summary>
         internal static int[] ParseTiers(string json)
         {
             var kills = new int[KillRateStore.TierCount];
@@ -264,7 +265,7 @@ CREATE TABLE IF NOT EXISTS `kill_rate_hour` (
   `partial` TINYINT(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`character_id`, `hour_utc`, `run_id`),
   KEY `ix_kill_rate_hour_hour` (`hour_utc`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Staff kill rates: T11+ kills per character per UTC hour, one row per server run (KillRateHistory)';";
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Staff kill rates: T10+ kills per character per UTC hour, one row per server run (KillRateHistory)';";
 
         /// <summary>A stored UTC DATETIME (read back without a kind) as unix seconds.</summary>
         private static long Unix(DateTime utc) => new DateTimeOffset(DateTime.SpecifyKind(utc, DateTimeKind.Utc)).ToUnixTimeSeconds();
@@ -278,7 +279,8 @@ CREATE TABLE IF NOT EXISTS `kill_rate_hour` (
             return con;
         }
 
-        /// <summary>A command on <paramref name="con"/> with a short timeout: this runs on a timer, never worth a long wait.</summary>
+        /// <summary>A command on <paramref name="con"/> with a short timeout: the timer's writes and the staff reports (portal,
+        /// /killrate) are never worth a long wait.</summary>
         private static DbCommand NewCommand(DbConnection con)
         {
             var cmd = con.CreateCommand();

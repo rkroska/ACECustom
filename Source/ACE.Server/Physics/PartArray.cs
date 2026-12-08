@@ -183,6 +183,31 @@ namespace ACE.Server.Physics
             return Setup.Sphere;
         }
 
+        /// <summary>
+        /// ILT: moves a creature's single collision sphere back under its origin when the model has it off to one side,
+        /// further out than its own radius, and returns true if it did. Such models are items reused as creatures (Sour
+        /// Grapes on the Grapes setup 0x020000F3: a 0.1 m sphere 0.13 m behind the origin). A failed move still applies
+        /// the new heading (PhysicsObj.UpdateObjectInternal, as upstream), so turning swings an off-centre sphere around
+        /// the origin; next to a wall it swings into the wall, and every move from that spot then fails ("avoided
+        /// CurCell=null", every tick). A sphere under the origin collides the same at every heading. Only this object's
+        /// copy changes (Setup.Get builds the spheres for each object); its height and radius are kept, and models with
+        /// cylinders or several spheres (shaped bodies) are left alone.
+        /// </summary>
+        public bool CenterOffsetCollisionSphere()
+        {
+            if (Setup?.Sphere == null || Setup.NumSphere != 1 || Setup.NumCylsphere > 0)
+                return false;
+
+            var sphere = Setup.Sphere[0];
+            var horizontal = new Vector2(sphere.Center.X, sphere.Center.Y).Length();
+
+            if (horizontal <= sphere.Radius)
+                return false;
+
+            sphere.Center = new Vector3(0, 0, sphere.Center.Z);
+            return true;
+        }
+
         public float GetStepDownHeight()
         {
             if (Setup == null) return PhysicsGlobals.DefaultStepHeight;

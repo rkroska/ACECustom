@@ -244,24 +244,42 @@ namespace ACE.Server.Entity
     /// </summary>
     public static class DeedsLootLuck
     {
-        [ThreadStatic] private static bool _active;
+        // number of rolls for every quality / grade roll of the current kill: 1 = normal, 2 = QB 15k luck, 3 = QB 15k luck plus a
+        // live Luck bonus (bonus engine). 0 (the thread default) means 1.
+        [ThreadStatic] private static int _rolls;
 
-        public static bool Active => _active;
+        public static bool Active => _rolls > 1;
 
-        public static LuckScope Scope(bool lucky) => new LuckScope(lucky);
+        public static int Rolls => Math.Max(1, _rolls);
+
+        public static LuckScope Scope(bool lucky) => new LuckScope(lucky ? 2 : 1);
+
+        public static LuckScope Scope(int rolls) => new LuckScope(rolls);
 
         public readonly struct LuckScope : IDisposable
         {
-            private readonly bool _prev;
-            public LuckScope(bool lucky) { _prev = _active; _active = lucky; }
-            public void Dispose() => _active = _prev;
+            private readonly int _prev;
+            public LuckScope(int rolls) { _prev = _rolls; _rolls = Math.Clamp(rolls, 1, 3); }
+            public void Dispose() => _rolls = _prev;
         }
 
-        /// <summary>One roll, or the better of two while luck is active. Callers pass a STATIC lambda and its argument, so the
+        /// <summary>One roll, or the best of N while luck is active. Callers pass a STATIC lambda and its argument, so the
         /// common (no luck) path allocates nothing.</summary>
-        public static int Better<TArg>(TArg arg, Func<TArg, int> roll) => _active ? Math.Max(roll(arg), roll(arg)) : roll(arg);
+        public static int Better<TArg>(TArg arg, Func<TArg, int> roll)
+        {
+            var best = roll(arg);
+            for (var i = 1; i < _rolls; i++)
+                best = Math.Max(best, roll(arg));
+            return best;
+        }
 
-        /// <summary>One roll, or the better of two while luck is active (see the int overload).</summary>
-        public static float Better<TArg>(TArg arg, Func<TArg, float> roll) => _active ? Math.Max(roll(arg), roll(arg)) : roll(arg);
+        /// <summary>One roll, or the best of N while luck is active (see the int overload).</summary>
+        public static float Better<TArg>(TArg arg, Func<TArg, float> roll)
+        {
+            var best = roll(arg);
+            for (var i = 1; i < _rolls; i++)
+                best = Math.Max(best, roll(arg));
+            return best;
+        }
     }
 }
