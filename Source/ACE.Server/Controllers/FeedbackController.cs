@@ -66,6 +66,7 @@ namespace ACE.Server.Web.Controllers
         }
 
         [HttpPost("mine/{id:int}/read")]
+        [RequestSizeLimit(32 * 1024)]
         public IActionResult Read(int id, [FromBody] ReadInput input)
         {
             var accountId = CurrentAccountId;

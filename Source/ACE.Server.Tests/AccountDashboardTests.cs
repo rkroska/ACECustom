@@ -228,9 +228,27 @@ namespace ACE.Server.Tests
             store.Flush(hour + 3660);
             storage.Down = false;
             store.Flush(hour + 7260);
+            // an hour is marked only once it has ended: NowHour + 2 is still running
+            CollectionAssert.AreEqual(new[] { NowHour + 1 }, Covered(storage));
+            store.Flush(hour + 10860);
 
-            var covered = storage.Rows.Keys.Where(k => k.Guid == LumRateStore.CoverageId).Select(k => k.Hour).OrderBy(h => h).ToArray();
-            CollectionAssert.AreEqual(new[] { NowHour + 1, NowHour + 2 }, covered);
+            CollectionAssert.AreEqual(new[] { NowHour + 1, NowHour + 2 }, Covered(storage));
+        }
+
+        private static long[] Covered(MemoryLum storage) =>
+            storage.Rows.Keys.Where(k => k.Guid == LumRateStore.CoverageId).Select(k => k.Hour).OrderBy(h => h).ToArray();
+
+        [TestMethod]
+        public void LuminanceRecorder_NeverMarksAnHourStillRunning()
+        {
+            var storage = new MemoryLum();
+            var store = new LumRateStore(storage);
+            var hour = NowHour * 3600;
+            store.Start(hour - 1);
+            store.Flush(hour + 1800);
+            Assert.AreEqual(0, Covered(storage).Length);
+            store.Flush(hour + 3601);
+            CollectionAssert.AreEqual(new[] { NowHour }, Covered(storage));
         }
 
         [TestMethod]

@@ -35,8 +35,8 @@ namespace ACE.Server.Managers.ZoneControl
     /// <summary>
     /// Luminance each character banked from kills and fellowship shares, per UTC clock hour, for the player's own dashboard.
     /// Only what was actually banked counts, so spending it, holding it or being over the bank cap never changes an hour.
-    /// Amounts wait in memory and are written once a minute. An hour is "covered" when the recorder was already running as
-    /// it began; an hour that is not covered shows as not recorded rather than as nothing earned.
+    /// Amounts wait in memory and are written once a minute. An hour is "covered" when the recorder ran from its start to its
+    /// end (it is marked once it has ended); an hour that is not covered shows as not recorded rather than as nothing earned.
     /// </summary>
     public sealed class LumRateStore
     {
@@ -89,7 +89,7 @@ namespace ACE.Server.Managers.ZoneControl
 
                 var covered = new List<long>();
                 if (nextCovered > 0)
-                    for (var h = Math.Max(nextCovered, hour - RetryHours); h <= hour; h++)
+                    for (var h = Math.Max(nextCovered, hour - RetryHours); h < hour; h++)   // finished hours only: a crash mid-hour leaves it unmarked
                         covered.Add(h);
 
                 if (batch.Count == 0 && covered.Count == 0)
@@ -99,7 +99,7 @@ namespace ACE.Server.Managers.ZoneControl
                 {
                     storage.Add(batch.Select(kv => (kv.Key.Hour, kv.Key.Guid, kv.Value)).ToList(), covered);
                     if (covered.Count > 0)
-                        nextCovered = hour + 1;
+                        nextCovered = hour;
                     if (failing)
                         log.Info("[LumRate] saving works again");
                     failing = false;
