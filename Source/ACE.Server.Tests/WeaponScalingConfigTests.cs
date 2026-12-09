@@ -703,5 +703,79 @@ namespace ACE.Server.Tests
             Assert.AreEqual(cfg.KcMin, back.KcMin, 1e-9);
             Assert.AreEqual(cfg.KcMax, back.KcMax, 1e-9);
         }
+        // ── Smooth tier steps (proposal 2026-12-08): partial progress between caps, same values AT each cap ──
+
+        [TestMethod]
+        public void TierStepsSmooth_EqualsWholeSteps_AtEveryCapAndBelowTheFirst()
+        {
+            var cfg = WeaponScalingManager.BuildDefaults();
+            foreach (var row in cfg.Tiers)
+                foreach (var other in cfg.Tiers)
+                    Assert.AreEqual(WeaponScalingCombat.LauncherTierSteps(cfg, row, other.Cap),
+                        WeaponScalingCombat.TierStepsSmooth(cfg, row, other.Cap), 1e-9,
+                        $"T{row.Tier} weapon at {other.Cap} augs (a cap) must match the whole-step count");
+            var t15 = cfg.Tiers.Single(t => t.Tier == 15);
+            Assert.AreEqual(0, WeaponScalingCombat.TierStepsSmooth(cfg, t15, 0), 1e-9);
+            Assert.AreEqual(0, WeaponScalingCombat.TierStepsSmooth(cfg, t15, cfg.Tiers.Min(t => t.Cap) - 1), 1e-9);
+        }
+
+        [TestMethod]
+        public void TierStepsSmooth_GrowsBetweenCaps_AndStopsAtTheWeaponsOwnCap()
+        {
+            var cfg = WeaponScalingManager.BuildDefaults();
+            var t15 = cfg.Tiers.Single(t => t.Tier == 15);
+            var t14 = cfg.Tiers.Single(t => t.Tier == 14);
+            var mid = (t14.Cap + t15.Cap) / 2;
+            var whole = WeaponScalingCombat.LauncherTierSteps(cfg, t15, t14.Cap);
+            Assert.AreEqual(whole + 0.5, WeaponScalingCombat.TierStepsSmooth(cfg, t15, mid), 1e-9,
+                "halfway between the T14 and T15 caps is half a step past the T14 count");
+            Assert.AreEqual(whole, WeaponScalingCombat.LauncherTierSteps(cfg, t15, mid),
+                "the whole-step count is unchanged between caps (what the smooth switch addresses)");
+            Assert.AreEqual(WeaponScalingCombat.LauncherTierSteps(cfg, t15, t15.Cap),
+                WeaponScalingCombat.TierStepsSmooth(cfg, t15, t15.Cap * 4), 1e-9,
+                "past its own cap a weapon gains nothing more, smooth or not");
+
+            double prev = -1;
+            for (var augs = 0; augs <= t15.Cap + 1000; augs += 37)
+            {
+                var v = WeaponScalingCombat.TierStepsSmooth(cfg, t15, augs);
+                Assert.IsTrue(v >= prev - 1e-12, $"never decreases ({augs} augs)");
+                Assert.IsTrue(v >= WeaponScalingCombat.LauncherTierSteps(cfg, t15, augs) - 1e-12, "never below whole steps");
+                Assert.IsTrue(v < WeaponScalingCombat.LauncherTierSteps(cfg, t15, augs) + 1, "less than one step above whole steps");
+                prev = v;
+            }
+        }
+
+        [TestMethod]
+        public void TierStepsSmooth_InterpolatesTheAuthoredCaps_NotTheSeeds500Spacing()
+        {
+            var json = @"{""Enabled"":true,
+                ""Tiers"":[{""Tier"":11,""Cap"":2500,""MinWieldAugs"":2000},
+                           {""Tier"":12,""Cap"":9000,""MinWieldAugs"":2500},
+                           {""Tier"":13,""Cap"":9400,""MinWieldAugs"":9000}],
+                ""Scripts"":{""bow"":{""KMin"":3.13,""KMax"":4.00}},
+                ""KcMin"":0.6,""KcMax"":0.8}";
+            var cfg = WeaponScalingManager.Normalize(JsonConvert.DeserializeObject<WeaponScalingConfig>(json));
+            var t13 = cfg.Tiers.Single(t => t.Tier == 13);
+            Assert.AreEqual(0.5, WeaponScalingCombat.TierStepsSmooth(cfg, t13, 5750), 1e-9);    // halfway 2,500 -> 9,000
+            Assert.AreEqual(1.5, WeaponScalingCombat.TierStepsSmooth(cfg, t13, 9200), 1e-9);    // halfway 9,000 -> 9,400
+            Assert.AreEqual(2.0, WeaponScalingCombat.TierStepsSmooth(cfg, t13, 9400), 1e-9);
+        }
+
+        [TestMethod]
+        public void SmoothSteps_OffByDefault_AndOnOlderStores()
+        {
+            var cfg = WeaponScalingManager.BuildDefaults();
+            Assert.IsFalse(cfg.CasterSmoothSteps);
+            Assert.IsFalse(cfg.LauncherSmoothSteps);
+            var legacy = @"{""Enabled"":true,""Tiers"":[],""Scripts"":{},""KcMin"":0.6,""KcMax"":0.8}";
+            var loaded = WeaponScalingManager.Normalize(JsonConvert.DeserializeObject<WeaponScalingConfig>(legacy));
+            Assert.IsFalse(loaded.CasterSmoothSteps, "a store written before the switch existed keeps whole steps");
+            Assert.IsFalse(loaded.LauncherSmoothSteps);
+            var on = @"{""Enabled"":true,""CasterSmoothSteps"":true,""Tiers"":[],""Scripts"":{},""KcMin"":0.6,""KcMax"":0.8}";
+            var loadedOn = WeaponScalingManager.Normalize(JsonConvert.DeserializeObject<WeaponScalingConfig>(on));
+            Assert.IsTrue(loadedOn.CasterSmoothSteps);
+            Assert.IsFalse(loadedOn.LauncherSmoothSteps, "the lanes switch independently");
+        }
     }
 }

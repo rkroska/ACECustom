@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
@@ -262,7 +263,7 @@ namespace ACE.Server.Managers.WeaponScaling
             if (!(weapon is MissileLauncher))
                 return false;
 
-            return TryGetScaledMod(weapon, holder, WeaponScalingManager.Current.LauncherTierStep, out damageMod);
+            return TryGetScaledMod(weapon, holder, WeaponScalingManager.Current.LauncherTierStep, WeaponScalingManager.Current.LauncherSmoothSteps, out damageMod);
         }
 
         /// <summary>Caster grading (owner 2026-08-06: "Lets keep bow and caster weapons scaling
@@ -287,7 +288,7 @@ namespace ACE.Server.Managers.WeaponScaling
             if (!(weapon is Caster))
                 return false;
 
-            return TryGetScaledMod(weapon, holder, WeaponScalingManager.Current.CasterTierStep, out elementalMod);
+            return TryGetScaledMod(weapon, holder, WeaponScalingManager.Current.CasterTierStep, WeaponScalingManager.Current.CasterSmoothSteps, out elementalMod);
         }
 
         /// <summary>Multiplicative caster composition (owner GO 2026-08-06,
@@ -313,7 +314,7 @@ namespace ACE.Server.Managers.WeaponScaling
         /// term. ONE path so the two lanes cannot drift apart (owner 2026-08-06: "This keeps
         /// weapons simple"); they differ only in which step knob they pass and which property the
         /// caller writes the result to.</summary>
-        private static bool TryGetScaledMod(WorldObject weapon, Player holder, double tierStep, out float mod)
+        private static bool TryGetScaledMod(WorldObject weapon, Player holder, double tierStep, bool smooth, out float mod)
         {
             mod = 0f;
 
@@ -334,7 +335,8 @@ namespace ACE.Server.Managers.WeaponScaling
                 // they never earned - tier steps for free. The steps themselves are still counted against the weapon's
                 // own row (its cap), so what a higher tier really gives - a higher ceiling to grow into - is kept.
                 var augs = Math.Max(WieldFloorAugs(weapon, tierRow), holder?.EffectiveItemAugCount ?? 0);   // gems + Triune Weave, like every other aug read
-                k *= 1.0 + tierStep * LauncherTierSteps(WeaponScalingManager.Current, tierRow, augs);
+                var cfg = WeaponScalingManager.Current;
+                k *= 1.0 + tierStep * (smooth ? TierStepsSmooth(cfg, tierRow, augs) : LauncherTierSteps(cfg, tierRow, augs));
             }
 
             mod = (float)(k * HoneFactor(weapon, ACE.Server.Entity.ForgeMath.ForgeLine.DamageMod));
@@ -415,6 +417,34 @@ namespace ACE.Server.Managers.WeaponScaling
 
             // The lowest tier is the baseline and adds nothing — T11 is 1.0x by construction.
             return Math.Max(0, unlocked - 1);
+        }
+
+        /// <summary>LauncherTierSteps with partial progress (the lane's SmoothSteps switch): the whole steps unlocked, plus
+        /// the fraction of the way from the last cap reached to the next one, interpolated between the AUTHORED caps so
+        /// uneven spacing stays right. Equal to LauncherTierSteps at every cap and below the first; never past the
+        /// weapon's own cap. Pure, like LauncherTierSteps.</summary>
+        public static double TierStepsSmooth(WeaponScalingConfig cfg, WeaponScalingTier tierRow, long augs)
+        {
+            var effective = Math.Min(augs, tierRow.Cap);
+
+            var caps = new List<int>();
+            foreach (var t in cfg.Tiers)
+                if (t.Cap <= tierRow.Cap && !caps.Contains(t.Cap))
+                    caps.Add(t.Cap);
+            caps.Sort();
+            if (caps.Count == 0 || effective < caps[0])
+                return 0;
+
+            double steps = 0;
+            for (var i = 1; i < caps.Count; i++)
+            {
+                if (effective >= caps[i]) { steps += 1; continue; }
+                var span = caps[i] - caps[i - 1];
+                if (span > 0)
+                    steps += (double)(effective - caps[i - 1]) / span;   // partial progress toward the next cap
+                break;
+            }
+            return steps;
         }
 
         /// <summary>The GUARANTEED-at-equip term: k(quality) x the tier's wield floor (capped).
