@@ -1505,6 +1505,13 @@ namespace ACE.Server.Managers
         /// <summary>The most one piece can ever cost. 0 = no cap.</summary>
         public static ConfigProperty<long> dressing_room_fee_cap { get; private set; } = new(250_000_000L, "Dressing Room: the most one piece can cost however many times its slot has been locked. 0 = no cap. Use /modifylong dressing_room_fee_cap.");
 
+        // -- Monster movement (2026-12-09) ----------------------------------------------------------
+        /// <summary>A running melee monster that cannot come round to its target (in reach but not facing it, or circling it) stops and turns in place.</summary>
+        public static ConfigProperty<bool> monster_melee_turn_in_reach { get; private set; } = new(true, "Monster movement: if TRUE, a running melee monster that cannot come round to its target stops its run and turns in place: at once when it is within weapon reach but not facing the target, and after 2 seconds pointing more than 45 degrees off a target within 10 m. Fixes fast monsters circling a player without swinging (a run only ends on arrival, and at speed they cannot turn tightly enough to arrive). FALSE = the old behaviour. Use /modifybool monster_melee_turn_in_reach.");
+
+        /// <summary>Logs a melee monster that stays close to its target for a long time without attacking.</summary>
+        public static ConfigProperty<bool> monster_circling_log { get; private set; } = new(true, "Monster movement: if TRUE, the server log gets one line (at most once a minute per monster) when a melee monster stays within 8 m of its target for 10 seconds without attacking, with its movement state, so circling and stuck monsters can be found without reproducing them. Logging only. Use /modifybool monster_circling_log.");
+
         // -- Item rename (2026-10-30) ---------------------------------------------------------------
         /// <summary>Master switch for @item-name. Requests already waiting can still be approved or denied (and refunded) when FALSE.</summary>
         public static ConfigProperty<bool> item_rename_enabled { get; private set; } = new(true, "Item rename: if TRUE, players can request a new name for a weapon or caster with @item-name, for staff approval on the portal's Name Approvals page. Waiting requests can still be reviewed when FALSE. Use /modifybool item_rename_enabled.");
