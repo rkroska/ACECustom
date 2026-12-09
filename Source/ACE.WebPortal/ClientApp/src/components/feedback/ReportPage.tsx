@@ -53,7 +53,7 @@ export default function ReportPage() {
   useEffect(load, [load])
 
   const refreshUnread = useUnreadReplies(s => s.refresh)
-  // Opening a reply shows it and clears its marker; if that cannot be saved the marker simply comes back later.
+  // Opening a reply shows it and clears its marker; if that cannot be saved the marker comes back, so opening it again retries.
   const openReply = (id: number, reply: string) => {
     opened.current.set(id, reply)
     setMine(m => m && { ...m, reports: m.reports.map(r => r.id === id ? { ...r, replyUnread: false } : r) })
@@ -63,7 +63,12 @@ export default function ReportPage() {
         // Staff changed the reply since this list was loaded: show the new one.
         if (r && !r.saved) load()
       })
-      .catch(() => {})
+      .catch(() => {
+        // not saved: if this reply is still the one shown, put its marker back so opening it again retries
+        if (opened.current.get(id) !== reply) return
+        opened.current.delete(id)
+        setMine(m => m && { ...m, reports: m.reports.map(r => r.id === id && r.reply === reply ? { ...r, replyUnread: true } : r) })
+      })
   }
 
   const send = async (event: FormEvent) => {
