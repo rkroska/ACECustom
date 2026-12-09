@@ -16,13 +16,20 @@ namespace ACE.Server.Managers.ZoneControl
     public interface ILumRateStorage
     {
         /// <summary>
-        /// Adds each amount to its character's hour and notes the covered hours, all or nothing. Throws when nothing was written.
+        /// Adds each amount to its character's hour and notes the covered hours, all or nothing. Throws
+        /// <see cref="LumCommitUnknownException"/> when the write may have happened; any other exception means it did not.
         /// </summary>
         void Add(IReadOnlyCollection<(long Hour, uint Guid, long Amount)> amounts, IReadOnlyCollection<long> covered);
         /// <summary>
         /// The rows from one UTC hour number to another for those characters, and for <see cref="LumRateStore.CoverageId"/>.
         /// </summary>
         List<(long Hour, uint Guid, long Amount)> Load(long fromHour, long toHour, IReadOnlyCollection<uint> characterIds);
+    }
+
+    /// <summary>The commit failed in a way that does not say whether the amounts were saved.</summary>
+    public sealed class LumCommitUnknownException : Exception
+    {
+        public LumCommitUnknownException(Exception inner) : base(inner.Message, inner) { }
     }
 
     /// <summary>
@@ -97,6 +104,12 @@ namespace ACE.Server.Managers.ZoneControl
                         log.Info("[LumRate] saving works again");
                     failing = false;
                 }
+                catch (LumCommitUnknownException ex)
+                {
+                    // Adding them again could count them twice, so this minute may be lost instead. The coverage marks
+                    // are written again, which changes nothing.
+                    log.Warn($"[LumRate] a save may not have finished, not repeating it: {ex.GetBaseException().Message}");
+                }
                 catch (Exception ex)
                 {
                     lock (gate)
@@ -124,6 +137,7 @@ namespace ACE.Server.Managers.ZoneControl
         public static readonly LumRateStore Store = new(database);
         private static Timer timer;
         private static long prunedDay;
+        private static int ticking;
 
         private static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
@@ -140,6 +154,9 @@ namespace ACE.Server.Managers.ZoneControl
 
         private static void Tick()
         {
+            // A slow database must not stack up waiting threads.
+            if (Interlocked.Exchange(ref ticking, 1) != 0)
+                return;
             try
             {
                 Flush();
@@ -153,6 +170,10 @@ namespace ACE.Server.Managers.ZoneControl
             catch (Exception ex)
             {
                 LogManager.GetLogger(typeof(LumRateTracker)).Error($"[LumRate] {ex.GetBaseException().Message}");
+            }
+            finally
+            {
+                Interlocked.Exchange(ref ticking, 0);
             }
         }
 
@@ -173,31 +194,38 @@ CREATE TABLE IF NOT EXISTS `lum_rate_hour` (
 
             public void Add(IReadOnlyCollection<(long Hour, uint Guid, long Amount)> amounts, IReadOnlyCollection<long> covered)
             {
-                using var ctx = new ShardDbContext();
-                var con = Open(ctx);
-                using var tx = con.BeginTransaction();
-                foreach (var (hour, guid, amount) in amounts.Concat(covered.Select(h => (h, LumRateStore.CoverageId, 0L))))
+                var committing = false;
+                try
                 {
-                    using var cmd = Command(con, @"INSERT INTO `lum_rate_hour` (character_id, hour_utc, luminance) VALUES (@cid, @hour, @lum)
-                        ON DUPLICATE KEY UPDATE luminance = luminance + VALUES(luminance)");
-                    cmd.Transaction = tx;
-                    AddParam(cmd, "@cid", guid);
-                    AddParam(cmd, "@hour", KillRateStore.HourStartUtc(hour));
-                    AddParam(cmd, "@lum", amount);
-                    cmd.ExecuteNonQuery();
+                    using var ctx = new ShardDbContext();
+                    var con = Open(ctx);
+                    using var tx = con.BeginTransaction();
+                    foreach (var (hour, guid, amount) in amounts.Concat(covered.Select(h => (h, LumRateStore.CoverageId, 0L))))
+                    {
+                        using var cmd = Command(con, @"INSERT INTO `lum_rate_hour` (character_id, hour_utc, luminance) VALUES (@cid, @hour, @lum)
+                            ON DUPLICATE KEY UPDATE luminance = luminance + VALUES(luminance)");
+                        cmd.Transaction = tx;
+                        AddParam(cmd, "@cid", guid);
+                        AddParam(cmd, "@hour", KillRateStore.HourStartUtc(hour));
+                        AddParam(cmd, "@lum", amount);
+                        cmd.ExecuteNonQuery();
+                    }
+                    committing = true;
+                    tx.Commit();
                 }
-                tx.Commit();
+                // around the usings, so an error while closing a broken connection is covered too
+                catch (Exception ex) when (committing)
+                {
+                    throw new LumCommitUnknownException(ex);
+                }
             }
 
             public List<(long Hour, uint Guid, long Amount)> Load(long fromHour, long toHour, IReadOnlyCollection<uint> characterIds)
             {
                 var list = new List<(long, uint, long)>();
-                if (characterIds == null || characterIds.Count == 0)
-                    return list;
-
                 using var ctx = new ShardDbContext();
                 var con = Open(ctx);
-                var ids = characterIds.Append(LumRateStore.CoverageId).ToList();
+                var ids = (characterIds ?? Array.Empty<uint>()).Append(LumRateStore.CoverageId).ToList();
                 using var cmd = Command(con, "SELECT character_id, hour_utc, luminance FROM `lum_rate_hour` WHERE hour_utc BETWEEN @from AND @to"
                     + KillRateHistory.CharacterFilter(ids.Count));
                 AddParam(cmd, "@from", KillRateStore.HourStartUtc(fromHour));

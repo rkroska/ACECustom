@@ -159,6 +159,8 @@ namespace ACE.Server.Tests
         {
             public readonly Dictionary<(long Hour, uint Guid), long> Rows = new();
             public bool Down;
+            /// <summary>The next write is saved but reports that its commit failed.</summary>
+            public bool LoseReply;
 
             public void Add(IReadOnlyCollection<(long Hour, uint Guid, long Amount)> amounts, IReadOnlyCollection<long> covered)
             {
@@ -168,6 +170,11 @@ namespace ACE.Server.Tests
                     Rows[(hour, guid)] = Rows.GetValueOrDefault((hour, guid)) + amount;
                 foreach (var hour in covered)
                     Rows.TryAdd((hour, LumRateStore.CoverageId), 0);
+                if (LoseReply)
+                {
+                    LoseReply = false;
+                    throw new LumCommitUnknownException(new InvalidOperationException("connection lost"));
+                }
             }
 
             public List<(long Hour, uint Guid, long Amount)> Load(long fromHour, long toHour, IReadOnlyCollection<uint> characterIds)
@@ -194,6 +201,19 @@ namespace ACE.Server.Tests
 
             Assert.AreEqual(15, storage.Rows[(NowHour, Mine)]);
             Assert.AreEqual(8, storage.Rows[(NowHour + 1, Mine)]);
+        }
+
+        [TestMethod]
+        public void LuminanceRecorder_NeverRepeatsAWriteThatMayHaveBeenSaved()
+        {
+            var storage = new MemoryLum { LoseReply = true };
+            var store = new LumRateStore(storage);
+            var hour = NowHour * 3600;
+            store.Record(Mine, 10, hour);
+            store.Flush(hour + 1);
+            store.Flush(hour + 2);
+
+            Assert.AreEqual(10, storage.Rows[(NowHour, Mine)]);
         }
 
         [TestMethod]
