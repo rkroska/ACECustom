@@ -419,10 +419,11 @@ namespace ACE.Server.Managers.WeaponScaling
             return Math.Max(0, unlocked - 1);
         }
 
-        /// <summary>LauncherTierSteps with partial progress (the lane's SmoothSteps switch): the whole steps unlocked, plus
-        /// the fraction of the way from the last cap reached to the next one, interpolated between the AUTHORED caps so
-        /// uneven spacing stays right. Equal to LauncherTierSteps at every cap and below the first; never past the
-        /// weapon's own cap. Pure, like LauncherTierSteps.</summary>
+        /// <summary>LauncherTierSteps with partial progress (the lane's SmoothSteps switch): between two neighbouring
+        /// distinct caps it moves linearly from the whole-step count at the lower cap to the whole-step count at the upper
+        /// one, so uneven spacing stays right and tiers that share a cap keep the steps LauncherTierSteps gives them.
+        /// Equal to LauncherTierSteps at every cap and below the first; never past the weapon's own cap. Pure, like
+        /// LauncherTierSteps.</summary>
         public static double TierStepsSmooth(WeaponScalingConfig cfg, WeaponScalingTier tierRow, long augs)
         {
             var effective = Math.Min(augs, tierRow.Cap);
@@ -432,19 +433,20 @@ namespace ACE.Server.Managers.WeaponScaling
                 if (t.Cap <= tierRow.Cap && !caps.Contains(t.Cap))
                     caps.Add(t.Cap);
             caps.Sort();
-            if (caps.Count == 0 || effective < caps[0])
-                return 0;
 
-            double steps = 0;
             for (var i = 1; i < caps.Count; i++)
             {
-                if (effective >= caps[i]) { steps += 1; continue; }
-                var span = caps[i] - caps[i - 1];
-                if (span > 0)
-                    steps += (double)(effective - caps[i - 1]) / span;   // partial progress toward the next cap
-                break;
+                if (effective >= caps[i])
+                    continue;
+                if (effective < caps[i - 1])
+                    break;
+                // partial progress toward the next cap, between the whole-step counts AT the two caps (a cap shared by
+                // several tiers is worth several steps there, exactly as in LauncherTierSteps)
+                double lo = LauncherTierSteps(cfg, tierRow, caps[i - 1]);
+                double hi = LauncherTierSteps(cfg, tierRow, caps[i]);
+                return lo + (hi - lo) * (effective - caps[i - 1]) / (caps[i] - caps[i - 1]);
             }
-            return steps;
+            return LauncherTierSteps(cfg, tierRow, effective);
         }
 
         /// <summary>The GUARANTEED-at-equip term: k(quality) x the tier's wield floor (capped).

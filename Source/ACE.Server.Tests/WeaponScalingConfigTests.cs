@@ -763,6 +763,35 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void TierStepsSmooth_KeepsEveryStep_WhenTiersShareACap()
+        {
+            // T12 set to T11's cap: the whole-step count gives a T13 weapon 2 steps at 3,500, and smoothing must not lose one
+            var json = @"{""Enabled"":true,
+                ""Tiers"":[{""Tier"":11,""Cap"":2500,""MinWieldAugs"":2000},
+                           {""Tier"":12,""Cap"":2500,""MinWieldAugs"":2500},
+                           {""Tier"":13,""Cap"":3500,""MinWieldAugs"":2500},
+                           {""Tier"":14,""Cap"":4500,""MinWieldAugs"":3500}],
+                ""Scripts"":{""bow"":{""KMin"":3.13,""KMax"":4.00}},
+                ""KcMin"":0.6,""KcMax"":0.8}";
+            var cfg = WeaponScalingManager.Normalize(JsonConvert.DeserializeObject<WeaponScalingConfig>(json));
+            var t13 = cfg.Tiers.Single(t => t.Tier == 13);
+            var t14 = cfg.Tiers.Single(t => t.Tier == 14);
+            foreach (var augs in new[] { 0, 2499, 2500, 3500, 4500, 9000 })
+            {
+                Assert.AreEqual(WeaponScalingCombat.LauncherTierSteps(cfg, t13, augs),
+                    WeaponScalingCombat.TierStepsSmooth(cfg, t13, augs), 1e-9, $"T13 at {augs} augs");
+                Assert.AreEqual(WeaponScalingCombat.LauncherTierSteps(cfg, t14, augs),
+                    WeaponScalingCombat.TierStepsSmooth(cfg, t14, augs), 1e-9, $"T14 at {augs} augs");
+            }
+            Assert.AreEqual(1, WeaponScalingCombat.LauncherTierSteps(cfg, t13, 2500), "the shared cap is worth a step");
+            Assert.AreEqual(2, WeaponScalingCombat.LauncherTierSteps(cfg, t13, 3500));
+            Assert.AreEqual(1.5, WeaponScalingCombat.TierStepsSmooth(cfg, t13, 3000), 1e-9, "halfway 2,500 -> 3,500");
+            for (var augs = 0; augs <= 5000; augs += 50)
+                Assert.IsTrue(WeaponScalingCombat.TierStepsSmooth(cfg, t14, augs) >= WeaponScalingCombat.LauncherTierSteps(cfg, t14, augs) - 1e-12,
+                    $"never below whole steps ({augs} augs)");
+        }
+
+        [TestMethod]
         public void SmoothSteps_OffByDefault_AndOnOlderStores()
         {
             var cfg = WeaponScalingManager.BuildDefaults();
