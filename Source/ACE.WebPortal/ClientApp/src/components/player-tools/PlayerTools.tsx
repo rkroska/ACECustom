@@ -35,7 +35,7 @@ export default function PlayerTools() {
   }
 
   return (
-    <div className="absolute inset-0 bg-neutral-950 text-neutral-200 overflow-y-auto overflow-x-hidden p-4 md:p-8 font-sans selection:bg-sky-500/30">
+    <div className="absolute inset-0 bg-neutral-950 text-neutral-200 overflow-y-auto overflow-x-auto p-4 md:p-8 font-sans selection:bg-sky-500/30">
       <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full bg-sky-500/10 blur-[120px] pointer-events-none" />
       <div className="absolute bottom-[-10%] right-[-10%] w-[50%] h-[50%] rounded-full bg-emerald-500/10 blur-[120px] pointer-events-none" />
 
