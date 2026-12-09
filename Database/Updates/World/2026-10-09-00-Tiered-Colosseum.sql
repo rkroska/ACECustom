@@ -6,15 +6,14 @@
 --                 emote sets (reachable by closure), plus a Use set that runs AwardTieredDungeonPay (EmoteType 160)
 --   78780801  tiered-colosseum-ticket       "Tiered Colosseum Ticket": clone of Colosseum Ticket 34449
 --   78780802  tiered-colosseum-ticket-seller "Tiered Colosseum Ticket Seller": clone of 34442, new emotes (100 x Trade Note 20630 -> 1 ticket)
---   78780803  tiered-colosseum-exit        "Tou Tou": exit portal to cell 0xF659000B (variation filled in by the server: the tier of the copy the player leaves)
 --   78780811..78780815  tiered-colosseum-entry-t11 .. -t15  "T11 Colosseum" .. "T15 Colosseum": entry portals, variation = tier,
 --                 gates: creature augs >= 4000..6000, item augs >= 2000..4000 (T11..T15)
 --   quest rows: TieredColoRooms, TieredColoTopTier, TieredColoRun, TieredColoClaim, TieredColoClaimTier,
 --               TieredColoPayTimer
 --
 -- NOT DONE HERE: the entry portals are NOT placed in the world (no landblock_instance rows). The owner
--- places them once a home is chosen. The seller, Arbitrator
--- and exit portal are placed at run time by TieredDungeonRegistry (WcidSwaps / LobbyExtraRows).
+-- places them once a home is chosen. The seller and Arbitrator
+-- are placed at run time by TieredDungeonRegistry (WcidSwaps).
 --
 -- Cloning is INSERT ... SELECT from the retail rows, so run this file against a world database that still holds
 -- the retail weenies 34441, 34449, 34442, 777705100. Emote quest / event names are copied verbatim:
@@ -537,26 +536,8 @@ VALUES (@parent_id, 0, 3, 0.0, 1.0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NU
      , (@parent_id, 1, 74, 0.0, 1.0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0, 20630, 100, 0, 0.0, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)
      , (@parent_id, 2, 10, 0.0, 1.0, NULL, 'Here is your ticket. Give it to the Arena Arbitrator.', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 
--- Tier exit portal (clone of 777705100 without positions, level / quest / gate properties)
+-- Tier exit portal 78780803 was removed (owner 2026-12-07): tier lobbies have no exit portal, players recall out
 DELETE FROM `weenie` WHERE `class_Id` = 78780803;
-INSERT INTO `weenie` (`class_Id`, `class_Name`, `type`, `last_Modified`)
-VALUES (78780803, 'tiered-colosseum-exit', 7, NOW());
-
-INSERT INTO `weenie_properties_int` (`object_Id`, `type`, `value`)
-  SELECT 78780803, `type`, `value` FROM `weenie_properties_int` WHERE `object_Id` = 777705100 AND `type` NOT IN (26, 86, 87, 9019, 9020, 9021, 9022, 9023, 9024, 9040, 50112, 50113, 50114, 50115, 50116, 50117, 50118, 50119, 50120);
-INSERT INTO `weenie_properties_float` (`object_Id`, `type`, `value`)
-  SELECT 78780803, `type`, `value` FROM `weenie_properties_float` WHERE `object_Id` = 777705100;
-INSERT INTO `weenie_properties_bool` (`object_Id`, `type`, `value`)
-  SELECT 78780803, `type`, `value` FROM `weenie_properties_bool` WHERE `object_Id` = 777705100 AND `type` NOT IN (43);
-INSERT INTO `weenie_properties_string` (`object_Id`, `type`, `value`)
-  SELECT 78780803, `type`, `value` FROM `weenie_properties_string` WHERE `object_Id` = 777705100 AND `type` NOT IN (33, 37);
-INSERT INTO `weenie_properties_d_i_d` (`object_Id`, `type`, `value`)
-  SELECT 78780803, `type`, `value` FROM `weenie_properties_d_i_d` WHERE `object_Id` = 777705100;
-
-UPDATE `weenie_properties_string` SET `value` = 'Tou Tou' WHERE `object_Id` = 78780803 AND `type` = 1;
-
-INSERT INTO `weenie_properties_position` (`object_Id`, `position_Type`, `obj_Cell_Id`, `origin_X`, `origin_Y`, `origin_Z`, `angles_W`, `angles_X`, `angles_Y`, `angles_Z`, `variation_Id`)
-VALUES (78780803, 2 /* Destination */, 4133027851 /* 0xF659000B */, 25.897, 54.343, 19.555, -0.198904, 0.0, 0.0, 0.980019, NULL);
 
 -- Tiered Colosseum entry portal, tier 11 (NOT placed in the world)
 DELETE FROM `weenie` WHERE `class_Id` = 78780811;
