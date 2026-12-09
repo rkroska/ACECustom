@@ -29,8 +29,20 @@ namespace ACE.Server.Managers
         /// <summary>
         /// Sends a message to a channel without a player prefix. Returns the message snowflake id when successful.
         /// </summary>
-        public static async Task<ulong?> SendDiscordChannelMessageAsync(string message, long channelId,
-            AllowedMentions allowedMentions = null, MessageFlags flags = MessageFlags.None)
+        /// <remarks>
+        /// Compiled mods bind to this exact signature: add a separately named method rather than a parameter.
+        /// </remarks>
+        public static Task<ulong?> SendDiscordChannelMessageAsync(string message, long channelId) =>
+            PostToChannelAsync(message, channelId, null, MessageFlags.None);
+
+        /// <summary>
+        /// The same, for text a player wrote: nobody is pinged and links get no preview.
+        /// </summary>
+        public static Task<ulong?> SendDiscordChannelMessageWithoutPingsAsync(string message, long channelId) =>
+            PostToChannelAsync(message, channelId, AllowedMentions.None, MessageFlags.SuppressEmbeds);
+
+        private static async Task<ulong?> PostToChannelAsync(string message, long channelId,
+            AllowedMentions allowedMentions, MessageFlags flags)
         {
             if (!IsDiscordConnectionEnabled || channelId <= 0)
                 return null;

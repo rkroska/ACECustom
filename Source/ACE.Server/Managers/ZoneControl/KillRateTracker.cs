@@ -727,8 +727,10 @@ namespace ACE.Server.Managers.ZoneControl
         /// <param name="runId">This server run's id.</param>
         /// <param name="partial">The hour has not ended (a shutdown).</param>
         /// <returns>One record per character who killed in that hour.</returns>
-        /// <param name="only">When given, only these characters are copied.</param>
-        public List<HourRecord> Snapshot(long hour, long runId, bool partial, IReadOnlySet<uint> only = null)
+        public List<HourRecord> Snapshot(long hour, long runId, bool partial) => Snapshot(hour, runId, partial, null);
+
+        /// <summary>The same, copying only the characters in <paramref name="only"/> (all of them when it is null).</summary>
+        public List<HourRecord> Snapshot(long hour, long runId, bool partial, IReadOnlySet<uint> only)
         {
             var slot = (int)(hour % HoursKept);
             var list = new List<HourRecord>();

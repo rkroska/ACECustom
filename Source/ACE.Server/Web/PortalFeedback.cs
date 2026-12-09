@@ -195,8 +195,7 @@ namespace ACE.Server.Web
             {
                 try
                 {
-                    await DiscordChatManager.SendDiscordChannelMessageAsync(text, channel,
-                        Discord.AllowedMentions.None, Discord.MessageFlags.SuppressEmbeds);
+                    await DiscordChatManager.SendDiscordChannelMessageWithoutPingsAsync(text, channel);
                 }
                 catch (Exception ex)
                 {
