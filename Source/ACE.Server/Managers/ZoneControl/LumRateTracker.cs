@@ -55,6 +55,8 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>The next hour to mark as covered; 0 until started.</summary>
         private long nextCovered;
         private bool failing;
+        /// <summary>Hours whose amounts may have been lost in a save that may not have finished: never marked covered.</summary>
+        private readonly HashSet<long> uncertain = new();
 
         public LumRateStore(ILumRateStorage storage) => this.storage = storage;
 
@@ -87,10 +89,12 @@ namespace ACE.Server.Managers.ZoneControl
                     pending = new();
                 }
 
+                uncertain.RemoveWhere(h => h < hour - RetryHours);
                 var covered = new List<long>();
                 if (nextCovered > 0)
                     for (var h = Math.Max(nextCovered, hour - RetryHours); h < hour; h++)   // finished hours only: a crash mid-hour leaves it unmarked
-                        covered.Add(h);
+                        if (!uncertain.Contains(h))
+                            covered.Add(h);
 
                 if (batch.Count == 0 && covered.Count == 0)
                     return;
@@ -98,16 +102,19 @@ namespace ACE.Server.Managers.ZoneControl
                 try
                 {
                     storage.Add(batch.Select(kv => (kv.Key.Hour, kv.Key.Guid, kv.Value)).ToList(), covered);
-                    if (covered.Count > 0)
-                        nextCovered = hour;
+                    if (nextCovered > 0 && nextCovered < hour)
+                        nextCovered = hour;   // every finished hour was marked or is uncertain
                     if (failing)
                         log.Info("[LumRate] saving works again");
                     failing = false;
                 }
                 catch (LumCommitUnknownException ex)
                 {
-                    // Adding them again could count them twice, so this minute may be lost instead. The coverage marks
-                    // are written again, which changes nothing.
+                    // Adding them again could count them twice, so this minute may be lost instead. Its hours are never
+                    // marked covered, so they show as not recorded rather than as complete. Covered marks in this batch
+                    // were written with the same amounts, so they are either both saved or both missing.
+                    foreach (var key in batch.Keys)
+                        uncertain.Add(key.Hour);
                     log.Warn($"[LumRate] a save may not have finished, not repeating it: {ex.GetBaseException().Message}");
                 }
                 catch (Exception ex)

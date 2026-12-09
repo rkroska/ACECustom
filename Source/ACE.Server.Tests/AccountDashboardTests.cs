@@ -161,11 +161,18 @@ namespace ACE.Server.Tests
             public bool Down;
             /// <summary>The next write is saved but reports that its commit failed.</summary>
             public bool LoseReply;
+            /// <summary>The next write is not saved and reports that its commit failed.</summary>
+            public bool LoseWrite;
 
             public void Add(IReadOnlyCollection<(long Hour, uint Guid, long Amount)> amounts, IReadOnlyCollection<long> covered)
             {
                 if (Down)
                     throw new InvalidOperationException("down");
+                if (LoseWrite)
+                {
+                    LoseWrite = false;
+                    throw new LumCommitUnknownException(new InvalidOperationException("connection lost"));
+                }
                 foreach (var (hour, guid, amount) in amounts)
                     Rows[(hour, guid)] = Rows.GetValueOrDefault((hour, guid)) + amount;
                 foreach (var hour in covered)
@@ -249,6 +256,25 @@ namespace ACE.Server.Tests
             Assert.AreEqual(0, Covered(storage).Length);
             store.Flush(hour + 3601);
             CollectionAssert.AreEqual(new[] { NowHour }, Covered(storage));
+        }
+
+        [TestMethod]
+        public void LuminanceRecorder_LeavesAnHourUnmarkedWhenASaveMayHaveBeenLost()
+        {
+            var storage = new MemoryLum();
+            var store = new LumRateStore(storage);
+            var hour = NowHour * 3600;
+            store.Start(hour - 1);
+            store.Record(Mine, 10, hour + 10);
+            storage.LoseWrite = true;
+            store.Flush(hour + 60);
+            store.Record(Mine, 4, hour + 3610);
+            store.Flush(hour + 3660);
+            store.Flush(hour + 7260);
+
+            // NowHour lost its 10 and stays not recorded; the next hour is complete
+            CollectionAssert.AreEqual(new[] { NowHour + 1 }, Covered(storage));
+            Assert.AreEqual(4, storage.Rows[(NowHour + 1, Mine)]);
         }
 
         [TestMethod]
