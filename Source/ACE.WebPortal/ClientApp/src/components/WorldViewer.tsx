@@ -2451,9 +2451,13 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
               <button type="submit" className="px-3 rounded bg-blue-600 text-white text-xs font-bold">Add</button>
             </form>
             {sessionLogs.length > 0 && (
-              <p role="status" className="text-[11px] text-neutral-400 whitespace-pre-wrap break-all lg:hidden">
-                {sessionLogs[sessionLogs.length - 1].content}
-              </p>
+              <ol aria-label="Session history" className="max-h-40 overflow-y-auto flex flex-col gap-1 text-[11px] text-neutral-400 lg:hidden">
+                {[...sessionLogs].reverse().map(log => (
+                  <li key={log.id} className="whitespace-pre-wrap break-all">
+                    <span className="font-mono opacity-70">{log.timestamp} </span>{log.type === 'user' ? 'Comment: ' : ''}{log.content}
+                  </li>
+                ))}
+              </ol>
             )}
           </div>
 
