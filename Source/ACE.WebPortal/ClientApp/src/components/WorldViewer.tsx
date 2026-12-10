@@ -2450,6 +2450,10 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
               <input type="text" value={chatInput} onChange={e => setChatInput(e.target.value)} aria-label="Comment on this combination" placeholder="Comment on this combination" className="min-w-0 flex-1 px-2.5 py-2 bg-[#0b0f19] border border-[#374151] rounded text-xs text-white" />
               <button type="submit" className="px-3 rounded bg-blue-600 text-white text-xs font-bold">Add</button>
             </form>
+            {/* always mounted, both layouts: announces each new entry (a failed screenshot too) without re-reading the list */}
+            <p role="status" aria-atomic="true" className="sr-only">
+              {sessionLogs.length > 0 ? sessionLogs[sessionLogs.length - 1].content : ''}
+            </p>
             {sessionLogs.length > 0 && (
               <ol aria-label="Session history" className="max-h-40 overflow-y-auto flex flex-col gap-1 text-[11px] text-neutral-400 lg:hidden">
                 {[...sessionLogs].reverse().map(log => (
