@@ -139,3 +139,32 @@ already stored 0.01 needs `@modifydouble market_tax_rate 0`). Each sale stores s
 accounts share an address (last login IP, online session IPs, the buyer's current game/web IP; loopback ignored).
 Same-IP sales still show in sold history but are left out of price suggestions (RecentSales forPricing).
 EnsureSchema adds the same_ip column to tables made before this change.
+
+## In-game test slot (state 2026-12-10 15:50)
+HEAD 0433681c7 (all reviews fixed, 29/29 tests). Orchestrator: option (b) - I switch the server myself from 19:40
+local after the QB farm's use ends (19:37). Steps: `coord res list` (no other use on server/Schneenanigans) ->
+`coord res hold server/Schneenanigans` -> `coord server switch ACECustom-market` -> test -> switch back to
+C:\Scripting\ACECustom-lumwork, release claims, one line to Orchestrator. Background waiter
+scratchpad/waitslot.sh wakes me when the slot is free. The market tree is already built (15:41, portal included);
+AceManager shows it "selected" (reset refused 423 while others use the server; Orchestrator told).
+Test chars: +Admin Test Two / Three (charlease claim --server Schneenanigans, check separate accounts).
+Pilot: `pilot call act.chat text="/market wallet"`, `raw.appraise id=<item>` before `/market list`, `chat.recent`,
+`inventory`; pass --holder. Market starts disabled: `coord server cmd "modifybool market_enabled true"`.
+Pass: deposit, list (game + web), buy, claim, cancel/return, withdraw, offline web listing, restart mid-deposit,
+same-IP sale excluded from price data (loopback ignored locally, so expect same_ip=0), leave chars idle in peace.
+
+## In-game test result (2026-12-10 16:35-16:51, Schneenanigans on the market tree, HEAD 0433681c7)
+All passed, no bugs found. +Admin Test Two (acct 9363) / Three (acct 9361), separate accounts.
+- Wallet, deposit py/lum/ec, withdraw, over-withdraw refused ("You don't have 1 py free").
+- /market price (0 of 5 sales -> no suggestion), attuned item refused, list in game (py and lum).
+- Search, brand-new delay (TooSoon), own-listing buy refused, stale price refused, price-less buy shows the confirm line,
+  buy, claim to pack, second buy refused ("no longer for sale"). Tax 0 in the log.
+- Cancel -> returned -> claim back. Books [OK] in all three currencies before and after the restart.
+- Restart: deposit 777 sent ~6 s before `coord server stop`; op 7 done, wallet 777 after restart, books balanced.
+- Web (curl, local account bonustest 9364 with +Admin Test One moved onto it while offline, then moved back):
+  status/wallet/characters/items (refusals for attuned, timers, currency items), offline web list -> item in escrow
+  0xF00006C1, double list refused, Two bought it in game and claimed, 3 EC landed in the seller wallet; web cancel ->
+  "collect in game". same_ip = 0 on every sale (loopback, as expected).
+- Not done: portal UI click-through (classifier blocked moving the portal cookie into the browser pane).
+- Leftover local state: listing 4 (Lead Scarab, cancelled) waits for +Admin Test One to `/market claim 4`
+  (seller_account set back to 9362); bonustest wallet holds 3 EC.
