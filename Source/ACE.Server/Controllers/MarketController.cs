@@ -286,7 +286,7 @@ namespace ACE.Server.Web.Controllers
                 charId = ch.Id;
                 name = ch.Name;
             }
-            var r = MarketService.Buy(body.ListingId, me.Value, charId, MarketText.Ascii(name, 64), body.ExpectedPrice, out var listing);
+            var r = MarketService.Buy(body.ListingId, me.Value, charId, MarketText.Ascii(name, 64), body.ExpectedPrice, out var listing, HttpContext.Connection.RemoteIpAddress);
             var message = r == BuyResult.Failed && listing != null && listing.Price != body.ExpectedPrice
                 ? "The price changed. Check the listing again."
                 : MarketService.BuyMessage(r, listing);

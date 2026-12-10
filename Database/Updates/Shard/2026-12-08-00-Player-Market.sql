@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS `market_listing` (
   `closed_at` DATETIME NULL,
   `note` VARCHAR(200) NULL,
   `snapshot_json` MEDIUMTEXT NULL,
+  `same_ip` TINYINT NOT NULL DEFAULT 0,
   `open_item_guid` INT UNSIGNED AS (IF(`state` IN ('pending_escrow','active','sold','claiming','expired','cancelled','returning','frozen'), `item_guid`, NULL)) STORED,
   PRIMARY KEY (`id`),
   UNIQUE KEY `ux_open_item` (`open_item_guid`),

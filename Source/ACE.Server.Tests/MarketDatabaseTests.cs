@@ -232,6 +232,21 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void SameIpSales_ShowInHistory_ButNotInPricing()
+        {
+            Fund(Buyer, 10_000);
+            var a = OpenListing(itemGuid: 0x80000020, price: 100);
+            var b = OpenListing(itemGuid: 0x80000021, price: 300);
+            Assert.AreEqual(BuyResult.Ok, MarketDb.Buy(a, Buyer, 2, "Buyer", 0, TimeSpan.Zero, 100, out _, sameIp: true));
+            Assert.AreEqual(BuyResult.Ok, MarketDb.Buy(b, Buyer, 2, "Buyer", 0, TimeSpan.Zero, 300, out var lb));
+            Assert.AreEqual(0L, lb.Tax, "no tax at rate 0");
+            Assert.AreEqual(2, MarketDb.RecentSales(DateTime.UtcNow.AddDays(-1)).Count);
+            var priced = MarketDb.RecentSales(DateTime.UtcNow.AddDays(-1), forPricing: true);
+            Assert.AreEqual(1, priced.Count);
+            Assert.AreEqual(b, priced[0].Id);
+        }
+
+        [TestMethod]
         public void Books_DetectATamperedWallet()
         {
             Fund(Buyer, 1000);

@@ -167,9 +167,9 @@ namespace ACE.Server.Market
         {
             var subject = Subject.From(snap);
             var since = DateTime.UtcNow - Window;
-            var sales = MarketDb.RecentSales(since, wcid: subject.Wcid, currency: currency, limit: 200);
+            var sales = MarketDb.RecentSales(since, wcid: subject.Wcid, currency: currency, limit: 200, forPricing: true);
             if (sales.Count < MinSales && subject.Tier.HasValue)
-                sales = sales.Concat(MarketDb.RecentSales(since, itemType: subject.ItemType, currency: currency, limit: 500, tier: subject.Tier)
+                sales = sales.Concat(MarketDb.RecentSales(since, itemType: subject.ItemType, currency: currency, limit: 500, tier: subject.Tier, forPricing: true)
                     .Where(s => s.Wcid != subject.Wcid)).ToList();
             return FromSales(subject, currency, sales, DateTime.UtcNow);
         }

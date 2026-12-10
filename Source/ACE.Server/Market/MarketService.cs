@@ -616,12 +616,19 @@ namespace ACE.Server.Market
             _ => "The market could not do that right now.",
         };
 
-        public static BuyResult Buy(long listingId, uint buyerAccount, uint buyerChar, string buyerName, long? expectedPrice, out MarketListing listing)
+        public static BuyResult Buy(long listingId, uint buyerAccount, uint buyerChar, string buyerName, long? expectedPrice, out MarketListing listing, System.Net.IPAddress buyerIp = null)
         {
             listing = null;
             if (!Enabled) return BuyResult.Failed;
+            var sameIp = false;
+            try
+            {
+                var seller = MarketDb.GetListing(listingId)?.SellerAccount ?? 0;
+                if (seller != 0) sameIp = AccountIps(seller).Overlaps(AccountIps(buyerAccount, buyerIp));
+            }
+            catch (Exception ex) { log.Warn($"{Tag} same-IP check for listing {listingId} failed: {ex.Message}"); }
             var r = MarketDb.Buy(listingId, buyerAccount, buyerChar, buyerName, ServerConfig.market_tax_rate.Value,
-                TimeSpan.FromSeconds(Math.Max(0, ServerConfig.market_new_listing_delay_seconds.Value)), expectedPrice, out listing);
+                TimeSpan.FromSeconds(Math.Max(0, ServerConfig.market_new_listing_delay_seconds.Value)), expectedPrice, out listing, sameIp);
             if (r == BuyResult.Ok)
             {
                 log.Info($"{Tag} listing {listingId} {listing.Name} sold to {buyerName} for {listing.Price} {listing.Currency} (tax {listing.Tax})");
@@ -630,6 +637,27 @@ namespace ACE.Server.Market
                     Reply(seller, $"Your {listing.Name} sold for {MarketCurrencies.Format(listing.Price, listing.Currency)}; {MarketCurrencies.Format(listing.Price - (listing.Tax ?? 0), listing.Currency)} is in your market wallet.");
             }
             return r;
+        }
+
+        /// <summary>
+        /// The addresses an account is known by: its last login (game or portal) and any online character's session, plus
+        /// <paramref name="extra"/>. Loopback is left out (local tests, and a proxy in front of the portal).
+        /// </summary>
+        internal static HashSet<string> AccountIps(uint accountId, System.Net.IPAddress extra = null)
+        {
+            var set = new HashSet<string>();
+            void Add(System.Net.IPAddress a)
+            {
+                if (a == null) return;
+                if (a.IsIPv4MappedToIPv6) a = a.MapToIPv4();
+                if (!System.Net.IPAddress.IsLoopback(a)) set.Add(a.ToString());
+            }
+            Add(extra);
+            var last = DatabaseManager.Authentication.GetAccountById(accountId)?.LastLoginIP;
+            if (last != null && (last.Length == 4 || last.Length == 16)) Add(new System.Net.IPAddress(last));
+            foreach (var p in PlayerManager.GetAllOnline())
+                if (AccountOf(p) == accountId) Add(p.Session?.EndPoint?.Address);
+            return set;
         }
 
         // ---------------------------------------------------------------------------------------------------------

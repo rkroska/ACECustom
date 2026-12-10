@@ -37,7 +37,7 @@ namespace ACE.Server.Command.Handlers
             "  /market claim [listing|all]        - collect bought or returned items\n" +
             "  /market cancel <listing>           - take your listing down\n" +
             "  /market mine                       - your listings\n" +
-            "Amounts take k, m, b and t, e.g. 1.5b. Tax is taken from the seller on a sale.";
+            "Amounts take k, m, b and t, e.g. 1.5b.";
 
         private static void Say(Session session, string msg)
         {
@@ -237,6 +237,7 @@ namespace ACE.Server.Command.Handlers
             var account = MarketService.AccountOf(p);
             var charId = p.Guid.Full;
             var name = p.Name;
+            var ip = session?.EndPoint?.Address;
             Off(session, "buy", () =>
             {
                 if (expected == null)
@@ -247,7 +248,7 @@ namespace ACE.Server.Command.Handlers
                     Tagged(session, $"#{l.Id} {Line(l)} from {l.SellerName}. To buy, type: /market buy {l.Id} {l.Price}");
                     return;
                 }
-                var r = MarketService.Buy(id, account, charId, name, expected, out var listing);
+                var r = MarketService.Buy(id, account, charId, name, expected, out var listing, ip);
                 if (r == BuyResult.Failed && listing != null && listing.Price != expected)
                     Tagged(session, "The price changed. Check the listing again.");
                 else

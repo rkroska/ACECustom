@@ -132,3 +132,10 @@ Orchestrator: roll-out queued (use SHA of the fixed commit; tell it the new SHA)
 (claim with charlease when it says go). Scratch checkout C:\Scripting\ACECustom-marketcheck (detached; its
 ClientApp\node_modules is a JUNCTION to the market tree: remove with `cmd /c rmdir`, never rm -rf). Holding
 res tree/ACECustom-marketcheck. Do not build in C:\Scripting\ACECustom-market once the server runs it.
+
+## Tax 0% + same-IP filter (Caleb, 2026-12-10)
+Caleb: "0% + IP filter" - make trading seamless. market_tax_rate default is now 0 (live setting; a server that
+already stored 0.01 needs `@modifydouble market_tax_rate 0`). Each sale stores same_ip=1 when the buyer's and seller's
+accounts share an address (last login IP, online session IPs, the buyer's current game/web IP; loopback ignored).
+Same-IP sales still show in sold history but are left out of price suggestions (RecentSales forPricing).
+EnsureSchema adds the same_ip column to tables made before this change.

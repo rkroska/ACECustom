@@ -175,6 +175,7 @@ CREATE TABLE IF NOT EXISTS `market_listing` (
   `closed_at` DATETIME NULL,
   `note` VARCHAR(200) NULL,
   `snapshot_json` MEDIUMTEXT NULL,
+  `same_ip` TINYINT NOT NULL DEFAULT 0,
   `open_item_guid` INT UNSIGNED AS (IF(`state` IN ('pending_escrow','active','sold','claiming','expired','cancelled','returning','frozen'), `item_guid`, NULL)) STORED,
   PRIMARY KEY (`id`),
   UNIQUE KEY `ux_open_item` (`open_item_guid`),
@@ -272,6 +273,11 @@ CREATE TABLE IF NOT EXISTS `market_tax` (
                     using var cmd = Cmd(con, null, stmt);
                     cmd.ExecuteNonQuery();
                 }
+                // added after the first test builds: older market_listing tables get the column here
+                using (var chk = Cmd(con, null, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='market_listing' AND COLUMN_NAME='same_ip'"))
+                    if (Convert.ToInt64(chk.ExecuteScalar()) == 0)
+                        using (var alter = Cmd(con, null, "ALTER TABLE market_listing ADD COLUMN `same_ip` TINYINT NOT NULL DEFAULT 0"))
+                            alter.ExecuteNonQuery();
                 schemaReady = true;
             }
         }
@@ -642,9 +648,10 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
         }
 
         /// <summary>Recent sales for the sold-history page and price suggestions.</summary>
-        public static List<MarketListing> RecentSales(DateTime since, uint? wcid = null, int? itemType = null, MarketCurrency? currency = null, int limit = 200, int? tier = null)
+        public static List<MarketListing> RecentSales(DateTime since, uint? wcid = null, int? itemType = null, MarketCurrency? currency = null, int limit = 200, int? tier = null, bool forPricing = false)
         {
             var where = new List<string> { "sold_at IS NOT NULL", "sold_at >= @since" };
+            if (forPricing) where.Add("same_ip=0"); // sales between accounts on one IP don't set prices
             var args = new List<(string, object)> { ("@since", since) };
             if (wcid.HasValue) { where.Add("wcid=@w"); args.Add(("@w", wcid.Value)); }
             if (itemType.HasValue) { where.Add("item_type=@it"); args.Add(("@it", itemType.Value)); }
@@ -704,7 +711,7 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
         /// The whole purchase in one transaction: the listing (locked), the buyer's wallet, the seller's wallet, the tax pool
         /// and the journal. No character or item row is touched; the item stays in escrow until the buyer claims it.
         /// </summary>
-        public static BuyResult Buy(long listingId, uint buyerAccount, uint buyerChar, string buyerName, double taxRate, TimeSpan newListingDelay, long? expectedPrice, out MarketListing listing)
+        public static BuyResult Buy(long listingId, uint buyerAccount, uint buyerChar, string buyerName, double taxRate, TimeSpan newListingDelay, long? expectedPrice, out MarketListing listing, bool sameIp = false)
         {
             listing = null;
             using var con = Open();
@@ -722,8 +729,8 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             Credit(con, tx, listing.SellerAccount, listing.Currency, listing.Price - tax, "sale", listingId);
             if (tax > 0)
                 Exec(con, tx, "INSERT INTO market_tax (currency, total) VALUES (@c, @t) ON DUPLICATE KEY UPDATE total = total + @t", ("@c", (byte)listing.Currency), ("@t", tax));
-            var n = Exec(con, tx, "UPDATE market_listing SET state=@s, buyer_account=@ba, buyer_char=@bc, buyer_name=@bn, sold_at=@at, tax=@tax WHERE id=@id AND state=@active",
-                ("@s", ListingState.Sold), ("@ba", buyerAccount), ("@bc", buyerChar), ("@bn", Trim(buyerName, 64)), ("@at", Now), ("@tax", tax), ("@id", listingId), ("@active", ListingState.Active));
+            var n = Exec(con, tx, "UPDATE market_listing SET state=@s, buyer_account=@ba, buyer_char=@bc, buyer_name=@bn, sold_at=@at, tax=@tax, same_ip=@sip WHERE id=@id AND state=@active",
+                ("@s", ListingState.Sold), ("@ba", buyerAccount), ("@bc", buyerChar), ("@bn", Trim(buyerName, 64)), ("@at", Now), ("@tax", tax), ("@sip", sameIp ? 1 : 0), ("@id", listingId), ("@active", ListingState.Active));
             if (n != 1) { tx.Rollback(); return BuyResult.Failed; }
             tx.Commit();
             listing.State = ListingState.Sold;

@@ -147,7 +147,9 @@ export function Sell({ status, closed }: { status: MarketStatus | null; closed: 
             </label>
             <dl className="grid grid-cols-[1fr_auto] gap-y-1 text-sm border-t border-neutral-800 pt-3">
               <dt className="text-neutral-400">Listing fee</dt><dd>none</dd>
-              <dt className="text-neutral-400">Tax on sale ({Math.round(rate * 10000) / 100}%)</dt><dd className="font-mono">{price ? fmtNum(tax) : '-'}</dd>
+              {rate > 0
+                ? <><dt className="text-neutral-400">Tax on sale ({Math.round(rate * 10000) / 100}%)</dt><dd className="font-mono">{price ? fmtNum(tax) : '-'}</dd></>
+                : <><dt className="text-neutral-400">Tax on sale</dt><dd>none</dd></>}
               <dt className="text-neutral-200 font-semibold">You receive</dt><dd className="font-mono font-semibold">{price ? `${fmtNum(price - tax)} ${currency}` : '-'}</dd>
             </dl>
             {msg && <Notice kind={msg.kind}>{msg.text}</Notice>}
