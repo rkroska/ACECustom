@@ -114,6 +114,7 @@ namespace ACE.Server.Market
         private static readonly object gateLock = new();
         private static readonly Dictionary<uint, DateTime> loginsInFlight = new();
         private static readonly HashSet<uint> movesInFlight = new();
+        private static readonly ConcurrentDictionary<long, byte> offlineMovesInFlight = new();
         private static readonly TimeSpan StaleLogin = TimeSpan.FromMinutes(3);
 
         /// <summary>WorldManager.PlayerEnterWorld: false while the market is moving one of this character's items offline.</summary>
@@ -148,11 +149,45 @@ namespace ACE.Server.Market
         }
 
         // per-character "one market action at a time" (deposit, withdraw, list, claim)
-        private static readonly ConcurrentDictionary<uint, byte> busy = new();
+        private sealed class BusyEntry { public long Token; public DateTime At; public volatile string Tag; }
+        private static readonly ConcurrentDictionary<uint, BusyEntry> busy = new();
+        private static long busySeq;
+        private static readonly TimeSpan BusyStale = TimeSpan.FromMinutes(3);
 
-        private static bool TryBusy(uint charId) => busy.TryAdd(charId, 0);
+        private static bool TryBusy(uint charId, out long token)
+        {
+            var mine = new BusyEntry { Token = Interlocked.Increment(ref busySeq), At = DateTime.UtcNow };
+            token = 0;
+            while (true)
+            {
+                if (busy.TryAdd(charId, mine)) { token = mine.Token; return true; }
+                if (!busy.TryGetValue(charId, out var cur)) continue;
+                if (DateTime.UtcNow - cur.At < BusyStale) return false;
+                // a save callback that never came (same-key save replaced it) must not lock the character for good
+                if (((ICollection<KeyValuePair<uint, BusyEntry>>)busy).Remove(new KeyValuePair<uint, BusyEntry>(charId, cur)))
+                    log.Warn($"{Tag} 0x{charId:X8}: market action {cur.Tag ?? "(untagged)"} never reported back; releasing it after {BusyStale.TotalMinutes} minutes");
+            }
+        }
 
-        private static void NotBusy(uint charId) => busy.TryRemove(charId, out _);
+        /// <summary>Releases the gate only if it still belongs to the action holding <paramref name="token"/>.</summary>
+        private static void NotBusy(uint charId, long token)
+        {
+            if (busy.TryGetValue(charId, out var cur) && cur.Token == token)
+                ((ICollection<KeyValuePair<uint, BusyEntry>>)busy).Remove(new KeyValuePair<uint, BusyEntry>(charId, cur));
+        }
+
+        /// <summary>Names what the gate is waiting for (e.g. "listing:42"), so a sweep that finishes it can release it.</summary>
+        private static void TagBusy(uint charId, long token, string tag)
+        {
+            if (busy.TryGetValue(charId, out var cur) && cur.Token == token) cur.Tag = tag;
+        }
+
+        /// <summary>Sweep: releases the gate only if it is still waiting for <paramref name="tag"/>.</summary>
+        private static void NotBusyTag(uint charId, string tag)
+        {
+            if (busy.TryGetValue(charId, out var cur) && cur.Tag == tag)
+                ((ICollection<KeyValuePair<uint, BusyEntry>>)busy).Remove(new KeyValuePair<uint, BusyEntry>(charId, cur));
+        }
 
         // ---------------------------------------------------------------------------------------------------------
         // helpers
@@ -197,17 +232,18 @@ namespace ACE.Server.Market
             if (account == 0) { Say("No account."); return; }
             var have = p.GetProperty(MarketCurrencies.BankProperty(c)) ?? 0;
             if (have < amount) { Say($"You only have {MarketCurrencies.Format(have, c)} banked."); return; }
-            if (!TryBusy(p.Guid.Full)) { Say("Your last market action is still finishing."); return; }
+            if (!TryBusy(p.Guid.Full, out var busyToken)) { Say("Your last market action is still finishing."); return; }
 
             long opId;
             try
             {
-                if (MarketDb.HasPendingOp(p.Guid.Full)) { NotBusy(p.Guid.Full); Say("Your last deposit or withdrawal is still finishing."); return; }
+                if (MarketDb.HasPendingOp(p.Guid.Full)) { NotBusy(p.Guid.Full, busyToken); Say("Your last deposit or withdrawal is still finishing."); return; }
                 opId = MarketDb.CreateDepositOp(account, p.Guid.Full, c, amount);
+                TagBusy(p.Guid.Full, busyToken, $"op:{opId}");
             }
             catch (Exception ex)
             {
-                NotBusy(p.Guid.Full);
+                NotBusy(p.Guid.Full, busyToken);
                 log.Error($"{Tag} deposit op for {p.Name} failed: {ex.Message}");
                 Say("The market could not take that right now.");
                 return;
@@ -216,7 +252,7 @@ namespace ACE.Server.Market
             if (!p.MarketAdjustBank(c, -amount, opId))
             {
                 Background("cancel deposit", () => MarketDb.CancelOp(opId, "bank refused the debit"));
-                NotBusy(p.Guid.Full);
+                NotBusy(p.Guid.Full, busyToken);
                 Say("Your bank refused that.");
                 return;
             }
@@ -232,7 +268,7 @@ namespace ACE.Server.Market
                         else if (!ok)
                             Say($"Deposit of {MarketCurrencies.Format(amount, c)} is waiting for your character to save; it lands in your wallet within a few minutes.");
                     }
-                    finally { NotBusy(p.Guid.Full); }
+                    finally { NotBusy(p.Guid.Full, busyToken); }
                 });
             });
         }
@@ -248,28 +284,29 @@ namespace ACE.Server.Market
             if (c == MarketCurrency.Luminance && (p.MaximumLuminance ?? 0) == 0) { Say("You need to be luminance flagged to hold luminance."); return; }
             var account = AccountOf(p);
             if (account == 0) { Say("No account."); return; }
-            if (!TryBusy(p.Guid.Full)) { Say("Your last market action is still finishing."); return; }
+            if (!TryBusy(p.Guid.Full, out var busyToken)) { Say("Your last market action is still finishing."); return; }
 
             long? opId;
             try
             {
-                if (MarketDb.HasPendingOp(p.Guid.Full)) { NotBusy(p.Guid.Full); Say("Your last deposit or withdrawal is still finishing."); return; }
+                if (MarketDb.HasPendingOp(p.Guid.Full)) { NotBusy(p.Guid.Full, busyToken); Say("Your last deposit or withdrawal is still finishing."); return; }
                 opId = MarketDb.CreateWithdrawOp(account, p.Guid.Full, c, amount);
+                if (opId != null) TagBusy(p.Guid.Full, busyToken, $"op:{opId}");
             }
             catch (Exception ex)
             {
-                NotBusy(p.Guid.Full);
+                NotBusy(p.Guid.Full, busyToken);
                 log.Error($"{Tag} withdraw op for {p.Name} failed: {ex.Message}");
                 Say("The market could not do that right now.");
                 return;
             }
-            if (opId == null) { NotBusy(p.Guid.Full); Say($"You don't have {MarketCurrencies.Format(amount, c)} free in your market wallet."); return; }
+            if (opId == null) { NotBusy(p.Guid.Full, busyToken); Say($"You don't have {MarketCurrencies.Format(amount, c)} free in your market wallet."); return; }
 
             var id = opId.Value;
             if (!p.MarketAdjustBank(c, amount, id))
             {
                 Background("cancel withdraw", () => MarketDb.CancelOp(id, "bank refused the credit"));
-                NotBusy(p.Guid.Full);
+                NotBusy(p.Guid.Full, busyToken);
                 Say("Your bank refused that; the money stays in your wallet.");
                 return;
             }
@@ -285,7 +322,7 @@ namespace ACE.Server.Market
                         else if (!ok)
                             Say($"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank and saves within a few minutes.");
                     }
-                    finally { NotBusy(p.Guid.Full); }
+                    finally { NotBusy(p.Guid.Full, busyToken); }
                 });
             });
         }
@@ -400,7 +437,7 @@ namespace ACE.Server.Market
 
             var account = AccountOf(p);
             if (account == 0) { done(0, "No account."); return; }
-            if (!TryBusy(p.Guid.Full)) { done(0, "Your last market action is still finishing."); return; }
+            if (!TryBusy(p.Guid.Full, out var busyToken)) { done(0, "Your last market action is still finishing."); return; }
 
             long listingId;
             try
@@ -409,15 +446,16 @@ namespace ACE.Server.Market
                 var id = MarketDb.InsertListing(Draft(r, snap, account, p.Guid.Full, p.Name), (int)ServerConfig.market_max_listings_per_account.Value);
                 if (id == null)
                 {
-                    NotBusy(p.Guid.Full);
+                    NotBusy(p.Guid.Full, busyToken);
                     done(0, $"That item is already listed, or you have {ServerConfig.market_max_listings_per_account.Value} listings open.");
                     return;
                 }
                 listingId = id.Value;
+                TagBusy(p.Guid.Full, busyToken, $"listing:{listingId}");
             }
             catch (Exception ex)
             {
-                NotBusy(p.Guid.Full);
+                NotBusy(p.Guid.Full, busyToken);
                 log.Error($"{Tag} listing insert for {p.Name} failed: {ex.Message}");
                 done(0, "The market could not take that right now.");
                 return;
@@ -426,7 +464,7 @@ namespace ACE.Server.Market
             if (!p.TryRemoveFromInventoryWithNetworking(item.Guid, out var removed, Player.RemoveFromInventoryAction.ConsumeItem, deferSave: true) || removed != item)
             {
                 Background("fail listing", () => MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Failed));
-                NotBusy(p.Guid.Full);
+                NotBusy(p.Guid.Full, busyToken);
                 done(0, "That item could not be moved.");
                 return;
             }
@@ -446,7 +484,7 @@ namespace ACE.Server.Market
                             MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Active);
                             done(listingId, $"{item.Name} is listed for {MarketCurrencies.Format(r.Price, r.Currency)} (listing {listingId}).");
                         }
-                        finally { NotBusy(p.Guid.Full); }
+                        finally { NotBusy(p.Guid.Full, busyToken); }
                     });
                     return;
                 }
@@ -457,14 +495,17 @@ namespace ACE.Server.Market
                     try
                     {
                         item.ContainerId = null;
-                        if (p.Session != null && p.TryCreateInInventoryWithNetworking(item))
+                        var back = p.Session != null && p.TryCreateInInventoryWithNetworking(item);
+                        if (back)
                             item.SaveBiotaToDatabase();
                         else
-                            log.Warn($"{Tag} listing {listingId}: escrow save failed and {item.Name} (0x{item.Guid.Full:X8}) could not go back into {p.Name}'s pack in memory; its row still names the character");
+                            log.Error($"{Tag} listing {listingId}: escrow save failed and {item.Name} (0x{item.Guid.Full:X8}) could not go back into {p.Name}'s pack in memory; its row still names the character");
                         Background("fail listing", () => MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Failed));
-                        done(0, "The market could not save that; the item is back in your pack.");
+                        done(0, back
+                            ? "The market could not save that; the item is back in your pack."
+                            : "The market could not save that, and the item could not be put back in your pack right now. Relog to get it back; staff have been told.");
                     }
-                    finally { NotBusy(p.Guid.Full); }
+                    finally { NotBusy(p.Guid.Full, busyToken); }
                 }));
             });
         }
@@ -511,13 +552,16 @@ namespace ACE.Server.Market
                 var listingId = id.Value;
 
                 handedOff = true;
+                offlineMovesInFlight[listingId] = 0;
                 DatabaseManager.Shard.EnqueueWork($"MarketMove: {r.ItemGuid}", () =>
                 {
                     try
                     {
                         var moved = MarketDb.MoveOfflineItemToEscrow(r.ItemGuid, currentContainer, EscrowGuid);
                         (DatabaseManager.Shard.BaseDatabase as ShardDatabaseWithCaching)?.InvalidateBiotaCache(r.ItemGuid);
-                        if (moved && MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Active))
+                        // Failed -> Active covers a sweep that gave up on the listing before the queue reached the move
+                        if (moved && (MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Active)
+                                      || MarketDb.SetState(listingId, ListingState.Failed, ListingState.Active)))
                             tcs.TrySetResult((listingId, $"{snap.Name} is listed for {MarketCurrencies.Format(r.Price, r.Currency)} (listing {listingId})."));
                         else
                         {
@@ -530,7 +574,7 @@ namespace ACE.Server.Market
                         log.Error($"{Tag} offline move of 0x{r.ItemGuid:X8} for listing {listingId} failed: {ex.Message}");
                         tcs.TrySetResult((0, "The market could not move that item; the sweep will check it."));
                     }
-                    finally { EndMove(charId); }
+                    finally { offlineMovesInFlight.TryRemove(listingId, out _); EndMove(charId); }
                 });
                 return tcs.Task;
             }
@@ -596,12 +640,22 @@ namespace ACE.Server.Market
             else { done("Nothing to collect on that listing."); return; }
 
             if (p.FindObject(l.ItemGuid, Player.SearchLocations.Everywhere, out _, out _, out _) != null) { done("You already have that item."); return; }
-            if (!TryBusy(p.Guid.Full)) { done("Your last market action is still finishing."); return; }
-            if (!MarketDb.SetState(listingId, from, to)) { NotBusy(p.Guid.Full); done("That listing changed; try again."); return; }
+            if (!TryBusy(p.Guid.Full, out var busyToken)) { done("Your last market action is still finishing."); return; }
+            TagBusy(p.Guid.Full, busyToken, $"claim:{listingId}");
+            bool started;
+            try { started = MarketDb.SetState(listingId, from, to); }
+            catch (Exception ex)
+            {
+                NotBusy(p.Guid.Full, busyToken);
+                log.Error($"{Tag} claim {listingId}: state change failed: {ex.Message}");
+                done("The market could not do that right now.");
+                return;
+            }
+            if (!started) { NotBusy(p.Guid.Full, busyToken); done("That listing changed; try again."); return; }
 
             void Undo(string why)
             {
-                Background("undo claim", () => { try { MarketDb.SetState(listingId, to, from); } finally { NotBusy(p.Guid.Full); } });
+                Background("undo claim", () => { try { MarketDb.SetState(listingId, to, from); } finally { NotBusy(p.Guid.Full, busyToken); } });
                 done(why);
             }
 
@@ -609,12 +663,18 @@ namespace ACE.Server.Market
             try { dbBiota = DatabaseManager.Shard.BaseDatabase.GetBiota(l.ItemGuid, true); }
             catch (Exception ex) { log.Error($"{Tag} claim {listingId}: read failed: {ex.Message}"); Undo("The market could not read that item right now."); return; }
 
-            var container = dbBiota?.BiotaPropertiesIID?.FirstOrDefault(x => x.Type == (ushort)PropertyInstanceId.Container)?.Value;
-            if (dbBiota == null || container != EscrowGuid)
+            if (dbBiota == null)
+            {
+                log.Error($"{Tag} claim {listingId}: item 0x{l.ItemGuid:X8} has no row; listing put back to '{from}' for staff (@marketadmin listing {listingId})");
+                Undo("That item could not be found; staff will look at it.");
+                return;
+            }
+            var container = dbBiota.BiotaPropertiesIID?.FirstOrDefault(x => x.Type == (ushort)PropertyInstanceId.Container)?.Value;
+            if (container != EscrowGuid)
             {
                 // the row has already left escrow: a claim saved earlier but its state change was lost
-                log.Warn($"{Tag} claim {listingId}: item 0x{l.ItemGuid:X8} is not in escrow (row {(dbBiota == null ? "missing" : "container 0x" + (container ?? 0).ToString("X8"))}); closing the listing");
-                Background("close claim", () => { try { MarketDb.SetState(listingId, to, final); } finally { NotBusy(p.Guid.Full); } });
+                log.Warn($"{Tag} claim {listingId}: item 0x{l.ItemGuid:X8} is not in escrow (row container 0x{(container ?? 0):X8}); closing the listing");
+                Background("close claim", () => { try { MarketDb.SetState(listingId, to, final); } finally { NotBusy(p.Guid.Full, busyToken); } });
                 done("That item was already delivered.");
                 return;
             }
@@ -624,10 +684,10 @@ namespace ACE.Server.Market
             if (!p.CheckUniques(wo)) { Undo("You can't carry another one of those."); return; }
             if (!p.TryCreateInInventoryWithNetworking(wo)) { Undo("Your pack is full or too heavy. Make room and try again."); return; }
 
-            SaveClaim(p, wo, listingId, to, final, 0, done);
+            SaveClaim(p, wo, listingId, to, final, 0, busyToken, done);
         }
 
-        private static void SaveClaim(Player p, WorldObject wo, long listingId, string to, string final, int attempt, Action<string> done)
+        private static void SaveClaim(Player p, WorldObject wo, long listingId, string to, string final, int attempt, long busyToken, Action<string> done)
         {
             wo.SaveBiotaToDatabase(true, ok =>
             {
@@ -640,7 +700,7 @@ namespace ACE.Server.Market
                             MarketDb.SetState(listingId, to, final);
                             done($"{wo.Name} is in your pack.");
                         }
-                        finally { NotBusy(p.Guid.Full); }
+                        finally { NotBusy(p.Guid.Full, busyToken); }
                     });
                     return;
                 }
@@ -649,13 +709,13 @@ namespace ACE.Server.Market
                 if (attempt >= 5)
                 {
                     log.Error($"{Tag} claim {listingId}: {wo.Name} (0x{wo.Guid.Full:X8}) is in {p.Name}'s pack but would not save after {attempt + 1} tries; the listing stays '{to}' for the sweep");
-                    NotBusy(p.Guid.Full);
+                    NotBusy(p.Guid.Full, busyToken);
                     done($"{wo.Name} is in your pack; it finishes saving shortly.");
                     return;
                 }
                 var chain = new ActionChain();
                 chain.AddDelaySeconds(2 + attempt * 2);
-                chain.AddAction(p, ActionType.Market_PlayerAction, () => SaveClaim(p, wo, listingId, to, final, attempt + 1, done));
+                chain.AddAction(p, ActionType.Market_PlayerAction, () => SaveClaim(p, wo, listingId, to, final, attempt + 1, busyToken, done));
                 chain.EnqueueChain();
             });
         }
@@ -677,13 +737,7 @@ namespace ACE.Server.Market
             foreach (var state in new[] { ListingState.Claiming, ListingState.Returning })
             {
                 foreach (var l in MarketDb.ListingsInState(state))
-                {
-                    var c = MarketDb.ReadItemContainer(l.ItemGuid);
-                    var back = state == ListingState.Claiming ? ListingState.Sold : ListingState.Expired;
-                    var done = state == ListingState.Claiming ? ListingState.Claimed : ListingState.Returned;
-                    MarketDb.SetState(l.Id, state, c == EscrowGuid ? back : done);
-                    log.Info($"{Tag} startup: listing {l.Id} {state} -> {(c == EscrowGuid ? back : done)}");
-                }
+                    ResolveClaimRow(l, state, startup: true);
             }
             var expired = MarketDb.ExpireDue();
             if (expired > 0) log.Info($"{Tag} startup: {expired} listings expired");
@@ -693,9 +747,41 @@ namespace ACE.Server.Market
         private static void ResolvePendingEscrow(MarketListing l)
         {
             var c = MarketDb.ReadItemContainer(l.ItemGuid);
+            if (c == null && !MarketDb.ItemRowExists(l.ItemGuid))
+            {
+                // no item row at all: never guess; park it for staff
+                if (MarketDb.SetState(l.Id, ListingState.PendingEscrow, ListingState.Frozen))
+                    log.Error($"{Tag} listing {l.Id}: item 0x{l.ItemGuid:X8} has no row; listing frozen for staff (@marketadmin listing {l.Id})");
+                NotBusyTag(l.SellerChar, $"listing:{l.Id}");
+                return;
+            }
             var to = c == EscrowGuid ? ListingState.Active : ListingState.Failed;
             if (MarketDb.SetState(l.Id, ListingState.PendingEscrow, to))
                 log.Info($"{Tag} listing {l.Id} pending_escrow -> {to} (item container {(c.HasValue ? "0x" + c.Value.ToString("X8") : "none")})");
+            NotBusyTag(l.SellerChar, $"listing:{l.Id}");
+        }
+
+        /// <summary>A claim/return in flight whose row is no longer in escrow is delivered; a missing row is frozen for staff.</summary>
+        private static void ResolveClaimRow(MarketListing l, string state, bool startup)
+        {
+            var c = MarketDb.ReadItemContainer(l.ItemGuid);
+            string to;
+            if (c == EscrowGuid)
+            {
+                if (!startup) return; // still in escrow: the claim may be saving right now
+                to = state == ListingState.Claiming ? ListingState.Sold : ListingState.Expired;
+            }
+            else if (c == null && !MarketDb.ItemRowExists(l.ItemGuid))
+            {
+                to = ListingState.Frozen;
+                log.Error($"{Tag} listing {l.Id}: item 0x{l.ItemGuid:X8} has no row during {state}; listing frozen for staff (@marketadmin listing {l.Id})");
+            }
+            else
+                to = state == ListingState.Claiming ? ListingState.Claimed : ListingState.Returned;
+            if (MarketDb.SetState(l.Id, state, to))
+                log.Info($"{Tag} listing {l.Id} {state} -> {to}");
+            var who = state == ListingState.Claiming ? l.BuyerChar : l.SellerChar;
+            if (who.HasValue) NotBusyTag(who.Value, $"claim:{l.Id}");
         }
 
         /// <summary>Finishes or cancels a pending deposit / withdrawal from the saved character row.</summary>
@@ -706,6 +792,7 @@ namespace ACE.Server.Market
             {
                 var ok = op.Kind == MarketDb.OpDeposit ? MarketDb.FinishDeposit(op.Id) : MarketDb.FinishWithdraw(op.Id);
                 if (ok) log.Info($"{Tag} op {op.Id} {op.Kind} {op.Amount} {op.Currency} finished from the saved character row");
+                NotBusyTag(op.CharId, $"op:{op.Id}");
                 return;
             }
             if (!startup)
@@ -721,7 +808,10 @@ namespace ACE.Server.Market
                     return; // a logout save is still on its way
             }
             if (MarketDb.CancelOp(op.Id, startup ? "not saved before restart" : "never saved"))
+            {
                 log.Warn($"{Tag} op {op.Id} {op.Kind} {op.Amount} {op.Currency} for 0x{op.CharId:X8} cancelled: the character row never saved it");
+                NotBusyTag(op.CharId, $"op:{op.Id}");
+            }
         }
 
         /// <summary>Runs every minute or so: expiry, stuck ops, stuck escrow moves, and the books.</summary>
@@ -736,6 +826,7 @@ namespace ACE.Server.Market
                     ResolveOp(op, startup: false);
                 foreach (var l in MarketDb.ListingsInState(ListingState.PendingEscrow).Where(l => DateTime.UtcNow - l.CreatedAt > TimeSpan.FromMinutes(2)))
                 {
+                    if (offlineMovesInFlight.ContainsKey(l.Id)) continue; // the save queue has not run the move yet
                     // a lost save callback (same-key replacement) leaves pending_escrow behind; the row decides, unless the
                     // seller is online and the item could still be in their pack in memory
                     if (MarketDb.ReadItemContainer(l.ItemGuid) == EscrowGuid)
@@ -744,8 +835,8 @@ namespace ACE.Server.Market
                         ResolvePendingEscrow(l);
                 }
                 foreach (var state in new[] { ListingState.Claiming, ListingState.Returning })
-                    foreach (var l in MarketDb.ListingsInState(state).Where(l => MarketDb.ReadItemContainer(l.ItemGuid) is uint c && c != EscrowGuid))
-                        MarketDb.SetState(l.Id, state, state == ListingState.Claiming ? ListingState.Claimed : ListingState.Returned);
+                    foreach (var l in MarketDb.ListingsInState(state))
+                        ResolveClaimRow(l, state, startup: false);
                 CheckBooksAndFreeze();
             }
             catch (Exception ex)
@@ -761,8 +852,8 @@ namespace ACE.Server.Market
         private static void CheckBooksAndFreeze(bool force = false)
         {
             if (!force && DateTime.UtcNow - lastBooks < TimeSpan.FromHours(1)) return;
-            lastBooks = DateTime.UtcNow;
             var bad = MarketDb.CheckBooks().Where(b => !b.Balanced).ToList();
+            lastBooks = DateTime.UtcNow;
             if (bad.Count == 0) return;
             foreach (var b in bad)
                 log.Error($"{Tag} BOOKS DO NOT BALANCE for {b.Currency}: deposits {b.DepositsDone}, withdrawals {b.WithdrawsNotCancelled}, wallets {b.Wallets}, tax {b.Tax}, journal {b.Journal} (gap {b.Gap}, journal gap {b.JournalGap}). Freezing the market.");

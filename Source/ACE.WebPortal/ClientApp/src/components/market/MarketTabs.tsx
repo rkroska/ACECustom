@@ -44,18 +44,22 @@ export function Sell({ status, closed }: { status: MarketStatus | null; closed: 
     setItems([])
     setItemErr(null)
     if (charId == null) return
+    let stale = false
     setLoadingItems(true)
     api.get<ItemChoice[]>(`/api/market/characters/${charId}/items`)
-      .then(r => setItems(r ?? []))
-      .catch(e => setItemErr(errText(e, 'Could not load that character\'s items.')))
-      .finally(() => setLoadingItems(false))
+      .then(r => { if (!stale) setItems(r ?? []) })
+      .catch(e => { if (!stale) setItemErr(errText(e, 'Could not load that character\'s items.')) })
+      .finally(() => { if (!stale) setLoadingItems(false) })
+    return () => { stale = true }
   }, [charId])
 
   useEffect(() => {
     setSugg(null)
     if (charId == null || !pick) return
+    let stale = false
     api.get<Suggestion>(`/api/market/price?charId=${charId}&itemGuid=${pick.guid}&currency=${encodeURIComponent(currency)}`)
-      .then(s => setSugg(s)).catch(() => setSugg(null))
+      .then(s => { if (!stale) setSugg(s) }).catch(() => { if (!stale) setSugg(null) })
+    return () => { stale = true }
   }, [charId, pick, currency])
 
   const price = parseAmount(priceText)
@@ -253,11 +257,13 @@ export function Sold() {
   useEffect(() => {
     const p = new URLSearchParams({ days: String(days), limit: '200' })
     if (currency) p.set('currency', currency)
+    let stale = false
     setLoading(true)
     api.get<Listing[]>(`/api/market/history?${p}`)
-      .then(r => { setRows(r ?? []); setErr(null) })
-      .catch(e => setErr(errText(e, 'Could not load the history.')))
-      .finally(() => setLoading(false))
+      .then(r => { if (!stale) { setRows(r ?? []); setErr(null) } })
+      .catch(e => { if (!stale) setErr(errText(e, 'Could not load the history.')) })
+      .finally(() => { if (!stale) setLoading(false) })
+    return () => { stale = true }
   }, [currency, days])
 
   return (

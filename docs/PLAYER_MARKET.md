@@ -102,3 +102,33 @@ Next, in order:
 2. Roll-out request to Orchestrator for a local test on Schneenanigans (market_enabled true there only); in-game test of
    deposit, list, buy from a second account, claim, cancel, withdraw, and a crash mid-deposit.
 Claims: res hold tree/ACECustom-market (renew). Board item player-market stage build.
+
+## CodeRabbit round 1 (2026-12-10, commit cdefc2dda: 6 major, 8 minor) - all fixed
+Full log: C:\Scripting\coord\crlocal-records\cdefc2dda3c114e6cc34684ea4d2cd482f6bb5e6.log
+Do not commit while a crlocal run is going (HEAD moving aborts it). After fixes: ONE confirming crlocal run, then /code-review medium.
+Major:
+1. App.tsx: /market and /market/listing/:id are only in the guest route table; move into the authenticated table
+   wrapped in ProtectedRoute pageKey="market" (signed-in players are redirected to /characters today).
+2. Claim: MarketDb.SetState(from->to) can throw and leave the character busy; try/catch -> NotBusy + message.
+3. Busy gate: make busy[charId] carry the listing/op id + start time; sweep recovery of a pending_escrow listing
+   releases only its own reservation (lost save callback otherwise leaves the character busy forever); treat
+   entries older than ~5 min as stale.
+4. Offline listing: Tick can fail a pending_escrow listing (>10 min) while its queued move can still run. Track
+   in-flight offline moves (listing ids) and skip them in the sweep; in the worker, if Pending->Active fails after a
+   successful move, try Failed->Active.
+5. Claim/startup sweep: a MISSING item row must not close the listing as delivered. Claim: undo to previous state,
+   log error for staff. Startup/Tick: missing row (ReadItemContainer null) -> Frozen + log error; only a row that
+   exists outside escrow means delivered.
+6. Market.tsx browse row: add a real <Link> around the item name (keyboard access); keep row click.
+Minor: MarketCurrency.TryParseAmount empty string after suffix strip; MarketPricing.Suggest filter tier before the
+limit; CheckBooksAndFreeze sets lastBooks only after a completed check; ListOnline restore-failed message should say
+the item could not be put back (staff); MarketService.Web timeout message vs queued; marketUtil trailing zeros only
+after a decimal point; MarketTabs stale history/suggestion responses (ignore responses for an old currency).
+Done as planned, plus: busy gate entries are owned by a token (a late callback can't release a newer action),
+stale after 3 min; tags are op:<id>, listing:<id>, claim:<id>. Claim/return sweep in Tick only acts on rows that left
+escrow (or vanished -> frozen). MarketDb.Now is whole seconds (DATETIME rounding put active_at in the future and
+made Buy say TooSoon at delay 0: flaky DB tests). 27/27 market tests x4.
+Orchestrator: roll-out queued (use SHA of the fixed commit; tell it the new SHA). Test chars +Admin Test Two/Three
+(claim with charlease when it says go). Scratch checkout C:\Scripting\ACECustom-marketcheck (detached; its
+ClientApp\node_modules is a JUNCTION to the market tree: remove with `cmd /c rmdir`, never rm -rf). Holding
+res tree/ACECustom-marketcheck. Do not build in C:\Scripting\ACECustom-market once the server runs it.

@@ -72,6 +72,8 @@ namespace ACE.Server.Market
             if (string.IsNullOrWhiteSpace(s))
                 return false;
             s = s.Trim().Replace(",", "").Replace("_", "");
+            if (s.Length == 0)
+                return false;
             decimal mult = 1;
             var last = char.ToLowerInvariant(s[^1]);
             switch (last)
@@ -83,6 +85,8 @@ namespace ACE.Server.Market
             }
             if (mult != 1)
                 s = s[..^1];
+            if (s.Length == 0)
+                return false;
             if (!decimal.TryParse(s, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var n))
                 return false;
             decimal v;

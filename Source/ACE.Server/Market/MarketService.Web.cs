@@ -113,14 +113,19 @@ namespace ACE.Server.Market
             if (AccountOf(online) != account) return (0, "That character isn't yours.");
 
             var tcs = new TaskCompletionSource<(long, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var started = 0;
             online.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
             {
+                Interlocked.Exchange(ref started, 1);
                 try { ListOnline(online, r, (id, msg) => { tcs.TrySetResult((id, msg)); if (id > 0) Reply(online, msg); }); }
                 catch (Exception ex) { log.Error($"{Tag} web listing for online 0x{charId:X8} failed: {ex}"); tcs.TrySetResult((0, "The market could not take that right now.")); }
             }));
             // The save that finishes an online listing can take a while under load; the sweep finishes it either way.
             var done = await Task.WhenAny(tcs.Task, Task.Delay(TimeSpan.FromSeconds(30)));
-            return done == tcs.Task ? await tcs.Task : (0, "Still saving. Check My market in a minute.");
+            if (done == tcs.Task) return await tcs.Task;
+            return Volatile.Read(ref started) == 1
+                ? (0, "The listing is still saving. Check My market in a minute.")
+                : (0, "Your character is busy in game; the listing is queued and may still go through. Check My market in a minute.");
         }
     }
 }

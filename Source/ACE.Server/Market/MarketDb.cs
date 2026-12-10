@@ -300,7 +300,8 @@ CREATE TABLE IF NOT EXISTS `market_tax` (
             return r == DBNull.Value ? null : r;
         }
 
-        private static DateTime Now => DateTime.UtcNow;
+        /// <summary>UTC now in whole seconds: DATETIME columns round fractions, which could put a stored time in the future.</summary>
+        private static DateTime Now { get { var n = DateTime.UtcNow; return n.AddTicks(-(n.Ticks % TimeSpan.TicksPerSecond)); } }
 
         // ---------------------------------------------------------------------------------------------------------
         // config
@@ -624,13 +625,14 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
         }
 
         /// <summary>Recent sales for the sold-history page and price suggestions.</summary>
-        public static List<MarketListing> RecentSales(DateTime since, uint? wcid = null, int? itemType = null, MarketCurrency? currency = null, int limit = 200)
+        public static List<MarketListing> RecentSales(DateTime since, uint? wcid = null, int? itemType = null, MarketCurrency? currency = null, int limit = 200, int? tier = null)
         {
             var where = new List<string> { "sold_at IS NOT NULL", "sold_at >= @since" };
             var args = new List<(string, object)> { ("@since", since) };
             if (wcid.HasValue) { where.Add("wcid=@w"); args.Add(("@w", wcid.Value)); }
             if (itemType.HasValue) { where.Add("item_type=@it"); args.Add(("@it", itemType.Value)); }
             if (currency.HasValue) { where.Add("currency=@c"); args.Add(("@c", (byte)currency.Value)); }
+            if (tier.HasValue) { where.Add("tier=@tier"); args.Add(("@tier", tier.Value)); }
             using var con = Open();
             return ReadListings(con, null, $"SELECT {ListingCols} FROM market_listing WHERE {string.Join(" AND ", where)} ORDER BY sold_at DESC LIMIT {Math.Clamp(limit, 1, 1000)}", args.ToArray());
         }
@@ -737,6 +739,13 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             var v = Scalar(con, null, "SELECT value FROM biota_properties_i_i_d WHERE object_Id=@g AND type=@t",
                 ("@g", itemGuid), ("@t", (ushort)ACE.Entity.Enum.Properties.PropertyInstanceId.Container));
             return v == null ? null : Convert.ToUInt32(v);
+        }
+
+        /// <summary>True when the item still has a biota row.</summary>
+        public static bool ItemRowExists(uint itemGuid)
+        {
+            using var con = Open();
+            return Scalar(con, null, "SELECT 1 FROM biota WHERE id=@g", ("@g", itemGuid)) != null;
         }
 
         // ---------------------------------------------------------------------------------------------------------

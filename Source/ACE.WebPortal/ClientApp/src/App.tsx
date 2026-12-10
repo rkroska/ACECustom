@@ -184,18 +184,6 @@ function App() {
             <div className="w-full h-full bg-neutral-950"><WorldViewer /></div>
           } />
           <Route path="/pet-breeding" element={<PetBreedingCalculator />} />
-          <Route path="/market" element={
-          <ProtectedRoute pageKey="market">
-            <Market />
-          </ProtectedRoute>
-        } />
-
-        <Route path="/market/listing/:id" element={
-          <ProtectedRoute pageKey="market">
-            <Market />
-          </ProtectedRoute>
-        } />
-
         <Route path="/pets/:section?" element={<PetGuide />} />
           <Route path="/tools" element={<PlayerTools />} />
           <Route path="/tools/:id" element={<PlayerToolView />} />
@@ -237,6 +225,18 @@ function App() {
         <Route path="/patch-notes/:slug" element={<PatchNoteDetail />} />
 
 
+
+        <Route path="/market" element={
+          <ProtectedRoute pageKey="market">
+            <Market />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/market/listing/:id" element={
+          <ProtectedRoute pageKey="market">
+            <Market />
+          </ProtectedRoute>
+        } />
 
         <Route path="/characters" element={
 

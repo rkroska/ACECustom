@@ -142,7 +142,7 @@ export function fmtShort(n: number): string {
   for (const [v, s] of units) {
     if (n >= v) {
       const x = n / v
-      return `${x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2)}`.replace(/\.?0+$/, '') + s
+      return `${x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(1) : x.toFixed(2)}`.replace(/\.0+$|(\.\d*?)0+$/, '$1') + s
     }
   }
   return String(n)

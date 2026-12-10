@@ -133,7 +133,7 @@ function Browse() {
             {rows.map(l => (
               <tr key={l.id} onClick={() => nav(`/market/listing/${l.id}`)} className="cursor-pointer border-t border-neutral-800 hover:bg-neutral-900/60">
                 <td className="pl-3 py-1.5"><ItemIcon item={l} /></td>
-                <td className={tdCls}><ItemName name={l.name} stack={l.stackSize} /></td>
+                <td className={tdCls}><Link to={`/market/listing/${l.id}`} onClick={e => e.stopPropagation()} className="hover:underline focus:underline outline-none"><ItemName name={l.name} stack={l.stackSize} /></Link></td>
                 <td className={tdCls}>{l.tier ?? ''}</td>
                 <td className={tdCls}>{l.wieldReq ?? ''}</td>
                 <td className={`${tdCls} text-right`}><Price value={l.price} cur={l.currency} /></td>
