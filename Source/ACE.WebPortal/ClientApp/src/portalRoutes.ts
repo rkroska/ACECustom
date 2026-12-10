@@ -57,6 +57,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'dressing-room', path: '/dressing-room', label: 'Dressing Room', section: 'Player', icon: Shirt },
   { key: 'recipes', path: '/recipes', label: 'Recipes', section: 'Player', icon: FlaskConical },
   { key: 'active-bonuses', path: '/active-bonuses', label: 'Active Bonuses', section: 'Player', icon: Sparkles },
+  { key: 'market', path: '/market', label: 'Market', section: 'Player', icon: Landmark },
   { key: 'patch-notes', path: '/patch-notes', label: 'Patch Notes', section: 'Player', icon: FileText },
   { key: 'players', path: '/players', label: 'Player List', section: 'Monitoring', icon: Users },
   { key: 'corpse-finder', path: '/corpse-finder', label: 'Corpse Finder', section: 'Monitoring', icon: Skull },
@@ -89,7 +90,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
 ]
 
 /** Entries the menu lists at the top, outside Admin Tools. */
-export const TOP_LEVEL_ROUTE_KEYS = ['characters', 'leaderboards', 'pet-guide', 'player-tools', 'dressing-room', 'recipes', 'beyond-retail', 't11-guide']
+export const TOP_LEVEL_ROUTE_KEYS = ['characters', 'leaderboards', 'pet-guide', 'player-tools', 'dressing-room', 'recipes', 'beyond-retail', 't11-guide', 'market']
 
 /** The portal's own Admin Tools headings, in menu order. Mod pages can be placed under them. */
 export const ADMIN_HEADINGS = Array.from(
