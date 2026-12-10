@@ -214,3 +214,31 @@ To do (status in brackets):
 Usability: confirm/echo on list, help explains py/lum/ec, short price in buy hint (1.5b), "bank them first" hint,
 split "already listed / 25 open", say how long "still finishing" lasts, claim all stops at first full-pack error,
 login line "N sold, M waiting", search paging hint + unknown-subcommand message, clearer queued message.
+
+## Build state (2026-12-10 18:40) - resume here
+Nothing of the broker build is in the code yet (first edit attempt did not apply). Helper for safe edits:
+scratchpad ed.py: `from ed import edit; edit(path, [(old, new), ...])` keeps BOM/CRLF, exits on 0 or 2+ matches.
+Order:
+1. MarketDb: add ListingState.Stashed ("stashed"), add it to Open; SellerOwned = {PendingEscrow, Stashed, Active,
+   Expired, Cancelled, Returning, Frozen}; ReturnsToSeller/Listable = Stashed|Expired|Cancelled; InsertListing counts
+   SellerOwned (stash cap, finding 4); new ListFromStash(id, account, currency, price, endsAt, note, maxActive) in one tx
+   (lock seller pyreal wallet row with INSERT..ON DUPLICATE KEY UPDATE, row FOR UPDATE, count Active vs cap, UPDATE
+   state=active, currency, price, active_at, ends_at, note); CancelBySeller and ExpireDue -> Stashed; Claimable adds Stashed.
+2. MarketService: ListOnline -> Stash(p, itemGuid, done) (no price; pending_escrow -> Stashed on save; late-save
+   reconcile Failed -> Stashed); ResolvePendingEscrow escrow -> Stashed; FailedButInEscrow -> Stashed; ResolveClaimRow
+   abandoned Returning -> Stashed; new ListStashed(account, id, req) wrapping ListFromStash + PriceProblem + caps;
+   SaveClaim give-up: remove wo from pack in memory (ConsumeItem, deferSave) and set ContainerId=Escrow, no save
+   (finding 8); delete ListOffline, offlineMovesInFlight, login gate (TryBeginLogin/EndLogin, movesInFlight) and the
+   WorldManager diff; Buy name: never User.Identity.Name (finding 1).
+3. Broker: new PropertyBool MarketBroker (pick a free id near ForgeSmith/ParagonCollector), hook in
+   Player_Inventory.GiveObjectToNPC like ParagonCollector (send InventoryServerSaveFailed, refuse partial stacks,
+   then MarketService.Stash). World SQL weenie + one landblock_instance (spot = ask #56, default Marketplace 0x016C).
+4. MarketService.Web: delete CharacterItems + ListFromWeb; controller: drop characters/items + list(char) endpoints,
+   add POST list/{id} (from stash), stash = Claimable seller rows; buy records the account's latest character name.
+5. Chat: /market stash (list stash), /market list <#> <price> <cur> [days] [note], /market unlist <#>,
+   /market price <#>; remove appraise-based listing; help explains py/lum/ec + broker; usability list above.
+6. Other findings: 3 pricing dedupe (one per item_guid and buyer/seller pair, >= 3 distinct sellers), 5
+   market_min_level, 6 per-account 1 s cooldown + no snapshot_json in list/search/history, 9 cancel gated on exits,
+   2 outlier warn log + @marketadmin outliers. Portal: stash tab with list form, remove pack picker.
+7. Tests: update DB tests for stashed flow; forced race tests (crossing buys on two threads; late escrow save).
+8. Build in scratch C:\Scripting\ACECustom-marketcheck (server runs the market tree!), E2E slot via Orchestrator.
