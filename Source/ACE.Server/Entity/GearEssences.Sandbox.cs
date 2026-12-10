@@ -93,14 +93,20 @@ namespace ACE.Server.Entity
             using (ZoneStatResolver.ScopeDropFloor(dropFloor))
                 made = LootGenerationFactory.CreateZoneLootSet(treasure, one);
 
-            var wo = made.FirstOrDefault(m => m != null && ZoneStatResolver.TierOf(m) >= LootGenerationFactory.ZoneLootSetMinTier);
+            var wo = made.FirstOrDefault(m => m != null);
             foreach (var extra in made)
                 if (extra != null && !ReferenceEquals(extra, wo))
                     extra.Destroy();
             if (wo == null)
                 return null;
 
+            // the sweep stamps the tier (and everything else a drop gets), so the tier check comes after it
             Creature.ApplyZoneDropSweep(wo, p, null, tier, false, null, dropFloor);
+            if (ZoneStatResolver.TierOf(wo) < LootGenerationFactory.ZoneLootSetMinTier)
+            {
+                wo.Destroy();
+                return null;
+            }
             return wo;
         }
 
