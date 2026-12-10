@@ -724,6 +724,14 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             if (listing.ActiveAt.HasValue && Now - listing.ActiveAt.Value < newListingDelay) { tx.Rollback(); return BuyResult.TooSoon; }
             if (expectedPrice.HasValue && expectedPrice.Value != listing.Price) { tx.Rollback(); return BuyResult.Failed; }
 
+            // Lock both wallet rows in account order first, so two crossing purchases (A buys from B while B buys from A)
+            // queue on the same row instead of deadlocking.
+            foreach (var acct in new[] { buyerAccount, listing.SellerAccount }.OrderBy(a => a))
+            {
+                Exec(con, tx, "INSERT IGNORE INTO market_wallet (account_id, currency) VALUES (@a, @c)", ("@a", acct), ("@c", (byte)listing.Currency));
+                Exec(con, tx, "SELECT free FROM market_wallet WHERE account_id=@a AND currency=@c FOR UPDATE", ("@a", acct), ("@c", (byte)listing.Currency));
+            }
+
             var tax = MarketRules.Tax(listing.Price, taxRate);
             if (!Debit(con, tx, buyerAccount, listing.Currency, listing.Price, "buy", listingId)) { tx.Rollback(); return BuyResult.NotEnoughMoney; }
             Credit(con, tx, listing.SellerAccount, listing.Currency, listing.Price - tax, "sale", listingId);

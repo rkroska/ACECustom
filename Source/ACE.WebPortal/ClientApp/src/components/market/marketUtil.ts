@@ -116,10 +116,13 @@ export const ITEM_TYPES: { value: number; label: string }[] = [
   { value: 512, label: 'Container' },
   { value: 2048, label: 'Gem' },
   { value: 4096, label: 'Spell component' },
-  { value: 8192, label: 'Key' },
-  { value: 16384, label: 'Caster' },
-  { value: 32768, label: 'Portal' },
-  { value: 268435456, label: 'Promissory note' },
+  { value: 8192, label: 'Writable' },
+  { value: 16384, label: 'Key' },
+  { value: 32768, label: 'Caster' },
+  { value: 65536, label: 'Portal' },
+  { value: 262144, label: 'Promissory note' },
+  { value: 524288, label: 'Mana stone' },
+  { value: 268435456, label: 'Life stone' },
 ]
 
 export function itemIconUrl(x: { icon: number; iconUnderlay?: number; iconOverlay?: number; iconOverlaySecondary?: number; uiEffects?: number }): string {

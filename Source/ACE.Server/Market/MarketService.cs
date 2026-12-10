@@ -518,8 +518,18 @@ namespace ACE.Server.Market
                     {
                         try
                         {
-                            MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Active);
-                            done(listingId, $"{item.Name} is listed for {MarketCurrencies.Format(r.Price, r.Currency)} (listing {listingId}).");
+                            // Failed -> Active covers a sweep that gave up on a slow save before it committed: the item is
+                            // in escrow now, so the listing must be open (same rule as the offline move)
+                            var open = MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Active)
+                                    || MarketDb.SetState(listingId, ListingState.Failed, ListingState.Active)
+                                    || MarketDb.GetListing(listingId)?.State == ListingState.Active;
+                            if (open)
+                                done(listingId, $"{item.Name} is listed for {MarketCurrencies.Format(r.Price, r.Currency)} (listing {listingId}).");
+                            else
+                            {
+                                log.Error($"{Tag} listing {listingId}: {item.Name} (0x{item.Guid.Full:X8}) saved into escrow but the listing could not be opened");
+                                done(0, "Listed, but the listing could not be opened; staff will check it.");
+                            }
                         }
                         finally { NotBusy(p.Guid.Full, busyToken); }
                     });
