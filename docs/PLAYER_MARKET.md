@@ -182,3 +182,17 @@ Known minors left (not fixed, each run finds new ones):
 - Market DB connection copies ACE's own SslMode=Disabled setting (same as the shard context).
 - Portal: very large suffixed amounts lose JS number precision (server parses and validates the real value).
 Before push: /code-review on the whole branch (HARD RULE), then the PR_CHECKLIST.
+
+## Broker stash redesign (Caleb, 2026-12-10: "should it be deposited manually into an NPC?")
+Goal: items enter the market only in person, through a Market Broker NPC; everything else works without moving items.
+- Give an item to the Market Broker (PropertyBool MarketBroker, hooked in GiveObjectToNPC like ForgeSmith /
+  ParagonCollector: the client is told the give failed, MarketService.Stash moves it). Same refusals as listing today.
+  The item is saved into escrow as a listing row in state `stashed` (no price). Broker says what to do next.
+- List / re-price / unlist from chat (`/market list <stash#> <price> <cur> [days]`, `/market unlist <#>`) or the web.
+  No item moves: only the row state changes (stashed <-> active). Works for offline characters with no row moves.
+- Expired or unlisted -> back to `stashed` (relist in one step). Take an item home with `/market claim <#>` or by
+  using the broker (claims as today: online, item created in the pack).
+- Removed: offline web listing (DB row move, login lock, offlineMovesInFlight), web pack reads (CharacterItems),
+  appraise-and-list from the pack. Online escrow save stays (one path: the broker).
+- Stash cap per account (market_max_stash_per_account, default 50) on top of the listing cap.
+- Open: broker spawn spots (start with one; easy to add more via landblock_instance SQL).
