@@ -77,6 +77,27 @@ export const useNewFeedbackCount = create<{ count: number; set: (count: number) 
   },
 }))
 
+const POLL_MS = 60_000
+let polling = false
+
+/**
+ * Checks both counts again about once a minute while the portal is in front, and when the visitor comes back to it,
+ * so a reply or report shows without moving to another page. Started once; later calls do nothing.
+ */
+export function startFeedbackPolling() {
+  if (polling || typeof document === 'undefined') return
+  polling = true
+  const check = () => {
+    if (document.visibilityState !== 'visible') return
+    const auth = useAuthStore.getState()
+    if (!auth.user) return
+    useUnreadReplies.getState().refresh()
+    if (auth.canAccessPage('feedback-admin')) useNewFeedbackCount.getState().refresh()
+  }
+  window.setInterval(check, POLL_MS)
+  document.addEventListener('visibilitychange', check)
+}
+
 // A count belongs to the account it was read for: another sign-in starts from nothing.
 useAuthStore.subscribe((state, before) => {
   if (state.user === before.user) return

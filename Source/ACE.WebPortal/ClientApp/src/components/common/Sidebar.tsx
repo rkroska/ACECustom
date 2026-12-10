@@ -9,7 +9,7 @@ import { ADMIN_HEADINGS, PLAYER_MENUS, PORTAL_ROUTES, PortalRouteDefinition, bui
 import { SERVER_LINKS } from '../beyond-retail/links';
 import { ModPage, groupByHeading, headingKey, modPageIcon, modPagePath, useModPages } from '../../modPages';
 import logo from '../../assets/logo.svg';
-import { useNewFeedbackCount, useUnreadReplies } from '../feedback/shared';
+import { startFeedbackPolling, useNewFeedbackCount, useUnreadReplies } from '../feedback/shared';
 
 const OPEN_PANELS_KEY = 'portal.menuPanels';
 const STAFF_PANEL = 'staff';
@@ -61,6 +61,8 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
   useEffect(() => {
     if (user) refreshReplies();
   }, [user, pathname, refreshReplies]);
+  // Also while the visitor stays on one page.
+  useEffect(startFeedbackPolling, []);
 
   // Pages added by server mods, already placed and ordered by the server (mod's registration, or Menu Layout).
   const { pages: modPages } = useModPages();

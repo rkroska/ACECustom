@@ -57,6 +57,13 @@ export default function ReportPage() {
   useEffect(load, [load])
 
   const refreshUnread = useUnreadReplies(s => s.refresh)
+  // A new reply arrived while this page is open (the count rose): show it in the list too.
+  const unreadCount = useUnreadReplies(s => s.count)
+  const lastUnread = useRef(unreadCount)
+  useEffect(() => {
+    if (unreadCount > lastUnread.current) load()
+    lastUnread.current = unreadCount
+  }, [unreadCount, load])
   // Opening a reply shows it and clears its marker; if that cannot be saved the marker comes back, so opening it again retries.
   const openReply = (id: number, reply: string) => {
     const entry = { reply, upTo: Infinity }
