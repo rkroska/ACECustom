@@ -25,7 +25,7 @@ namespace ACE.Server.Market
     /// Rule everywhere: the item's own row and the character's own row are the truth. A market row changes only after the
     /// save it depends on has reported success, or after a sweep has read the saved row back.
     /// </summary>
-    public static class MarketService
+    public static partial class MarketService
     {
         private static readonly ILog log = LogManager.GetLogger(typeof(MarketService));
         public const string Tag = "[Market]";
@@ -174,7 +174,7 @@ namespace ACE.Server.Market
             });
         }
 
-        private static string SpellName(int id)
+        internal static string SpellName(int id)
         {
             try { return new Entity.Spell(id, false).Name; }
             catch { return null; }

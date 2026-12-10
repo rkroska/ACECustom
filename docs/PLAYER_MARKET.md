@@ -74,22 +74,27 @@ with callback -> claimed. Failure -> back to sold. Sweep: claiming -> item conta
 - Economy supply: add wallets + escrow to supply snapshots.
 - Web pages (React) after the core.
 
-## Build state (2026-12-08, session "Marketplace feature analysis [5a4997]")
-Done and compiling (Release x64): settings (market_* in PropertyManager), PropertyInt64.MarketLastOpId = 59600,
-Market/MarketCurrency, MarketDb (tables, wallet, ops, listings, buy tx, offline move, books), MarketSnapshot,
-MarketRules, MarketService (holder, gate, deposit, withdraw, list online/offline, buy, claim, sweeps, books freeze),
-Player_Market.cs (MarketAdjustBank under balanceLock), SerializedShardDatabase.EnqueueWork, login gate in
-WorldManager.PlayerEnterWorld, Program.cs init, ActionType.Market_PlayerAction/Market_World.
+## Build state (2026-12-10, session "Marketplace feature analysis [5a4997]")
+Done and compiling (Release x64), tests passing (17 unit in MarketTests, 10 DB in MarketDatabaseTests):
+- Core: settings (market_*), PropertyInt64.MarketLastOpId = 59600, MarketCurrency, MarketDb, MarketSnapshot, MarketRules,
+  MarketService (holder, login/move gate, deposit, withdraw, list online/offline, buy, claim, sweeps, books freeze),
+  Player_Market.cs, SerializedShardDatabase.EnqueueWork, WorldManager login gate, Program.cs init.
+- MarketPricing: comps (same wcid; tiered gear widens to item type + tier), 60 days, ranked by set + spell overlap,
+  quick/fair/high = 25/50/75th percentile per unit; < 5 sales = no prices; PriceWarning < 30% or > 3x fair.
+- /market commands (Command/Handlers/MarketCommands.cs): wallet, deposit, withdraw, price, list (item you last
+  appraised), search, buy (in game: first call shows the price, repeat with the price to buy), claim [id|all], cancel,
+  mine. Staff: @marketadmin books | freeze | open | listing <id>.
+- MarketController (api/market): status, search, listing/{id} (+ price), history, wallet, mine, characters,
+  characters/{id}/items (refusal per item), price, POST list (online via player thread, offline via ListOffline),
+  POST buy, POST cancel/{id}. Deposits, withdrawals and claims stay in game.
+- Database/Updates/Shard/2026-12-08-00-Player-Market.sql (same as MarketDb.CreateSql; server also creates on start).
+- DB tests: ACE_MARKET_DB_TESTS=1 and ACE_CONFIG=<a Config.js>; they use scratch schema ace_market_test only.
+Known minors: per-account listing cap can be overrun by two simultaneous posts from an account with no wallet row (the
+FOR UPDATE on market_wallet takes no row lock then); claim reads the listing on the player thread (short DB read).
 Next, in order:
-1. /market commands (Command/Handlers/MarketCommands.cs): wallet, deposit, withdraw, list, price, buy, claim, cancel,
-   mine, search; staff: @market books|freeze|listing.
-2. Database/Updates/Shard/2026-12-08-00-Player-Market.sql (= MarketDb.CreateSql).
-3. MarketPricing (comps -> quick/fair/high, <5 sales = none) + MarketController (api/market: search, listing, wallet,
-   mine, my-items per character, list (online via player.EnqueueAction + TCS, offline via ListOffline), buy, cancel,
-   price-suggest, history).
-4. Tests: MarketRules/Currency/Pricing unit tests; DB tests gated by ACE_MARKET_DB_TESTS on a scratch schema
-   (MarketDb.ConnectionStringOverride) incl. crash-mid-op sweeps.
-5. EconomyLedger: count wallets + escrow as supply; deposits/withdrawals are transfers, not faucets/sinks.
-6. React pages in ACE.WebPortal/ClientApp (Browse, Listing, Sell, My market, Sold history) per mockup v4.
-7. Roll-out request to Orchestrator for a local test on Schneenanigans (market_enabled true there only).
+1. EconomyLedger: count wallets + escrow as supply; deposits/withdrawals are transfers, not faucets/sinks.
+2. React pages in ACE.WebPortal/ClientApp (Browse, Listing, Sell, My market, Sold history) per mockup v4; read
+   docs/MOD_WEB_PAGES.md first (portal page, not a mod).
+3. Roll-out request to Orchestrator for a local test on Schneenanigans (market_enabled true there only); in-game test of
+   deposit, list, buy from a second account, claim, cancel, withdraw, and a crash mid-deposit.
 Claims: res hold tree/ACECustom-market (renew). Board item player-market stage build.

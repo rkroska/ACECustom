@@ -1,0 +1,232 @@
+using System;
+using System.IO;
+using System.Linq;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ACE.Common;
+using ACE.Database;
+using ACE.Server.Market;
+
+namespace ACE.Server.Tests
+{
+    /// <summary>
+    /// Player market tables against a real MySQL server, in a SCRATCH schema (ace_market_test) on the server named in
+    /// Config.js. Never touches the shard schema itself. Each test starts from empty tables, and every test ends by
+    /// checking that the books balance.
+    ///
+    /// Runs only when ACE_MARKET_DB_TESTS=1 (otherwise Inconclusive).
+    /// </summary>
+    [TestClass]
+    [TestCategory("MarketDatabase")]
+    [DoNotParallelize]
+    public class MarketDatabaseTests
+    {
+        private const string Schema = "ace_market_test";
+        private static bool ready;
+        private static string notReady = "set ACE_MARKET_DB_TESTS=1 to run the database-backed market tests";
+
+        [ClassInitialize]
+        public static void Setup(TestContext context)
+        {
+            if (Environment.GetEnvironmentVariable("ACE_MARKET_DB_TESTS") != "1") return;
+            try
+            {
+                var here = Environment.CurrentDirectory;
+                var config = new[]
+                {
+                    Environment.GetEnvironmentVariable("ACE_CONFIG"),
+                    Path.Combine(here, @"..\..\..\..\..\ACE.Server\bin\x64\Release\net10.0\Config.js"),
+                    Path.Combine(here, @"..\..\..\..\..\ACE.Server\Config.js"),
+                }.FirstOrDefault(p => !string.IsNullOrEmpty(p) && File.Exists(p));
+                if (config == null) { notReady = "no Config.js found (set ACE_CONFIG)"; return; }
+                ConfigManager.Initialize(config);
+                var c = ConfigManager.Config.MySql.Shard;
+                if (string.Equals(c.Database, Schema, StringComparison.OrdinalIgnoreCase)) { notReady = "Config.js already points at the scratch schema"; return; }
+
+                // create the scratch schema through the shard connection, then point the market at it
+                MarketDb.ConnectionStringOverride = $"server={c.Host};port={c.Port};user={c.Username};password={c.Password};database={c.Database};TreatTinyAsBoolean=False;SslMode=Disabled;AllowPublicKeyRetrieval=true";
+                MarketDb.RunRawForTests($"CREATE DATABASE IF NOT EXISTS `{Schema}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+                MarketDb.ConnectionStringOverride = $"server={c.Host};port={c.Port};user={c.Username};password={c.Password};database={Schema};TreatTinyAsBoolean=False;SslMode=Disabled;AllowPublicKeyRetrieval=true";
+                MarketDb.ResetSchemaFlag();
+                ready = true;
+            }
+            catch (Exception ex) { notReady = "setup failed: " + ex.Message; }
+        }
+
+        [TestInitialize]
+        public void Clean()
+        {
+            if (!ready) Assert.Inconclusive(notReady);
+            foreach (var t in new[] { "market_journal", "market_listing", "market_wallet_op", "market_wallet", "market_tax", "market_config" })
+                MarketDb.RunRawForTests($"DROP TABLE IF EXISTS `{t}`");
+            MarketDb.ResetSchemaFlag();
+        }
+
+        [TestCleanup]
+        public void BooksBalance()
+        {
+            if (!ready) return;
+            foreach (var b in MarketDb.CheckBooks())
+                Assert.IsTrue(b.Balanced, $"{b.Currency}: gap {b.Gap}, journal gap {b.JournalGap}");
+        }
+
+        private const uint Seller = 9001, Buyer = 9002;
+
+        private static void Fund(uint account, long amount, MarketCurrency c = MarketCurrency.Pyreals)
+        {
+            var op = MarketDb.CreateDepositOp(account, account + 0x50000000u, c, amount);
+            Assert.IsTrue(MarketDb.FinishDeposit(op));
+        }
+
+        private static long Free(uint account, MarketCurrency c = MarketCurrency.Pyreals) => MarketDb.GetWallet(account)[c].Free;
+
+        private static long OpenListing(uint itemGuid = 0x80000001, long price = 1000, MarketCurrency c = MarketCurrency.Pyreals, uint seller = Seller)
+        {
+            var id = MarketDb.InsertListing(new MarketListing
+            {
+                ItemGuid = itemGuid, Wcid = 100, StackSize = 1, Name = "Test Sword", ItemType = 1, Tier = 12,
+                SellerAccount = seller, SellerChar = seller + 0x50000000u, SellerName = "Seller", Currency = c, Price = price,
+                EndsAt = DateTime.UtcNow.AddDays(1), SnapshotJson = "{}",
+            }, 25);
+            Assert.IsNotNull(id);
+            Assert.IsTrue(MarketDb.SetState(id.Value, ListingState.PendingEscrow, ListingState.Active));
+            return id.Value;
+        }
+
+        [TestMethod]
+        public void Deposit_CreditsOnlyWhenFinished_AndOnlyOnce()
+        {
+            var op = MarketDb.CreateDepositOp(Buyer, 1, MarketCurrency.Luminance, 500);
+            Assert.AreEqual(0L, Free(Buyer, MarketCurrency.Luminance), "pending deposit credits nothing");
+            Assert.IsTrue(MarketDb.FinishDeposit(op));
+            Assert.IsFalse(MarketDb.FinishDeposit(op), "second finish does nothing");
+            Assert.IsFalse(MarketDb.CancelOp(op, "late"), "a finished op can't be cancelled");
+            Assert.AreEqual(500L, Free(Buyer, MarketCurrency.Luminance));
+        }
+
+        [TestMethod]
+        public void Deposit_CancelledByTheSweep_CreditsNothing()
+        {
+            var op = MarketDb.CreateDepositOp(Buyer, 1, MarketCurrency.Pyreals, 500);
+            Assert.IsTrue(MarketDb.CancelOp(op, "bank debit never saved"));
+            Assert.IsFalse(MarketDb.FinishDeposit(op));
+            Assert.AreEqual(0L, Free(Buyer));
+        }
+
+        [TestMethod]
+        public void Withdraw_DebitsAtOnce_RefundsOnCancel_RefusesOverdraw()
+        {
+            Fund(Buyer, 1000);
+            Assert.IsNull(MarketDb.CreateWithdrawOp(Buyer, 1, MarketCurrency.Pyreals, 1001));
+            var op = MarketDb.CreateWithdrawOp(Buyer, 1, MarketCurrency.Pyreals, 400);
+            Assert.IsNotNull(op);
+            Assert.AreEqual(600L, Free(Buyer));
+            Assert.IsTrue(MarketDb.CancelOp(op.Value, "bank credit never saved"));
+            Assert.AreEqual(1000L, Free(Buyer));
+            var op2 = MarketDb.CreateWithdrawOp(Buyer, 1, MarketCurrency.Pyreals, 1000).Value;
+            Assert.IsTrue(MarketDb.FinishWithdraw(op2));
+            Assert.IsFalse(MarketDb.CancelOp(op2, "late"), "a finished withdrawal can't be refunded");
+            Assert.AreEqual(0L, Free(Buyer));
+        }
+
+        [TestMethod]
+        public void Buy_MovesMoneyAndTax_Once()
+        {
+            Fund(Buyer, 5000);
+            var id = OpenListing(price: 1000);
+            var r = MarketDb.Buy(id, Buyer, 2, "Buyer", 0.01, TimeSpan.Zero, 1000, out var l);
+            Assert.AreEqual(BuyResult.Ok, r);
+            Assert.AreEqual(ListingState.Sold, l.State);
+            Assert.AreEqual(10L, l.Tax);
+            Assert.AreEqual(4000L, Free(Buyer));
+            Assert.AreEqual(990L, Free(Seller));
+            Assert.AreEqual(BuyResult.NotActive, MarketDb.Buy(id, Buyer, 2, "Buyer", 0.01, TimeSpan.Zero, 1000, out _), "no second sale");
+            Assert.AreEqual(4000L, Free(Buyer));
+            Assert.AreEqual(1, MarketDb.Claimable(Buyer).Count);
+        }
+
+        [TestMethod]
+        public void Buy_Refusals()
+        {
+            Fund(Buyer, 500);
+            var id = OpenListing(price: 1000);
+            Assert.AreEqual(BuyResult.NotEnoughMoney, MarketDb.Buy(id, Buyer, 2, "Buyer", 0.01, TimeSpan.Zero, 1000, out _));
+            Assert.AreEqual(BuyResult.OwnListing, MarketDb.Buy(id, Seller, 1, "Seller", 0.01, TimeSpan.Zero, 1000, out _));
+            Assert.AreEqual(BuyResult.TooSoon, MarketDb.Buy(id, Buyer, 2, "Buyer", 0.01, TimeSpan.FromMinutes(5), 1000, out _));
+            Assert.AreEqual(BuyResult.Failed, MarketDb.Buy(id, Buyer, 2, "Buyer", 0.01, TimeSpan.Zero, 999, out _), "price changed");
+            Assert.AreEqual(BuyResult.NotFound, MarketDb.Buy(id + 99, Buyer, 2, "Buyer", 0.01, TimeSpan.Zero, null, out _));
+            Assert.AreEqual(500L, Free(Buyer));
+            Assert.AreEqual(ListingState.Active, MarketDb.GetListing(id).State);
+        }
+
+        [TestMethod]
+        public void OneOpenListingPerItem_AndTheAccountCap()
+        {
+            OpenListing(itemGuid: 0x80000005);
+            var dup = MarketDb.InsertListing(new MarketListing
+            {
+                ItemGuid = 0x80000005, Wcid = 100, StackSize = 1, Name = "Dup", ItemType = 1, SellerAccount = Seller, SellerName = "Seller",
+                Currency = MarketCurrency.Pyreals, Price = 5, EndsAt = DateTime.UtcNow.AddDays(1),
+            }, 25);
+            Assert.IsNull(dup, "the same item can't be open twice");
+
+            var capped = MarketDb.InsertListing(new MarketListing
+            {
+                ItemGuid = 0x80000006, Wcid = 100, StackSize = 1, Name = "Over cap", ItemType = 1, SellerAccount = Seller, SellerName = "Seller",
+                Currency = MarketCurrency.Pyreals, Price = 5, EndsAt = DateTime.UtcNow.AddDays(1),
+            }, 1);
+            Assert.IsNull(capped, "cap of 1 already used");
+        }
+
+        [TestMethod]
+        public void Cancel_ThenClaimFlow_StateGuards()
+        {
+            var id = OpenListing();
+            Assert.IsFalse(MarketDb.CancelBySeller(id, Buyer), "only the seller");
+            Assert.IsTrue(MarketDb.CancelBySeller(id, Seller));
+            Assert.IsFalse(MarketDb.CancelBySeller(id, Seller), "only once");
+            Assert.AreEqual(1, MarketDb.Claimable(Seller).Count);
+            Assert.IsTrue(MarketDb.SetState(id, ListingState.Cancelled, ListingState.Returning));
+            Assert.IsFalse(MarketDb.SetState(id, ListingState.Cancelled, ListingState.Returning), "a second claim can't start");
+            Assert.IsTrue(MarketDb.SetState(id, ListingState.Returning, ListingState.Returned));
+            Assert.AreEqual(0, MarketDb.Claimable(Seller).Count);
+        }
+
+        [TestMethod]
+        public void Expire_OnlyPastEnd()
+        {
+            var id = OpenListing();
+            Assert.AreEqual(0, MarketDb.ExpireDue());
+            MarketDb.RunRawForTests($"UPDATE market_listing SET ends_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE id={id}");
+            Assert.AreEqual(1, MarketDb.ExpireDue());
+            Assert.AreEqual(ListingState.Expired, MarketDb.GetListing(id).State);
+            Assert.AreEqual(BuyResult.NotActive, MarketDb.Buy(id, Buyer, 2, "Buyer", 0.01, TimeSpan.Zero, null, out _));
+        }
+
+        [TestMethod]
+        public void Search_And_History()
+        {
+            Fund(Buyer, 10_000);
+            var a = OpenListing(itemGuid: 0x80000010, price: 100);
+            OpenListing(itemGuid: 0x80000011, price: 200, c: MarketCurrency.Luminance);
+            var all = MarketDb.SearchActive(new MarketDb.SearchFilter { Text = "sword" }, out var total);
+            Assert.AreEqual(2, total);
+            MarketDb.SearchActive(new MarketDb.SearchFilter { Currency = MarketCurrency.Luminance }, out total);
+            Assert.AreEqual(1, total);
+            Assert.AreEqual(BuyResult.Ok, MarketDb.Buy(a, Buyer, 2, "Buyer", 0.01, TimeSpan.Zero, 100, out _));
+            Assert.AreEqual(1, MarketDb.RecentSales(DateTime.UtcNow.AddDays(-1)).Count);
+            Assert.AreEqual(1, MarketDb.RecentSales(DateTime.UtcNow.AddDays(-1), wcid: 100, currency: MarketCurrency.Pyreals).Count);
+        }
+
+        [TestMethod]
+        public void Books_DetectATamperedWallet()
+        {
+            Fund(Buyer, 1000);
+            MarketDb.RunRawForTests($"UPDATE market_wallet SET free = free + 1 WHERE account_id={Buyer}");
+            var py = MarketDb.CheckBooks().First(b => b.Currency == MarketCurrency.Pyreals);
+            Assert.IsFalse(py.Balanced);
+            MarketDb.RunRawForTests($"UPDATE market_wallet SET free = free - 1 WHERE account_id={Buyer}");
+        }
+    }
+}

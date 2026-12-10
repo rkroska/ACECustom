@@ -259,6 +259,15 @@ CREATE TABLE IF NOT EXISTS `market_tax` (
             }
         }
 
+        /// <summary>Tests only: runs one statement on the market connection (scratch schema), without creating tables first.</summary>
+        public static int RunRawForTests(string sql)
+        {
+            if (string.IsNullOrEmpty(ConnectionStringOverride))
+                throw new InvalidOperationException("RunRawForTests needs ConnectionStringOverride (a scratch schema).");
+            using var con = OpenRaw();
+            return Exec(con, null, sql);
+        }
+
         /// <summary>Tests only: forget that the schema exists (after dropping it).</summary>
         public static void ResetSchemaFlag() => schemaReady = false;
 
