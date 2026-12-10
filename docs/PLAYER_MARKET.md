@@ -168,3 +168,17 @@ All passed, no bugs found. +Admin Test Two (acct 9363) / Three (acct 9361), sepa
 - Not done: portal UI click-through (classifier blocked moving the portal cookie into the browser pane).
 - Leftover local state: listing 4 (Lead Scarab, cancelled) waits for +Admin Test One to `/market claim 4`
   (seller_account set back to 9362); bonustest wallet holds 3 EC.
+
+## CodeRabbit rounds 2-4 (2026-12-10 evening) - for the PR notes
+Fixed: late escrow save reopens a failed listing (online path + startup FailedButInEscrow), wallet rows locked in
+account order with an exclusive lock and expiry rechecked after the locks, portal item-type values, "1,5M" refused,
+a listing that sold before its save callback counts as listed, fresh online check before reopening an abandoned claim.
+Known minors left (not fixed, each run finds new ones):
+- Inventory read that timed out can still run later on the player thread (cost only).
+- Claim recovery waits while any character of the account is online, so a second character can't collect an
+  abandoned claim until the first logs out (no loss). An attempt id per claim would close the remaining ms race fully.
+- Sort tie-breakers on paginated lists, one timestamp per pricing window, same-wcid sales ahead of substitutes in pricing.
+- Extreme config values (market_max_listing_days beyond TimeSpan, reconciliation sum overflow) are not clamped.
+- Market DB connection copies ACE's own SslMode=Disabled setting (same as the shard context).
+- Portal: very large suffixed amounts lose JS number precision (server parses and validates the real value).
+Before push: /code-review on the whole branch (HARD RULE), then the PR_CHECKLIST.
