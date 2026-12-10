@@ -177,13 +177,13 @@ function StatTable({ title, data, fmt }: { title: string; data: Record<string, u
 
 const numFmt = (v: unknown) => typeof v === 'number' ? (Number.isInteger(v) ? fmtNum(v) : String(Math.round(v * 1000) / 1000)) : String(v)
 
-function ItemStats({ item }: { item: MarketSnapshot }) {
+function ItemStats({ item, setName }: { item: MarketSnapshot; setName?: string | null }) {
   return (
     <div className="space-y-4">
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         {item.tier != null && <><dt className="text-neutral-500">Tier</dt><dd>{item.tier}</dd></>}
         {item.wieldReq != null && <><dt className="text-neutral-500">Wield requirement</dt><dd>{item.wieldReq}</dd></>}
-        {item.setId != null && <><dt className="text-neutral-500">Set</dt><dd>{`Set ${item.setId}`}</dd></>}
+        {item.setId != null && <><dt className="text-neutral-500">Set</dt><dd>{setName ?? `Set ${item.setId}`}</dd></>}
         {item.stackSize > 1 && <><dt className="text-neutral-500">Stack</dt><dd>{fmtNum(item.stackSize)}</dd></>}
       </dl>
       {item.spells?.length > 0 && (
@@ -280,7 +280,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
             </div>
           </div>
           <div className="grid lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-4 items-start">
-            <div className={cardCls}>{l.item ? <ItemStats item={l.item} /> : <div className="text-sm text-neutral-500">No item details were saved.</div>}</div>
+            <div className={cardCls}>{l.item ? <ItemStats item={l.item} setName={l?.setName} /> : <div className="text-sm text-neutral-500">No item details were saved.</div>}</div>
             <div className="space-y-4">
               <div className={cardCls}>
                 <div className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider">Price</div>

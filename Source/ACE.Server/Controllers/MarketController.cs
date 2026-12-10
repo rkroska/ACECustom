@@ -19,7 +19,8 @@ namespace ACE.Server.Web.Controllers
     [Route("api/market")]
     public class MarketController : BaseController
     {
-        private IActionResult Closed() => StatusCode(503, new { message = "The market is not available." });
+        // 409, not 503: the portal client treats any 503 as the whole portal being offline.
+        private IActionResult Closed() => StatusCode(409, new { message = MarketService.Ready ? "The market is closed right now." : "The market is not available." });
 
         public sealed class ListingDto
         {
@@ -31,6 +32,7 @@ namespace ACE.Server.Web.Controllers
             public int? Tier { get; set; }
             public int? WieldReq { get; set; }
             public int? SetId { get; set; }
+            public string SetName { get; set; }
             public string Seller { get; set; }
             public string Currency { get; set; }
             public long Price { get; set; }
@@ -62,6 +64,7 @@ namespace ACE.Server.Web.Controllers
                 Tier = l.Tier,
                 WieldReq = l.WieldReq,
                 SetId = l.SetId,
+                SetName = SetName(l.SetId),
                 Seller = l.SellerName,
                 Currency = MarketCurrencies.Unit(l.Currency),
                 Price = l.Price,
@@ -80,6 +83,14 @@ namespace ACE.Server.Web.Controllers
             // Buyer names and tax are shown only to the two sides of the sale.
             if (dto.Mine || dto.BoughtByMe) { dto.Buyer = l.BuyerName; dto.Tax = dto.Mine ? l.Tax : null; }
             return dto;
+        }
+
+        /// <summary>"Soldier's Set" style name from the EquipmentSet enum, or null.</summary>
+        public static string SetName(int? id)
+        {
+            if (!id.HasValue || !Enum.IsDefined(typeof(ACE.Entity.Enum.EquipmentSet), id.Value)) return null;
+            var raw = ((ACE.Entity.Enum.EquipmentSet)id.Value).ToString();
+            return System.Text.RegularExpressions.Regex.Replace(raw, "(?<=[a-z0-9])(?=[A-Z])", " ");
         }
 
         private static bool TryCurrency(string s, out MarketCurrency c)

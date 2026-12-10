@@ -31,6 +31,7 @@ export interface Listing {
   tier: number | null
   wieldReq: number | null
   setId: number | null
+  setName?: string | null
   seller: string
   currency: string
   price: number
