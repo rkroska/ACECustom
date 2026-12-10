@@ -225,6 +225,7 @@ namespace ACE.Server.Tests
 
             StringAssert.StartsWith(text, "New bug report #1:");
             StringAssert.Contains(text, "Character: Mine");
+            StringAssert.Contains(text, "#/feedback/manage?report=1>", "links to the report");
             StringAssert.Contains(text, "first second");
             Assert.IsFalse(text.Contains("secretaccount"));
             Assert.IsFalse(text.Contains("]("), "no masked links");

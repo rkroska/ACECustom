@@ -115,6 +115,20 @@ namespace ACE.Server.Web.Controllers
             });
         }
 
+        /// <summary>One report, for the link in the staff Discord post.</summary>
+        [HttpGet("admin/{id:int}")]
+        public IActionResult AdminGet(int id)
+        {
+            if (!HasPortalAccess(PortalPages.FeedbackAdmin))
+                return Forbid();
+
+            return Guard(() =>
+            {
+                var report = PortalFeedback.Instance.Find(id);
+                return report == null ? NotFound(new { message = "That report does not exist." }) : Ok(ForStaff(report));
+            });
+        }
+
         [HttpGet("admin/new-count")]
         public IActionResult NewCount()
         {

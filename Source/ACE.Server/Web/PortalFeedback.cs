@@ -177,7 +177,9 @@ namespace ACE.Server.Web
             if (excerpt.Length > DiscordExcerpt)
                 excerpt = excerpt.Substring(0, DiscordExcerpt) + "...";
 
+            // The link comes before the player's text, so cutting a long post never cuts it.
             var text = $"New {report.Type.ToLowerInvariant()} report #{report.Id}: {Plain(report.Title)}\n"
+                + $"<{StaffUrl(report.Id)}>\n"
                 + $"Character: {(report.CharacterName == null ? "none chosen" : Plain(report.CharacterName))}\n"
                 + Plain(excerpt);
             return text.Length <= 2000 ? text : text.Substring(0, 2000);
@@ -217,6 +219,12 @@ namespace ACE.Server.Web
         public List<string> UnreadReplyTitles(uint accountId) => storage.UnreadReplyTitles(accountId);
 
         public List<PortalFeedbackReport> Mine(uint accountId) => storage.ForAccount(accountId, MineShown);
+
+        /// <summary>One report for staff, or null.</summary>
+        public PortalFeedbackReport Find(int id) => id > 0 ? storage.Get(id) : null;
+
+        /// <summary>The staff page showing just this report, on the public portal address.</summary>
+        internal static string StaffUrl(int id) => PatchNotesManager.BuildPublicUrl($"feedback/manage?report={id}");
 
         /// <summary>The staff list. An empty or unknown filter matches everything.</summary>
         public (List<PortalFeedbackReport> Items, int Total) Search(string type, string status, int page) =>

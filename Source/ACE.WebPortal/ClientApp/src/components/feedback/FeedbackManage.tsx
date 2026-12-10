@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Bug } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import { api } from '../../services/api'
 import PageHeader from '../common/PageHeader'
 import {
@@ -15,6 +16,51 @@ interface Listing {
 
 /** Staff: everybody's bug reports and ideas, with status and reply. */
 export default function FeedbackManage() {
+  // ?report=<id> (the link in the staff Discord post) shows just that report.
+  const [params, setParams] = useSearchParams()
+  const reportId = Number(params.get('report')) || 0
+  return reportId > 0
+    ? <SingleReport id={reportId} showAll={() => setParams({})} />
+    : <AllReports />
+}
+
+/** One report, opened from a link. */
+function SingleReport({ id, showAll }: { id: number; showAll: () => void }) {
+  const [report, setReport] = useState<FeedbackReport | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const latest = useRef(0)
+  const load = useCallback(() => {
+    const request = ++latest.current
+    setError(null)
+    api.get<FeedbackReport>(`/api/feedback/admin/${id}`)
+      .then(r => { if (request === latest.current) setReport(r ?? null) })
+      .catch((e: Error) => { if (request === latest.current) setError(e.message) })
+  }, [id])
+  useEffect(load, [load])
+
+  return (
+    <div className="flex-1 min-w-0 overflow-y-auto custom-scrollbar bg-neutral-900 text-neutral-100">
+      <div className="max-w-4xl mx-auto p-4 sm:p-8 flex flex-col gap-4">
+        <PageHeader title={`Bug report #${id}`} icon={Bug} className="!mb-0">
+          <button type="button" onClick={showAll} className="px-3 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-sm font-semibold">Show all reports</button>
+        </PageHeader>
+        {error ? (
+          <div className="flex flex-wrap items-center gap-3 text-sm text-red-400" role="alert">
+            {error}
+            <button type="button" onClick={load} className="px-3 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-100 font-semibold">Try again</button>
+          </div>
+        ) : !report ? (
+          <div className="h-24 rounded-2xl bg-neutral-800/50 animate-pulse" role="status" aria-label="Loading" />
+        ) : (
+          <Report key={report.id} report={report} saved={load} />
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Everybody's reports, filtered and paged. */
+function AllReports() {
   const setNewCount = useNewFeedbackCount(s => s.set)
   const [type, setType] = useState('')
   const [status, setStatus] = useState('')
