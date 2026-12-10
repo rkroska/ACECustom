@@ -71,7 +71,11 @@ namespace ACE.Server.Market
             amount = 0;
             if (string.IsNullOrWhiteSpace(s))
                 return false;
-            s = s.Trim().Replace(",", "").Replace("_", "");
+            s = s.Trim();
+            // commas only as thousands separators: "1,500,000" is fine, "1,5M" (a typo for 1.5M) is refused
+            if (s.Contains(',') && !System.Text.RegularExpressions.Regex.IsMatch(s, @"^\d{1,3}(,\d{3})+(\.\d+)?[kmbtKMBT]?$"))
+                return false;
+            s = s.Replace(",", "").Replace("_", "");
             if (s.Length == 0)
                 return false;
             decimal mult = 1;

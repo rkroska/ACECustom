@@ -587,6 +587,20 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             return ReadListings(con, null, $"SELECT {ListingCols} FROM market_listing WHERE state=@s ORDER BY id LIMIT {Math.Max(1, limit)}", ("@s", state));
         }
 
+        /// <summary>
+        /// Failed listings whose item row is in escrow anyway (an escrow save that committed after the sweep gave up, with a
+        /// restart before its callback ran), and only when no later listing names the same item.
+        /// </summary>
+        public static List<MarketListing> FailedButInEscrow(uint escrowGuid)
+        {
+            using var con = Open();
+            return ReadListings(con, null, $@"SELECT {ListingCols} FROM market_listing l WHERE l.state=@s
+                AND EXISTS (SELECT 1 FROM biota_properties_i_i_d b WHERE b.object_Id=l.item_guid AND b.type=@t AND b.value=@esc)
+                AND NOT EXISTS (SELECT 1 FROM market_listing n WHERE n.item_guid=l.item_guid AND n.id>l.id)
+                ORDER BY l.id",
+                ("@s", ListingState.Failed), ("@t", (ushort)ACE.Entity.Enum.Properties.PropertyInstanceId.Container), ("@esc", escrowGuid));
+        }
+
         /// <summary>Everything the account sells or bought that is not finished, newest first.</summary>
         public static List<MarketListing> ListingsForAccount(uint accountId, int limit = 200)
         {
@@ -728,9 +742,10 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             // queue on the same row instead of deadlocking.
             foreach (var acct in new[] { buyerAccount, listing.SellerAccount }.OrderBy(a => a))
             {
-                Exec(con, tx, "INSERT IGNORE INTO market_wallet (account_id, currency) VALUES (@a, @c)", ("@a", acct), ("@c", (byte)listing.Currency));
-                Exec(con, tx, "SELECT free FROM market_wallet WHERE account_id=@a AND currency=@c FOR UPDATE", ("@a", acct), ("@c", (byte)listing.Currency));
+                // ON DUPLICATE KEY UPDATE takes the exclusive lock straight away (INSERT IGNORE would take a shared one first)
+                Exec(con, tx, "INSERT INTO market_wallet (account_id, currency) VALUES (@a, @c) ON DUPLICATE KEY UPDATE free = free", ("@a", acct), ("@c", (byte)listing.Currency));
             }
+            if (listing.EndsAt <= Now) { tx.Rollback(); return BuyResult.Ended; }
 
             var tax = MarketRules.Tax(listing.Price, taxRate);
             if (!Debit(con, tx, buyerAccount, listing.Currency, listing.Price, "buy", listingId)) { tx.Rollback(); return BuyResult.NotEnoughMoney; }

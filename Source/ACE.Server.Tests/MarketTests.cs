@@ -87,6 +87,9 @@ namespace ACE.Server.Tests
             Assert.IsTrue(MarketCurrencies.TryParseAmount("25k", out n)); Assert.AreEqual(25_000L, n);
             Assert.IsTrue(MarketCurrencies.TryParseAmount("2T", out n)); Assert.AreEqual(2_000_000_000_000L, n);
             Assert.IsTrue(MarketCurrencies.TryParseAmount("1,500,000", out n)); Assert.AreEqual(1_500_000L, n);
+            Assert.IsFalse(MarketCurrencies.TryParseAmount("1,5M", out _));
+            Assert.IsFalse(MarketCurrencies.TryParseAmount("15,00", out _));
+            Assert.IsTrue(MarketCurrencies.TryParseAmount("1,500.5k", out n)); Assert.AreEqual(1_500_500L, n);
             Assert.IsFalse(MarketCurrencies.TryParseAmount("0", out _));
             Assert.IsFalse(MarketCurrencies.TryParseAmount("-5", out _));
             Assert.IsFalse(MarketCurrencies.TryParseAmount("1.5", out _), "fractions of a unit");

@@ -808,6 +808,17 @@ namespace ACE.Server.Market
             foreach (var l in MarketDb.ListingsInState(ListingState.PendingEscrow))
                 ResolvePendingEscrow(l);
 
+            // a failed listing whose item reached escrow after all: open it (ExpireDue below returns it if its time is up)
+            foreach (var l in MarketDb.FailedButInEscrow(EscrowGuid))
+            {
+                try
+                {
+                    if (MarketDb.SetState(l.Id, ListingState.Failed, ListingState.Active))
+                        log.Warn($"{Tag} startup: listing {l.Id} was failed but item 0x{l.ItemGuid:X8} is in escrow; listing opened");
+                }
+                catch (Exception ex) { log.Error($"{Tag} startup: could not reopen listing {l.Id}: {ex.Message}"); }
+            }
+
             // claims in flight: no WorldObjects exist yet, so the row decides
             foreach (var state in new[] { ListingState.Claiming, ListingState.Returning })
             {
