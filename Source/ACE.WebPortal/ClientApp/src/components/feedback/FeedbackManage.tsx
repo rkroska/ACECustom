@@ -20,7 +20,7 @@ export default function FeedbackManage() {
   const [params, setParams] = useSearchParams()
   const reportId = Number(params.get('report')) || 0
   return reportId > 0
-    ? <SingleReport id={reportId} showAll={() => setParams({})} />
+    ? <SingleReport key={reportId} id={reportId} showAll={() => setParams({})} />
     : <AllReports />
 }
 
