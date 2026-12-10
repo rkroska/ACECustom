@@ -98,7 +98,7 @@ FOR UPDATE on market_wallet takes no row lock then); claim reads the listing on 
 - EconomyLedgerTests (29) fail in this worktree before and after the ledger edit (NRE in test Setup); check against
   upstream master before the PR.
 Next, in order:
-1. React pages in ACE.WebPortal/ClientApp (Browse, Listing, Sell, My market, Sold history) per mockup v4; read
+1. (done 12-10, commit 1819c4165) React pages: components/market (Browse, Listing, Sell, My market, Sold history).
    docs/MOD_WEB_PAGES.md first (portal page, not a mod).
 2. Roll-out request to Orchestrator for a local test on Schneenanigans (market_enabled true there only); in-game test of
    deposit, list, buy from a second account, claim, cancel, withdraw, and a crash mid-deposit.
