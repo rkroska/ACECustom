@@ -20,6 +20,12 @@ namespace ACE.Server.Web.Controllers
     public class MarketController : BaseController
     {
         // 409, not 503: the portal client treats any 503 as the whole portal being offline.
+        private IActionResult ReadFailed(uint charId, Exception ex)
+        {
+            Log.Error($"{MarketService.Tag} item read for 0x{charId:X8} failed: {ex}");
+            return StatusCode(409, new { message = "Could not read that character's items right now." });
+        }
+
         private IActionResult Busy() => StatusCode(409, new { message = "That character is busy in game. Try again in a moment." });
 
         private IActionResult Closed() => StatusCode(409, new { message = MarketService.Ready ? "The market is closed right now." : "The market is not available." });
@@ -212,6 +218,7 @@ namespace ACE.Server.Web.Controllers
             List<MarketService.ItemChoice> items;
             try { items = await MarketService.CharacterItems(me.Value, charId); }
             catch (TimeoutException) { return Busy(); }
+            catch (Exception ex) { return ReadFailed(charId, ex); }
             if (items == null) return NotFound(new { message = "That character isn't on your account." });
             return Ok(items.OrderBy(i => i.Refusal != null).ThenBy(i => i.Name));
         }
@@ -226,6 +233,7 @@ namespace ACE.Server.Web.Controllers
             List<MarketService.ItemChoice> items;
             try { items = await MarketService.CharacterItems(me.Value, charId); }
             catch (TimeoutException) { return Busy(); }
+            catch (Exception ex) { return ReadFailed(charId, ex); }
             var item = items?.FirstOrDefault(i => i.Guid == itemGuid);
             if (item == null) return NotFound(new { message = "That item isn't on that character." });
             return Ok(MarketPricing.Suggest(item.Snapshot, c));

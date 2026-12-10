@@ -170,6 +170,7 @@ export function Mine({ closed }: { closed: boolean }) {
   const gen = useRef(0)
   const load = useCallback(() => {
     const g = ++gen.current // only the newest refresh may update the page
+    setErr(null)
     api.get<WalletInfo>('/api/market/wallet').then(w => { if (g === gen.current) setWallet(w) }).catch(e => { if (g === gen.current) setErr(errText(e, 'Could not load your wallet.')) })
     api.get<Listing[]>('/api/market/mine').then(m => { if (g === gen.current) setMine(m ?? []) }).catch(e => { if (g === gen.current) setErr(errText(e, 'Could not load your listings.')) })
   }, [])

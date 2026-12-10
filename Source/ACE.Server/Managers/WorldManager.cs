@@ -102,7 +102,7 @@ namespace ACE.Server.Managers
                 PlayerManager.BootAllPlayers();
         }
 
-        public static void PlayerEnterWorld(Session session, LoginCharacter character, int loginRetryCount = 0)
+        public static void PlayerEnterWorld(Session session, LoginCharacter character, int loginRetryCount = 0, int marketRetryCount = 0)
         {
             var offlinePlayer = PlayerManager.GetOfflinePlayer(character.Id);
 
@@ -156,7 +156,7 @@ namespace ACE.Server.Managers
             // it is offline. Wait for that to finish, and hold off any new move until this login has put the player online.
             if (!ACE.Server.Market.MarketService.TryBeginLogin(character.Id))
             {
-                if (loginRetryCount >= 10)
+                if (marketRetryCount >= 10)
                 {
                     log.Warn($"[LOGIN BLOCK] {character.Name} rejected: a market move is still running");
                     session.SendCharacterError(Network.Enum.CharacterError.EnterGameGeneric);
@@ -167,7 +167,7 @@ namespace ACE.Server.Managers
                 marketRetry.AddAction(WorldManager.ActionQueue, ActionType.WorldManager_PlayerEnterWorld, () =>
                 {
                     if (session != null && session.Player == null && session.State != Network.Enum.SessionState.TerminationStarted)
-                        PlayerEnterWorld(session, character, loginRetryCount + 1);
+                        PlayerEnterWorld(session, character, loginRetryCount, marketRetryCount + 1);
                 });
                 marketRetry.EnqueueChain();
                 return;

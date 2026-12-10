@@ -772,19 +772,26 @@ namespace ACE.Server.Market
             NotBusyTag(l.SellerChar, $"listing:{l.Id}");
         }
 
-        private static bool ClaimAbandoned(MarketListing l, string state)
+        /// <summary>Accounts with a character online or still saving; built once per sweep.</summary>
+        private static HashSet<uint> LiveAccounts()
+        {
+            var set = PlayerManager.GetAllOnline().Select(AccountOf).ToHashSet();
+            foreach (var p in PlayerManager.GetAllOffline())
+                if (p.SaveInProgress) set.Add(p.Account?.AccountId ?? 0);
+            return set;
+        }
+
+        private static bool ClaimAbandoned(MarketListing l, string state, HashSet<uint> liveAccounts)
         {
             if (BusyWithTag($"claim:{l.Id}")) return false;
             var account = state == ListingState.Claiming ? l.BuyerAccount ?? 0 : l.SellerAccount;
-            if (account == 0) return false;
-            if (PlayerManager.GetAllOnline().Any(p => AccountOf(p) == account)) return false;
-            if (PlayerManager.GetAllOffline().Any(p => p.SaveInProgress && (p.Account?.AccountId ?? 0) == account)) return false;
+            if (account == 0 || liveAccounts == null || liveAccounts.Contains(account)) return false;
             log.Warn($"{Tag} listing {l.Id}: {state} was abandoned with the item still in escrow; putting it back to collect");
             return true;
         }
 
         /// <summary>A claim/return in flight whose row is no longer in escrow is delivered; a missing row is frozen for staff.</summary>
-        private static void ResolveClaimRow(MarketListing l, string state, bool startup)
+        private static void ResolveClaimRow(MarketListing l, string state, bool startup, Lazy<HashSet<uint>> liveAccounts = null)
         {
             var c = MarketDb.ReadItemContainer(l.ItemGuid);
             string to;
@@ -792,7 +799,7 @@ namespace ACE.Server.Market
             {
                 // still in escrow: the claim may be saving right now. At runtime it is abandoned only when no claim is
                 // running for it, and nobody on the claiming account is online or still saving (so no copy is in memory).
-                if (!startup && !ClaimAbandoned(l, state)) return;
+                if (!startup && !ClaimAbandoned(l, state, liveAccounts?.Value)) return;
                 to = state == ListingState.Claiming ? ListingState.Sold : ListingState.Expired;
             }
             else if (c == null && !MarketDb.ItemRowExists(l.ItemGuid))
@@ -857,9 +864,10 @@ namespace ACE.Server.Market
                     else if (PlayerManager.GetOnlinePlayer(l.SellerChar) == null && DateTime.UtcNow - l.CreatedAt > TimeSpan.FromMinutes(10))
                         ResolvePendingEscrow(l);
                 }
+                var live = new Lazy<HashSet<uint>>(LiveAccounts);
                 foreach (var state in new[] { ListingState.Claiming, ListingState.Returning })
                     foreach (var l in MarketDb.ListingsInState(state))
-                        ResolveClaimRow(l, state, startup: false);
+                        ResolveClaimRow(l, state, startup: false, live);
                 CheckBooksAndFreeze();
             }
             catch (Exception ex)
