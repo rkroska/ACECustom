@@ -196,3 +196,21 @@ Goal: items enter the market only in person, through a Market Broker NPC; everyt
   appraise-and-list from the pack. Online escrow save stays (one path: the broker).
 - Stash cap per account (market_max_stash_per_account, default 50) on top of the listing cap.
 - Open: broker spawn spots (start with one; easy to add more via landblock_instance SQL).
+
+## Exploit + usability review (Fable, 2026-12-10) - work list
+No player-triggered dupe found (buy tx, double claim, deposit/withdraw crash, web IDOR all checked safe).
+To do (status in brackets):
+1. [ ] Web buy stores the buyer's LOGIN NAME (User.Identity.Name) and shows it to the seller. Use a character name.
+2. [ ] Free transfer / RMT channel (0% tax, account-wide wallet). Policy is Caleb's; add a warning log on same-IP or
+   far-above-fair sales and `@marketadmin outliers`. Report to Caleb.
+3. [ ] Wash trades: pricing counts one sale per item_guid and per buyer/seller pair, needs >= 3 distinct sellers.
+4. [ ] Unclaimed purchases eat the seller's listing slots (Open includes sold/claiming). Count seller-owned only.
+5. [ ] Listing spam from throwaway accounts: market_min_level gate (live setting).
+6. [ ] No rate limit; search/history select snapshot_json. Per-account cooldown; drop snapshot from list queries.
+7. [ ] Refusal list separate from trade rules: broker give must apply the give path's own checks.
+8. [ ] Claim give-up after save failures leaves a live item: take it back out of the pack.
+9. [ ] Cancel refused while market_enabled=false: gate cancel on exits.
+10. moot with the broker (offline web listing removed).
+Usability: confirm/echo on list, help explains py/lum/ec, short price in buy hint (1.5b), "bank them first" hint,
+split "already listed / 25 open", say how long "still finishing" lasts, claim all stops at first full-pack error,
+login line "N sold, M waiting", search paging hint + unknown-subcommand message, clearer queued message.
