@@ -2452,7 +2452,7 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
             </form>
             {/* always mounted, both layouts: announces each new entry (a failed screenshot too) without re-reading the list */}
             <p role="status" aria-atomic="true" className="sr-only">
-              {sessionLogs.length > 0 ? sessionLogs[sessionLogs.length - 1].content : ''}
+              {sessionLogs.length > 0 ? `Entry ${sessionLogs.length}: ${sessionLogs[sessionLogs.length - 1].content}` : ''}
             </p>
             {sessionLogs.length > 0 && (
               <ol aria-label="Session history" className="max-h-40 overflow-y-auto flex flex-col gap-1 text-[11px] text-neutral-400 lg:hidden">
