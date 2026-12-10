@@ -91,10 +91,15 @@ Done and compiling (Release x64), tests passing (17 unit in MarketTests, 10 DB i
 - DB tests: ACE_MARKET_DB_TESTS=1 and ACE_CONFIG=<a Config.js>; they use scratch schema ace_market_test only.
 Known minors: per-account listing cap can be overrun by two simultaneous posts from an account with no wallet row (the
 FOR UPDATE on market_wallet takes no row lock then); claim reads the listing on the player thread (short DB read).
+- Ledgers: bank <-> wallet moves run under PyrealLedger.SrcMarket ("Market"), an internal source in EconomyLedger, so
+  they show as moves, not faucets or sinks. Supply snapshots still count banks only (so flow_net checks stay
+  consistent); money sitting in wallets and the tax pool is reported by @marketadmin books, not the economy page.
+  Currency items (pyreal notes, lum tokens, coins, keys) can't be listed: they trade through the wallet.
+- EconomyLedgerTests (29) fail in this worktree before and after the ledger edit (NRE in test Setup); check against
+  upstream master before the PR.
 Next, in order:
-1. EconomyLedger: count wallets + escrow as supply; deposits/withdrawals are transfers, not faucets/sinks.
-2. React pages in ACE.WebPortal/ClientApp (Browse, Listing, Sell, My market, Sold history) per mockup v4; read
+1. React pages in ACE.WebPortal/ClientApp (Browse, Listing, Sell, My market, Sold history) per mockup v4; read
    docs/MOD_WEB_PAGES.md first (portal page, not a mod).
-3. Roll-out request to Orchestrator for a local test on Schneenanigans (market_enabled true there only); in-game test of
+2. Roll-out request to Orchestrator for a local test on Schneenanigans (market_enabled true there only); in-game test of
    deposit, list, buy from a second account, claim, cancel, withdraw, and a crash mid-deposit.
 Claims: res hold tree/ACECustom-market (renew). Board item player-market stage build.

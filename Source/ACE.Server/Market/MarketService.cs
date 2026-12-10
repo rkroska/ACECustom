@@ -354,6 +354,8 @@ namespace ACE.Server.Market
         private static string Blocked(uint wcid, string quest)
         {
             if (!string.IsNullOrEmpty(quest)) return "Quest items can't be listed.";
+            // currencies trade through the wallet; as items they would vanish from the economy ledger's supply count
+            if (EconomyLedger.Currencies.Any(c => c.Items != null && c.Items.Contains(wcid))) return "Currency is traded through your market wallet, not listed.";
             return null;
         }
 

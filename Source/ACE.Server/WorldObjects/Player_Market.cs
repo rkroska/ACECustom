@@ -13,6 +13,7 @@ namespace ACE.Server.WorldObjects
         public bool MarketAdjustBank(MarketCurrency currency, long delta, long opId)
         {
             var prop = MarketCurrencies.BankProperty(currency);
+            using var ledgerScope = ACE.Server.Managers.PyrealLedger.Begin(ACE.Server.Managers.PyrealLedger.SrcMarket, delta < 0 ? "deposit" : "withdraw", "Market wallet", this);
             lock (balanceLock)
             {
                 if (ACE.Server.Managers.BankLock.IsLocked(this))
