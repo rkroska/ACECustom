@@ -89,8 +89,7 @@ Done and compiling (Release x64), tests passing (17 unit in MarketTests, 10 DB i
   POST buy, POST cancel/{id}. Deposits, withdrawals and claims stay in game.
 - Database/Updates/Shard/2026-12-08-00-Player-Market.sql (same as MarketDb.CreateSql; server also creates on start).
 - DB tests: ACE_MARKET_DB_TESTS=1 and ACE_CONFIG=<a Config.js>; they use scratch schema ace_market_test only.
-Known minors: per-account listing cap can be overrun by two simultaneous posts from an account with no wallet row (the
-FOR UPDATE on market_wallet takes no row lock then); claim reads the listing on the player thread (short DB read).
+Known minors: claim reads the listing on the player thread (short DB read).
 - Ledgers: bank <-> wallet moves run under PyrealLedger.SrcMarket ("Market"), an internal source in EconomyLedger, so
   they show as moves, not faucets or sinks. Supply snapshots still count banks only (so flow_net checks stay
   consistent); money sitting in wallets and the tax pool is reported by @marketadmin books, not the economy page.

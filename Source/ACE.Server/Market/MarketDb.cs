@@ -496,8 +496,10 @@ CREATE TABLE IF NOT EXISTS `market_tax` (
         {
             using var con = Open();
             using var tx = con.BeginTransaction();
-            // serialise per seller so two posts can't both slip under the cap
-            Scalar(con, tx, "SELECT COUNT(*) FROM market_wallet WHERE account_id=@a FOR UPDATE", ("@a", l.SellerAccount));
+            // serialise per seller so two posts can't both slip under the cap: make sure a row exists (an empty
+            // pyreal wallet changes no balance), then lock it; a range lock on no rows would not block a second post
+            Exec(con, tx, "INSERT IGNORE INTO market_wallet (account_id, currency) VALUES (@a, @c)", ("@a", l.SellerAccount), ("@c", (byte)MarketCurrency.Pyreals));
+            Scalar(con, tx, "SELECT free FROM market_wallet WHERE account_id=@a AND currency=@c FOR UPDATE", ("@a", l.SellerAccount), ("@c", (byte)MarketCurrency.Pyreals));
             var open = Convert.ToInt64(Scalar(con, tx, $"SELECT COUNT(*) FROM market_listing WHERE seller_account=@a AND state IN ({OpenList()})", ("@a", l.SellerAccount)));
             if (maxOpenPerAccount > 0 && open >= maxOpenPerAccount) { tx.Rollback(); return null; }
             try
