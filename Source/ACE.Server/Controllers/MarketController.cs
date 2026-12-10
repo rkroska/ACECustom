@@ -20,6 +20,8 @@ namespace ACE.Server.Web.Controllers
     public class MarketController : BaseController
     {
         // 409, not 503: the portal client treats any 503 as the whole portal being offline.
+        private IActionResult Busy() => StatusCode(409, new { message = "That character is busy in game. Try again in a moment." });
+
         private IActionResult Closed() => StatusCode(409, new { message = MarketService.Ready ? "The market is closed right now." : "The market is not available." });
 
         public sealed class ListingDto
@@ -207,8 +209,10 @@ namespace ACE.Server.Web.Controllers
             if (!MarketService.Ready) return Closed();
             var me = CurrentAccountId;
             if (me == null) return Unauthorized();
-            var items = await MarketService.CharacterItems(me.Value, charId);
-            if (items == null) return NotFound(new { message = "That character isn't on your account, or didn't answer." });
+            List<MarketService.ItemChoice> items;
+            try { items = await MarketService.CharacterItems(me.Value, charId); }
+            catch (TimeoutException) { return Busy(); }
+            if (items == null) return NotFound(new { message = "That character isn't on your account." });
             return Ok(items.OrderBy(i => i.Refusal != null).ThenBy(i => i.Name));
         }
 
@@ -219,7 +223,9 @@ namespace ACE.Server.Web.Controllers
             var me = CurrentAccountId;
             if (me == null) return Unauthorized();
             if (!TryCurrency(currency, out var c)) return BadRequest(new { message = "Unknown currency." });
-            var items = await MarketService.CharacterItems(me.Value, charId);
+            List<MarketService.ItemChoice> items;
+            try { items = await MarketService.CharacterItems(me.Value, charId); }
+            catch (TimeoutException) { return Busy(); }
             var item = items?.FirstOrDefault(i => i.Guid == itemGuid);
             if (item == null) return NotFound(new { message = "That item isn't on that character." });
             return Ok(MarketPricing.Suggest(item.Snapshot, c));

@@ -210,7 +210,24 @@ CREATE TABLE IF NOT EXISTS `market_tax` (
             if (!string.IsNullOrEmpty(ConnectionStringOverride))
                 return ConnectionStringOverride;
             var c = Common.ConfigManager.Config.MySql.Shard;
-            return $"server={c.Host};port={c.Port};user={c.Username};password={c.Password};database={c.Database};TreatTinyAsBoolean=False;SslMode=Disabled;AllowPublicKeyRetrieval=true;ApplicationName=ACEmulator-Market;MaximumPoolSize=20";
+            return BuildConnectionString(c.Host, c.Port, c.Username, c.Password, c.Database);
+        }
+
+        /// <summary>A builder quotes values, so a password with ';' or '=' stays one field.</summary>
+        public static string BuildConnectionString(string host, uint port, string user, string password, string database)
+        {
+            var b = Factory().CreateConnectionStringBuilder();
+            b["server"] = host;
+            b["port"] = port;
+            b["user"] = user;
+            b["password"] = password;
+            b["database"] = database;
+            b["TreatTinyAsBoolean"] = false;
+            b["SslMode"] = "Disabled";
+            b["AllowPublicKeyRetrieval"] = true;
+            b["ApplicationName"] = "ACEmulator-Market";
+            b["MaximumPoolSize"] = 20;
+            return b.ConnectionString;
         }
 
         private static DbConnection Open()

@@ -182,6 +182,17 @@ namespace ACE.Server.Market
             if (busy.TryGetValue(charId, out var cur) && cur.Token == token) cur.Tag = tag;
         }
 
+        /// <summary>Sweep: releases whichever character's gate waits for <paramref name="tag"/> (any character on the account may claim).</summary>
+        private static void NotBusyTagAnywhere(string tag)
+        {
+            foreach (var kv in busy)
+                if (kv.Value.Tag == tag)
+                    ((ICollection<KeyValuePair<uint, BusyEntry>>)busy).Remove(kv);
+        }
+
+        /// <summary>True while a live (not stale) action is waiting for <paramref name="tag"/>.</summary>
+        private static bool BusyWithTag(string tag) => busy.Values.Any(e => e.Tag == tag && DateTime.UtcNow - e.At < BusyStale);
+
         /// <summary>Sweep: releases the gate only if it is still waiting for <paramref name="tag"/>.</summary>
         private static void NotBusyTag(uint charId, string tag)
         {
@@ -307,7 +318,7 @@ namespace ACE.Server.Market
             {
                 Background("cancel withdraw", () => MarketDb.CancelOp(id, "bank refused the credit"));
                 NotBusy(p.Guid.Full, busyToken);
-                Say("Your bank refused that; the money stays in your wallet.");
+                Say("Your bank refused that; the money goes back to your market wallet shortly.");
                 return;
             }
 
@@ -761,6 +772,17 @@ namespace ACE.Server.Market
             NotBusyTag(l.SellerChar, $"listing:{l.Id}");
         }
 
+        private static bool ClaimAbandoned(MarketListing l, string state)
+        {
+            if (BusyWithTag($"claim:{l.Id}")) return false;
+            var account = state == ListingState.Claiming ? l.BuyerAccount ?? 0 : l.SellerAccount;
+            if (account == 0) return false;
+            if (PlayerManager.GetAllOnline().Any(p => AccountOf(p) == account)) return false;
+            if (PlayerManager.GetAllOffline().Any(p => p.SaveInProgress && (p.Account?.AccountId ?? 0) == account)) return false;
+            log.Warn($"{Tag} listing {l.Id}: {state} was abandoned with the item still in escrow; putting it back to collect");
+            return true;
+        }
+
         /// <summary>A claim/return in flight whose row is no longer in escrow is delivered; a missing row is frozen for staff.</summary>
         private static void ResolveClaimRow(MarketListing l, string state, bool startup)
         {
@@ -768,7 +790,9 @@ namespace ACE.Server.Market
             string to;
             if (c == EscrowGuid)
             {
-                if (!startup) return; // still in escrow: the claim may be saving right now
+                // still in escrow: the claim may be saving right now. At runtime it is abandoned only when no claim is
+                // running for it, and nobody on the claiming account is online or still saving (so no copy is in memory).
+                if (!startup && !ClaimAbandoned(l, state)) return;
                 to = state == ListingState.Claiming ? ListingState.Sold : ListingState.Expired;
             }
             else if (c == null && !MarketDb.ItemRowExists(l.ItemGuid))
@@ -780,8 +804,7 @@ namespace ACE.Server.Market
                 to = state == ListingState.Claiming ? ListingState.Claimed : ListingState.Returned;
             if (MarketDb.SetState(l.Id, state, to))
                 log.Info($"{Tag} listing {l.Id} {state} -> {to}");
-            var who = state == ListingState.Claiming ? l.BuyerChar : l.SellerChar;
-            if (who.HasValue) NotBusyTag(who.Value, $"claim:{l.Id}");
+            NotBusyTagAnywhere($"claim:{l.Id}");
         }
 
         /// <summary>Finishes or cancels a pending deposit / withdrawal from the saved character row.</summary>

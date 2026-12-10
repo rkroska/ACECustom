@@ -43,7 +43,8 @@ namespace ACE.Server.Market
 
         /// <summary>
         /// Every item a character holds (packs and worn), each with its refusal reason or null. Online characters are read
-        /// on their own thread; offline ones from their saved rows. Null when the character isn't on this account.
+        /// on their own thread; offline ones from their saved rows. Null when the character isn't on this account;
+        /// throws <see cref="TimeoutException"/> when an online character's thread doesn't answer in time.
         /// </summary>
         public static async Task<List<ItemChoice>> CharacterItems(uint account, uint charId)
         {
@@ -51,7 +52,7 @@ namespace ACE.Server.Market
             if (online != null)
             {
                 if (AccountOf(online) != account) return null;
-                return await OnPlayerThread(online, () =>
+                return await OnPlayerThread<List<ItemChoice>>(online, () =>
                 {
                     var list = new List<ItemChoice>();
                     var equipped = online.EquippedObjects.Keys.ToHashSet();
@@ -71,7 +72,7 @@ namespace ACE.Server.Market
                         });
                     }
                     return list;
-                }, null);
+                }, null) ?? throw new TimeoutException("character busy");
             }
 
             var offline = PlayerManager.GetOfflinePlayer(charId);

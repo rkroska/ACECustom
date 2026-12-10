@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AlertTriangle, Coins, Hammer } from 'lucide-react'
 import { api } from '../../services/api'
@@ -43,7 +43,7 @@ export function Sell({ status, closed }: { status: MarketStatus | null; closed: 
     setPick(null)
     setItems([])
     setItemErr(null)
-    if (charId == null) return
+    if (charId == null) { setLoadingItems(false); return }
     let stale = false
     setLoadingItems(true)
     api.get<ItemChoice[]>(`/api/market/characters/${charId}/items`)
@@ -167,9 +167,11 @@ export function Mine({ closed }: { closed: boolean }) {
   const [err, setErr] = useState<string | null>(null)
   const [msg, setMsg] = useState<Msg | null>(null)
 
+  const gen = useRef(0)
   const load = useCallback(() => {
-    api.get<WalletInfo>('/api/market/wallet').then(w => setWallet(w)).catch(e => setErr(errText(e, 'Could not load your wallet.')))
-    api.get<Listing[]>('/api/market/mine').then(m => setMine(m ?? [])).catch(e => setErr(errText(e, 'Could not load your listings.')))
+    const g = ++gen.current // only the newest refresh may update the page
+    api.get<WalletInfo>('/api/market/wallet').then(w => { if (g === gen.current) setWallet(w) }).catch(e => { if (g === gen.current) setErr(errText(e, 'Could not load your wallet.')) })
+    api.get<Listing[]>('/api/market/mine').then(m => { if (g === gen.current) setMine(m ?? []) }).catch(e => { if (g === gen.current) setErr(errText(e, 'Could not load your listings.')) })
   }, [])
   useEffect(load, [load])
 

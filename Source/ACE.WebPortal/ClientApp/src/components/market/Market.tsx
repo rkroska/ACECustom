@@ -96,7 +96,7 @@ function Browse() {
     api.get<{ total: number; items: Listing[] }>(`/api/market/search?${p}`, { signal: ctrl.signal })
       .then(r => { setRows(r?.items ?? []); setTotal(r?.total ?? 0) })
       .catch(e => { if (e?.name !== 'AbortError') { setErr(errText(e, 'Search failed.')); setRows([]); setTotal(0) } })
-      .finally(() => setLoading(false))
+      .finally(() => { if (!ctrl.signal.aborted) setLoading(false) })
     return () => ctrl.abort()
   }, [dq, itemType, tier, currency, dMax, sort, page])
 

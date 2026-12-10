@@ -320,9 +320,12 @@ namespace ACE.Server.Command.Handlers
                         ListingState.Frozen => "held by staff",
                         _ => l.State,
                     };
-                    sb.Append($"  #{l.Id} {Line(l)} - {what}\n");
+                    var line = $"  #{l.Id} {Line(l)} - {what}\n";
+                    // send whole rows in chunks so a long list never cuts off listing ids
+                    if (sb.Length + line.Length > 3500) { Say(session, sb.ToString()); sb.Clear(); }
+                    sb.Append(line);
                 }
-                Say(session, sb.ToString());
+                if (sb.Length > 0) Say(session, sb.ToString());
             });
         }
 

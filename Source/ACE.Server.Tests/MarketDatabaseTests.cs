@@ -67,8 +67,20 @@ namespace ACE.Server.Tests
         public void BooksBalance()
         {
             if (!ready) return;
-            foreach (var b in MarketDb.CheckBooks())
+            var books = MarketDb.CheckBooks();
+            CollectionAssert.AreEquivalent(Enum.GetValues<MarketCurrency>(), books.Select(b => b.Currency).ToArray(), "every currency is checked once");
+            foreach (var b in books)
                 Assert.IsTrue(b.Balanced, $"{b.Currency}: gap {b.Gap}, journal gap {b.JournalGap}");
+        }
+
+        [TestMethod]
+        public void ConnectionString_KeepsAPasswordWithDelimiters()
+        {
+            if (!ready) return;
+            var cs = MarketDb.BuildConnectionString("h", 3306, "u", "a;b=c'\"d", "db");
+            var b = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = cs };
+            Assert.AreEqual("a;b=c'\"d", b["password"]);
+            Assert.AreEqual("db", b["database"]);
         }
 
         private const uint Seller = 9001, Buyer = 9002;
