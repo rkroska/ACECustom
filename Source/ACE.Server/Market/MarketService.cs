@@ -522,7 +522,8 @@ namespace ACE.Server.Market
                             // in escrow now, so the listing must be open (same rule as the offline move)
                             var open = MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Active)
                                     || MarketDb.SetState(listingId, ListingState.Failed, ListingState.Active)
-                                    || MarketDb.GetListing(listingId)?.State == ListingState.Active;
+                                    || MarketDb.GetListing(listingId)?.State is string st
+                                       && st != ListingState.PendingEscrow && st != ListingState.Failed && st != ListingState.Frozen;
                             if (open)
                                 done(listingId, $"{item.Name} is listed for {MarketCurrencies.Format(r.Price, r.Currency)} (listing {listingId}).");
                             else
@@ -861,6 +862,8 @@ namespace ACE.Server.Market
             if (BusyWithTag($"claim:{l.Id}")) return false;
             var account = state == ListingState.Claiming ? l.BuyerAccount ?? 0 : l.SellerAccount;
             if (account == 0 || liveAccounts == null || liveAccounts.Contains(account)) return false;
+            // the set was built at the start of the sweep: look again now, so a login since then keeps the claim alone
+            if (BusyWithTag($"claim:{l.Id}") || PlayerManager.GetAllOnline().Any(p => AccountOf(p) == account)) return false;
             log.Warn($"{Tag} listing {l.Id}: {state} was abandoned with the item still in escrow; putting it back to collect");
             return true;
         }
