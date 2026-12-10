@@ -94,10 +94,35 @@ namespace ACE.Server.Market
             wo.Name = "Market Escrow";
             wo.Location = null;
             wo.ContainerId = wo.Guid.Full;
-            using var done = new ManualResetEventSlim(false);
+            // not disposed: a save that lands after the wait gives up still calls Set
+            var done = new ManualResetEventSlim(false);
             var ok = false;
-            wo.SaveBiotaToDatabase(true, r => { ok = r; done.Set(); });
-            if (!done.Wait(TimeSpan.FromSeconds(60)) || !ok)
+            var gaveUp = 0;
+            wo.SaveBiotaToDatabase(true, r =>
+            {
+                ok = r;
+                done.Set();
+                // late but saved: register it, so the next start uses this holder instead of making another
+                if (r && Volatile.Read(ref gaveUp) == 1)
+                {
+                    try
+                    {
+                        var kept = MarketDb.SetConfigIfAbsent(EscrowGuidKey, wo.Guid.Full.ToString());
+                        log.Warn($"{Tag} escrow holder 0x{wo.Guid.Full:X8} saved late; registered {kept}. Restart to open the market.");
+                    }
+                    catch (Exception ex) { log.Error($"{Tag} late escrow holder 0x{wo.Guid.Full:X8} could not be registered: {ex.Message}"); }
+                }
+            });
+            if (!done.Wait(TimeSpan.FromSeconds(60)))
+            {
+                Interlocked.Exchange(ref gaveUp, 1);
+                if (!done.IsSet)
+                {
+                    log.Error($"{Tag} escrow holder save is taking too long; the market stays closed this run");
+                    return 0;
+                }
+            }
+            if (!ok)
             {
                 log.Error($"{Tag} escrow holder save failed; the market stays closed");
                 return 0;
@@ -115,7 +140,8 @@ namespace ACE.Server.Market
         private static readonly Dictionary<uint, DateTime> loginsInFlight = new();
         private static readonly HashSet<uint> movesInFlight = new();
         private static readonly ConcurrentDictionary<long, byte> offlineMovesInFlight = new();
-        private static readonly TimeSpan StaleLogin = TimeSpan.FromMinutes(3);
+        // a login normally takes seconds; this only matters when one died before EndLogin ran
+        private static readonly TimeSpan StaleLogin = TimeSpan.FromSeconds(60);
 
         /// <summary>WorldManager.PlayerEnterWorld: false while the market is moving one of this character's items offline.</summary>
         public static bool TryBeginLogin(uint charId)

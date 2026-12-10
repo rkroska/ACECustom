@@ -11,25 +11,26 @@ using ACE.Server.Market;
 namespace ACE.Server.Tests
 {
     /// <summary>
-    /// Player market tables against a real MySQL server, in a SCRATCH schema (ace_market_test) on the server named in
-    /// Config.js. Never touches the shard schema itself. Each test starts from empty tables, and every test ends by
+    /// Player market tables against a real MySQL server, in a SCRATCH schema (ace_market_test_<process id>, dropped at the
+    /// end) on the server named in Config.js, so two runs at once never share tables. Never touches the shard schema itself. Each test starts from empty tables, and every test ends by
     /// checking that the books balance.
     ///
-    /// Runs only when ACE_MARKET_DB_TESTS=1 (otherwise Inconclusive).
+    /// Runs only when ACE_MARKET_DB_TESTS=1 (otherwise Inconclusive); with the flag set, a setup failure fails every test.
     /// </summary>
     [TestClass]
     [TestCategory("MarketDatabase")]
     [DoNotParallelize]
     public class MarketDatabaseTests
     {
-        private const string Schema = "ace_market_test";
-        private static bool ready;
+        private static readonly string Schema = $"ace_market_test_{Environment.ProcessId}";
+        private static bool opted, ready;
         private static string notReady = "set ACE_MARKET_DB_TESTS=1 to run the database-backed market tests";
 
         [ClassInitialize]
         public static void Setup(TestContext context)
         {
-            if (Environment.GetEnvironmentVariable("ACE_MARKET_DB_TESTS") != "1") return;
+            opted = Environment.GetEnvironmentVariable("ACE_MARKET_DB_TESTS") == "1";
+            if (!opted) return;
             try
             {
                 var here = Environment.CurrentDirectory;
@@ -42,22 +43,34 @@ namespace ACE.Server.Tests
                 if (config == null) { notReady = "no Config.js found (set ACE_CONFIG)"; return; }
                 ConfigManager.Initialize(config);
                 var c = ConfigManager.Config.MySql.Shard;
-                if (string.Equals(c.Database, Schema, StringComparison.OrdinalIgnoreCase)) { notReady = "Config.js already points at the scratch schema"; return; }
+                if (c.Database.StartsWith("ace_market_test", StringComparison.OrdinalIgnoreCase)) { notReady = "Config.js already points at a scratch schema"; return; }
 
                 // create the scratch schema through the shard connection, then point the market at it
-                MarketDb.ConnectionStringOverride = $"server={c.Host};port={c.Port};user={c.Username};password={c.Password};database={c.Database};TreatTinyAsBoolean=False;SslMode=Disabled;AllowPublicKeyRetrieval=true";
+                MarketDb.ConnectionStringOverride = MarketDb.BuildConnectionString(c.Host, c.Port, c.Username, c.Password, c.Database);
                 MarketDb.RunRawForTests($"CREATE DATABASE IF NOT EXISTS `{Schema}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
-                MarketDb.ConnectionStringOverride = $"server={c.Host};port={c.Port};user={c.Username};password={c.Password};database={Schema};TreatTinyAsBoolean=False;SslMode=Disabled;AllowPublicKeyRetrieval=true";
+                MarketDb.ConnectionStringOverride = MarketDb.BuildConnectionString(c.Host, c.Port, c.Username, c.Password, Schema);
                 MarketDb.ResetSchemaFlag();
                 ready = true;
             }
             catch (Exception ex) { notReady = "setup failed: " + ex.Message; }
         }
 
+        [ClassCleanup]
+        public static void DropSchema()
+        {
+            if (!ready) return;
+            try { MarketDb.RunRawForTests($"DROP DATABASE IF EXISTS `{Schema}`"); }
+            catch (Exception ex) { Console.WriteLine($"could not drop {Schema}: {ex.Message}"); }
+        }
+
         [TestInitialize]
         public void Clean()
         {
-            if (!ready) Assert.Inconclusive(notReady);
+            if (!ready)
+            {
+                if (opted) Assert.Fail(notReady); // asked for the database tests: a broken setup must not look like a pass
+                Assert.Inconclusive(notReady);
+            }
             foreach (var t in new[] { "market_journal", "market_listing", "market_wallet_op", "market_wallet", "market_tax", "market_config" })
                 MarketDb.RunRawForTests($"DROP TABLE IF EXISTS `{t}`");
             MarketDb.ResetSchemaFlag();
