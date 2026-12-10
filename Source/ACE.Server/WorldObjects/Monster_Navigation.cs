@@ -152,6 +152,8 @@ namespace ACE.Server.WorldObjects
                 TurnTo(AttackTarget);
             else
                 MoveTo(AttackTarget, RunRate);
+            if (!turnTo)
+                runClosest = float.MaxValue;    // a new run: StopCirclingRun measures its closest approach afresh
             if (!turnTo && circleWatchStart > 0)
                 circleRunOrders++;      // circling watch: run orders given while close to the target
 
@@ -550,8 +552,9 @@ namespace ACE.Server.WorldObjects
         // standstill turns in place first and then runs straight (MoveToManager.MoveToObject_Internal), so stopping the run
         // is enough: the next StartTurn turns the monster in place (TurnsInPlace when in reach) or starts a fresh run.
 
-        /// <summary>Within this distance of its target a running melee monster is watched for circling.</summary>
-        private const float CirclingRange = 10.0f;
+        /// <summary>Within this distance of its target a running melee monster is watched for circling. Circles seen in
+        /// testing were 25 m across (12.5 m radius) and touched the target once a lap, so this covers the far side too.</summary>
+        private const float CirclingRange = 30.0f;
 
         /// <summary>Degrees off its target a running monster may point before it counts as coming round.</summary>
         private const float CirclingAngle = 45.0f;
@@ -563,9 +566,20 @@ namespace ACE.Server.WorldObjects
         /// <summary>When the running monster first pointed more than CirclingAngle off its close target (0 = it is not).</summary>
         private double circlingSince;
 
+        /// <summary>A run that has brought the monster within this distance of its target has reached it ...</summary>
+        private const float OvershootNear = 4.0f;
+
+        /// <summary>... so if the same run then takes it this much further away again, it overshot and is going round.</summary>
+        private const float OvershootGap = 5.0f;
+
+        /// <summary>Closest the monster has been to its target during the current run (MaxValue = no run, or not yet measured).</summary>
+        private float runClosest = float.MaxValue;
+
         /// <summary>
         /// Stops a melee run-in that cannot come round to its target. True when it stopped one this tick:
         ///   - within weapon reach but not facing the target: at once (it only needs to turn to swing);
+        ///   - overshot: the run brought it within OvershootNear of the target and has since taken it OvershootGap further
+        ///     away (a run toward a target only moves away from it when it has gone past and is coming round);
         ///   - within CirclingRange and pointing more than CirclingAngle off the target for CirclingSeconds: a fresh run
         ///     from a standstill turns to face the target first, then runs straight at it.
         /// Off with monster_melee_turn_in_reach FALSE. Called from Monster_Tick before the move / attack decision.
@@ -576,10 +590,19 @@ namespace ACE.Server.WorldObjects
                 || !ServerConfig.monster_melee_turn_in_reach.Value)
             {
                 circlingSince = 0;
+                runClosest = float.MaxValue;
                 return false;
             }
 
             if (MeleeInReach(targetDist) && !IsFacing(AttackTarget))
+            {
+                HaltCirclingRun();
+                return true;
+            }
+
+            if (targetDist < runClosest)
+                runClosest = targetDist;
+            if (runClosest <= OvershootNear && targetDist >= runClosest + OvershootGap)
             {
                 HaltCirclingRun();
                 return true;
@@ -609,14 +632,16 @@ namespace ACE.Server.WorldObjects
         private void HaltCirclingRun()
         {
             circlingSince = 0;
+            runClosest = float.MaxValue;
             ZcHaltMove(broadcast: true);
             InvalidateDistanceCache();
         }
 
         // -- circling watch (monster_circling_log, 2026-12-09) ---------------------------------------------------------
 
-        /// <summary>Within this distance of its target a melee monster is expected to be attacking.</summary>
-        private const float CircleWatchRange = 8.0f;
+        /// <summary>Within this distance of its target a melee monster is expected to be attacking (wide enough for a
+        /// 25 m circle that touches the target once a lap).</summary>
+        private const float CircleWatchRange = 25.0f;
 
         /// <summary>Seconds within CircleWatchRange without an attack before the monster is logged.</summary>
         private const double CircleWatchSeconds = 10.0;
