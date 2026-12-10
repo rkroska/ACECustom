@@ -1,0 +1,344 @@
+import { useEffect, useMemo, useState } from 'react'
+import { AlertTriangle, Dices, Lock, RotateCcw, Skull, Undo2 } from 'lucide-react'
+
+// "Try it": the Salvage Bag sandbox. The server rolls a real T11+ item and runs the game's own bag code on it
+// (/api/t11-guide/bags, TierGuideController.BagSandbox.cs), so every check, roll and message here is what the game does.
+// The page keeps only tokens: each use returns a new one, and undo goes back to an earlier one.
+
+type Role = 'key' | 'filler' | 'bane' | 'fixed' | 'built-in'
+
+interface BagInfo { wcid: number; name: string; what: string }
+interface Options {
+  tiers: { tier: number; bags: BagInfo[] }[]
+  kinds: { kind: string; label: string }[]
+  species: { id: number; name: string }[]
+}
+interface Prop {
+  key: number | null
+  text: string
+  role: Role
+  grade: number | null
+  locked: boolean
+  removable: boolean
+  rerollable: boolean
+  counts: boolean
+}
+interface BagCheck { wcid: number; refusal: string | null; prompt: string | null }
+interface Item {
+  token: string
+  name: string
+  tier: number
+  weapon: boolean
+  count: number
+  cap: number | null
+  stepCount: number
+  tainted: boolean
+  damageType: string | null
+  weaponGrade: string | null
+  slayer: string | null
+  properties: Prop[]
+  bags: BagCheck[]
+}
+interface UseResult { used: boolean; bag: string; refusal?: string; prompt?: string; result?: string; item: Item }
+
+/** One step of the history: the item after it, and what happened. */
+interface Step { item: Item; bag?: string; result?: string }
+
+const ROLE: Record<Role, { label: string; cls: string; tip: string }> = {
+  key: { label: 'Key', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/40', tip: 'Only a drop or its own bag puts it on, and the common bags never take it off. Reroll bags can still change its value.' },
+  filler: { label: 'Filler', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/40', tip: 'The common bags add, remove and replace these.' },
+  bane: { label: 'Jinx', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/40', tip: 'Works against you. A bag that adds a property can land one; the common bags can remove it.' },
+  fixed: { label: 'Fixed', cls: 'bg-neutral-500/15 text-neutral-300 border-neutral-500/40', tip: 'Counts toward the item\'s limit, but no bag adds, removes or rerolls it.' },
+  'built-in': { label: 'Built-in', cls: 'bg-neutral-800 text-neutral-400 border-neutral-700', tip: 'Always on this kind of item. Uses no slot and no bag touches it.' },
+}
+
+async function call<T>(url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, body === undefined ? undefined : {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  })
+  let json: unknown = null
+  try { json = await res.json() } catch { /* no body */ }
+  if (!res.ok) {
+    const msg = (json as { error?: string } | null)?.error
+    throw new Error(msg ?? `The server answered ${res.status}.`)
+  }
+  return json as T
+}
+
+/** The step's changes against the item before it: keys added, keys gone (with their old text), keys whose text changed. */
+function diff(before: Item | undefined, after: Item) {
+  const added = new Set<string>()
+  const changed = new Set<string>()
+  const removed: Prop[] = []
+  if (!before) return { added, changed, removed }
+  const id = (p: Prop) => `${p.key ?? p.text}`
+  const old = new Map(before.properties.map(p => [id(p), p]))
+  const now = new Set(after.properties.map(id))
+  for (const p of after.properties) {
+    const o = old.get(id(p))
+    if (!o) added.add(id(p))
+    else if (o.text !== p.text || o.locked !== p.locked) changed.add(id(p))
+  }
+  for (const p of before.properties) if (!now.has(id(p))) removed.push(p)
+  return { added, changed, removed }
+}
+
+export default function BagSandbox({ tier }: { tier: number }) {
+  const [options, setOptions] = useState<Options | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [kind, setKind] = useState('melee')
+  const [steps, setSteps] = useState<Step[]>([])
+  const [busy, setBusy] = useState(false)
+  const [picked, setPicked] = useState<number | null>(null)
+  const [species, setSpecies] = useState<number | null>(null)
+  const [notice, setNotice] = useState<{ bag: string; refusal: string } | null>(null)
+
+  useEffect(() => {
+    call<Options>('/api/t11-guide/bags').then(setOptions).catch(e => setError(e instanceof Error ? e.message : String(e)))
+  }, [])
+
+  const tierBags = options?.tiers.find(t => t.tier === tier)?.bags ?? []
+  const item = steps.length > 0 ? steps[steps.length - 1].item : null
+  const changes = useMemo(() => item ? diff(steps[steps.length - 2]?.item, item) : null, [steps, item])
+
+  // a new tier: the old item belongs to the old tier
+  useEffect(() => { setSteps([]); setPicked(null); setNotice(null) }, [tier])
+
+  const roll = async () => {
+    setBusy(true); setError(null); setNotice(null); setPicked(null)
+    try {
+      const it = await call<Item>('/api/t11-guide/bags/item', { tier, kind })
+      setSteps([{ item: it }])
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
+
+  const use = async (wcid: number) => {
+    if (!item) return
+    setBusy(true); setError(null); setNotice(null)
+    try {
+      const r = await call<UseResult>('/api/t11-guide/bags/use', { token: item.token, bag: wcid, species: species ?? undefined })
+      if (r.used) {
+        setSteps(s => [...s, { item: r.item, bag: r.bag, result: r.result }])
+        setPicked(null)
+      } else {
+        setNotice({ bag: r.bag, refusal: r.refusal ?? 'The bag would not work.' })
+      }
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
+    finally { setBusy(false) }
+  }
+
+  if (error && !options) {
+    return <ErrorLine text={`The sandbox couldn't load (${error}).`} />
+  }
+  if (!options) return <div className="text-sm text-neutral-500">Loading the sandbox...</div>
+  if (tierBags.length === 0) return <p className="text-sm text-neutral-400">No salvage bags drop in T{tier} right now, so there is nothing to try here.</p>
+
+  const pickedBag = tierBags.find(b => b.wcid === picked) ?? null
+  const pickedCheck = item?.bags.find(b => b.wcid === picked) ?? null
+  const isVengeance = pickedBag?.name === 'Bag of Vengeance'
+
+  return (
+    <div className="space-y-4">
+      <p className="text-[14px] text-neutral-300 leading-relaxed">
+        Roll a T{tier} item and use bags on it, one at a time, to see what each one does. The item is made by the same code as a real drop
+        and every bag runs the game's own rules and rolls, so what happens here is what can happen in game. Nothing here touches your characters.
+      </p>
+
+      <div className="flex flex-wrap items-center gap-2">
+        {options.kinds.map(k => (
+          <button key={k.kind} type="button" onClick={() => setKind(k.kind)}
+            className={`px-3 py-1.5 rounded-lg text-[13px] font-bold border transition-colors ${kind === k.kind
+              ? 'bg-violet-500/20 border-violet-500/50 text-white' : 'border-neutral-800 text-neutral-400 hover:text-neutral-200'}`}>
+            {k.label}
+          </button>
+        ))}
+        <button type="button" onClick={roll} disabled={busy}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-black bg-amber-500/20 border border-amber-500/50 text-amber-200 hover:bg-amber-500/30 disabled:opacity-50">
+          <Dices className="w-4 h-4" /> {item ? 'New item' : 'Roll an item'}
+        </button>
+      </div>
+
+      {error && <ErrorLine text={error} />}
+
+      {item && changes && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          <div className="space-y-3">
+            <ItemCard item={item} changes={changes} />
+            <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={busy || steps.length < 2} onClick={() => { setSteps(s => s.slice(0, -1)); setNotice(null) }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-bold border border-neutral-700 text-neutral-300 hover:text-white disabled:opacity-40">
+                <Undo2 className="w-4 h-4" /> Undo
+              </button>
+              <button type="button" disabled={busy || steps.length < 2} onClick={() => { setSteps(s => s.slice(0, 1)); setNotice(null) }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-bold border border-neutral-700 text-neutral-300 hover:text-white disabled:opacity-40">
+                <RotateCcw className="w-4 h-4" /> Start over
+              </button>
+            </div>
+            <History steps={steps} />
+          </div>
+
+          <div className="space-y-3">
+            <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">Pick a bag</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {tierBags.map(b => {
+                const check = item.bags.find(c => c.wcid === b.wcid)
+                const blocked = !!check?.refusal
+                return (
+                  <button key={b.wcid} type="button" onClick={() => { setPicked(b.wcid); setNotice(null) }}
+                    className={`text-left px-3 py-2 rounded-xl border transition-colors ${picked === b.wcid
+                      ? 'border-violet-500/70 bg-violet-500/15' : 'border-neutral-800 bg-neutral-950/40 hover:border-neutral-600'} ${blocked ? 'opacity-55' : ''}`}>
+                    <div className="text-[13px] font-bold text-white">{b.name}</div>
+                    <div className="text-[11px] text-neutral-500">{blocked ? "Won't work on this item" : 'Can be used'}</div>
+                  </button>
+                )
+              })}
+            </div>
+
+            {pickedBag && (
+              <div className="rounded-xl border border-violet-500/40 bg-neutral-950/60 p-3 space-y-2 text-[13px]">
+                <div className="font-black text-white">{pickedBag.name}</div>
+                {pickedBag.what && <p className="text-neutral-300">{pickedBag.what}</p>}
+                {isVengeance && (
+                  <label className="block text-neutral-400">
+                    The monster type that dropped it:{' '}
+                    <select value={species ?? ''} onChange={e => setSpecies(e.target.value ? Number(e.target.value) : null)}
+                      className="mt-1 w-full sm:w-auto bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1 text-neutral-200">
+                      <option value="">Choose one</option>
+                      {options.species.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                    </select>
+                  </label>
+                )}
+                {pickedCheck?.refusal ? (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-200">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-rose-300/80">In game you'd see</div>
+                    {pickedCheck.refusal}
+                    <div className="mt-1 text-[12px] text-rose-200/70">The bag is not used up when it refuses.</div>
+                  </div>
+                ) : pickedCheck?.prompt && !isVengeance ? (
+                  <div className="rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-neutral-200 whitespace-pre-line">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">The game asks</div>
+                    {pickedCheck.prompt}
+                  </div>
+                ) : null}
+                {notice && notice.bag === pickedBag.name && (
+                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-200">{notice.refusal}</div>
+                )}
+                <button type="button" disabled={busy || !!pickedCheck?.refusal || (isVengeance && species == null)} onClick={() => use(pickedBag.wcid)}
+                  className="w-full sm:w-auto px-4 py-2 rounded-lg font-black bg-violet-500/30 border border-violet-500/60 text-white hover:bg-violet-500/40 disabled:opacity-40">
+                  {busy ? 'Using...' : isVengeance && species == null ? 'Choose a monster type first' : 'Use the bag'}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      <Legend />
+    </div>
+  )
+}
+
+function ErrorLine({ text }: { text: string }) {
+  return (
+    <div className="flex items-center gap-2 text-sm text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-4 py-3">
+      <AlertTriangle className="w-4 h-4 shrink-0" /> {text}
+    </div>
+  )
+}
+
+function ItemCard({ item, changes }: { item: Item; changes: ReturnType<typeof diff> }) {
+  const id = (p: Prop) => `${p.key ?? p.text}`
+  const full = item.cap != null && item.count >= item.cap
+  return (
+    <div className={`rounded-xl border p-3 space-y-2 ${item.tainted ? 'border-rose-500/50 bg-rose-950/20' : 'border-neutral-700 bg-neutral-950/60'}`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <div className="font-black text-white text-[15px]">{item.name}</div>
+        <div className="text-[12px] text-neutral-400">T{item.tier}</div>
+      </div>
+      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-neutral-400">
+        <span>Properties: <b className={full ? 'text-amber-300' : 'text-neutral-100'}>{item.count}{item.cap != null && ` of ${item.cap}`}</b>{full && ' (full)'}</span>
+        {item.damageType && <span>Damage: <b className="text-neutral-100">{item.damageType}</b></span>}
+        {item.weaponGrade && <span>Weapon Grade: <b className="text-neutral-100">{item.weaponGrade}</b></span>}
+        {item.slayer && <span>Slayer: <b className="text-neutral-100">{item.slayer}</b></span>}
+      </div>
+      {item.tainted && (
+        <div className="flex items-center gap-1.5 text-[12px] font-bold text-rose-300"><Skull className="w-4 h-4" /> Tainted: no bag works on it any more.</div>
+      )}
+      <ul className="space-y-1">
+        {item.properties.map(p => {
+          const k = id(p)
+          const mark = changes.added.has(k) ? 'ring-1 ring-emerald-500/60 bg-emerald-500/10' : changes.changed.has(k) ? 'ring-1 ring-amber-500/60 bg-amber-500/10' : ''
+          return (
+            <li key={k} className={`flex items-start gap-2 rounded-lg px-2 py-1 ${mark}`}>
+              <RoleBadge role={p.role} />
+              <div className="min-w-0 flex-1">
+                <div className="text-[13px] text-neutral-100 break-words">
+                  {p.locked && <Lock className="inline w-3.5 h-3.5 mr-1 text-amber-300 -mt-0.5" aria-label="Locked" />}
+                  {p.text}
+                  {changes.added.has(k) && <span className="ml-1.5 text-[11px] font-bold text-emerald-300">new</span>}
+                  {changes.changed.has(k) && <span className="ml-1.5 text-[11px] font-bold text-amber-300">changed</span>}
+                </div>
+                {p.grade != null && <GradeBar grade={p.grade} />}
+              </div>
+            </li>
+          )
+        })}
+        {changes.removed.map(p => (
+          <li key={`gone-${id(p)}`} className="flex items-start gap-2 rounded-lg px-2 py-1 ring-1 ring-rose-500/40 bg-rose-500/5">
+            <RoleBadge role={p.role} />
+            <div className="text-[13px] text-neutral-500 line-through break-words">{p.text}</div>
+            <span className="text-[11px] font-bold text-rose-300 no-underline">removed</span>
+          </li>
+        ))}
+        {item.properties.length === 0 && changes.removed.length === 0 && <li className="text-[13px] text-neutral-500">No properties.</li>}
+      </ul>
+    </div>
+  )
+}
+
+function RoleBadge({ role }: { role: Role }) {
+  const r = ROLE[role]
+  return <span title={r.tip} className={`shrink-0 mt-0.5 px-1.5 py-px rounded border text-[10px] font-black uppercase tracking-wider ${r.cls}`}>{r.label}</span>
+}
+
+/** Where the roll sits in its range at this tier: low end to high end, and past the end after a Bag of Madness. */
+function GradeBar({ grade }: { grade: number }) {
+  const over = grade > 1000
+  const w = Math.min(100, grade / 10)
+  return (
+    <div className="mt-0.5 flex items-center gap-2" title={over ? 'Past the top of its range (Bag of Madness)' : 'Where this roll sits in its range'}>
+      <div className="h-1.5 flex-1 max-w-[160px] rounded-full bg-neutral-800 overflow-hidden">
+        <div className={`h-full ${over ? 'bg-fuchsia-400' : 'bg-sky-400/80'}`} style={{ width: `${w}%` }} />
+      </div>
+      <span className={`text-[10px] ${over ? 'text-fuchsia-300 font-bold' : 'text-neutral-500'}`}>{over ? 'over max' : grade >= 667 ? 'high roll' : grade >= 334 ? 'mid roll' : 'low roll'}</span>
+    </div>
+  )
+}
+
+function History({ steps }: { steps: Step[] }) {
+  if (steps.length < 2) return <p className="text-[12px] text-neutral-500">Pick a bag to start. Each use is listed here.</p>
+  return (
+    <ol className="space-y-1.5 text-[12px]">
+      {steps.slice(1).map((s, i) => (
+        <li key={i} className="rounded-lg border border-neutral-800 bg-neutral-950/40 px-3 py-1.5">
+          <span className="font-bold text-neutral-400">{i + 1}. </span>
+          <span className="text-neutral-200">{s.result ?? s.bag}</span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function Legend() {
+  return (
+    <div className="rounded-xl border border-neutral-800 bg-neutral-950/40 p-3 space-y-1.5 text-[12px] text-neutral-400">
+      <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">Reading the item</div>
+      {(Object.keys(ROLE) as Role[]).map(r => (
+        <div key={r} className="flex items-start gap-2"><RoleBadge role={r} /><span>{ROLE[r].tip}</span></div>
+      ))}
+      <div className="flex items-start gap-2"><Lock className="w-3.5 h-3.5 mt-0.5 text-amber-300 shrink-0" /><span>Locked by a Bag of Locking: other bags skip it. One lock per item.</span></div>
+      <div>"Properties: X of Y" is the count the game shows when you appraise the item; Y is the tier's limit.</div>
+    </div>
+  )
+}
