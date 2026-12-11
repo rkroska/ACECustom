@@ -330,14 +330,10 @@ def dropped_report():
 
 
 def build_exit():
-    weenie_header(EXIT_PORTAL, RETAIL_PORTAL_TEMPLATE, 'tiered-colosseum-exit',
-                  f'Tier exit portal (clone of {RETAIL_PORTAL_TEMPLATE} without positions, level / quest / gate properties)')
-    clone_props(EXIT_PORTAL, RETAIL_PORTAL_TEMPLATE, drop=PORTAL_DROP)
-    emit(f"UPDATE `weenie_properties_string` SET `value` = 'Tou Tou' WHERE `object_Id` = {EXIT_PORTAL} AND `type` = 1;")
+    # removed (owner 2026-12-07): tier lobbies have no exit portal. Only the DELETE stays, so a re-run clears an old one
+    emit('-- Tier exit portal 78780803 was removed (owner 2026-12-07): tier lobbies have no exit portal, players recall out')
+    emit(f'DELETE FROM `weenie` WHERE `class_Id` = {EXIT_PORTAL};')
     emit()
-    # 4 m from the entry portal spot (owner 2026-12-07: 0xF659000B 24.337 58.027), facing away so nobody walks back in.
-    # variation NULL: Portal.ActOnUse fills in the player's tier for this wcid
-    emit_position(EXIT_PORTAL, 0xF659000B, 25.897, 54.343, 19.555, -0.198904, 0.0, 0.0, 0.980019, None)
 
 
 def build_entries():
@@ -398,14 +394,13 @@ def main():
 --                 emote sets (reachable by closure), plus a Use set that runs AwardTieredDungeonPay (EmoteType 160)
 --   {TICKET}  tiered-colosseum-ticket       "Tiered Colosseum Ticket": clone of Colosseum Ticket {RETAIL_TICKET}
 --   {SELLER}  tiered-colosseum-ticket-seller "Tiered Colosseum Ticket Seller": clone of {RETAIL_SELLER}, new emotes (100 x Trade Note {TRADE_NOTE_250K} -> 1 ticket)
---   {EXIT_PORTAL}  tiered-colosseum-exit        "Tou Tou": exit portal to cell 0xF659000B (variation filled in by the server: the tier of the copy the player leaves)
 --   {ENTRY_PORTAL[11]}..{ENTRY_PORTAL[15]}  tiered-colosseum-entry-t11 .. -t15  "T11 Colosseum" .. "T15 Colosseum": entry portals, variation = tier,
 --                 gates: creature augs >= {MIN_WIELD_CREATURE[11]}..{MIN_WIELD_CREATURE[15]}, item augs >= {MIN_WIELD_AUGS[11]}..{MIN_WIELD_AUGS[15]} (T11..T15)
 --   quest rows: {', '.join(n for n, *_ in QUESTS)}
 --
 -- NOT DONE HERE: the entry portals are NOT placed in the world (no landblock_instance rows). The owner
--- places them once a home is chosen. The seller, Arbitrator
--- and exit portal are placed at run time by TieredDungeonRegistry (WcidSwaps / LobbyExtraRows).
+-- places them once a home is chosen. The seller and Arbitrator
+-- are placed at run time by TieredDungeonRegistry (WcidSwaps).
 --
 -- Cloning is INSERT ... SELECT from the retail rows, so run this file against a world database that still holds
 -- the retail weenies {RETAIL_ARBITRATOR}, {RETAIL_TICKET}, {RETAIL_SELLER}, {RETAIL_PORTAL_TEMPLATE}. Emote quest / event names are copied verbatim:

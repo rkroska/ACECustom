@@ -29,9 +29,6 @@ namespace ACE.Server.Managers.TieredDungeons
         /// <summary>Retail wcid -> tier-only wcid, applied to the rows of a tier copy.</summary>
         public Dictionary<uint, uint> WcidSwaps = new();
 
-        /// <summary>Extra rows a tier copy of the lobby gets (the tier exit portal). Positions are absolute.</summary>
-        public List<LandblockInstance> LobbyExtraRows = new();
-
         /// <summary>World events the dungeon runs on. A tier copy gets its own tagged copy of each.</summary>
         public List<string> EventNames = new();
 
@@ -72,7 +69,6 @@ namespace ACE.Server.Managers.TieredDungeons
         public const uint TierArbitratorWcid = 78780800;
         public const uint TierTicketWcid = 78780801;
         public const uint TierTicketSellerWcid = 78780802;
-        public const uint TierExitPortalWcid = 78780803;
 
         /// <summary>Per-player room credits of the current run (bit N-1 = room N). Tagged per tier like every other flag.</summary>
         public const string RoomCreditQuest = "TieredColoRooms";
@@ -122,15 +118,6 @@ namespace ACE.Server.Managers.TieredDungeons
 
             d.WcidSwaps[34441] = TierArbitratorWcid;
             d.WcidSwaps[34442] = TierTicketSellerWcid;
-
-            // tier exit, beside the retail arrival point (0x00AF0118 40, -13.2, 0)
-            d.LobbyExtraRows.Add(new LandblockInstance
-            {
-                WeenieClassId = TierExitPortalWcid,
-                ObjCellId = 0x00AF0118,
-                OriginX = 40f, OriginY = -6f, OriginZ = 0.005f,
-                AnglesW = 1f, AnglesX = 0f, AnglesY = 0f, AnglesZ = 0f,
-            });
 
             foreach (var arena in new[] { "One", "Two", "Three", "Four", "Five" })
             {
@@ -411,7 +398,7 @@ namespace ACE.Server.Managers.TieredDungeons
             foreach (var row in kept)
                 guidMap[row.Guid] = newGuid();
 
-            var clones = new List<LandblockInstance>(kept.Count + dungeon.LobbyExtraRows.Count);
+            var clones = new List<LandblockInstance>(kept.Count);
             foreach (var row in kept)
             {
                 var clone = CloneRow(row, guidMap[row.Guid], dungeon.WcidSwaps.TryGetValue(row.WeenieClassId, out var swap) ? swap : row.WeenieClassId);
@@ -424,14 +411,6 @@ namespace ACE.Server.Managers.TieredDungeons
                 }
                 clones.Add(clone);
             }
-
-            if (landblock == dungeon.Lobby)
-                foreach (var extra in dungeon.LobbyExtraRows)
-                {
-                    var clone = CloneRow(extra, newGuid(), extra.WeenieClassId);
-                    clone.Landblock = landblock;
-                    clones.Add(clone);
-                }
 
             return clones;
         }

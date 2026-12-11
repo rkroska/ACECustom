@@ -1,6 +1,6 @@
 # Player Tools: the portal page for calculators, planners and guides
 
-The web portal has a **Player Tools** page at `#/tools`, listed in the menu under **Pet Guide**. It shows a card for
+The web portal has a **Player Tools** page at `#/tools`, listed in the menu under **Tools**. It shows a card for
 each tool, with search and a filter for each heading. Anyone can open it, including guests who are not signed in;
 each login sees only the tools meant for it.
 
@@ -18,7 +18,7 @@ The source of truth is [PlayerTools.cs](../Source/ACE.Server/Web/PlayerTools.cs)
 
 ## Managing the tools
 
-**Admin Tools > Server Management > Manage Player Tools** (`#/tools/manage`, or **Manage tools** on the Player Tools
+**Staff Tools > Website > Manage Player Tools** (`#/tools/manage`, or **Manage tools** on the Player Tools
 page). It is open to Admin accounts by default; **Portal Security** can open it to another level.
 
 - **Add a tool**: give it a title and an id. The id is its address (`#/tools/<id>`): lower case letters, digits and

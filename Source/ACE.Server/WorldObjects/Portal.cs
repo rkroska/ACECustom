@@ -453,14 +453,6 @@ namespace ACE.Server.WorldObjects
                 }
             }
 
-            // tiered dungeons: the tier exit portal leaves the dungeon but stays on the player's tier layer (one weenie serves every tier)
-            if (WeenieClassId == ACE.Server.Managers.TieredDungeons.TieredDungeonRegistry.TierExitPortalWcid && !portalDest.Variation.HasValue
-                && ACE.Server.Managers.TieredDungeons.TieredDungeonRegistry.TierAt(player.Location) > 0)
-            {
-                portalDest.Variation = player.Location.Variation;
-                portalDest.LandblockId = new LandblockId(portalDest.LandblockId.Raw, portalDest.Variation);
-            }
-
             // Room Assign portal (2026-09-16): straight into a room (their own first), reserved, or REFUSED - the player
             // stays where they are and the use is given back. A summoned gateway resolves to its original portal. The room
             // landing is already corrected by AdjustDungeon.

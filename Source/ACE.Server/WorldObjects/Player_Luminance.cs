@@ -138,6 +138,10 @@ namespace ACE.Server.WorldObjects
             using (EconomyLedger.BeginLuminance(xpType))
                 BankedLuminance += amount;
 
+            // the player's own luminance per hour (portal dashboard): only what was just banked from a kill or a fellow's kill
+            if (xpType == XpType.Kill || xpType == XpType.Fellowship)
+                ACE.Server.Managers.ZoneControl.LumRateTracker.Record(Guid.Full, amount);
+
             if (xpType == XpType.Quest || xpType == XpType.Kill)
                 Session.Network.EnqueueSend(new GameMessageSystemChat($"You've banked {amount:N0} Luminance.", ChatMessageType.Broadcast));
 

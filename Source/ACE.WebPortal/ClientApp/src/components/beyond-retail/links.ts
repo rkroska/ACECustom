@@ -10,7 +10,7 @@ export const SERVER_LINKS = {
   /** Discord invite, e.g. https://discord.gg/xxxx */
   discordUrl: 'https://discord.gg/hXqeXuX472',
   /** A page that explains how to install the client and connect (ThwargLauncher, server address...). */
-  howToConnectUrl: '',
+  howToConnectUrl: '#/how-to-play',
   /** Highest enlightenment players can reach today. Raise it here when a release lifts the cap. */
   enlightenmentCap: 325,
 }

@@ -1068,6 +1068,11 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
 
   // Interactive Curation States
   const [curations, setCurations] = useState<Record<string, number>>({});
+  // Shown beside the narrow-screen buttons, where the session log is hidden.
+  // A failed save is tied to the combination it was for, so it never shows under another one.
+  const [curationErrors, setCurationErrors] = useState<Record<string, string>>({});
+  // Newest save attempt per combination, so a slow older failure cannot report over a newer save.
+  const curationAttempts = useRef<Record<string, number>>({});
 
   // Session Audit Log States
   type LogEntry = {
@@ -1381,10 +1386,14 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
       rating: rating
     };
 
+    const key = `${wcid}_${payload.textureId}_${payload.paletteId}`;
+    setCurationErrors(prev => ({ ...prev, [key]: '' }));
+    const attempt = (curationAttempts.current[key] ?? 0) + 1;
+    curationAttempts.current[key] = attempt;
+
     // Curation is a write: the shared api client sends the portal auth cookie.
     api.post('/api/visualizer/curation', payload)
       .then(() => {
-        const key = `${wcid}_${payload.textureId}_${payload.paletteId}`;
         setCurations(prev => ({ ...prev, [key]: rating }));
         const label = rating === 1 ? '👍 APPROVED' : '👎 BLACKLISTED';
         appendLog('auto', `${label} combo (Texture 0x${payload.textureId.toString(16).toUpperCase().padStart(8, '0')}, Palette 0x${payload.paletteId.toString(16).toUpperCase().padStart(8, '0')})`);
@@ -1402,8 +1411,10 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
       })
       .catch(e => {
         console.error("Failed to submit curation: ", e);
+        if (curationAttempts.current[key] !== attempt) return;
         const reason = e instanceof Error ? e.message : 'unknown error';
-        appendLog('auto', `⚠️ Curation not saved (${reason}). Sign in with world-viewer access to curate.`);
+        appendLog('auto', `⚠️ Curation ${key} not saved (${reason}). Sign in with world-viewer access to curate.`);
+        setCurationErrors(prev => ({ ...prev, [key]: `Not saved (${reason}). Sign in with world-viewer access to curate.` }));
       });
   };
 
@@ -1750,11 +1761,11 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
   }
 
   return (
-    <div className="w-full h-full flex flex-row bg-[#0b0f19] text-[#e2e8f0] font-sans overflow-hidden">
+    <div className="w-full h-full flex flex-col lg:flex-row bg-[#0b0f19] text-[#e2e8f0] font-sans overflow-hidden">
       {renderCompareModal()}
       
       {/* Sidebar Controls */}
-      <div className="w-[360px] min-w-[360px] max-w-[360px] h-full flex-shrink-0 bg-[#111827] border-r border-[#1f2937] p-4 flex flex-col gap-4 overflow-y-auto font-sans z-10 shadow-2xl">
+      <div className="order-2 lg:order-1 w-full lg:w-[360px] lg:min-w-[360px] lg:max-w-[360px] min-h-0 flex-1 lg:flex-none lg:h-full bg-[#111827] border-t lg:border-t-0 lg:border-r border-[#1f2937] p-4 flex flex-col gap-4 overflow-y-auto font-sans z-10 shadow-2xl">
         
         {/* Header */}
         <div className="flex items-center justify-between">
@@ -2399,6 +2410,61 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
                 🌐 All
               </button>
             </div>
+
+            {/* The toolbar over the model, with Approve and Blacklist, is hidden on narrow screens. */}
+            <div className="grid grid-cols-2 gap-2 mt-1 lg:hidden">
+              <button
+                type="button"
+                onClick={() => handleCurationSubmit(1)}
+                aria-pressed={currentCurationRating === 1}
+                className={`py-2.5 rounded text-xs font-bold ${currentCurationRating === 1 ? 'bg-green-600 text-white' : 'bg-green-600/20 text-green-400 border border-green-500/40'}`}
+              >
+                Approve
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCurationSubmit(-1)}
+                aria-pressed={currentCurationRating === -1}
+                className={`py-2.5 rounded text-xs font-bold ${currentCurationRating === -1 ? 'bg-red-600 text-white' : 'bg-red-600/20 text-red-400 border border-red-500/40'}`}
+              >
+                Blacklist
+              </button>
+            </div>
+            {curationErrors[currentCurationKey] && (
+              <p role="alert" className="text-xs text-red-400 lg:hidden">{curationErrors[currentCurationKey]}</p>
+            )}
+            {/* The desktop toolbar and session log do not fit over the small model view, so their actions are here. */}
+            <div className="grid grid-cols-2 gap-2 lg:hidden">
+              {[
+                { label: copiedCreateCmd ? 'Copied @create' : 'Copy @create', run: handleCopyCreateCmd },
+                { label: copiedSetCmd ? 'Copied @setproperty' : 'Copy @setproperty', run: handleCopySetCmd },
+                { label: copiedDebug ? 'Copied debug info' : 'Copy debug info', run: handleCopyDebugInfo },
+                { label: isRotating ? 'Stop rotating' : 'Auto rotate', run: () => setIsRotating(!isRotating) },
+                { label: 'Screenshot and link', run: handleCaptureScreenshotAndLog },
+                { label: 'Copy session log', run: handleCopyLogsForAI },
+              ].map((action, i) => (
+                <button key={i} type="button" onClick={action.run} className="py-2.5 px-2 rounded text-xs font-bold bg-[#1f2937] text-neutral-200 border border-[#374151]">
+                  {action.label}
+                </button>
+              ))}
+            </div>
+            <form onSubmit={handleAddUserComment} className="flex gap-2 lg:hidden">
+              <input type="text" value={chatInput} onChange={e => setChatInput(e.target.value)} aria-label="Comment on this combination" placeholder="Comment on this combination" className="min-w-0 flex-1 px-2.5 py-2 bg-[#0b0f19] border border-[#374151] rounded text-xs text-white" />
+              <button type="submit" className="px-3 rounded bg-blue-600 text-white text-xs font-bold">Add</button>
+            </form>
+            {/* always mounted, both layouts: announces each new entry (a failed screenshot too) without re-reading the list */}
+            <p role="status" aria-atomic="true" className="sr-only">
+              {sessionLogs.length > 0 ? `Entry ${sessionLogs.length}: ${sessionLogs[sessionLogs.length - 1].content}` : ''}
+            </p>
+            {sessionLogs.length > 0 && (
+              <ol aria-label="Session history" className="max-h-40 overflow-y-auto flex flex-col gap-1 text-[11px] text-neutral-400 lg:hidden">
+                {[...sessionLogs].reverse().map(log => (
+                  <li key={log.id} className="whitespace-pre-wrap break-all">
+                    <span className="font-mono opacity-70">{log.timestamp} </span>{log.type === 'user' ? 'Comment: ' : ''}{log.content}
+                  </li>
+                ))}
+              </ol>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto scrollbar-thin scrollbar-thumb-neutral-600 pr-1">
@@ -2901,9 +2967,9 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
       </div>
 
       {/* Main 3D Canvas Area */}
-      <div className="flex-1 relative bg-[#090d16] flex items-center justify-center overflow-hidden">
+      <div className="order-1 lg:order-2 h-[45%] shrink-0 lg:h-auto lg:shrink lg:flex-1 relative bg-[#090d16] flex items-center justify-center overflow-hidden">
         {/* Top Control Bar with Integrated Quality Control & In-Game Command Copy Buttons */}
-        <div className="absolute top-4 left-4 right-4 z-20 flex flex-wrap items-center justify-between bg-[#111827]/90 backdrop-blur-md border border-[#374151] rounded-xl p-3 shadow-2xl gap-3">
+        <div className="hidden lg:flex absolute top-4 left-4 right-4 z-20 flex-wrap items-center justify-between bg-[#111827]/90 backdrop-blur-md border border-[#374151] rounded-xl p-3 shadow-2xl gap-3">
           <div className="flex items-center gap-3">
             <span className="font-bold text-base text-white tracking-wide">
               {PRESET_CREATURES.find(c => c.wcid === wcid)?.name || `WCID ${wcid}`}
@@ -3039,9 +3105,9 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
 
         {/* Live Mesh Part & Material Inspector Panel Overlay */}
         {meshParts.length > 0 && (
-          <div className="absolute bottom-4 left-4 right-4 bg-[#111827]/95 backdrop-blur-md border border-[#374151] rounded-xl p-3 shadow-2xl flex flex-col gap-2 max-h-64 overflow-y-auto z-20">
-            <div className="flex items-center justify-between border-b border-[#374151] pb-2">
-              <div className="flex items-center gap-2">
+          <div className="absolute bottom-2 left-2 right-2 lg:bottom-4 lg:left-4 lg:right-4 bg-[#111827]/95 backdrop-blur-md border border-[#374151] rounded-xl p-2 lg:p-3 shadow-2xl flex flex-col gap-2 max-h-[40%] lg:max-h-64 overflow-y-auto z-20">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#374151] pb-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs font-bold text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
                   🔍 Live Mesh Part Inspector ({meshParts.length} Parts Loaded)
                 </span>
@@ -3141,7 +3207,7 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
 
 
         {/* Showroom Session Audit & Chat Box */}
-        <div className="absolute bottom-4 right-4 w-96 max-w-[90vw] bg-[#111827]/95 backdrop-blur-md rounded-xl border border-[#374151] shadow-2xl flex flex-col z-20 overflow-hidden">
+        <div className="hidden lg:flex absolute bottom-4 right-4 w-96 max-w-[90vw] bg-[#111827]/95 backdrop-blur-md rounded-xl border border-[#374151] shadow-2xl flex flex-col z-20 overflow-hidden">
           {/* Header */}
           <div 
             onClick={() => setIsLogOpen(!isLogOpen)}
@@ -3247,7 +3313,7 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
         </div>
 
         {/* Client-side Controls Overlay */}
-        <div className="absolute bottom-4 left-4 bg-[#111827]/80 backdrop-blur-md px-3 py-2 rounded-lg border border-[#1f2937] text-xs text-neutral-400 flex gap-4 select-none">
+        <div className="hidden lg:flex absolute bottom-4 left-4 bg-[#111827]/80 backdrop-blur-md px-3 py-2 rounded-lg border border-[#1f2937] text-xs text-neutral-400 gap-4 select-none">
           <div><span className="font-semibold text-neutral-300">Left Click + Drag</span>: Rotate</div>
           <div><span className="font-semibold text-neutral-300">Right Click + Drag</span>: Pan</div>
           <div><span className="font-semibold text-neutral-300">Scroll</span>: Zoom</div>
