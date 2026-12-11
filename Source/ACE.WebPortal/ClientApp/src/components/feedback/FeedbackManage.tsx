@@ -66,6 +66,10 @@ function AllReports() {
   const [status, setStatus] = useState('')
   const [page, setPage] = useState(1)
   const [listing, setListing] = useState<Listing | null>(null)
+  // The filter and page the shown list is for. While another one loads, the old rows are dimmed.
+  const query = `${type}|${status}|${page}`
+  const [listingQuery, setListingQuery] = useState(query)
+  const stale = listing !== null && listingQuery !== query
   const [error, setError] = useState<string | null>(null)
   // Only the newest request may fill the list: an older filter's answer can arrive late.
   const latest = useRef(0)
@@ -77,6 +81,7 @@ function AllReports() {
       .then(r => {
         if (request !== latest.current || !r) return
         setListing(r)
+        setListingQuery(`${type}|${status}|${page}`)
         setNewCount(r.newCount)
       })
       .catch((e: Error) => {
@@ -119,8 +124,10 @@ function AllReports() {
         {!listing ? (
           !error && <div className="h-24 rounded-2xl bg-neutral-800/50 animate-pulse" role="status" aria-label="Loading" />
         ) : (
-          <>
-            <p className="text-sm text-neutral-400">{listing.total} report{listing.total === 1 ? '' : 's'}, {listing.newCount} new</p>
+          <div className={`flex flex-col gap-4 transition-opacity ${stale ? 'opacity-40 pointer-events-none' : ''}`} aria-busy={stale}>
+            <p className="text-sm text-neutral-400">
+              {stale ? 'Loading...' : `${listing.total} report${listing.total === 1 ? '' : 's'}, ${listing.newCount} new`}
+            </p>
             {listing.items.map(r => <Report key={r.id} report={r} saved={reload} />)}
             {pages > 1 && (
               <div className="flex items-center justify-center gap-3 text-sm">
@@ -129,7 +136,7 @@ function AllReports() {
                 <button type="button" disabled={page >= pages} onClick={() => setPage(page + 1)} className="px-3 py-1.5 rounded-lg bg-neutral-800 disabled:opacity-40">Older</button>
               </div>
             )}
-          </>
+          </div>
         )}
       </div>
     </div>
