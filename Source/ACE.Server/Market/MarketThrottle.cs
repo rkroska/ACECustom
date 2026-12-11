@@ -9,7 +9,7 @@ namespace ACE.Server.Market
     /// </summary>
     public static class MarketThrottle
     {
-        private sealed class Bucket { public double Tokens; public DateTime At; }
+        private sealed class Bucket { public double Tokens; public DateTime At; public bool Removed; }
 
         private static readonly ConcurrentDictionary<string, Bucket> buckets = new();
 
@@ -17,15 +17,23 @@ namespace ACE.Server.Market
         /// most <paramref name="capacity"/> and refills <paramref name="perSecond"/> a second.</summary>
         public static bool Allow(string key, double capacity, double perSecond, DateTime? now = null)
         {
-            var t = now ?? DateTime.UtcNow;
-            var b = buckets.GetOrAdd(key, _ => new Bucket { Tokens = capacity, At = t });
-            lock (b)
+            while (true)
             {
-                b.Tokens = Math.Min(capacity, b.Tokens + Math.Max(0, (t - b.At).TotalSeconds) * perSecond);
-                b.At = t;
-                if (b.Tokens < 1) return false;
-                b.Tokens -= 1;
-                return true;
+                var b = buckets.GetOrAdd(key, _ => new Bucket { Tokens = capacity, At = now ?? DateTime.UtcNow });
+                lock (b)
+                {
+                    if (b.Removed) continue; // pruned between the lookup and the lock: use the fresh entry
+                    // read the clock under the lock, and never move the refill time backwards
+                    var t = now ?? DateTime.UtcNow;
+                    if (t > b.At)
+                    {
+                        b.Tokens = Math.Min(capacity, b.Tokens + (t - b.At).TotalSeconds * perSecond);
+                        b.At = t;
+                    }
+                    if (b.Tokens < 1) return false;
+                    b.Tokens -= 1;
+                    return true;
+                }
             }
         }
 
@@ -36,7 +44,15 @@ namespace ACE.Server.Market
         {
             var cutoff = DateTime.UtcNow.AddMinutes(-1);
             foreach (var kv in buckets)
-                if (kv.Value.At < cutoff) buckets.TryRemove(kv.Key, out _);
+            {
+                lock (kv.Value)
+                {
+                    if (kv.Value.At >= cutoff) continue;
+                    // remove this exact entry, and mark it so an Allow that already holds it starts over
+                    if (buckets.TryRemove(new System.Collections.Generic.KeyValuePair<string, Bucket>(kv.Key, kv.Value)))
+                        kv.Value.Removed = true;
+                }
+            }
         }
     }
 }

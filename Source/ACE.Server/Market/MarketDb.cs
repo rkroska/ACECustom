@@ -290,7 +290,7 @@ CREATE TABLE IF NOT EXISTS `market_tax` (
                 // the stash state (broker redesign): the one-open-row-per-item key must cover stashed rows too
                 using (var chk = Cmd(con, null, "SELECT GENERATION_EXPRESSION FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='market_listing' AND COLUMN_NAME='open_item_guid'"))
                     if (!(chk.ExecuteScalar()?.ToString() ?? "").Contains("stashed"))
-                        using (var alter = Cmd(con, null, "ALTER TABLE market_listing MODIFY COLUMN `open_item_guid` INT UNSIGNED AS (IF(`state` IN " + OpenStatesSql + "), `item_guid`, NULL)) STORED"))
+                        using (var alter = Cmd(con, null, "ALTER TABLE market_listing MODIFY COLUMN `open_item_guid` INT UNSIGNED AS (IF(`state` IN " + OpenStatesSql + ", `item_guid`, NULL)) STORED"))
                             alter.ExecuteNonQuery();
                 schemaReady = true;
             }
@@ -573,11 +573,13 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
         {
             using var con = Open();
             using var tx = con.BeginTransaction();
-            Exec(con, tx, "INSERT INTO market_wallet (account_id, currency) VALUES (@a, @c) ON DUPLICATE KEY UPDATE free = free", ("@a", sellerAccount), ("@c", (byte)MarketCurrency.Pyreals));
+            // listing row first, then the seller's wallet row (which serialises the for-sale count per account): the same
+            // order Buy takes them in, so a relist racing a purchase waits instead of deadlocking
             var l = ReadListings(con, tx, $"SELECT {ListingCols} FROM market_listing WHERE id=@id FOR UPDATE", ("@id", id)).FirstOrDefault();
             if (l == null) { tx.Rollback(); return ListResult.NotFound; }
             if (l.SellerAccount != sellerAccount) { tx.Rollback(); return ListResult.NotYours; }
             if (!ListingState.Listable(l.State)) { tx.Rollback(); return ListResult.NotInStash; }
+            Exec(con, tx, "INSERT INTO market_wallet (account_id, currency) VALUES (@a, @c) ON DUPLICATE KEY UPDATE free = free", ("@a", sellerAccount), ("@c", (byte)MarketCurrency.Pyreals));
             var active = Convert.ToInt64(Scalar(con, tx, "SELECT COUNT(*) FROM market_listing WHERE seller_account=@a AND state=@s", ("@a", sellerAccount), ("@s", ListingState.Active)));
             if (maxActive > 0 && active >= maxActive) { tx.Rollback(); return ListResult.TooMany; }
             var n = Exec(con, tx, "UPDATE market_listing SET state=@to, currency=@c, price=@p, active_at=@at, ends_at=@ends, note=@note WHERE id=@id AND state=@from",
@@ -776,7 +778,7 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
         /// The whole purchase in one transaction: the listing (locked), the buyer's wallet, the seller's wallet, the tax pool
         /// and the journal. No character or item row is touched; the item stays in escrow until the buyer claims it.
         /// </summary>
-        public static BuyResult Buy(long listingId, uint buyerAccount, uint buyerChar, string buyerName, double taxRate, TimeSpan newListingDelay, long? expectedPrice, out MarketListing listing, bool sameIp = false)
+        public static BuyResult Buy(long listingId, uint buyerAccount, uint buyerChar, string buyerName, double taxRate, TimeSpan newListingDelay, long? expectedPrice, out MarketListing listing, bool sameIp = false, MarketCurrency? expectedCurrency = null)
         {
             listing = null;
             using var con = Open();
@@ -788,6 +790,7 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             if (listing.SellerAccount == buyerAccount) { tx.Rollback(); return BuyResult.OwnListing; }
             if (listing.ActiveAt.HasValue && Now - listing.ActiveAt.Value < newListingDelay) { tx.Rollback(); return BuyResult.TooSoon; }
             if (expectedPrice.HasValue && expectedPrice.Value != listing.Price) { tx.Rollback(); return BuyResult.Failed; }
+            if (expectedCurrency.HasValue && expectedCurrency.Value != listing.Currency) { tx.Rollback(); return BuyResult.Failed; }
 
             // Lock both wallet rows in account order first, so two crossing purchases (A buys from B while B buys from A)
             // queue on the same row instead of deadlocking.

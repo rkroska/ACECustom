@@ -253,6 +253,8 @@ namespace ACE.Server.Web.Controllers
         {
             public long ListingId { get; set; }
             public long ExpectedPrice { get; set; }
+            /// <summary>The currency the buyer saw (py, lum, ec); a listing re-priced in another currency is refused.</summary>
+            public string ExpectedCurrency { get; set; }
             /// <summary>Optional: the character to record as the buyer (any character on the account can claim).</summary>
             public uint CharId { get; set; }
         }
@@ -264,6 +266,7 @@ namespace ACE.Server.Web.Controllers
             var me = CurrentAccountId;
             if (me == null) return Unauthorized();
             if (body == null || body.ListingId <= 0) return BadRequest(new { message = "No listing." });
+            if (!MarketCurrencies.TryParse(body.ExpectedCurrency, out var expectedCurrency)) return BadRequest(new { message = "Say which currency you expect to pay." });
 
             // the buyer is shown to the seller by character name, never the login name: the chosen character, else the
             // one played last
@@ -274,8 +277,8 @@ namespace ACE.Server.Web.Controllers
             if (ch == null) return BadRequest(new { message = body.CharId != 0 ? "That character isn't on your account." : "Your account has no characters." });
             var charId = ch.Id;
             var name = ch.Name;
-            var r = MarketService.Buy(body.ListingId, me.Value, charId, MarketText.Ascii(name, 64), body.ExpectedPrice, out var listing, HttpContext.Connection.RemoteIpAddress);
-            var message = r == BuyResult.Failed && listing != null && listing.Price != body.ExpectedPrice
+            var r = MarketService.Buy(body.ListingId, me.Value, charId, MarketText.Ascii(name, 64), body.ExpectedPrice, out var listing, HttpContext.Connection.RemoteIpAddress, expectedCurrency);
+            var message = r == BuyResult.Failed && listing != null && (listing.Price != body.ExpectedPrice || listing.Currency != expectedCurrency)
                 ? "The price changed. Check the listing again."
                 : MarketService.BuyMessage(r, listing);
             return r == BuyResult.Ok ? Ok(new { message }) : BadRequest(new { message, result = r.ToString() });

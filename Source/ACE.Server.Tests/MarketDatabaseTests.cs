@@ -268,6 +268,7 @@ namespace ACE.Server.Tests
             Assert.AreEqual(BuyResult.OwnListing, MarketDb.Buy(id, Seller, 1, "Seller", 0.01, TimeSpan.Zero, 1000, out _));
             Assert.AreEqual(BuyResult.TooSoon, MarketDb.Buy(id, Buyer, 2, "Buyer", 0.01, TimeSpan.FromMinutes(5), 1000, out _));
             Assert.AreEqual(BuyResult.Failed, MarketDb.Buy(id, Buyer, 2, "Buyer", 0.01, TimeSpan.Zero, 999, out _), "price changed");
+            Assert.AreEqual(BuyResult.Failed, MarketDb.Buy(id, Buyer, 2, "Buyer", 0.01, TimeSpan.Zero, 1000, out _, expectedCurrency: MarketCurrency.Luminance), "currency changed");
             Assert.AreEqual(BuyResult.NotFound, MarketDb.Buy(id + 99, Buyer, 2, "Buyer", 0.01, TimeSpan.Zero, null, out _));
             Assert.AreEqual(500L, Free(Buyer));
             Assert.AreEqual(ListingState.Active, MarketDb.GetListing(id).State);

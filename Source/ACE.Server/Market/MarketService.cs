@@ -263,6 +263,13 @@ namespace ACE.Server.Market
                             Say($"Deposited {MarketCurrencies.Format(amount, c)} into your market wallet.");
                         else if (!ok)
                             Say($"Deposit of {MarketCurrencies.Format(amount, c)} is waiting for your character to save; it lands in your wallet within a few minutes.");
+                        else
+                            Say($"Your bank paid {MarketCurrencies.Format(amount, c)}; the market is still booking it and it reaches your wallet within a few minutes.");
+                    }
+                    catch (Exception ex)
+                    {
+                        log.Error($"{Tag} finish deposit {opId} failed: {ex}");
+                        Say($"Your bank paid {MarketCurrencies.Format(amount, c)}; the market is still booking it and it reaches your wallet within a few minutes.");
                     }
                     finally { NotBusy(p.Guid.Full, busyToken); }
                 });
@@ -317,6 +324,13 @@ namespace ACE.Server.Market
                             Say($"Withdrew {MarketCurrencies.Format(amount, c)} to your bank.");
                         else if (!ok)
                             Say($"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank and saves within a few minutes.");
+                        else
+                            Say($"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank; the market finishes its books within a few minutes.");
+                    }
+                    catch (Exception ex)
+                    {
+                        log.Error($"{Tag} finish withdraw {id} failed: {ex}");
+                        Say($"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank; the market finishes its books within a few minutes.");
                     }
                     finally { NotBusy(p.Guid.Full, busyToken); }
                 });
@@ -546,7 +560,7 @@ namespace ACE.Server.Market
             _ => "The market could not do that right now.",
         };
 
-        public static BuyResult Buy(long listingId, uint buyerAccount, uint buyerChar, string buyerName, long? expectedPrice, out MarketListing listing, System.Net.IPAddress buyerIp = null)
+        public static BuyResult Buy(long listingId, uint buyerAccount, uint buyerChar, string buyerName, long? expectedPrice, out MarketListing listing, System.Net.IPAddress buyerIp = null, MarketCurrency? expectedCurrency = null)
         {
             listing = null;
             if (!Enabled) return BuyResult.Failed;
@@ -558,7 +572,7 @@ namespace ACE.Server.Market
             }
             catch (Exception ex) { log.Warn($"{Tag} same-IP check for listing {listingId} failed: {ex.Message}"); }
             var r = MarketDb.Buy(listingId, buyerAccount, buyerChar, buyerName, ServerConfig.market_tax_rate.Value,
-                TimeSpan.FromSeconds(Math.Max(0, ServerConfig.market_new_listing_delay_seconds.Value)), expectedPrice, out listing, sameIp);
+                TimeSpan.FromSeconds(Math.Max(0, ServerConfig.market_new_listing_delay_seconds.Value)), expectedPrice, out listing, sameIp, expectedCurrency);
             if (r == BuyResult.Ok)
             {
                 log.Info($"{Tag} listing {listingId} {listing.Name} sold to {buyerName} for {listing.Price} {listing.Currency} (tax {listing.Tax})");
@@ -604,10 +618,15 @@ namespace ACE.Server.Market
 
         private static void CheckOutlier(MarketListing l, bool sameIp)
         {
-            var s = MarketPricing.Suggest(MarketSnapshot.FromJson(l.SnapshotJson), l.Currency);
             string why = null;
-            if (s.HasPrices && l.Price < s.Fair / 5) why = $"under a fifth of the usual {MarketCurrencies.Format(s.Fair, l.Currency)}";
-            else if (s.HasPrices && l.Price / 5 > s.Fair) why = $"over five times the usual {MarketCurrencies.Format(s.Fair, l.Currency)}";
+            try
+            {
+                // decimal so a price exactly on a threshold isn't flagged and one just past it isn't missed
+                var s = MarketPricing.Suggest(MarketSnapshot.FromJson(l.SnapshotJson), l.Currency);
+                if (s.HasPrices && (decimal)l.Price < s.Fair * 0.2m) why = $"under a fifth of the usual {MarketCurrencies.Format(s.Fair, l.Currency)}";
+                else if (s.HasPrices && (decimal)l.Price > s.Fair * 5m) why = $"over five times the usual {MarketCurrencies.Format(s.Fair, l.Currency)}";
+            }
+            catch (Exception ex) { log.Warn($"{Tag} outlier pricing for listing {l.Id} failed: {ex.Message}"); }
             if (sameIp) why = why == null ? "same IP" : why + ", same IP";
             if (why == null) return;
             var line = $"#{l.Id} {l.Name} x{Math.Max(1, l.StackSize)} {MarketCurrencies.Format(l.Price, l.Currency)} from {l.SellerName} (acct {l.SellerAccount}) to {l.BuyerName} (acct {l.BuyerAccount}): {why}";
@@ -729,9 +748,22 @@ namespace ACE.Server.Market
                     var gone = p.TryRemoveFromInventoryWithNetworking(wo.Guid, out _, Player.RemoveFromInventoryAction.ConsumeItem, deferSave: true);
                     wo.ContainerId = EscrowGuid;
                     wo.ChangesDetected = false;
-                    log.Error($"{Tag} claim {listingId}: {wo.Name} (0x{wo.Guid.Full:X8}) would not save to {p.Name}'s pack after {attempt + 1} tries; {(gone ? "removed from the pack in memory" : "COULD NOT be removed from the pack in memory")}, listing stays '{to}' for the sweep");
-                    NotBusy(p.Guid.Full, busyToken);
-                    done($"The market could not save {wo.Name} to your pack. It stays with the market; collect it again after your next login.");
+                    log.Error($"{Tag} claim {listingId}: {wo.Name} (0x{wo.Guid.Full:X8}) would not save to {p.Name}'s pack after {attempt + 1} tries; {(gone ? "removed from the pack in memory, listing reopened for collection" : "COULD NOT be removed from the pack in memory, listing stays '" + to + "' for staff")}");
+                    if (!gone)
+                    {
+                        NotBusy(p.Guid.Full, busyToken);
+                        done($"The market could not save {wo.Name} to your pack. Staff have been told; please don't drop or trade it until they check.");
+                        return;
+                    }
+                    // the copy is out of memory and every save reported failure, so the row still says escrow (a later
+                    // claim re-reads the row: if some save did land after all, it closes the listing as delivered instead)
+                    var back = to == ListingState.Claiming ? ListingState.Sold : ListingState.Stashed;
+                    Background("reopen claim", () =>
+                    {
+                        try { MarketDb.SetState(listingId, to, back); }
+                        finally { NotBusy(p.Guid.Full, busyToken); }
+                        done($"The market could not save {wo.Name} to your pack. It is still with the market; try /market claim {listingId} again in a minute.");
+                    });
                     return;
                 }
                 var chain = new ActionChain();
@@ -859,6 +891,13 @@ namespace ACE.Server.Market
                 }
                 if (online == null && PlayerManager.GetOfflinePlayer(op.CharId)?.SaveInProgress == true)
                     return; // a logout save is still on its way
+                // a save may have finished between the first read and the in-progress check above: it clears the flag
+                // only after it commits, so a second read now sees it
+                if ((MarketDb.ReadSavedStamp(op.CharId) ?? 0) >= op.Id)
+                {
+                    ResolveOp(op, startup);
+                    return;
+                }
             }
             if (MarketDb.CancelOp(op.Id, startup ? "not saved before restart" : "never saved"))
             {

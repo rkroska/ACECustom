@@ -14,8 +14,9 @@ namespace ACE.Server.Market
     {
         public const int MinSales = 5;
 
-        /// <summary>Prices need sales from at least this many different seller accounts, so one account (or a ring
-        /// trading among itself) can't set them.</summary>
+        /// <summary>Prices need sales from at least this many different seller accounts, so one account (or two trading
+        /// back and forth) can't set them. A heuristic, not proof: three or more accounts on different IPs trading only
+        /// with each other can still pass, which is what the staff outlier list is for.</summary>
         public const int MinSellers = 3;
         public const int MaxComps = 20;
         public static readonly TimeSpan Window = TimeSpan.FromDays(60);
@@ -97,6 +98,9 @@ namespace ACE.Server.Market
             return score;
         }
 
+        private static bool Eligible(List<MarketListing> sales) =>
+            Math.Min(sales.Count, MaxComps) >= MinSales && sales.Select(s => s.SellerAccount).Distinct().Count() >= MinSellers;
+
         /// <summary>Pure core: picks and ranks comparables from candidate sales and returns the suggestion.</summary>
         public static Suggestion FromSales(Subject subject, MarketCurrency currency, IEnumerable<MarketListing> sales, DateTime now)
         {
@@ -104,7 +108,8 @@ namespace ACE.Server.Market
             var same = inWindow.Where(s => s.Wcid == subject.Wcid).ToList();
             List<MarketListing> pool;
             string basis;
-            if (same.Count >= MinSales || !subject.Tier.HasValue)
+            // the exact item alone only when it could give a price by itself (same tests as below)
+            if (Eligible(same) || !subject.Tier.HasValue)
             {
                 pool = same;
                 basis = "same item";
@@ -186,7 +191,9 @@ namespace ACE.Server.Market
             var subject = Subject.From(snap);
             var since = DateTime.UtcNow - Window;
             var sales = MarketDb.RecentSales(since, wcid: subject.Wcid, currency: currency, limit: 200, forPricing: true);
-            if (sales.Count < MinSales && subject.Tier.HasValue)
+            // same type and tier too whenever the item has a tier: Honest() may drop exact-item sales, so the raw count
+            // can't tell yet whether the exact item alone will be enough
+            if (subject.Tier.HasValue)
                 sales = sales.Concat(MarketDb.RecentSales(since, itemType: subject.ItemType, currency: currency, limit: 500, tier: subject.Tier, forPricing: true)
                     .Where(s => s.Wcid != subject.Wcid)).ToList();
             return FromSales(subject, currency, sales, DateTime.UtcNow);

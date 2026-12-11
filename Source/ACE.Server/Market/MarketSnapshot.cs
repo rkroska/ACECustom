@@ -76,7 +76,8 @@ namespace ACE.Server.Market
                 s.Name = biota.PropertiesString != null && biota.PropertiesString.TryGetValue(PropertyString.Name, out var n) ? n : "Unknown Item";
                 s.StackSize = I(PropertyInt.StackSize) ?? 1;
                 s.ItemType = I(PropertyInt.ItemType) ?? 0;
-                s.Tier = I(PropertyInt.ZcTier);
+                // older gear carries its tier only as the weapon scaling tier (the wield check reads it the same way)
+                s.Tier = I(PropertyInt.ZcTier) ?? (I(PropertyInt.WeaponAugScaleTier) is int wt && wt > 0 ? wt : null);
                 s.Rare = I(PropertyInt.ZcRare);
                 s.SetId = I(PropertyInt.EquipmentSetId);
                 s.WieldReq = HighestLevelReq(I);

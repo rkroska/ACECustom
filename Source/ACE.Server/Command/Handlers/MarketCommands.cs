@@ -37,7 +37,7 @@ namespace ACE.Server.Command.Handlers
             "  /market list <#> <price> <py|lum|ec> [days] [note] - put a stash item up for sale\n" +
             "  /market unlist <#>                     - take it off sale; it goes back to your stash\n" +
             "  /market search <words>                 - items for sale\n" +
-            "  /market buy <#> [price]                - buy with your wallet\n" +
+            "  /market buy <#>                        - shows the price and how to confirm\n" +
             "  /market claim <#|all>                  - collect bought items, or take a stash item back\n" +
             "Amounts take k, m, b and t, e.g. 1.5b.";
 
@@ -109,8 +109,8 @@ namespace ACE.Server.Command.Handlers
                     if (held > 0) sb.Append($" (+{MarketCurrencies.Format(held, c)} held)");
                     sb.Append('\n');
                 }
-                var claim = MarketDb.Claimable(account).Count;
-                if (claim > 0) sb.Append($"  {claim} item(s) waiting: /market claim all\n");
+                var claim = MarketDb.Claimable(account).Count(l => l.State == ListingState.Sold && l.BuyerAccount == account);
+                if (claim > 0) sb.Append($"  {claim} bought item(s) waiting: /market claim all\n");
                 Say(session, sb.ToString());
             });
         }
@@ -249,12 +249,15 @@ namespace ACE.Server.Command.Handlers
 
         private static void Buy(Session session, Player p, string[] args)
         {
-            if (!ReadListingId(session, args, out var id, "Usage: /market buy <listing> [price]")) return;
+            if (!ReadListingId(session, args, out var id, "Usage: /market buy <listing> [price currency]")) return;
             long? expected = null;
+            MarketCurrency? expectedCur = null;
             if (args.Length > 1)
             {
                 if (!MarketCurrencies.TryParseAmount(args[1], out var e)) { Tagged(session, "The price must be a number like 500m."); return; }
                 expected = e;
+                if (args.Length < 3 || !MarketCurrencies.TryParse(args[2], out var c)) { Tagged(session, "Add the currency too, like: /market buy 12 500m py"); return; }
+                expectedCur = c;
             }
             var account = MarketService.AccountOf(p);
             var charId = p.Guid.Full;
@@ -267,11 +270,11 @@ namespace ACE.Server.Command.Handlers
                     // In game the player confirms by repeating the price, so a listing can't change under them.
                     var l = MarketDb.GetListing(id);
                     if (l == null || l.State != ListingState.Active) { Tagged(session, "That listing is no longer for sale."); return; }
-                    Tagged(session, $"#{l.Id} {Line(l)} from {l.SellerName}. To buy, type: /market buy {l.Id} {TypedPrice(l.Price)}");
+                    Tagged(session, $"#{l.Id} {Line(l)} from {l.SellerName}. To buy, type: /market buy {l.Id} {TypedPrice(l.Price)} {MarketCurrencies.Unit(l.Currency).ToLowerInvariant()}");
                     return;
                 }
-                var r = MarketService.Buy(id, account, charId, name, expected, out var listing, ip);
-                if (r == BuyResult.Failed && listing != null && listing.Price != expected)
+                var r = MarketService.Buy(id, account, charId, name, expected, out var listing, ip, expectedCur);
+                if (r == BuyResult.Failed && listing != null && (listing.Price != expected || listing.Currency != expectedCur))
                     Tagged(session, "The price changed. Check the listing again.");
                 else
                     Tagged(session, MarketService.BuyMessage(r, listing));

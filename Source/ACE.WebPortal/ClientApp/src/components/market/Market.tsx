@@ -42,7 +42,7 @@ export default function Market() {
         </Notice></div>
       )}
       {id ? (
-        <ListingDetail id={Number(id)} status={status} />
+        <ListingDetail key={id} id={Number(id)} status={status} />
       ) : (
         <>
           <div className="flex flex-wrap border-b border-neutral-800 mb-4">
@@ -233,7 +233,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
     if (!l) return
     setBusy(true)
     try {
-      const r = await api.post<{ message: string }>('/api/market/buy', { listingId: l.id, expectedPrice: l.price })
+      const r = await api.post<{ message: string }>('/api/market/buy', { listingId: l.id, expectedPrice: l.price, expectedCurrency: l.currency })
       setMsg({ kind: 'ok', text: r?.message ?? 'Bought.' })
     } catch (e) {
       setMsg({ kind: 'bad', text: errText(e, 'The purchase failed.') })
@@ -259,7 +259,8 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
   }
 
   const free = wallet?.balances.find(b => b.code === l?.currency)?.free
-  const enabled = status?.enabled !== false
+  // only a loaded, ready, switched-on market takes money or moves listings
+  const enabled = status != null && status.ready && status.enabled
 
   return (
     <div className="space-y-4">
@@ -321,7 +322,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
               {free != null && free < l.price && <Notice kind="warn">You do not have enough. Deposit in game with /market deposit.</Notice>}
               <div className="flex gap-2 justify-end pt-2">
                 <button className={ghostCls} onClick={() => setConfirm(false)}>Not now</button>
-                <button className={btnCls} disabled={busy} onClick={buy}>Buy it</button>
+                <button className={btnCls} disabled={busy || !enabled} onClick={buy}>Buy it</button>
               </div>
             </div>
           </Modal>

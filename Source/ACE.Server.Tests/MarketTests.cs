@@ -155,6 +155,29 @@ namespace ACE.Server.Tests
             Assert.IsTrue(s.HasPrices, "three sellers can");
         }
 
+        [TestMethod]
+        public void Throttle_LateEarlierTimestamp_DoesNotRefill()
+        {
+            var key = "test:" + System.Guid.NewGuid();
+            var t = new System.DateTime(2026, 1, 1, 0, 0, 0, System.DateTimeKind.Utc);
+            Assert.IsTrue(MarketThrottle.Allow(key, 1, 1, t.AddSeconds(10)));
+            Assert.IsFalse(MarketThrottle.Allow(key, 1, 1, t), "an older timestamp arriving late gets nothing");
+            Assert.IsFalse(MarketThrottle.Allow(key, 1, 1, t.AddSeconds(10.5)), "and must not rewind the refill clock");
+            Assert.IsTrue(MarketThrottle.Allow(key, 1, 1, t.AddSeconds(11)));
+        }
+
+        [TestMethod]
+        public void Pricing_ExactSampleTooNarrow_UsesTierSales()
+        {
+            // five exact-item sales from only two sellers can't price alone; same-type same-tier sales from others fill in
+            var sales = Enumerable.Range(0, 5).Select(i => Sale(100, seller: (uint)(7 + i % 2)))
+                .Concat(Enumerable.Range(0, 3).Select(_ => Sale(120, wcid: 200)))
+                .ToList();
+            var s = MarketPricing.FromSales(Subject(), MarketCurrency.Pyreals, sales, Now);
+            Assert.AreEqual("same type and tier", s.Basis);
+            Assert.IsTrue(s.HasPrices);
+        }
+
         private static MarketPricing.Subject Subject(uint wcid = 100, int? tier = 12, int? set = null, int stack = 1, params int[] spells)
             => new() { Wcid = wcid, ItemType = 1, Tier = tier, SetId = set, StackSize = stack, Spells = spells.ToHashSet() };
 
