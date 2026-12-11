@@ -175,6 +175,13 @@ namespace ACE.Server.Market
                     ((ICollection<KeyValuePair<uint, BusyEntry>>)busy).Remove(kv);
         }
 
+        /// <summary>The op is still pending (not cancelled by a sweep); false when that can't be read.</summary>
+        private static bool OpStillPending(long opId)
+        {
+            try { return MarketDb.GetOp(opId)?.State == MarketDb.OpPending; }
+            catch (Exception ex) { log.Error($"{Tag} op {opId} read failed: {ex.Message}"); return false; }
+        }
+
         /// <summary>True while a live (not stale) action is waiting for <paramref name="tag"/>.</summary>
         private static bool BusyWithTag(string tag) => busy.Values.Any(e => e.Tag == tag && DateTime.UtcNow - e.At < BusyStale);
 
@@ -245,7 +252,8 @@ namespace ACE.Server.Market
                 return;
             }
 
-            if (!p.MarketAdjustBank(c, -amount, opId))
+            // the sweep never cancels an op whose gate is still live, and the bank only changes while the op is pending
+            if (!OpStillPending(opId) || !p.MarketAdjustBank(c, -amount, opId))
             {
                 Background("cancel deposit", () => MarketDb.CancelOp(opId, "bank refused the debit"));
                 NotBusy(p.Guid.Full, busyToken);
@@ -306,7 +314,7 @@ namespace ACE.Server.Market
             if (opId == null) { NotBusy(p.Guid.Full, busyToken); Say($"You don't have {MarketCurrencies.Format(amount, c)} free in your market wallet."); return; }
 
             var id = opId.Value;
-            if (!p.MarketAdjustBank(c, amount, id))
+            if (!OpStillPending(id) || !p.MarketAdjustBank(c, amount, id))
             {
                 Background("cancel withdraw", () => MarketDb.CancelOp(id, "bank refused the credit"));
                 NotBusy(p.Guid.Full, busyToken);
@@ -666,7 +674,20 @@ namespace ACE.Server.Market
             void Undo(string why)
             {
                 // done() after NotBusy (and even if the write throws): "claim all" starts the next claim from done()
-                Background("undo claim", () => { try { MarketDb.SetState(listingId, to, from); } finally { NotBusy(p.Guid.Full, busyToken); done(why); } });
+                // no item reached the pack: retry the write a few times, so a database blip can't leave the listing stuck in
+                // claiming while the player is online (the sweep only reopens claims once nobody on the account is)
+                Background("undo claim", () =>
+                {
+                    try
+                    {
+                        for (var i = 0; ; i++)
+                        {
+                            try { MarketDb.SetState(listingId, to, from); break; }
+                            catch (Exception ex) when (i < 4) { log.Warn($"{Tag} claim {listingId}: undo failed ({ex.Message}); retrying"); Thread.Sleep(2000 * (i + 1)); }
+                        }
+                    }
+                    finally { NotBusy(p.Guid.Full, busyToken); done(why); }
+                });
             }
 
             ACE.Database.Models.Shard.Biota dbBiota;
@@ -867,6 +888,8 @@ namespace ACE.Server.Market
             }
             if (!startup)
             {
+                // the call that made the op is still between its database write and its bank change: leave it alone
+                if (BusyWithTag($"op:{op.Id}")) return;
                 var online = PlayerManager.GetOnlinePlayer(op.CharId);
                 if (online != null && online.MarketStampInMemory == op.Id)
                 {
