@@ -82,7 +82,7 @@ namespace ACE.Server.Entity
             }
             var line = PropertiesAppraisalLine(wo);
             var f = SandboxFacts(wo);
-            if (line != null && f.Cap.HasValue && !line.Contains($"{f.Count}") )
+            if (line != null && f.Cap.HasValue && !System.Text.RegularExpressions.Regex.IsMatch(line, $@"{f.Count} of"))
                 return $"Properties line \"{line}\" vs page count {f.Count}";
             return null;
         }
