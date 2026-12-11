@@ -18,6 +18,7 @@ interface Prop {
   text: string
   role: Role
   grade: number | null
+  overMax: boolean
   locked: boolean
   removable: boolean
   rerollable: boolean
@@ -300,7 +301,7 @@ function ItemCard({ item, changes }: { item: Item; changes: ReturnType<typeof di
                   {changes.added.has(k) && <span className="ml-1.5 text-[11px] font-bold text-emerald-300">new</span>}
                   {changes.changed.has(k) && <span className="ml-1.5 text-[11px] font-bold text-amber-300">changed</span>}
                 </div>
-                {p.grade != null && <GradeBar grade={p.grade} />}
+                {p.grade != null && <GradeBar grade={p.grade} valueOver={p.overMax} />}
               </div>
             </li>
           )
@@ -324,15 +325,17 @@ function RoleBadge({ role }: { role: Role }) {
 }
 
 /** Where the roll sits in its range at this tier: low end to high end, and past the end after a Bag of Madness. */
-function GradeBar({ grade }: { grade: number }) {
-  const over = grade > 1000
+function GradeBar({ grade, valueOver }: { grade: number; valueOver: boolean }) {
+  // a Madness grade past 1000 on a property already at its hard limit (T25 Rending) leaves the value where it was
+  const over = grade > 1000 && valueOver
+  const held = grade > 1000 && !valueOver
   const w = Math.min(100, grade / 10)
   return (
-    <div className="mt-0.5 flex items-center gap-2" title={over ? 'Past the top of its range (Bag of Madness)' : 'Where this roll sits in its range'}>
+    <div className="mt-0.5 flex items-center gap-2" title={over ? 'Past the top of its range (Bag of Madness)' : held ? 'Pushed past max by a Bag of Madness, but already at its hard limit, so the value stays' : 'Where this roll sits in its range'}>
       <div className="h-1.5 flex-1 max-w-[160px] rounded-full bg-neutral-800 overflow-hidden">
         <div className={`h-full ${over ? 'bg-fuchsia-400' : 'bg-sky-400/80'}`} style={{ width: `${w}%` }} />
       </div>
-      <span className={`text-[10px] ${over ? 'text-fuchsia-300 font-bold' : 'text-neutral-500'}`}>{over ? 'over max' : grade >= 667 ? 'high roll' : grade >= 334 ? 'mid roll' : 'low roll'}</span>
+      <span className={`text-[10px] ${over ? 'text-fuchsia-300 font-bold' : 'text-neutral-500'}`}>{over ? 'over max' : held ? 'at its limit' : grade >= 667 ? 'high roll' : grade >= 334 ? 'mid roll' : 'low roll'}</span>
     </div>
   )
 }

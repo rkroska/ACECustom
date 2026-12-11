@@ -76,7 +76,7 @@ namespace ACE.Server.Controllers
                 var bags = SandboxBagsAt(t);
                 if (bags.Count == 0 || ZoneControlManager.EvaluateTierDefault(t) == null)
                     continue;
-                tiers.Add(new { tier = t, bags = bags.Select(w => new { wcid = w, name = RoomAssignManager.ItemName(w), what = SandboxBagText(w, t), species = GearEssences.KindOf(w) == GearEssences.EssenceKind.Hunt }) });
+                tiers.Add(new { tier = t, bags = bags.Select(w => new { wcid = w, name = RoomAssignManager.ItemName(w), what = SandboxBagText(w, t), species = GearEssences.KindOf(w) == GearEssences.EssenceKind.Hunt }).ToList() });
             }
             var species = Enum.GetValues<CreatureType>()
                 .Where(c => c != CreatureType.Invalid && (int)c > 0 && (int)c < 1000)
@@ -253,6 +253,8 @@ namespace ACE.Server.Controllers
                     locked = p.Locked,
                     removable = p.Removable,
                     rerollable = p.Rerollable,
+                    // the value itself is past its normal maximum (a Madness grade on a card at its hard clamp keeps its value)
+                    overMax = p.Text.Contains(ZoneStatResolver.OverMaxMarker),
                     counts = p.CountsToLimit,
                 }),
                 bags = checks,
