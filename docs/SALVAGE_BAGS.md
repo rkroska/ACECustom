@@ -264,9 +264,11 @@ never reads as real salvage. The client receives exactly three icon layers (icon
     cannot go further), and Biting Strike has its own over-max ceiling of 0.625 crit chance (the T25 default band's value
     at grade 1250, so it only bites under a wide authored pin; with a Bandit Hilt's +0.25 it stays under the imbue-era 0.88).
     A band whose max is already above 0.625 keeps its max: the ceiling only limits the part past max.
-  - **Appraisal:** an over-max armour line reads `Damage Rating +80 (over max) [14-69]`; an over-max weapon card ends
-    with ` (over max)` in Property Details. The loot properties send the real grade (up to 1250) and value; Gear Grade
-    counts an over-max line as 1000.
+  - **Appraisal:** an over-max armour line reads `Damage Rating +80 (over max) [14-69]`, and an over-max weapon card
+    reads the same way in Property Details, `- Olthoi Slayer: 4.38x Damage (over max) [3-4.1x]`: since 2026-12-11 every
+    graded weapon card ends with the range it rolls at the weapon's tier (`ZoneStatResolver.CardDisplayBands`), with
+    Crushing Blow's crit bonus between the marker and the range. The loot properties send the real grade (up to 1250)
+    and value; Gear Grade counts an over-max line as 1000.
   - **What honours an over-max grade** (`ZoneStatResolver` OVER-MAX notes): the record (`Read` / `Format`, Madness keys
     only), `ValueFor` / `ValueForD` / `CardValue`, and so `Compute`: equip re-resolve (`ApplyIfStale`), ladder re-stamp,
     appraisal, loot properties and the bag chat lines. **Nothing else produces one:** drops (`RollGrade`), `AddLine`,

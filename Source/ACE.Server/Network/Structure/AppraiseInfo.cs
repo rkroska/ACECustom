@@ -1507,10 +1507,22 @@ namespace ACE.Server.Network.Structure
 
             CreatureSkill skill = examiner.GetCreatureSkill(checkSkill);
 
-            // Bag of Madness (owner 2026-11-26): a card pushed past its band's max says so at the end of its line. Not while the
+            // Bag of Madness (owner 2026-11-26): a card pushed past its band's max says so right after its value. Not while the
             // zone lock holds (the line then shows the fallback, not the rolled value).
             var overMaxCards = zcLocked ? new HashSet<PropertyFloat>() : ZoneStatResolver.OverMaxCards(weapon, p => ZcFloat(weapon, p));
             string OverMax(PropertyFloat prop) => overMaxCards.Contains(prop) ? ZoneStatResolver.OverMaxMarker : "";
+
+            // T11+ card ranges (owner 2026-12-11): every graded card's line ends with the range it rolls at this weapon's tier,
+            // " [lo-hi]" like the armour lines, after any "(over max)" and Crushing Blow's crit bonus. Each end is printed in the
+            // line's own number format. The zone lock keeps the range, as it does on armour (owner: "show reduced values to match
+            // how it currently works with armor"): the line shows the reduced value, the range what the card rolls. Cast on
+            // Strike keeps its line as it is (owner 2026-12-11).
+            var cardBands = ZoneStatResolver.CardDisplayBands(weapon);
+            Func<double, string> multiplierFormat = v => $"{v:0.##}";   // "2.39" - the "x Damage" / "x Crit Dmg" lines
+            Func<double, string> percentFormat = v => $"{v:P0}";        // "42%"
+            Func<double, string> percentFormat1 = v => $"{v:P1}";       // "68.0%" - Armor Rending
+            string CardRange(PropertyFloat prop, Func<double, string> format, string unit = "")
+                => cardBands.TryGetValue(prop, out var band) ? ZoneStatResolver.CardBandText(band.Lo, band.Hi, format, unit) : "";
 
             // Slayer. The forge-only all-creatures flag (PropertyBool 50052) has no species to name.
             var slayerAll = weapon.GetProperty(PropertyBool.SlayerAllCreatures) == true;
@@ -1522,7 +1534,7 @@ namespace ACE.Server.Network.Structure
                 var niceName = slayerAll
                     ? "All Creatures"
                     : CreatureNameRegex().Replace(weapon.SlayerCreatureType.ToString(), " $1");
-                effectDescriptions.Add($"- {niceName} Slayer: {bonus:0.##}x Damage{OverMax(PropertyFloat.SlayerDamageBonus)}");
+                effectDescriptions.Add($"- {niceName} Slayer: {bonus:0.##}x Damage{OverMax(PropertyFloat.SlayerDamageBonus)}{CardRange(PropertyFloat.SlayerDamageBonus, multiplierFormat, "x")}");
             }
 
             // Biting Strike - shown from the if-equipped value, like every other card
@@ -1530,7 +1542,7 @@ namespace ACE.Server.Network.Structure
             if (critFrequency.HasValue)
             {
                 var val = zcLocked ? WorldObject.LockedCritFrequency(weapon, critFrequency) : critFrequency.Value;   // locked: the combat fallback crit rate
-                effectDescriptions.Add($"- Biting Strike: +{val:P0} Crit Chance{OverMax(PropertyFloat.CriticalFrequency)}");
+                effectDescriptions.Add($"- Biting Strike: +{val:P0} Crit Chance{OverMax(PropertyFloat.CriticalFrequency)}{CardRange(PropertyFloat.CriticalFrequency, percentFormat)}");
             }
 
             // Cleaving (multi-target): the raw prop stores TOTAL targets (extra + 1), so raw-prop
@@ -1586,7 +1598,7 @@ namespace ACE.Server.Network.Structure
             if (ACE.Server.Managers.ZoneControl.CrushCritBonus.ShowsLine(crushStored, crushBonus))
             {
                 var val = zcLocked ? WorldObject.LockedCritDamageMultiplier(weapon, crushStored) + 1.0 : (crushStored ?? 1.0) + 1.0;   // locked: the combat fallback (T10 cap, or a plain 2x crit with the master switch off)
-                effectDescriptions.Add($"- Crushing Blow: {val:0.##}x Crit Dmg{OverMax(PropertyFloat.CriticalMultiplier)}{ACE.Server.Managers.ZoneControl.CrushCritBonus.Suffix(crushBonus)}");
+                effectDescriptions.Add($"- Crushing Blow: {val:0.##}x Crit Dmg{OverMax(PropertyFloat.CriticalMultiplier)}{ACE.Server.Managers.ZoneControl.CrushCritBonus.Suffix(crushBonus)}{CardRange(PropertyFloat.CriticalMultiplier, multiplierFormat, "x")}");
             }
 
             // Crippling Blow - hidden only when it is actually inert on THIS weapon. An item panel
@@ -1616,7 +1628,7 @@ namespace ACE.Server.Network.Structure
                     : rendOverride.HasValue
                     ? Math.Clamp(rendOverride.Value, 0.0, 1.0)
                     : 1.0 - WorldObject.GetArmorRendingMod(skill);
-                effectDescriptions.Add($"- {ImbuedEffectType.ArmorRending.DisplayName()}: {ignored:P1} Ignored");
+                effectDescriptions.Add($"- {ImbuedEffectType.ArmorRending.DisplayName()}: {ignored:P1} Ignored{CardRange((PropertyFloat)ACE.Server.Managers.ZoneControl.ZoneLootMutator.ArmorRendOverridePropId, percentFormat1)}");
             }
 
             // Critical Strike - hidden for players, same reason as Crippling Blow above.
@@ -1661,7 +1673,7 @@ namespace ACE.Server.Network.Structure
                     // never stacked - but that is an implementation detail of the resist chain and has
                     // no business on a player-facing line. A rend is a rend.
                     var bonusPct = zcLocked && !zcT10 ? 0.0 : (mod - 1.0);   // locked: the retail rend (T10); master switch off: skipped
-                    effectDescriptions.Add($"- {type.DisplayName()}: +{bonusPct:P0} Dmg{(rendOverride.HasValue ? OverMax((PropertyFloat)ACE.Server.Managers.ZoneControl.ZoneLootMutator.RendingModOverridePropId) : "")}");
+                    effectDescriptions.Add($"- {type.DisplayName()}: +{bonusPct:P0} Dmg{(rendOverride.HasValue ? OverMax((PropertyFloat)ACE.Server.Managers.ZoneControl.ZoneLootMutator.RendingModOverridePropId) : "")}{CardRange((PropertyFloat)ACE.Server.Managers.ZoneControl.ZoneLootMutator.RendingModOverridePropId, percentFormat)}");
                 }
             }
 
@@ -1669,13 +1681,13 @@ namespace ACE.Server.Network.Structure
             // the weapon (PropertyFloat.IgnoreShield); GetIgnoreShieldMod reads it at hit time.
             var ignoreShield = ZcFloat(weapon, PropertyFloat.IgnoreShield);
             if (ignoreShield.HasValue && ignoreShield.Value > 0)
-                effectDescriptions.Add($"- Shield Cleaving: {(zcLocked ? 0.0 : Math.Clamp(ignoreShield.Value, 0.0, 1.0)):P0} Shield Ignored");   // locked: off (owner 2026-10-07)
+                effectDescriptions.Add($"- Shield Cleaving: {(zcLocked ? 0.0 : Math.Clamp(ignoreShield.Value, 0.0, 1.0)):P0} Shield Ignored{CardRange(PropertyFloat.IgnoreShield, percentFormat)}");   // locked: off (owner 2026-10-07)
 
             // Spell Armor Rend (casters): fraction of the monster's Spell Armor level the wand's spells ignore. Stored directly
             // on the weapon (PropertyFloat.ZcSpellArmorRend); Creature.GetZcSpellArmorMod reads it at hit time.
             var spellArmorRend = ZcFloat(weapon, PropertyFloat.ZcSpellArmorRend);
             if (spellArmorRend.HasValue && spellArmorRend.Value > 0)
-                effectDescriptions.Add($"- Spell Armor Rend: {(zcLocked ? 0.0 : Math.Clamp(spellArmorRend.Value, 0.0, 1.0)):P0} Spell Armor Ignored");   // locked: off, like the other cards
+                effectDescriptions.Add($"- Spell Armor Rend: {(zcLocked ? 0.0 : Math.Clamp(spellArmorRend.Value, 0.0, 1.0)):P0} Spell Armor Ignored{CardRange(PropertyFloat.ZcSpellArmorRend, percentFormat)}");   // locked: off, like the other cards
 
             // Phantom (hollow): the weapon bypasses the target's protective magic - Impen/Banes on armor
             // and Life prots. RETAIL ONLY as of 2026-08-25: our loot card was deleted, so every weapon
