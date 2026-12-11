@@ -31,11 +31,12 @@ const MainLayout: React.FC<MainLayoutProps> = ({ children }) => {
     return () => wide.removeEventListener('change', onChange);
   }, []);
 
-  // The longest matching path names the page (/audit/economy before /audit).
+  // The longest matching path names the page (/audit/economy before /audit). Paths match in any case, like the routes.
+  const path = pathname.toLowerCase();
   const title = PORTAL_ROUTES
-    .filter(r => pathname === r.path || pathname.startsWith(`${r.path}/`))
+    .filter(r => path === r.path.toLowerCase() || path.startsWith(`${r.path.toLowerCase()}/`))
     .sort((a, b) => b.path.length - a.path.length)[0]?.label
-    ?? modPages.find(p => modPagePath(p) === pathname)?.title
+    ?? modPages.find(p => modPagePath(p).toLowerCase() === path)?.title
     ?? 'ILT Web Portal';
 
   return (

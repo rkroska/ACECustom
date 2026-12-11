@@ -79,26 +79,43 @@ namespace ACE.Server.Web
 
             _ = Task.Run(async () =>
             {
-                try
-                {
-                    await Task.Delay(LoginDelay);
-                    var titles = PortalFeedback.Instance.UnreadReplyTitles(accountId.Value);
-                    if (titles.Count == 0)
-                        return;
-
-                    var text = Text(titles);
-                    WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.PlayerNetworking_EnqueueSend, () =>
-                    {
-                        // still the same character in game
-                        if (PlayerManager.GetOnlinePlayer(player.Guid) == player)
-                            Send(player, text);
-                    }));
-                }
-                catch (Exception ex)
-                {
-                    log.Warn($"[FEEDBACK] Could not check replies at login: {ex.Message}");
-                }
+                await Task.Delay(LoginDelay);
+                CheckAtLogin(player, accountId.Value, attemptsLeft: 3);
             });
+        }
+
+        /// <summary>
+        /// Reads the unread replies off the world thread, then sends the notice on it only if none was opened on the
+        /// website in between; otherwise reads them again, so a reply already read is never announced.
+        /// </summary>
+        private static void CheckAtLogin(Player player, uint accountId, int attemptsLeft)
+        {
+            try
+            {
+                var feedback = PortalFeedback.Instance;
+                var readCount = feedback.ReadCount(accountId);
+                var titles = feedback.UnreadReplyTitles(accountId);
+                if (titles.Count == 0)
+                    return;
+
+                var text = Text(titles);
+                WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.PlayerNetworking_EnqueueSend, () =>
+                {
+                    // still the same character in game
+                    if (PlayerManager.GetOnlinePlayer(player.Guid) != player)
+                        return;
+                    if (!feedback.SendIfNoneReadSince(accountId, readCount, () => Send(player, text)) && attemptsLeft > 1)
+                        _ = Task.Run(async () =>
+                        {
+                            await Task.Delay(TimeSpan.FromSeconds(2)); // the lock may be busy with a save
+                            CheckAtLogin(player, accountId, attemptsLeft - 1);
+                        });
+                }));
+            }
+            catch (Exception ex)
+            {
+                log.Warn($"[FEEDBACK] Could not check replies at login: {ex.Message}");
+            }
         }
 
         private static void Send(Player player, string text)

@@ -4,6 +4,7 @@ import PageHeader from './common/PageHeader';
 import { api } from '../services/api';
 import { useAuthStore } from '../store/useAuthStore';
 import { getRoleName } from '../utils/auth';
+import { ADMIN_HEADINGS, PLAYER_MENUS, PORTAL_ROUTES, builtInAdminHeading } from '../portalRoutes';
 
 type PortalPageRow = {
   key: string;
@@ -23,6 +24,38 @@ type PortalPagesGetResponse = {
 type PortalPagesPutResponse = PortalPagesGetResponse & {
   pageAccess?: Record<string, boolean>;
 };
+
+/**
+ * The heading the menu lists a page under, taken from the menu's own definitions so the two always agree. The
+ * server's section is only used for a page the menu does not know, mapped from a former heading name.
+ */
+function menuHeading(page: PortalPageRow): string {
+  const route = PORTAL_ROUTES.find(r => r.key === page.key);
+  if (route?.menu) return PLAYER_MENUS.find(m => m.id === route.menu)?.label ?? 'Other';
+  if (route) return route.section ?? 'Other';
+  return builtInAdminHeading(page.section ?? '') ?? (page.section?.trim() || 'Other');
+}
+
+/** Player menu groups first, then the Staff Tools headings, in menu order; anything else after them. */
+const HEADING_ORDER = [...PLAYER_MENUS.map(m => m.label), ...ADMIN_HEADINGS];
+
+function groupByMenuHeading(pages: PortalPageRow[]): [string, PortalPageRow[]][] {
+  const groups = new Map<string, PortalPageRow[]>();
+  for (const p of pages) {
+    const heading = menuHeading(p);
+    groups.set(heading, [...(groups.get(heading) ?? []), p]);
+  }
+  const rank = (h: string) => (HEADING_ORDER.indexOf(h) < 0 ? HEADING_ORDER.length : HEADING_ORDER.indexOf(h));
+  return [...groups.entries()]
+    .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
+    .map(([h, rows]) => [h, rows.sort((a, b) => menuPosition(a) - menuPosition(b) || (a.label || a.key).localeCompare(b.label || b.key))]);
+}
+
+/** A page's place in the menu (PORTAL_ROUTES order); pages the menu does not know go last, alphabetically. */
+function menuPosition(page: PortalPageRow): number {
+  const i = PORTAL_ROUTES.findIndex(r => r.key === page.key);
+  return i < 0 ? PORTAL_ROUTES.length : i;
+}
 
 function roleLabel(level: number) {
   if (level <= 0) return 'Player';
@@ -103,6 +136,8 @@ const PortalSecurity: React.FC = () => {
     if (hasAccess) fetchPages();
     else setIsLoading(false);
   }, [fetchPages, hasAccess]);
+
+  const grouped = useMemo(() => groupByMenuHeading(pages), [pages]);
 
   const levelOptions = useMemo(
     () =>
@@ -193,7 +228,14 @@ const PortalSecurity: React.FC = () => {
                 </tr>
               </thead>
               <tbody>
-                {pages.map((p) => (
+                {grouped.map(([heading, rows]) => (
+                  <React.Fragment key={heading}>
+                  <tr className="bg-neutral-950/60 border-b border-neutral-800/60">
+                    <th colSpan={2} scope="colgroup" className="px-4 py-2 text-[10px] font-black uppercase tracking-[0.2em] text-neutral-400">
+                      {heading}
+                    </th>
+                  </tr>
+                  {rows.map((p) => (
                   <tr key={p.key} className="border-b border-neutral-800/60 last:border-b-0">
                     <td className="px-4 py-3">
                       <div className="flex flex-col">
@@ -224,6 +266,8 @@ const PortalSecurity: React.FC = () => {
                       )}
                     </td>
                   </tr>
+                  ))}
+                  </React.Fragment>
                 ))}
 
                 {pages.length === 0 && (

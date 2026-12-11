@@ -40,6 +40,8 @@ namespace ACE.Server.Tests
             public int CountUnreadReplies(uint accountId) => Rows.Count(r => r.AccountId == accountId && r.ReplyUnread);
             public List<string> UnreadReplyTitles(uint accountId) =>
                 Rows.Where(r => r.AccountId == accountId && r.ReplyUnread).OrderByDescending(r => r.Id).Select(r => r.Title).ToList();
+            public List<PortalFeedbackReport> WithUnreadReply(uint accountId) =>
+                Rows.Where(r => r.AccountId == accountId && r.ReplyUnread).OrderByDescending(r => r.Id).ToList();
             public bool MarkReplyRead(uint accountId, int id, string reply)
             {
                 var row = Rows.FirstOrDefault(r => r.Id == id && r.AccountId == accountId && r.Reply == reply);
@@ -193,6 +195,43 @@ namespace ACE.Server.Tests
             Assert.AreEqual(1, feedback.UnreadReplies(1));
             feedback.Respond(1, "Fixed", "", "staff", out _);
             Assert.AreEqual(0, feedback.UnreadReplies(1));
+        }
+
+        [TestMethod]
+        public void ReadCount_MovesOnlyWhenTheOwnerOpensAReply()
+        {
+            // The login notice compares this before and at send time, so a reply opened meanwhile is not announced.
+            Send(Input());
+            feedback.Respond(1, "Looking", "On it.", "staff", out _);
+            Assert.AreEqual(0, feedback.ReadCount(1));
+
+            feedback.MarkReplyRead(2, 1, "On it.");
+            feedback.MarkReplyRead(1, 1, "Something else.");
+            Assert.AreEqual(0, feedback.ReadCount(1), "a refused mark is not a read");
+            Assert.AreEqual(0, feedback.ReadCount(2));
+
+            Assert.IsTrue(feedback.MarkReplyRead(1, 1, "On it."));
+            Assert.AreEqual(1, feedback.ReadCount(1));
+        }
+
+        [TestMethod]
+        public void Mine_ListsEveryUnreadReply_EvenBeyondTheNewest()
+        {
+            var older = PortalFeedback.MineShown + 10;
+            for (var i = 0; i < older; i++)
+                storage.Add(new PortalFeedbackReport { AccountId = 1, Type = "Bug", Title = $"r{i}", Description = "d", Status = "New" });
+            storage.Add(new PortalFeedbackReport { AccountId = 2, Type = "Bug", Title = "other", Description = "d", Status = "New" });
+            feedback.Respond(1, "Looking", "Oldest reply.", "staff", out _);
+            feedback.Respond(older, "Looking", "Newest reply.", "staff", out _);
+            feedback.Respond(older + 1, "Looking", "Not yours.", "staff", out _);
+
+            var mine = feedback.Mine(1);
+
+            Assert.AreEqual(PortalFeedback.MineShown + 1, mine.Count);
+            Assert.AreEqual(1, mine.Last().Id, "the old unread reply is listed, last");
+            Assert.AreEqual(older, mine.First().Id);
+            Assert.AreEqual(mine.Count, mine.Select(r => r.Id).Distinct().Count(), "no report twice");
+            Assert.IsTrue(mine.All(r => r.AccountId == 1));
         }
 
         [TestMethod]
