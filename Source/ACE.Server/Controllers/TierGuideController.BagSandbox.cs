@@ -80,9 +80,8 @@ namespace ACE.Server.Controllers
                 tiers.Add(new { tier = t, bags = bags.Select(w => new { wcid = w, name = RoomAssignManager.ItemName(w), what = SandboxBagText(w, t), species = GearEssences.KindOf(w) == GearEssences.EssenceKind.Hunt }).ToList() });
             }
             var species = Enum.GetValues<CreatureType>()
-                .Where(c => c != CreatureType.Invalid && (int)c > 0 && (int)c < 1000)
+                .Where(IsSandboxSpecies)
                 .Select(c => new { id = (int)c, name = GearEssences.SpeciesName(c) })
-                .Where(c => c.name.Length > 0 && !c.name.Any(char.IsDigit))
                 .OrderBy(c => c.name, StringComparer.OrdinalIgnoreCase);
             return Ok(new
             {
@@ -147,7 +146,7 @@ namespace ACE.Server.Controllers
                 if (!tierBags.Contains(req.Bag))
                     return BadRequest(new { error = "That bag doesn't drop at this tier." });
                 // CreatureType is a uint enum: check the cast value (IsDefined throws on an int)
-                var species = req.Species is > 0 && Enum.IsDefined((CreatureType)req.Species.Value) ? (CreatureType?)req.Species.Value : null;
+                var species = req.Species is > 0 && Enum.IsDefined((CreatureType)req.Species.Value) && IsSandboxSpecies((CreatureType)req.Species.Value) ? (CreatureType?)req.Species.Value : null;
                 var bag = GearEssences.SandboxBag(req.Bag, species);
                 if (bag == null)
                     return NotFound(new { error = "That bag isn't in the game right now." });
@@ -172,11 +171,24 @@ namespace ACE.Server.Controllers
         [AllowAnonymous]
         public IActionResult SandboxGetItem(string token)
         {
+            // a read clones the item and re-plans every bag, so it spends from the same per-minute use budget
+            if (!SandboxSpend(items: 0, uses: 1))
+                return StatusCode(429, new { error = "That's a lot of requests in a minute. Wait a moment and try again." });
             var wo = SandboxLoad(token);
             if (wo == null)
                 return NotFound(new { error = "This item has expired. Make a new one." });
             var tier = ZoneStatResolver.TierOf(wo);
             return Ok(SandboxView(token, wo, tier, SandboxBagsAt(tier)));
+        }
+
+        /// <summary>A real monster type for a Bag of Vengeance (the picker and the use endpoint share it): not a targeting
+        /// directive like AttackNonSelf, and one the game has a plain name for.</summary>
+        private static bool IsSandboxSpecies(CreatureType c)
+        {
+            if (c == CreatureType.Invalid || (int)c <= 0 || (int)c >= 1000)
+                return false;
+            var name = GearEssences.SpeciesName(c);
+            return name.Length > 0 && !name.Any(char.IsDigit);
         }
 
         // ---- helpers ----------------------------------------------------------------------------------------------------
@@ -275,8 +287,10 @@ namespace ACE.Server.Controllers
                         sandboxStates.TryRemove(kv.Key, out _);
                 // still full: drop the oldest tenth
                 if (sandboxStates.Count >= SandboxMaxStates)
-                    foreach (var kv in sandboxStates.OrderBy(x => x.Value.UsedAt).Take(SandboxMaxStates / 10).ToList())
-                        sandboxStates.TryRemove(kv.Key, out _);
+                    foreach (var (key, stamp) in sandboxStates.OrderBy(x => x.Value.UsedAt).Take(SandboxMaxStates / 10).Select(x => (x.Key, x.Value.UsedAt)).ToList())
+                        // an undo or read that touched the token after it was picked keeps it
+                        if (sandboxStates.TryGetValue(key, out var st) && st.UsedAt == stamp)
+                            sandboxStates.TryRemove(key, out _);
             }
             var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
             sandboxStates[token] = new SandboxState { Biota = biota, UsedAt = now };

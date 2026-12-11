@@ -31,7 +31,16 @@ namespace ACE.Server.Command.Handlers
             {
                 var dash = arg.Split('-');
                 if (dash.Length == 2 && int.TryParse(dash[0], out var lo) && int.TryParse(dash[1], out var hi))
-                    tiers.AddRange(Enumerable.Range(Math.Max(lo, 11), Math.Max(0, Math.Min(hi, 25) - Math.Max(lo, 11) + 1)));
+                {
+                    var from = Math.Max(lo, 11);
+                    var count = Math.Min(hi, 25) - from + 1;
+                    if (count <= 0)
+                    {
+                        Msg($"bagparity: the tier range {arg} selects no tiers (tiers run 11 to 25, low number first).");
+                        return;
+                    }
+                    tiers.AddRange(Enumerable.Range(from, count));
+                }
                 else if (int.TryParse(arg, out var n))
                 {
                     // a bare number: the first is a tier (11 and up) unless it follows a tier range; use "r20" for repeats
@@ -41,14 +50,28 @@ namespace ACE.Server.Command.Handlers
                 else if (arg.Length > 1 && (arg[0] == 'r' || arg[0] == 'R') && int.TryParse(arg.Substring(1), out var rn))
                     repeats = Math.Clamp(rn, 1, 50);
                 else
-                    kinds.Add(arg.ToLowerInvariant());
+                {
+                    var kind = arg.ToLowerInvariant();
+                    if (!GearEssences.SandboxKinds.Any(k => k.Kind == kind))
+                    {
+                        Msg($"bagparity: unknown item kind \"{arg}\". Kinds: {string.Join(" ", GearEssences.SandboxKinds.Select(k => k.Kind))}.");
+                        return;
+                    }
+                    kinds.Add(kind);
+                }
             }
             if (tiers.Count == 0)
                 tiers.AddRange(Enumerable.Range(11, 6));
 
             Msg($"bagparity: tiers {string.Join(",", tiers)}, {repeats} repeats. This takes a while; the table's file name follows.");
             var path = GearEssences.RunParity(player, tiers, repeats, kinds);
-            Msg($"bagparity: done. Table: {path}");
+            if (path == null)
+            {
+                Msg("bagparity: not started - the character is busy or trading. Try again when idle.");
+                return;
+            }
+            // the client draws only plain ASCII: name the file, not the server's full path (which may hold other characters)
+            Msg($"bagparity: done. Table: Logs/{System.IO.Path.GetFileName(path)} in the server folder.");
         }
     }
 }

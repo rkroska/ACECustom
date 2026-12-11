@@ -167,7 +167,7 @@ export default function BagSandbox({ tier }: { tier: number }) {
         and every bag runs the game's own rules and rolls, so what happens here is what can happen in game. Nothing here touches your characters.
       </p>
       <p className="text-[13px] text-neutral-400 leading-relaxed">
-        Note: the item you roll here uses the tier's default drop settings. A zone with its own settings can roll a slightly different starting item.
+        Note: the item you roll here uses the tier's default drop settings. A zone with its own settings can roll a slightly different starting item. Monster-specific cards such as Slayer don't roll on the starting item here; a Bag of Vengeance can add one.
         Bags don't care which zone an item came from; they only look at the item's tier and properties.
       </p>
 
@@ -228,7 +228,7 @@ export default function BagSandbox({ tier }: { tier: number }) {
                 {isVengeance && (
                   <label className="block text-neutral-400">
                     The monster type that dropped it:{' '}
-                    <select value={species ?? ''} onChange={e => setSpecies(e.target.value ? Number(e.target.value) : null)}
+                    <select value={species ?? ''} onChange={e => { setSpecies(e.target.value ? Number(e.target.value) : null); setNotice(null) }}
                       className="mt-1 w-full sm:w-auto bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1 text-neutral-200">
                       <option value="">Choose one</option>
                       {options.species.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}

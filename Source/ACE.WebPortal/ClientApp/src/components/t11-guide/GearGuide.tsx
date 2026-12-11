@@ -244,7 +244,7 @@ function SalvageTabs({ data, tier }: { data: GearData; tier: number }) {
     <div className="space-y-4">
       <div className="inline-flex rounded-lg border border-neutral-800 p-0.5">
         {([['drops', 'How they drop'], ['try', 'Try them on an item']] as const).map(([k, label]) => (
-          <button key={k} type="button" onClick={() => setView(k)}
+          <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)}
             className={`px-3 py-1 rounded-md text-[13px] font-bold transition-colors ${view === k ? 'bg-amber-500/20 text-amber-200' : 'text-neutral-400 hover:text-neutral-200'}`}>
             {label}
           </button>

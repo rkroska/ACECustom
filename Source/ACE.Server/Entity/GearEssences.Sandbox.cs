@@ -209,6 +209,13 @@ namespace ACE.Server.Entity
                         list.Add(new SandboxProperty(line.Record.Key, TrailingBand.Replace(line.Text, ""), UsesASlot(line.Def) ? "fixed" : "built-in",
                             null, false, false, false, UsesASlot(line.Def)));
                     }
+                // Reinforced: an ordinary drop can carry the rank without a record row, yet it fills a slot (LineCount): show it
+                var rank = wo.GetProperty((PropertyInt)ZoneModifiers.ReinforcedRank) ?? 0;
+                if (rank > 0 && !seen.Contains(ZoneModifiers.ReinforcedKey) && ZoneModifiers.TryGet(ZoneModifiers.ReinforcedKey, out var reinforcedDef))
+                {
+                    var slot = ZoneRare.ReinforcedUsesASlot(ZoneRare.TierOfRare(wo));
+                    list.Add(new SandboxProperty(null, $"{reinforcedDef.Name} +{rank}", slot ? "fixed" : "built-in", null, false, false, false, slot));
+                }
             }
             return list;
         }

@@ -48,8 +48,9 @@ namespace ACE.Server.Entity
             var lockChanged = LockedKey(before) != LockedKey(after);
             var fb = SandboxFacts(before);
             var fa = SandboxFacts(after);
+            var wg = fb.WeaponGrade != fa.WeaponGrade ? 1 : 0;
             return $"+{added} -{removed} ~{(regraded > 0 ? "some" : "0")} lock:{(lockChanged ? 1 : 0)} dmg:{(fb.DamageType != fa.DamageType ? 1 : 0)} slayer:{(fb.Slayer != fa.Slayer ? 1 : 0)}"
-                + $" taint:{(fb.Tainted != fa.Tainted ? 1 : 0)}";
+                + $" taint:{(fb.Tainted != fa.Tainted ? 1 : 0)} wgrade:{wg}";
         }
 
         /// <summary>The identify panel's text for <paramref name="wo"/> as a player reads it: every string the appraisal sends.</summary>
@@ -118,6 +119,8 @@ namespace ACE.Server.Entity
         /// <summary>Run the parity check for <paramref name="tiers"/> on <paramref name="player"/>'s pack. Returns the report path.</summary>
         public static string RunParity(Player player, IReadOnlyList<int> tiers, int repeats, IReadOnlyList<string> kindFilter)
         {
+            if (player.IsBusy || player.IsTrading)
+                return null;   // Apply would refuse mid-run and every cell would read as a difference
             ZoneControlManager.EnsureLoaded();
             var cells = new List<ParityCell>();
             var kinds = SandboxKinds.Select(k => k.Kind).Where(k => kindFilter == null || kindFilter.Count == 0 || kindFilter.Contains(k)).ToList();
@@ -135,10 +138,13 @@ namespace ACE.Server.Entity
                     item = SandboxDrop(kind, tier);
                     if (item == null) { cell.Outcome = "NO ITEM"; continue; }
                     if (!player.TryCreateInInventoryWithNetworking(item)) { cell.Outcome = "PACK FULL"; item.Destroy(); item = null; continue; }
-                    bag = SandboxBag(bagWcid, KindOf(bagWcid) == EssenceKind.Hunt ? species : null);
+                    bag = WorldObjectFactory.CreateNewWorldObject(bagWcid);
+                    if (bag != null && KindOf(bagWcid) == EssenceKind.Hunt)
+                        bag.SetProperty(PropertyInt.GearEssenceHuntCreatureType, (int)species);
                     if (bag == null || !player.TryCreateInInventoryWithNetworking(bag)) { cell.Outcome = "NO BAG"; if (bag != null) bag.Destroy(); bag = null; continue; }
 
                     var beforeBiota = item.Biota.Clone(item.BiotaDatabaseLock);
+                    // detached copies share the pack item's id: never Destroy them (that would queue a database removal of the live item)
                     Func<WorldObject> clone = () => WorldObjectFactory.CreateWorldObject(beforeBiota.Clone());
 
                     // 0. the identify panel before the bag
@@ -154,7 +160,6 @@ namespace ACE.Server.Entity
                         cell.RefusalParity = $"DIFF real=\"{realRefusal}\" sandbox=\"{sbxRefusal}\"";
                     if (realRefusal == null && sbxRefusal == null && ConfirmText(bag, item) != sbxPrompt)
                         cell.PromptParity = "DIFF";
-                    sbx.Destroy();
 
                     // 2. the sandbox's possible outcomes, repeats times on fresh clones of the same item
                     var sigs = new HashSet<string>();
@@ -169,13 +174,11 @@ namespace ACE.Server.Entity
                             cell.SandboxUsed++;
                             var was = clone();
                             sigs.Add(ParitySig(was, c));
-                            was.Destroy();
                             if (SandboxProperties(c).Any(p => p.Grade.HasValue && (p.Grade < 0 || p.Grade > ZoneStatResolver.GradeOverMaxCeiling)))
                                 rangeBad = true;
                             if (res != null && (res.Any(ch => ch > 127) || res.Contains('\r')))
                                 cell.Detail += " result text not plain ASCII;";
                         }
-                        c.Destroy();
                     }
                     if (rangeBad) cell.RangeCheck = "GRADE OUT OF RANGE";
 
@@ -191,7 +194,6 @@ namespace ACE.Server.Entity
                     {
                         var was = clone();
                         var realSig = ParitySig(was, item);
-                        was.Destroy();
                         // a value bag can leave every value as it was ("rolled no better"): ~0 and ~some are the same shape here
                         string Norm(string x) => x.Replace(" ~some ", " ~0 ");
                         if (!sigs.Select(Norm).Contains(Norm(realSig)))
