@@ -6,7 +6,7 @@
  */
 let returnAfterLogin: string | null = null
 
-/** Where the next sign-in should land instead of the character list (a portal path such as /mod/x/y). */
+/** Where the next sign-in should land instead of the dashboard (a portal path such as /mod/x/y). */
 export function setLoginReturn(path: string | null) {
   returnAfterLogin = path && path.startsWith('/') && !path.startsWith('//') ? path : null
 }

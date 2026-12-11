@@ -64,7 +64,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         ...applyAuthPayload(data),
         isLoading: false 
       });
-      resetPortalHash(takeLoginReturn() ?? '/characters');
+      resetPortalHash(takeLoginReturn() ?? '/dashboard');
     } catch (err) {
       set({ error: 'Connection error. Please check your internet and try again.', isLoading: false });
     }

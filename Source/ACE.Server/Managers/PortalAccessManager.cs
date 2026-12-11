@@ -30,6 +30,7 @@ namespace ACE.Server.Managers
         public const string AuditLog = "audit-log";
         public const string PatchNotes = "patch-notes";
         public const string PatchNotesAdmin = "patch-notes-admin";
+        public const string FeedbackAdmin = "feedback-admin";
         public const string CorpseFinder = "corpse-finder";
         public const string PetNaming = "pet-naming";
         public const string PyrealLedger = "pyreal-ledger";
@@ -165,6 +166,7 @@ namespace ACE.Server.Managers
             new(PortalPages.PlayerToolsAdmin, "Manage Player Tools", "/tools/manage", "Server Management", (int)AccessLevel.Admin),
             new(PortalPages.CorpseFinder, "Corpse Finder", "/corpse-finder", "Monitoring", DefaultRestrictedPageMinLevel),
             new(PortalPages.PetNaming, "Name Approvals", "/pet-names", "Monitoring", DefaultRestrictedPageMinLevel),
+            new(PortalPages.FeedbackAdmin, "Bug Reports", "/feedback/manage", "Monitoring", DefaultRestrictedPageMinLevel),
         };
 
         /// <summary>True when at least one page level has been saved to the database.</summary>

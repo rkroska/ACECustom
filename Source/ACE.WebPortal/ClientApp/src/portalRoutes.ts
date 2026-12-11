@@ -2,6 +2,7 @@ import {
   LucideIcon,
   User,
   Rocket,
+  LayoutDashboard,
   Users,
   Globe,
   Swords,
@@ -34,6 +35,7 @@ import {
   MessageCircle,
   Wrench,
   FlaskConical,
+  Bug
 } from 'lucide-react'
 import { headingKey } from './modPages'
 
@@ -60,6 +62,7 @@ export const PLAYER_MENUS: { id: PlayerMenuId; label: string }[] = [
 ]
 
 export const PORTAL_ROUTES: PortalRouteDefinition[] = [
+  { key: 'dashboard', path: '/dashboard', label: 'Dashboard', section: 'Player', icon: LayoutDashboard, menu: 'start' },
   { key: 'how-to-play', path: '/how-to-play', label: 'How to Play', section: 'Player', icon: Rocket, menu: 'start' },
   { key: 'characters', path: '/characters', label: 'Characters', icon: User, menu: 'account' },
   { key: 'beyond-retail', path: '/beyond-retail', label: 'Beyond Retail', section: 'Player', icon: Sparkles, menu: 'start' },
@@ -72,34 +75,35 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'recipes', path: '/recipes', label: 'Recipes', section: 'Player', icon: FlaskConical, menu: 'guides' },
   { key: 'active-bonuses', path: '/active-bonuses', label: 'Active Bonuses', section: 'Player', icon: Sparkles, menu: 'tools' },
   { key: 'patch-notes', path: '/patch-notes', label: 'Patch Notes', section: 'Player', icon: FileText, menu: 'start' },
-  { key: 'players', path: '/players', label: 'Player List', section: 'Monitoring', icon: Users },
-  { key: 'corpse-finder', path: '/corpse-finder', label: 'Corpse Finder', section: 'Monitoring', icon: Skull },
-  { key: 'pet-naming', path: '/pet-names', label: 'Name Approvals', section: 'Monitoring', icon: Tag },
-  { key: 'audit-log', path: '/audit', label: 'Audit Log', section: 'Monitoring', icon: ClipboardList },
-  { key: 'pyreal-ledger', path: '/audit/pyreals', label: 'Pyreal Ledger', section: 'Monitoring', icon: Coins },
-  { key: 'economy', path: '/audit/economy', label: 'Economy', section: 'Monitoring', icon: Landmark },
-  { key: 'kill-rates', path: '/audit/kill-rates', label: 'Kill Rates', section: 'Monitoring', icon: Gauge },
-  { key: 'map', path: '/map', label: '3D Showroom', section: 'Content Tools', icon: Globe, placeholder: false, menu: 'tools' },
-  { key: 'combat-calculator', path: '/combat-calculator', label: 'Combat Calculator', section: 'Content Tools', icon: Swords },
-  { key: 'pet-breeding', path: '/pet-breeding', label: 'Pet Breeding', section: 'Content Tools', icon: Heart, menu: 'tools' },
-  { key: 'properties', path: '/properties', label: 'Property Explorer', section: 'Content Tools', icon: Search },
-  { key: 'lookup', path: '/lookup', label: 'Lookup Tables', section: 'Content Tools', icon: Book },
-  { key: 'items', path: '/items', label: 'Item Search', section: 'Content Tools', icon: Package },
-  { key: 'stamps', path: '/stamps', label: 'Stamp Search', section: 'Content Tools', icon: ScrollText },
-  { key: 'quest-builder', path: '/quest-builder', label: 'Quest Builder', section: 'Content Tools', icon: GitBranch },
-  { key: 'weenie', path: '/weenie', label: 'Weenie Editor', section: 'Content Tools', icon: FileCode, placeholder: true },
-  { key: 'console', path: '/console', label: 'Console', section: 'Server Management', icon: Terminal, placeholder: true },
-  { key: 'params', path: '/params', label: 'Server Params', section: 'Server Management', icon: Settings },
-  { key: 'bonuses', path: '/bonuses', label: 'Bonuses', section: 'Server Management', icon: Sparkles },
-  { key: 'zone-control', path: '/zone-control', label: 'Zone Control', section: 'Server Management', icon: SlidersHorizontal },
-  { key: 'bounties', path: '/bounties', label: 'Bounties', section: 'Server Management', icon: Coins },
-  { key: 'tiered-colosseum', path: '/tiered-colosseum', label: 'Tiered Colosseum', section: 'Server Management', icon: Swords },
-  { key: 'events', path: '/events', label: 'Server Events', section: 'Server Management', icon: Calendar },
-  { key: 'portal-security', path: '/portal-security', label: 'Portal Security', section: 'Server Management', icon: Shield },
-  { key: 'patch-notes-admin', path: '/patch-notes/manage', label: 'Manage Patch Notes', section: 'Server Management', icon: FileText },
-  { key: 'player-tools-admin', path: '/tools/manage', label: 'Manage Player Tools', section: 'Server Management', icon: Wrench },
-  { key: 'menu-layout', path: '/menu-layout', label: 'Menu Layout', section: 'Server Management', icon: LayoutList },
-  { key: 'discord-roles', path: '/discord-roles', label: 'Discord Roles', section: 'Server Management', icon: MessageCircle },
+  { key: 'map', path: '/map', label: '3D Showroom', section: 'Player', icon: Globe, placeholder: false, menu: 'tools' },
+  { key: 'pet-breeding', path: '/pet-breeding', label: 'Pet Breeding', section: 'Player', icon: Heart, menu: 'tools' },
+  { key: 'players', path: '/players', label: 'Player List', section: 'Players', icon: Users },
+  { key: 'corpse-finder', path: '/corpse-finder', label: 'Corpse Finder', section: 'Players', icon: Skull },
+  { key: 'pet-naming', path: '/pet-names', label: 'Name Approvals', section: 'Players', icon: Tag },
+  { key: 'feedback-admin', path: '/feedback/manage', label: 'Bug Reports', section: 'Players', icon: Bug },
+  { key: 'portal-security', path: '/portal-security', label: 'Portal Security', section: 'Players', icon: Shield },
+  { key: 'discord-roles', path: '/discord-roles', label: 'Discord Roles', section: 'Players', icon: MessageCircle },
+  { key: 'audit-log', path: '/audit', label: 'Audit Log', section: 'Economy and logs', icon: ClipboardList },
+  { key: 'pyreal-ledger', path: '/audit/pyreals', label: 'Pyreal Ledger', section: 'Economy and logs', icon: Coins },
+  { key: 'economy', path: '/audit/economy', label: 'Economy', section: 'Economy and logs', icon: Landmark },
+  { key: 'kill-rates', path: '/audit/kill-rates', label: 'Kill Rates', section: 'Economy and logs', icon: Gauge },
+  { key: 'zone-control', path: '/zone-control', label: 'Zone Control', section: 'Events and zones', icon: SlidersHorizontal },
+  { key: 'bounties', path: '/bounties', label: 'Bounties', section: 'Events and zones', icon: Coins },
+  { key: 'tiered-colosseum', path: '/tiered-colosseum', label: 'Tiered Colosseum', section: 'Events and zones', icon: Swords },
+  { key: 'events', path: '/events', label: 'Server Events', section: 'Events and zones', icon: Calendar },
+  { key: 'bonuses', path: '/bonuses', label: 'Bonuses', section: 'Events and zones', icon: Sparkles },
+  { key: 'properties', path: '/properties', label: 'Property Explorer', section: 'Content tools', icon: Search },
+  { key: 'lookup', path: '/lookup', label: 'Lookup Tables', section: 'Content tools', icon: Book },
+  { key: 'items', path: '/items', label: 'Item Search', section: 'Content tools', icon: Package },
+  { key: 'stamps', path: '/stamps', label: 'Stamp Search', section: 'Content tools', icon: ScrollText },
+  { key: 'quest-builder', path: '/quest-builder', label: 'Quest Builder', section: 'Content tools', icon: GitBranch },
+  { key: 'weenie', path: '/weenie', label: 'Weenie Editor', section: 'Content tools', icon: FileCode, placeholder: true },
+  { key: 'combat-calculator', path: '/combat-calculator', label: 'Combat Calculator', section: 'Content tools', icon: Swords },
+  { key: 'patch-notes-admin', path: '/patch-notes/manage', label: 'Manage Patch Notes', section: 'Website', icon: FileText },
+  { key: 'player-tools-admin', path: '/tools/manage', label: 'Manage Player Tools', section: 'Website', icon: Wrench },
+  { key: 'menu-layout', path: '/menu-layout', label: 'Menu Layout', section: 'Website', icon: LayoutList },
+  { key: 'params', path: '/params', label: 'Server Params', section: 'Server', icon: Settings },
+  { key: 'console', path: '/console', label: 'Console', section: 'Server', icon: Terminal, placeholder: true },
 ]
 
 /** The portal's own Staff Tools headings, in menu order. Mod pages can be placed under them. */
@@ -107,13 +111,23 @@ export const ADMIN_HEADINGS = Array.from(
   new Set(PORTAL_ROUTES.filter(r => !r.menu).map(r => r.section ?? 'Other')),
 )
 
-export const builtInAdminHeading = (name: string) =>
-  ADMIN_HEADINGS.find(h => headingKey(h) === headingKey(name.trim()))
+// Headings the portal used to have. Menu Layout settings and mods saved under them still land with the pages they
+// were next to. ("Content Tools" needs no entry: heading names ignore case.)
+const FORMER_ADMIN_HEADINGS: [string, string][] = [
+  ['Monitoring', 'Players'],
+  ['Server Management', 'Server'],
+]
+
+export const builtInAdminHeading = (name: string) => {
+  const key = headingKey(name.trim())
+  const current = FORMER_ADMIN_HEADINGS.find(([former]) => headingKey(former) === key)?.[1]
+  return current ?? ADMIN_HEADINGS.find(h => headingKey(h) === key)
+}
 
 /** The portal's own headings in an area. They keep their places in the menu; added headings follow them. */
 export const builtInHeadings = (area: 'player' | 'admin') =>
   area === 'admin' ? ADMIN_HEADINGS : PLAYER_MENUS.map(m => m.label)
 
 export const builtInHeading = (area: 'player' | 'admin', name: string) =>
-  builtInHeadings(area).find(h => headingKey(h) === headingKey(name.trim()))
+  area === 'admin' ? builtInAdminHeading(name) : PLAYER_MENUS.map(m => m.label).find(h => headingKey(h) === headingKey(name.trim()))
 
