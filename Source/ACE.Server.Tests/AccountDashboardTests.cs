@@ -164,8 +164,12 @@ namespace ACE.Server.Tests
             /// <summary>The next write is not saved and reports that its commit failed.</summary>
             public bool LoseWrite;
 
-            public void Add(IReadOnlyCollection<(long Hour, uint Guid, long Amount)> amounts, IReadOnlyCollection<long> covered)
+            public readonly HashSet<Guid> Batches = new();
+            public int Writes;
+
+            public bool Add(Guid batchId, IReadOnlyCollection<(long Hour, uint Guid, long Amount)> amounts, IReadOnlyCollection<long> covered)
             {
+                Writes++;
                 if (Down)
                     throw new InvalidOperationException("down");
                 if (LoseWrite)
@@ -173,6 +177,8 @@ namespace ACE.Server.Tests
                     LoseWrite = false;
                     throw new LumCommitUnknownException(new InvalidOperationException("connection lost"));
                 }
+                if (!Batches.Add(batchId))
+                    return false;
                 foreach (var (hour, guid, amount) in amounts)
                     Rows[(hour, guid)] = Rows.GetValueOrDefault((hour, guid)) + amount;
                 foreach (var hour in covered)
@@ -182,10 +188,27 @@ namespace ACE.Server.Tests
                     LoseReply = false;
                     throw new LumCommitUnknownException(new InvalidOperationException("connection lost"));
                 }
+                return true;
             }
 
             public List<(long Hour, uint Guid, long Amount)> Load(long fromHour, long toHour, IReadOnlyCollection<uint> characterIds)
-                => Rows.Select(r => (r.Key.Hour, r.Key.Guid, r.Value)).ToList();
+                => Rows.Where(r => characterIds.Contains(r.Key.Guid) && r.Key.Hour >= fromHour && r.Key.Hour <= toHour)
+                    .Select(r => (r.Key.Hour, r.Key.Guid, r.Value)).ToList();
+        }
+
+        [TestMethod]
+        public void LuminanceLoad_ReturnsCoverageEvenForNoCharacters()
+        {
+            var storage = new MemoryLum();
+            var store = new LumRateStore(storage);
+            var hour = NowHour * 3600;
+            store.Start(hour - 1);
+            store.Record(Mine, 10, hour + 10);
+            store.Flush(hour + 3601);
+
+            CollectionAssert.AreEqual(new[] { (NowHour, LumRateStore.CoverageId, 0L) }, store.Load(NowHour, NowHour, Array.Empty<uint>()));
+            CollectionAssert.AreEqual(new[] { (NowHour, LumRateStore.CoverageId, 0L) }, store.Load(NowHour, NowHour, null));
+            Assert.AreEqual(2, store.Load(NowHour, NowHour, new[] { Mine, LumRateStore.CoverageId }).Count, "coverage once");
         }
 
         [TestMethod]
@@ -220,7 +243,8 @@ namespace ACE.Server.Tests
             store.Flush(hour + 1);
             store.Flush(hour + 2);
 
-            Assert.AreEqual(10, storage.Rows[(NowHour, Mine)]);
+            Assert.AreEqual(2, storage.Writes, "the unsure save was sent again");
+            Assert.AreEqual(10, storage.Rows[(NowHour, Mine)], "and counted once");
         }
 
         [TestMethod]
@@ -259,7 +283,7 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void LuminanceRecorder_LeavesAnHourUnmarkedWhenASaveMayHaveBeenLost()
+        public void LuminanceRecorder_SendsALostSaveAgain_AndStillMarksItsHour()
         {
             var storage = new MemoryLum();
             var store = new LumRateStore(storage);
@@ -272,9 +296,38 @@ namespace ACE.Server.Tests
             store.Flush(hour + 3660);
             store.Flush(hour + 7260);
 
-            // NowHour lost its 10 and stays not recorded; the next hour is complete
-            CollectionAssert.AreEqual(new[] { NowHour + 1 }, Covered(storage));
+            CollectionAssert.AreEqual(new[] { NowHour, NowHour + 1 }, Covered(storage));
+            Assert.AreEqual(10, storage.Rows[(NowHour, Mine)]);
             Assert.AreEqual(4, storage.Rows[(NowHour + 1, Mine)]);
+        }
+
+        [TestMethod]
+        public void LuminanceRecorder_WritesNothingNewerUntilALostSaveIsSettled_ThenGivesUpOnIt()
+        {
+            var storage = new MemoryLum();
+            var store = new LumRateStore(storage);
+            var hour = NowHour * 3600;
+            store.Start(hour - 1);
+            store.Record(Mine, 10, hour + 10);
+            storage.LoseWrite = true;
+            store.Flush(hour + 60);
+            storage.Down = true;
+            store.Record(Mine, 4, hour + 3610);
+            store.Flush(hour + 3660);
+            storage.Down = false;
+            storage.LoseWrite = true;   // the resend's reply is lost too: still unsettled
+            store.Flush(hour + 3720);
+            Assert.AreEqual(0, storage.Rows.Count, "nothing gets ahead of the unsettled save");
+
+            // never settled within RetryHours: dropped, and the 4 waiting behind it is written
+            storage.Down = true;
+            store.Flush(hour + 3780);
+            storage.Down = false;
+            store.Flush(hour + (LumRateStore.RetryHours + 1) * 3600L + 60);
+
+            Assert.IsFalse(storage.Rows.ContainsKey((NowHour, Mine)));
+            Assert.AreEqual(4, storage.Rows[(NowHour + 1, Mine)]);
+            Assert.IsFalse(Covered(storage).Contains(NowHour), "an hour that may lack amounts is never marked");
         }
 
         [TestMethod]
