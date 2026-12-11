@@ -1136,6 +1136,21 @@ namespace ACE.Entity.Enum.Properties
         /// ItemBountyGrowthProgress), 3 = the step is done and he has come with the slot, 4 = every slot grown. 57714, free
         /// in EVERY Property enum.</summary>
         ItemBountyLedgerQuest = 57714,
+
+        /// <summary>Account Vault (2026-10-28): on a Vault Page, its page number (account pages 1..vault_max_pages, attuned
+        /// pages 1..vault_max_attuned_pages). Server-only - not an assessment property. 50700-50703 free in every enum, branch and DB.</summary>
+        VaultPageNumber = 50702,
+
+        /// <summary>Account Vault (2026-11-14): on a Vault Page, the look its owner picked (/storage style; VaultManager.Styles index + 1).
+        /// Missing = picked from its name. Server-only.</summary>
+        VaultPageStyle = 50706,
+
+        /// <summary>Account Vault (2026-11-14): on a Storage Pack WEENIE, the look the strongbox it adds wears (VaultManager.Styles index + 1).
+        /// Using the pack adds a strongbox (VaultManager.UsePack). Server-only.</summary>
+        VaultPackStyle = 50707,
+        /// <summary>Account Vault (2026-11-15): a strongbox's place in the Ledger, set by dragging its line (VaultManager.MoveToken).
+        /// None = after the placed ones, by number. Server-only.</summary>
+        VaultPageOrder = 50709,
     }
 
     public static class PropertyIntExtensions

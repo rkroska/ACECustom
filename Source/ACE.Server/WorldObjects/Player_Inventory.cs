@@ -1010,6 +1010,16 @@ namespace ACE.Server.WorldObjects
                 return false;
             }
 
+            // Account Vault: a page token in the storage index is a link - taking it opens that page; the token never moves.
+            // Dropped on another slot of its own Ledger it is moved there instead (11-15 drag to rearrange; the Ledger is redrawn).
+            if (VaultManager.IsPageToken(item))
+            {
+                if (!VaultManager.MoveToken(this, item, containerGuid, placement))
+                    VaultManager.OnTokenTaken(this, item);
+                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, itemGuid));
+                return false;
+            }
+
             if (!item.Guid.IsDynamic() || item is Creature || item.Stuck)
             {
                 log.WarnFormat("Player 0x{0:X8}:{1} tried to move item 0x{2:X8}:{3}.", Guid.Full, Name, item.Guid.Full, item.Name);
@@ -1032,9 +1042,16 @@ namespace ACE.Server.WorldObjects
                 return false;
             }
 
-            if (container is Corpse)
+            if (container is Corpse || container is VaultIndex)   // the storage index only lists pages - it is never saved
             {
                 Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, $"You cannot put {item.Name} in that.")); // Custom error message
+                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, itemGuid));
+                return false;
+            }
+
+            if (container is VaultPage loadingPage && !loadingPage.InventoryLoaded)   // Account Vault: its items are still on their way - its room is not known yet
+            {
+                Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, $"{container.Name} is still loading - try again in a moment."));
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, itemGuid));
                 return false;
             }
@@ -1047,7 +1064,9 @@ namespace ACE.Server.WorldObjects
 
             if (containerRootOwner != this) // Is our target on the landscape?
             {
-                if (itemRootOwner == this && item.IsAttunedOrContainsAttuned)
+                // Account Vault: attuned items may go onto the character's own open attuned storage page, nowhere else - also from
+                // one strongbox pack of the summoned Vault to another (vault_summon_style 2: both inside the Vault, not the player)
+                if ((itemRootOwner == this || itemRootOwner is VaultCabinet) && item.IsAttunedOrContainsAttuned && !(container is VaultPage attunedPage && attunedPage.AcceptsAttunedFrom(this)))
                 {
                     Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, itemGuid, WeenieError.AttunedItem));
                     return false;
@@ -2722,7 +2741,7 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
-            if (container is Corpse)
+            if (container is Corpse || container is VaultIndex)   // the storage index only lists pages
             {
                 Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, $"You cannot put {stack.Name} in that.")); // Custom error message
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId));
@@ -2751,8 +2770,15 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
-            if (stack.IsAttunedOrContainsAttuned && stackRootOwner == this && containerRootOwner != this)
+            if (stack.IsAttunedOrContainsAttuned && (stackRootOwner == this || stackRootOwner is VaultCabinet) && containerRootOwner != this && !(container is VaultPage attunedPage && attunedPage.AcceptsAttunedFrom(this)))
             {
+                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId));
+                return;
+            }
+
+            if (container is VaultPage loadingPage && !loadingPage.InventoryLoaded)   // Account Vault: its room is not known yet
+            {
+                Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, $"{container.Name} is still loading - try again in a moment."));
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId));
                 return;
             }
@@ -3624,7 +3650,7 @@ namespace ACE.Server.WorldObjects
                 }
             }
 
-            if (sourceStack.IsAttunedOrContainsAttuned && sourceStackRootOwner == this && targetStackRootOwner != this)
+            if (sourceStack.IsAttunedOrContainsAttuned && (sourceStackRootOwner == this || sourceStackRootOwner is VaultCabinet) && targetStackRootOwner != this)
             {
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, sourceStack.Guid.Full));
                 return;
@@ -3867,6 +3893,9 @@ namespace ACE.Server.WorldObjects
                 return false;
             }
 
+            // Account Vault: known before the source may be destroyed below (a full merge out of a strongbox leaves no source)
+            var touchesStrongbox = sourceStack.Container is VaultPage || targetStack.Container is VaultPage;
+
             if (amount == sourceStack.StackSize && sourceStack.StackSize + targetStack.StackSize <= targetStack.MaxStackSize) // The merge will consume the entire source stack
             {
                 Session.Network.EnqueueSend(new GameMessageInventoryRemoveObject(sourceStack));
@@ -3936,6 +3965,17 @@ namespace ACE.Server.WorldObjects
                     targetStack.EnqueueBroadcast(new GameMessageSetStackSize(targetStack));
                 else
                     Session.Network.EnqueueSend(new GameMessageSetStackSize(targetStack));
+            }
+
+            // Account Vault: a strongbox's stack saves now - one that is a pack of the summoned Vault is never saved with a landblock,
+            // one set down only every few minutes (review 12-10: a merge with it changed only memory - a reload undid it)
+            // both sides, so a crash cannot keep one side's change without the other's
+            if (touchesStrongbox || (!sourceStack.IsDestroyed && sourceStack.Container is VaultPage) || (!targetStack.IsDestroyed && targetStack.Container is VaultPage))
+            {
+                if (!sourceStack.IsDestroyed)
+                    sourceStack.SaveBiotaToDatabase();
+                if (!targetStack.IsDestroyed)
+                    targetStack.SaveBiotaToDatabase();
             }
 
             var itemFoundOnCorpse = sourceStackRootOwner is Corpse;

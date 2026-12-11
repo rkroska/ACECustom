@@ -686,6 +686,15 @@ namespace ACE.Server.WorldObjects
 
             var item = FindObject(itemGuid, SearchLocations.MyInventory | SearchLocations.MyEquippedItems | SearchLocations.Landblock);
 
+            // Account Vault: a double-clicked page token in the open storage index opens that page (only tokens are looked up there)
+            var pageToken = item ?? FindObject(itemGuid, SearchLocations.LastUsedContainer);
+            if (VaultManager.IsPageToken(pageToken))
+            {
+                VaultManager.OnTokenTaken(this, pageToken);
+                SendUseDoneEvent();
+                return;
+            }
+
             Player otherOnlineForDiag = null;
             if (PlayerManager.GetOnlinePlayer(itemGuid) is Player op && op != this)
                 otherOnlineForDiag = op;
@@ -779,8 +788,18 @@ namespace ACE.Server.WorldObjects
         {
             var container = CurrentLandblock?.GetObject(objectGuid) as Container;
 
+            // Account Vault: the client closing a Ledger or strongbox (12-09: the retail client never showed the Ledger)
+            if (container is VaultIndex || container is VaultPage)
+                log.Info($"[VAULT] {Name}'s client closed {container.Name} 0x{objectGuid:X8} (viewer {(container.Viewer == Guid.Full ? "self" : $"0x{container.Viewer:X8}")}, open {container.IsOpen})");
+
             if (container != null && container.Viewer == Guid.Full)
+            {
                 container.Close(this);
+
+                // Account Vault: closing a strongbox by hand goes back to the Quartermaster's Ledger (owner 11-13)
+                if (container is VaultPage)
+                    VaultManager.BackToLedger(this);
+            }
         }
 
         public Pet CurrentActivePet { get; set; }

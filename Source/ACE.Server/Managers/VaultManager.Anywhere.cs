@@ -1,0 +1,364 @@
+using System;
+using System.Collections.Generic;
+using ACE.Common;
+using ACE.Entity;
+using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
+using ACE.Server.Entity.Actions;
+using ACE.Server.Network.GameEvent.Events;
+using ACE.Server.Network.GameMessages.Messages;
+using ACE.Server.WorldObjects;
+
+namespace ACE.Server.Managers
+{
+    /// <summary>
+    /// The Storage plugin anywhere (owner 2026-12-09: "If Unreal can do the storage via a plugin button on screen / command to open
+    /// straight to the vault without dropping a chest / npc or anything. Make that happen."). With vault_plugin_anywhere on, a client
+    /// that said "/storage wire hello" (the AC:Unreal Storage plugin does; any client can type it) needs no Vault or Quartermaster near
+    /// for plain /storage (the plugin's window) and the wire take / put / move - those move the item straight between the player's
+    /// packs and the strongbox held in server memory, no chest is set down. Every other storage command still needs the Vault.
+    /// A move is refused whenever the drag path would refuse it (busy, dying, trading, a PK fight) and runs the drag path's checks.
+    /// </summary>
+    public static partial class VaultManager
+    {
+        private static bool PluginAnywhere(Player player) => ServerConfig.vault_plugin_anywhere.Value && WireSubscribed(player);
+
+        /// <summary>Plain /storage: the plugin's window when the plugin may be used anywhere, else the Vault's list / the Ledger.</summary>
+        public static void OpenStorage(Player player)
+        {
+            if (!PluginAnywhere(player))
+            {
+                OpenIndex(player);
+                return;
+            }
+            if (!CanUseVault(player, out var why, needButler: false))
+            {
+                Say(player, why);
+                return;
+            }
+            WireSend(player, "[[VSO]]");   // the plugin opens its window (APPEND-ONLY tag, 2026-12-09)
+            WireState(player);
+            if (WireReadAllowed(player))
+                WireItems(player, null);
+        }
+
+        private static readonly Dictionary<uint, double> LastDirectByAccount = new();
+
+        /// <summary>One direct move per account per 0.25 s, stamped before any database read (a macro cannot flood the reads).</summary>
+        private static bool DirectGapOk(Player player)
+        {
+            var accountId = player.Account.AccountId;
+            var now = Time.GetUnixTime();
+            lock (Sync)
+            {
+                if (LastDirectByAccount.TryGetValue(accountId, out var last) && now - last < 0.25)
+                {
+                    WireRefuse(player, "One move at a time - a moment.");
+                    return false;
+                }
+                LastDirectByAccount[accountId] = now;
+            }
+            return true;
+        }
+
+        /// <summary>What the drag path refuses refuses a direct move too: dying (a store would keep items off the corpse), busy, trading
+        /// (a take could land in a pack offered in the trade), a recent player fight, portal space.</summary>
+        private static bool DirectMoveAllowed(Player player)
+        {
+            string why = null;
+            if (player.IsDead || player.suicideInProgress)
+                why = "Not while you are dying.";
+            else if (player.IsBusy)
+                why = "You are too busy right now - try it again in a moment.";
+            else if (player.IsTrading)
+                why = "Not while you are trading.";
+            else if (player.PKTimerActive)
+                why = "Not so soon after a fight with another player.";
+            else if (player.Teleporting)
+                why = "Wait until you have arrived.";
+            if (why == null)
+                return true;
+            WireRefuse(player, why);
+            return false;
+        }
+
+        /// <summary>One item between the player's packs and box N, in memory: the box is loaded (never set down), the item moves through
+        /// the same container code a drag uses, both rows are saved. The account's open strongbox (a chest window) closes first, so no
+        /// window misses the change. Refused - nothing moved - when the item is gone, the box or the packs are full, or an attuned item
+        /// would leave the player's own Bound box. The caller has checked DirectGapOk.</summary>
+        private static void DirectMove(Player player, uint guid, bool take, bool bound, int number)
+        {
+            if (!DirectMoveAllowed(player))
+                return;
+            if (take && PackWithRoom(player) == 0)
+            {
+                WireRefuse(player, "Your packs are full - make room first.");
+                return;
+            }
+            var accountId = player.Account.AccountId;
+            if (CabinetHoldsBoxes(accountId, out var holder))
+            {
+                WireRefuse(player, $"Your strongboxes are in {holder}. Close it first.");
+                return;
+            }
+            lock (Sync)
+            {
+                if (OpenByAccount.TryGetValue(accountId, out var open) && open.Viewer != 0 && open.Viewer != player.Guid.Full)
+                {
+                    WireRefuse(player, $"Your storage is open on {PlayerManager.GetOnlinePlayer(open.Viewer)?.Name ?? "another character"}. Close it there first.");
+                    return;
+                }
+                if (!WireMoving.Add(accountId))
+                {
+                    WireRefuse(player, "One move at a time - a moment.");
+                    return;
+                }
+            }
+            void Done()
+            {
+                lock (Sync)
+                    WireMoving.Remove(accountId);
+            }
+
+            try
+            {
+                CloseIndex(player);
+                VaultPage mineOpen;
+                lock (Sync)
+                    OpenByAccount.TryGetValue(accountId, out mineOpen);
+                if (mineOpen != null)
+                    ClosePage(mineOpen, player);
+            }
+            catch (Exception e)
+            {
+                log.Error($"[VAULT] direct move for {player.Name}: closing the open box failed: {e}");
+                Done();
+                WireRefuse(player, "That move could not be done - nothing was moved.");
+                return;
+            }
+
+            var kind = bound ? PageKind.Attuned : PageKind.Account;
+            LookupPage(player, kind, number, (pageId, biota) =>
+            {
+                try
+                {
+                    if (player.Session == null)
+                    {
+                        Done();
+                        return;
+                    }
+                    if (take && !pageId.HasValue)
+                    {
+                        Done();
+                        WireRefuse(player, "That item is not in your storage any more.");
+                        return;
+                    }
+                    var page = ResolvePage(player, kind, accountId, number, pageId, biota);   // a put may make the free first box
+                    if (page == null)
+                    {
+                        Done();
+                        WireRefuse(player, "That strongbox cannot be used - nothing was moved.", say: false);   // ResolvePage said why in chat
+                        return;
+                    }
+                    lock (Sync)
+                        KeepLoadedLocked(page);   // loaded for the move: kept in memory from now, the sweep lets it go later
+                    WaitThenDirect(player, guid, take, page, Time.GetUnixTime() + 30, Done);
+                }
+                catch (Exception e)
+                {
+                    log.Error($"[VAULT] direct move for {player.Name} failed before the move: {e}");
+                    Done();
+                    WireRefuse(player, "That move could not be done - nothing was moved.");
+                }
+            });
+        }
+
+        private static void WaitThenDirect(Player player, uint guid, bool take, VaultPage page, double deadline, Action done)
+        {
+            var waiting = false;
+            try
+            {
+                if (player.Session == null || player.CurrentLandblock == null)
+                    return;
+                if (!IsLiveCopy(page))
+                {
+                    WireRefuse(player, "Your strongbox was put away meanwhile - nothing was moved. Try it again.");
+                    return;
+                }
+                if (!page.InventoryLoaded)
+                {
+                    if (Time.GetUnixTime() > deadline)
+                    {
+                        WireRefuse(player, "Your strongbox took too long to load - nothing was moved.");
+                        return;
+                    }
+                    var chain = new ActionChain();
+                    chain.AddDelaySeconds(0.25);
+                    chain.AddAction(WorldManager.ActionQueue, ActionType.Vault_Page, () => WaitThenDirect(player, guid, take, page, deadline, done));
+                    chain.EnqueueChain();
+                    waiting = true;
+                    return;
+                }
+                // checked again now: the setting, the plugin's bye, a fight or a trade may have come while the box loaded
+                if (!ServerConfig.vault_enabled.Value || !PluginAnywhere(player))
+                {
+                    WireRefuse(player, "Storage moves from here are switched off - nothing was moved.");
+                    return;
+                }
+                if (!DirectMoveAllowed(player))
+                    return;
+                if (IsOpenPage(page) || page.Container != null)
+                {
+                    WireRefuse(player, "Close the open strongbox first, then try it again.");
+                    return;
+                }
+                // the mover is the box's viewer for the move: the audit line names them and the plugin gets its change notice (LogMove)
+                var viewer = page.Viewer;
+                page.Viewer = player.Guid.Full;
+                try
+                {
+                    if (take)
+                        DirectTake(player, guid, page);
+                    else
+                        DirectPut(player, guid, page);
+                }
+                finally
+                {
+                    page.Viewer = viewer;
+                }
+            }
+            catch (Exception e)
+            {
+                log.Error($"[VAULT] direct move for {player.Name} failed: {e}");
+                WireRefuse(player, "That move could not be done - please tell a GM if the item is missing.");
+            }
+            finally
+            {
+                if (!waiting)
+                    done();
+            }
+        }
+
+        /// <summary>Into the player's packs with what TryCreateInInventoryWithNetworking sends, without its "currency created" ledger
+        /// line (this is a move, not new money). False: nothing changed.</summary>
+        private static bool GiveToPacks(Player player, WorldObject item)
+        {
+            if (!player.TryAddToInventory(item, out var container))
+                return false;
+            player.Session.Network.EnqueueSend(new GameMessageCreateObject(item));
+            player.Session.Network.EnqueueSend(
+                new GameEventItemServerSaysContainId(player.Session, item, container),
+                new GameMessagePrivateUpdatePropertyInt(player, PropertyInt.EncumbranceVal, player.EncumbranceVal ?? 0));
+            if (item.WeenieType == WeenieType.Coin)
+                player.UpdateCoinValue();
+            return true;
+        }
+
+        private static void DirectTake(Player player, uint guid, VaultPage page)
+        {
+            var key = new ObjectGuid(guid);
+            if (!page.Inventory.TryGetValue(key, out var item))
+            {
+                WireRefuse(player, $"That item is no longer in {PageName(page)}.");
+                return;
+            }
+            if (PackWithRoom(player) == 0)
+            {
+                WireRefuse(player, "Your packs are full - make room first.");
+                return;
+            }
+            if (!player.HasEnoughBurdenToAddToInventory(item))
+            {
+                WireRefuse(player, $"You cannot carry {item.Name} - too much burden.");
+                return;
+            }
+            // the pickup checks of the drag path (Player_Inventory: CheckUniques, QuestRestriction)
+            if (item.IsUniqueOrContainsUnique && !player.CheckUniques(item))
+            {
+                WireRefuse(player, $"You cannot carry another {item.Name}.");
+                return;
+            }
+            if (item.QuestRestriction != null && !player.QuestManager.HasQuest(item.QuestRestriction))
+            {
+                WireRefuse(player, $"{item.Name} needs a quest this character has not done.");
+                return;
+            }
+            var units = (long)(item.StackSize ?? 1);
+            if (!page.TryRemoveFromInventory(key, out item))
+            {
+                WireRefuse(player, $"{PageName(page)} would not let go of that item - nothing was moved.");
+                return;
+            }
+            if (!GiveToPacks(player, item))
+            {
+                if (!page.TryAddToInventory(item, page.Inventory.Count))
+                    log.Error($"[VAULT] direct take for {player.Name}: {item.Name} 0x{guid:X8} could not go back into 0x{page.Biota.Id:X8} - its saved row still names it");
+                WireRefuse(player, $"{item.Name} would not fit in your packs - nothing was moved.");
+                return;
+            }
+
+            PyrealLedger.OnItemMoved(player, item, units, page, player);
+            ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(player, item);
+            try { TransferLogger.LogChestWithdrawal(player, item, page); }
+            catch (Exception e) { log.Error($"[VAULT] transfer log (direct take) for {player.Name} failed: {e.Message}"); }
+            item.EmoteManager.OnPickup(player);
+            item.NotifyOfEvent(RegenerationType.PickUp);
+
+            item.SaveBiotaToDatabase();
+            page.SaveBiotaToDatabase();
+        }
+
+        private static void DirectPut(Player player, uint guid, VaultPage page)
+        {
+            var item = player.FindObject(guid, Player.SearchLocations.MyInventory, out _, out _, out var wielded);
+            if (item == null || wielded)
+            {
+                WireRefuse(player, "You are not carrying that item (worn items have to come off first).");
+                return;
+            }
+            if (item is Container)
+            {
+                WireRefuse(player, $"Packs cannot go into storage - store what is in {item.Name} instead.");
+                return;
+            }
+            if (item.Stuck || !item.Guid.IsDynamic())
+            {
+                WireRefuse(player, $"{item.Name} cannot be stored.");
+                return;
+            }
+            if (item.IsAttunedOrContainsAttuned && !(page.IsAttunedPage && page.VaultCharacter == player.Guid.Full))
+            {
+                WireRefuse(player, $"{item.Name} is attuned - it can only go in your own Bound Strongbox.");
+                return;
+            }
+            if (page.Inventory.Count >= VaultPage.PageItems)
+            {
+                WireRefuse(player, $"{PageName(page)} is full.");
+                return;
+            }
+            var units = (long)(item.StackSize ?? 1);
+            // GiveItem: the client drops the item from its packs; encumbrance and coin value are updated there. deferSave: the row is
+            // written once, naming the strongbox (or the packs again) - never a row naming nothing
+            if (!player.TryRemoveFromInventoryWithNetworking(item.Guid, out item, Player.RemoveFromInventoryAction.GiveItem, deferSave: true))
+            {
+                WireRefuse(player, $"{item?.Name ?? "That item"} could not be taken out of your packs - nothing was moved.");
+                return;
+            }
+            if (!page.TryAddToInventory(item, page.Inventory.Count))
+            {
+                // never lost: straight back into the packs (its row still names them)
+                if (!GiveToPacks(player, item))
+                    log.Error($"[VAULT] direct put for {player.Name}: {item.Name} 0x{guid:X8} could not go back into the packs - its saved row still names them, check it");
+                WireRefuse(player, $"{PageName(page)} would not take {item.Name} - nothing was moved.");
+                return;
+            }
+            PyrealLedger.OnItemMoved(player, item, units, player, page);
+            ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(player, item);
+            try { TransferLogger.LogChestDeposit(player, item, page); }
+            catch (Exception e) { log.Error($"[VAULT] transfer log (direct put) for {player.Name} failed: {e.Message}"); }
+
+            item.SaveBiotaToDatabase();
+            page.SaveBiotaToDatabase();
+        }
+    }
+}

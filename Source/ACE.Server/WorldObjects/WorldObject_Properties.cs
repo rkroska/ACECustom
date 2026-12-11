@@ -1950,7 +1950,7 @@ namespace ACE.Server.WorldObjects
             set { if (!value.HasValue) RemoveProperty(PropertyFloat.CheckpointTimestamp); else SetProperty(PropertyFloat.CheckpointTimestamp, value.Value); }
         }
 
-        public bool UseBackpackSlot => WeenieType == WeenieType.Container || RequiresPackSlot;
+        public bool UseBackpackSlot => WeenieType == WeenieType.Container || RequiresPackSlot || this is VaultPage;   // Account Vault: a strongbox is a side pack of the summoned Vault (vault_summon_style 2)
 
         public int? PlacementPosition
         {

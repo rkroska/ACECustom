@@ -17,7 +17,7 @@ namespace ACE.Server.Network.GameEvent.Events
             {
                 Writer.Write(inv.Guid.Full);
 
-                if (inv.WeenieType == WeenieType.Container)
+                if (inv.WeenieType == WeenieType.Container || inv is VaultPage)   // Account Vault: a strongbox side pack opens like a pack
                     Writer.Write((uint)ContainerType.Container);
                 else if (inv.RequiresPackSlot)
                     Writer.Write((uint)ContainerType.Foci);

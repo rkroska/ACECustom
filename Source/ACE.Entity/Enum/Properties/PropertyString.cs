@@ -246,5 +246,8 @@ namespace ACE.Entity.Enum.Properties
         /// (AugGems.PayOwedSoon). "wcid:tier:count" entries joined by ';' - AugGems owns the format (ParseOwed / OwedText).
         /// Server-only. 59500, free in EVERY Property enum.</summary>
         AugGemsOwed = 59500,
+
+        /// <summary>Account Vault (2026-10-28): on a storage page, the name its owner gave it (/storage name 3 Bows). Server-only.</summary>
+        VaultPageLabel = 50704,
     }
 }
