@@ -1008,29 +1008,38 @@ namespace ACE.Server.Market
             return true;
         }
 
+        /// <summary>
+        /// Where a claim/return in flight goes, from its saved item row. <paramref name="quiet"/> means no save of the item
+        /// can still be running (start-up, or nobody on the account online or saving and no claim running). Null: wait.
+        /// A row in escrow reopens only when quiet (a save still in flight may yet move it into a pack); a row anywhere
+        /// else was delivered; a missing row is frozen for staff.
+        /// </summary>
+        internal static string ClaimRecoveryTarget(string state, uint? container, bool rowExists, bool quiet)
+        {
+            var claiming = state == ListingState.Claiming;
+            if (container == EscrowGuid) return quiet ? (claiming ? ListingState.Sold : ListingState.Stashed) : null;
+            if (container == null && !rowExists) return ListingState.Frozen;
+            return claiming ? ListingState.Claimed : ListingState.Returned;
+        }
+
         /// <summary>A claim/return in flight whose row is no longer in escrow is delivered; a missing row is frozen for staff.</summary>
         private static void ResolveClaimRow(MarketListing l, string state, bool startup, Lazy<HashSet<uint>> liveAccounts = null)
         {
             var c = MarketDb.ReadItemContainer(l.ItemGuid);
-            string to;
-            if (c == EscrowGuid)
+            var quiet = startup;
+            if (c == EscrowGuid && !startup)
             {
                 // still in escrow: the claim may be saving right now. At runtime it is abandoned only when no claim is
                 // running for it, and nobody on the claiming account is online or still saving (so no copy is in memory).
-                if (!startup && !ClaimAbandoned(l, state, liveAccounts?.Value)) return;
+                quiet = ClaimAbandoned(l, state, liveAccounts?.Value);
                 // look at the row again now that nobody can be saving it: a claim save may have landed (and its player
                 // logged out) between the first read and the abandonment check, and then the item is delivered
-                to = startup || MarketDb.ReadItemContainer(l.ItemGuid) == EscrowGuid
-                    ? (state == ListingState.Claiming ? ListingState.Sold : ListingState.Stashed)
-                    : (state == ListingState.Claiming ? ListingState.Claimed : ListingState.Returned);
+                if (quiet) c = MarketDb.ReadItemContainer(l.ItemGuid);
             }
-            else if (c == null && !MarketDb.ItemRowExists(l.ItemGuid))
-            {
-                to = ListingState.Frozen;
+            var to = ClaimRecoveryTarget(state, c, c != null || MarketDb.ItemRowExists(l.ItemGuid), quiet);
+            if (to == null) return;
+            if (to == ListingState.Frozen)
                 log.Error($"{Tag} listing {l.Id}: item 0x{l.ItemGuid:X8} has no row during {state}; listing frozen for staff (@marketadmin listing {l.Id})");
-            }
-            else
-                to = state == ListingState.Claiming ? ListingState.Claimed : ListingState.Returned;
             if (MarketDb.SetState(l.Id, state, to))
                 log.Info($"{Tag} listing {l.Id} {state} -> {to}");
             NotBusyTagAnywhere($"claim:{l.Id}");

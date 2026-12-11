@@ -310,6 +310,26 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void ClaimRecovery_WaitsWhileASaveMayRun_ThenFollowsTheRow()
+        {
+            var esc = MarketService.EscrowGuid;
+            const uint pack = 0x50000001;
+            // give-up took the copy out, but an overlapping save (or a batch that wrote nothing) may still be in flight:
+            // while the account is online or saving, a row in escrow is left alone
+            Assert.IsNull(MarketService.ClaimRecoveryTarget(ListingState.Claiming, esc, true, quiet: false));
+            Assert.IsNull(MarketService.ClaimRecoveryTarget(ListingState.Returning, esc, true, quiet: false));
+            // after logout with no save pending: still in escrow -> back to be collected again
+            Assert.AreEqual(ListingState.Sold, MarketService.ClaimRecoveryTarget(ListingState.Claiming, esc, true, quiet: true));
+            Assert.AreEqual(ListingState.Stashed, MarketService.ClaimRecoveryTarget(ListingState.Returning, esc, true, quiet: true));
+            // the overlapping save landed in a pack (before or after logout): delivered, never reopened
+            Assert.AreEqual(ListingState.Claimed, MarketService.ClaimRecoveryTarget(ListingState.Claiming, pack, true, quiet: false));
+            Assert.AreEqual(ListingState.Returned, MarketService.ClaimRecoveryTarget(ListingState.Returning, pack, true, quiet: true));
+            // the row is gone: frozen for staff; a row with no container (dropped on the ground) counts as delivered
+            Assert.AreEqual(ListingState.Frozen, MarketService.ClaimRecoveryTarget(ListingState.Claiming, null, false, quiet: true));
+            Assert.AreEqual(ListingState.Claimed, MarketService.ClaimRecoveryTarget(ListingState.Claiming, null, true, quiet: false));
+        }
+
+        [TestMethod]
         public void Text_NoArticle_AndExactAmounts()
         {
             Assert.AreEqual("Lump of Coal", MarketText.NoArticle("A Lump of Coal"));
