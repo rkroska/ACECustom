@@ -146,7 +146,7 @@ namespace ACE.Server.Command.Handlers
             "Weapon Scaling config (plugin fallback).",
             "show | enable on|off | tier <t> cap|minwield|minwieldcreature|minwieldlife|minwieldskillcharm <n> | tier add <t> [cap] [minwield] | tier remove <t> | "
             + "script <name> kmin|kmax <v> | script add <name> [kmin] [kmax] | script remove <name> | "
-            + "kc min|max <v> | sync on|off | reset | reload")]
+            + "kc min|max <v> | smooth caster|launcher on|off | sync on|off | reset | reload")]
         public static void HandleWeaponScale(Session session, params string[] parameters)
         {
             void Msg(string s) => ChatPacket.SendServerMessage(session, s, ChatMessageType.Broadcast);
@@ -168,6 +168,7 @@ namespace ACE.Server.Command.Handlers
                 Msg("  /weaponscale ladder <name>       print a family's 16 rungs with step pct");
                 Msg("  /weaponscale script add <name> [kmin] [kmax] | script remove <name>");
                 Msg("  /weaponscale kc min <v> | kc max <v>   crit-channel coefficient range");
+                Msg("  /weaponscale smooth caster|launcher on|off   tier steps grow steadily between caps (same values AT each cap)");
                 Msg("  /weaponscale tighten <v>         Scheme C: fraction of family variance a q1000 weapon sheds (0.7 = S keeps 30 pct)");
                 Msg("  /weaponscale grade <S|A|B|C|D|F> <weight>   drop-frequency weight (relative; quality rolls uniform inside the band)");
                 Msg("  /weaponscale reset               restore locked launch defaults (plan section 4)");
@@ -202,6 +203,7 @@ namespace ACE.Server.Command.Handlers
                     var cfg = WeaponScalingManager.Current;
                     var sb = new StringBuilder();
                     sb.AppendLine($"Weapon Scaling: {(cfg.Enabled ? "Enabled" : "Disabled")} (kc {cfg.KcMin:0.###}-{cfg.KcMax:0.###}, tighten {cfg.TightenStrength:0.###})");
+                    sb.AppendLine($"  tier step: caster {cfg.CasterTierStep:0.###} ({(cfg.CasterSmoothSteps ? "smooth" : "whole steps")}), launcher {cfg.LauncherTierStep:0.###} ({(cfg.LauncherSmoothSteps ? "smooth" : "whole steps")})");
                     // Current is always Normalized, and Normalize always folds the Triune column: one form only
                     sb.AppendLine("  tier | cap | item | creature | life | attack skill augs");
                     foreach (var t in cfg.Tiers)
@@ -492,6 +494,25 @@ namespace ACE.Server.Command.Handlers
                         else cfg.KcMax = v;
                     });
                     Msg($"kc {args[1]} = {v:0.###}.");
+                    return;
+                }
+
+                case "smooth":
+                {
+                    var lane = args.Length >= 2 ? args[1].ToLowerInvariant() : "";
+                    var val = args.Length >= 3 ? args[2].ToLowerInvariant() : "";
+                    if ((lane != "caster" && lane != "launcher") || (val != "on" && val != "off"))
+                    {
+                        Msg("Usage: /weaponscale smooth caster|launcher on|off");
+                        return;
+                    }
+                    var on = val == "on";
+                    WeaponScalingManager.Mutate(cfg =>
+                    {
+                        if (lane == "caster") cfg.CasterSmoothSteps = on;
+                        else cfg.LauncherSmoothSteps = on;
+                    });
+                    Msg($"{lane} tier steps: {(on ? "smooth (partial progress between caps counts)" : "whole steps (as before)")}.");
                     return;
                 }
 
