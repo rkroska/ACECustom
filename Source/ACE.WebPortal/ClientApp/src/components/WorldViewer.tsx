@@ -2416,6 +2416,7 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
               <button
                 type="button"
                 onClick={() => handleCurationSubmit(1)}
+                aria-pressed={currentCurationRating === 1}
                 className={`py-2.5 rounded text-xs font-bold ${currentCurationRating === 1 ? 'bg-green-600 text-white' : 'bg-green-600/20 text-green-400 border border-green-500/40'}`}
               >
                 Approve
@@ -2423,6 +2424,7 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
               <button
                 type="button"
                 onClick={() => handleCurationSubmit(-1)}
+                aria-pressed={currentCurationRating === -1}
                 className={`py-2.5 rounded text-xs font-bold ${currentCurationRating === -1 ? 'bg-red-600 text-white' : 'bg-red-600/20 text-red-400 border border-red-500/40'}`}
               >
                 Blacklist
