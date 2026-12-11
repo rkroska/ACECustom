@@ -405,7 +405,7 @@ namespace ACE.Server.Command.Handlers
 
         [CommandHandler("marketadmin", AccessLevel.Admin, CommandHandlerFlag.None, 1,
             "Player market staff tools.",
-            "@marketadmin books | freeze | open | listing <id> | outliers")]
+            "@marketadmin books | freeze | open | listing <id> | flags [kind]")]
         public static void HandleMarketAdmin(Session session, params string[] parameters)
         {
             var sub = parameters[0].ToLowerInvariant();
@@ -438,13 +438,25 @@ namespace ACE.Server.Command.Handlers
                     log.Warn($"{MarketService.Tag} opened by {session?.Player?.Name ?? "console"}");
                     Out("[Market] Open.");
                     return;
+                case "flags":
                 case "outliers":
                     {
-                        var rows = MarketService.RecentOutliers();
-                        if (rows.Count == 0) { Out("[Market] No outlier sales since the server started."); return; }
-                        var sb = new StringBuilder($"[Market] {rows.Count} outlier sales since the server started (newest first; also in the log as [OUTLIER]):\n");
-                        foreach (var o in rows.Take(25)) sb.Append($"  {o.At:MM-dd HH:mm} {o.Line}\n");
-                        Out(sb.ToString());
+                        // @marketadmin flags [kind]: the review log, newest first (also in the log as [BLOCKED] / [FLAG ...])
+                        var kind = parameters.Length > 1 ? parameters[1].ToLowerInvariant() : null;
+                        Task.Run(() =>
+                        {
+                            try
+                            {
+                                var rows = MarketDb.RecentFlags(25, kind);
+                                if (rows.Count == 0) { Out(kind == null ? "[Market] The review log is empty." : $"[Market] No '{MarketText.Ascii(kind, 24)}' entries."); return; }
+                                var sb = new StringBuilder($"[Market] Review log, newest {rows.Count} (kinds: same_ip_blocked, cheap_sale, dear_sale, repeat_pair, cheap_listing):\n");
+                                foreach (var f in rows)
+                                    sb.Append($"  {f.At:MM-dd HH:mm} {f.Kind} #{f.ListingId} {MarketCurrencies.Format(f.Price, f.Currency)} seller acct {f.SellerAccount}" +
+                                        (f.BuyerAccount != 0 ? $", buyer {f.BuyerName} acct {f.BuyerAccount}" : "") + $": {f.Detail}\n");
+                                Out(sb.ToString());
+                            }
+                            catch (Exception ex) { log.Error($"{MarketService.Tag} @marketadmin flags failed: {ex.Message}"); Out("[Market] Could not read the review log."); }
+                        });
                         return;
                     }
                 case "listing":
@@ -464,7 +476,7 @@ namespace ACE.Server.Command.Handlers
                     });
                     return;
                 default:
-                    Out("Usage: @marketadmin books | freeze | open | outliers | listing <id>");
+                    Out("Usage: @marketadmin books | freeze | open | flags [kind] | listing <id>");
                     return;
             }
         }

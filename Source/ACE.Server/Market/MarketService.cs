@@ -366,6 +366,7 @@ namespace ACE.Server.Market
             MarketDb.ListResult r;
             try { r = MarketDb.ListFromStash(id, account, currency, price, ends, MarketText.Ascii(note?.Trim(), 200), max); }
             catch (Exception ex) { log.Error($"{Tag} list {id} failed: {ex.Message}"); return (false, "The market could not do that right now."); }
+            if (r == MarketDb.ListResult.Ok) Background("listing price check", () => CheckListing(id));
             return (r == MarketDb.ListResult.Ok, r switch
             {
                 MarketDb.ListResult.Ok => $"#{id} is for sale at {MarketCurrencies.Format(price, currency)} until {ends:yyyy-MM-dd HH:mm} UTC. When it sells, the money goes to your market wallet.",
@@ -557,6 +558,7 @@ namespace ACE.Server.Market
             BuyResult.Ended => "That listing has ended.",
             BuyResult.TooSoon => $"That listing is brand new. You can buy it in {TooSoonSeconds(l)} seconds.",
             BuyResult.OwnListing => "You can't buy your own listing.",
+            BuyResult.SameIp => "You can't buy this: the seller plays from the same network (IP address) as you, and market trades between players on one network are not allowed.",
             BuyResult.NotEnoughMoney => $"Your market wallet doesn't have {MarketCurrencies.Format(l?.Price ?? 0, l?.Currency ?? MarketCurrency.Pyreals)} free. Deposit with /market deposit.",
             _ => "The market could not do that right now.",
         };
@@ -587,15 +589,32 @@ namespace ACE.Server.Market
         {
             listing = null;
             if (!Enabled) return BuyResult.Failed;
-            var sameIp = false;
+            // same-IP trades are blocked (Caleb, 2026-12-11) and every attempt goes in the review log. The check fails
+            // closed: if the addresses can't be read, the buy waits rather than risk a free transfer between accounts.
             try
             {
-                var seller = MarketDb.GetListing(listingId)?.SellerAccount ?? 0;
-                if (seller != 0) sameIp = AccountIps(seller).Overlaps(AccountIps(buyerAccount, buyerIp));
+                var pre = MarketDb.GetListing(listingId);
+                if (pre != null && pre.SellerAccount != 0 && pre.SellerAccount != buyerAccount)
+                {
+                    var shared = AccountIps(pre.SellerAccount);
+                    shared.IntersectWith(AccountIps(buyerAccount, buyerIp));
+                    if (shared.Count > 0)
+                    {
+                        listing = pre;
+                        var detail = $"buyer char {buyerChar}; shared IP {string.Join(", ", shared)}";
+                        log.Warn($"{Tag} [BLOCKED] same-IP buy of listing {listingId} {pre.Name} ({MarketCurrencies.Format(pre.Price, pre.Currency)}) by {buyerName} (acct {buyerAccount}) from {pre.SellerName} (acct {pre.SellerAccount}): {detail}");
+                        Background("flag same ip", () => MarketDb.AddFlag(FlagKind.SameIpBlocked, pre, buyerAccount, buyerName, detail));
+                        return BuyResult.SameIp;
+                    }
+                }
             }
-            catch (Exception ex) { log.Warn($"{Tag} same-IP check for listing {listingId} failed: {ex.Message}"); }
+            catch (Exception ex)
+            {
+                log.Warn($"{Tag} same-IP check for listing {listingId} failed, buy refused: {ex.Message}");
+                return BuyResult.Failed;
+            }
             var r = MarketDb.Buy(listingId, buyerAccount, buyerChar, buyerName, ServerConfig.market_tax_rate.Value,
-                TimeSpan.FromSeconds(Math.Max(0, ServerConfig.market_new_listing_delay_seconds.Value)), expectedPrice, out listing, sameIp, expectedCurrency);
+                TimeSpan.FromSeconds(Math.Max(0, ServerConfig.market_new_listing_delay_seconds.Value)), expectedPrice, out listing, false, expectedCurrency);
             if (r == BuyResult.Ok)
             {
                 log.Info($"{Tag} listing {listingId} {listing.Name} sold to {buyerName} for {listing.Price} {listing.Currency} (tax {listing.Tax})");
@@ -603,7 +622,7 @@ namespace ACE.Server.Market
                 if (seller != null)
                     Reply(seller, $"Your {MarketText.NoArticle(listing.Name)} sold for {MarketCurrencies.Format(listing.Price, listing.Currency)}; {MarketCurrencies.Format(listing.Price - (listing.Tax ?? 0), listing.Currency)} is in your market wallet.");
                 var sold = listing;
-                Background("outlier check", () => CheckOutlier(sold, sameIp));
+                Background("outlier check", () => CheckOutlier(sold));
             }
             return r;
         }
@@ -629,33 +648,67 @@ namespace ACE.Server.Market
         }
 
         // ---------------------------------------------------------------------------------------------------------
-        // outliers: sales far from the usual price, or between accounts on one IP (a possible free transfer)
+        // review log (Caleb, 2026-12-11): blocked same-IP buys, sales and listings far from the usual price, and repeat
+        // trades between the same two accounts. Kept in market_flag (@marketadmin flags) and in the log.
 
-        public sealed class Outlier { public DateTime At; public long ListingId; public string Line; }
-
-        private static readonly ConcurrentQueue<Outlier> outliers = new();
-        private const int MaxOutliers = 100;
-
-        /// <summary>Most recent first.</summary>
-        public static List<Outlier> RecentOutliers() => outliers.Reverse().ToList();
-
-        private static void CheckOutlier(MarketListing l, bool sameIp)
+        public static class FlagKind
         {
-            string why = null;
+            public const string SameIpBlocked = "same_ip_blocked";
+            public const string CheapSale = "cheap_sale";
+            public const string DearSale = "dear_sale";
+            public const string RepeatPair = "repeat_pair";
+            public const string CheapListing = "cheap_listing";
+        }
+
+        /// <summary>Sales between the same two accounts within this many days before the pair is flagged.</summary>
+        public const int RepeatPairSales = 3, RepeatPairDays = 7;
+
+        /// <summary>How far a price is from the usual one, or null when it is within a fifth and five times (or there is no
+        /// usual price yet). Decimal so a price exactly on a threshold isn't flagged and one just past it isn't missed.</summary>
+        private static (string Kind, string Why)? PriceFlag(MarketListing l, string cheapKind, string dearKind)
+        {
+            var s = MarketPricing.Suggest(MarketSnapshot.FromJson(l.SnapshotJson), l.Currency, l.Id);
+            if (!s.HasPrices) return null;
+            var usual = MarketCurrencies.Format(s.Fair, l.Currency);
+            if ((decimal)l.Price < s.Fair * 0.1m) return (cheapKind, $"under a tenth of the usual {usual} (very cheap)");
+            if ((decimal)l.Price < s.Fair * 0.2m) return (cheapKind, $"under a fifth of the usual {usual}");
+            if (dearKind != null && (decimal)l.Price > s.Fair * 5m) return (dearKind, $"over five times the usual {usual}");
+            return null;
+        }
+
+        private static void Flag(string kind, MarketListing l, uint buyerAccount, string buyerName, string why)
+        {
+            var line = $"#{l.Id} {l.Name} x{Math.Max(1, l.StackSize)} {MarketCurrencies.Format(l.Price, l.Currency)} from {l.SellerName} (acct {l.SellerAccount})" +
+                (buyerAccount != 0 ? $" to {buyerName} (acct {buyerAccount})" : "") + $": {why}";
+            log.Warn($"{Tag} [FLAG {kind}] {line}");
+            try { MarketDb.AddFlag(kind, l, buyerAccount, buyerName, why); }
+            catch (Exception ex) { log.Error($"{Tag} could not record flag {kind} for listing {l.Id}: {ex.Message}"); }
+        }
+
+        private static void CheckOutlier(MarketListing l)
+        {
             try
             {
-                // decimal so a price exactly on a threshold isn't flagged and one just past it isn't missed
-                var s = MarketPricing.Suggest(MarketSnapshot.FromJson(l.SnapshotJson), l.Currency, l.Id);
-                if (s.HasPrices && (decimal)l.Price < s.Fair * 0.2m) why = $"under a fifth of the usual {MarketCurrencies.Format(s.Fair, l.Currency)}";
-                else if (s.HasPrices && (decimal)l.Price > s.Fair * 5m) why = $"over five times the usual {MarketCurrencies.Format(s.Fair, l.Currency)}";
+                if (PriceFlag(l, FlagKind.CheapSale, FlagKind.DearSale) is { } f) Flag(f.Kind, l, l.BuyerAccount ?? 0, l.BuyerName, f.Why);
             }
             catch (Exception ex) { log.Warn($"{Tag} outlier pricing for listing {l.Id} failed: {ex.Message}"); }
-            if (sameIp) why = why == null ? "same IP" : why + ", same IP";
-            if (why == null) return;
-            var line = $"#{l.Id} {l.Name} x{Math.Max(1, l.StackSize)} {MarketCurrencies.Format(l.Price, l.Currency)} from {l.SellerName} (acct {l.SellerAccount}) to {l.BuyerName} (acct {l.BuyerAccount}): {why}";
-            log.Warn($"{Tag} [OUTLIER] {line}");
-            outliers.Enqueue(new Outlier { At = DateTime.UtcNow, ListingId = l.Id, Line = line });
-            while (outliers.Count > MaxOutliers) outliers.TryDequeue(out _);
+            try
+            {
+                var n = MarketDb.SalesBetween(l.SellerAccount, l.BuyerAccount ?? 0, RepeatPairDays);
+                if (n >= RepeatPairSales) Flag(FlagKind.RepeatPair, l, l.BuyerAccount ?? 0, l.BuyerName, $"{n} sales between these two accounts in {RepeatPairDays} days");
+            }
+            catch (Exception ex) { log.Warn($"{Tag} repeat-trade check for listing {l.Id} failed: {ex.Message}"); }
+        }
+
+        /// <summary>A listing priced far under the usual goes in the review log when it is listed (before anyone buys it).</summary>
+        private static void CheckListing(long id)
+        {
+            try
+            {
+                var l = MarketDb.GetListing(id);
+                if (l != null && PriceFlag(l, FlagKind.CheapListing, null) is { } f) Flag(f.Kind, l, 0, null, f.Why);
+            }
+            catch (Exception ex) { log.Warn($"{Tag} listing price check for {id} failed: {ex.Message}"); }
         }
 
         /// <summary>

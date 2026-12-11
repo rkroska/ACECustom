@@ -106,6 +106,23 @@ namespace ACE.Server.Market
         NotEnoughMoney,
         Ended,
         Failed,
+        /// <summary>The buyer and seller share an IP address (Caleb, 2026-12-11: blocked, and logged for review).</summary>
+        SameIp,
+    }
+
+    /// <summary>One row of the market's review log (market_flag).</summary>
+    public sealed class MarketFlag
+    {
+        public long Id;
+        public DateTime At;
+        public string Kind;
+        public long? ListingId;
+        public uint SellerAccount;
+        public uint BuyerAccount;
+        public string BuyerName;
+        public long Price;
+        public MarketCurrency Currency;
+        public string Detail;
     }
 
     /// <summary>
@@ -205,6 +222,22 @@ CREATE TABLE IF NOT EXISTS `market_journal` (
   `ref_id` BIGINT NULL,
   PRIMARY KEY (`id`),
   KEY `ix_account` (`account_id`, `at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+CREATE TABLE IF NOT EXISTS `market_flag` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `at` DATETIME NOT NULL,
+  `kind` VARCHAR(24) NOT NULL,
+  `listing_id` BIGINT NULL,
+  `seller_account` INT UNSIGNED NOT NULL DEFAULT 0,
+  `buyer_account` INT UNSIGNED NOT NULL DEFAULT 0,
+  `buyer_name` VARCHAR(64) NULL,
+  `price` BIGINT NOT NULL DEFAULT 0,
+  `currency` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  `detail` VARCHAR(400) NULL,
+  PRIMARY KEY (`id`),
+  KEY `ix_at` (`at`),
+  KEY `ix_kind` (`kind`, `at`),
+  KEY `ix_listing` (`listing_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS `market_tax` (
   `currency` TINYINT UNSIGNED NOT NULL,
@@ -644,6 +677,44 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
                 AND NOT EXISTS (SELECT 1 FROM market_listing n WHERE n.item_guid=l.item_guid AND n.id>l.id)
                 ORDER BY l.id",
                 ("@s", ListingState.Failed), ("@t", (ushort)ACE.Entity.Enum.Properties.PropertyInstanceId.Container), ("@esc", escrowGuid));
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
+        // review log (market_flag): blocked same-IP buys, suspicious prices, repeat trades between two accounts
+
+        public static void AddFlag(string kind, MarketListing l, uint buyerAccount, string buyerName, string detail)
+        {
+            using var con = Open();
+            Exec(con, null, "INSERT INTO market_flag (at, kind, listing_id, seller_account, buyer_account, buyer_name, price, currency, detail) VALUES (@at, @k, @l, @s, @b, @bn, @p, @c, @d)",
+                ("@at", Now), ("@k", Trim(kind, 24)), ("@l", l?.Id), ("@s", l?.SellerAccount ?? 0u), ("@b", buyerAccount), ("@bn", Trim(buyerName, 64)),
+                ("@p", l?.Price ?? 0), ("@c", (byte)(l?.Currency ?? MarketCurrency.Pyreals)), ("@d", Trim(detail, 400)));
+        }
+
+        /// <summary>Newest first; <paramref name="kind"/> null for every kind.</summary>
+        public static List<MarketFlag> RecentFlags(int limit, string kind = null)
+        {
+            using var con = Open();
+            using var cmd = Cmd(con, null, "SELECT id, at, kind, listing_id, seller_account, buyer_account, buyer_name, price, currency, detail FROM market_flag" +
+                (kind == null ? "" : " WHERE kind=@k") + $" ORDER BY id DESC LIMIT {Math.Clamp(limit, 1, 500)}", ("@k", kind));
+            using var r = cmd.ExecuteReader();
+            var list = new List<MarketFlag>();
+            while (r.Read())
+                list.Add(new MarketFlag
+                {
+                    Id = r.GetInt64(0), At = r.GetDateTime(1), Kind = r.GetString(2), ListingId = r.IsDBNull(3) ? null : r.GetInt64(3),
+                    SellerAccount = Convert.ToUInt32(r.GetValue(4)), BuyerAccount = Convert.ToUInt32(r.GetValue(5)), BuyerName = r.IsDBNull(6) ? null : r.GetString(6),
+                    Price = r.GetInt64(7), Currency = (MarketCurrency)Convert.ToByte(r.GetValue(8)), Detail = r.IsDBNull(9) ? null : r.GetString(9),
+                });
+            return list;
+        }
+
+        /// <summary>Sales from one account to another in the last <paramref name="days"/> days (either direction).</summary>
+        public static int SalesBetween(uint a, uint b, int days)
+        {
+            using var con = Open();
+            using var cmd = Cmd(con, null, "SELECT COUNT(*) FROM market_listing WHERE sold_at > @since AND ((seller_account=@a AND buyer_account=@b) OR (seller_account=@b AND buyer_account=@a))",
+                ("@since", DateTime.UtcNow.AddDays(-days)), ("@a", a), ("@b", b));
+            return Convert.ToInt32(cmd.ExecuteScalar());
         }
 
         /// <summary>The newest sales of this account's items (any state after the sale), for /market wallet.</summary>

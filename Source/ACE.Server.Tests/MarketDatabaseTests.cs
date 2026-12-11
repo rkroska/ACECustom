@@ -71,7 +71,7 @@ namespace ACE.Server.Tests
                 if (opted) Assert.Fail(notReady); // asked for the database tests: a broken setup must not look like a pass
                 Assert.Inconclusive(notReady);
             }
-            foreach (var t in new[] { "market_journal", "market_listing", "market_wallet_op", "market_wallet", "market_tax", "market_config" })
+            foreach (var t in new[] { "market_journal", "market_listing", "market_wallet_op", "market_wallet", "market_tax", "market_config", "market_flag" })
                 MarketDb.RunRawForTests($"DROP TABLE IF EXISTS `{t}`");
             MarketDb.ResetSchemaFlag();
         }
@@ -259,6 +259,28 @@ namespace ACE.Server.Tests
             Assert.AreEqual(BuyResult.NotActive, MarketDb.Buy(id, Buyer, 2, "Buyer", 0.01, TimeSpan.Zero, 1000, out _), "no second sale");
             Assert.AreEqual(4000L, Free(Buyer));
             Assert.AreEqual(1, MarketDb.Claimable(Buyer).Count);
+        }
+
+        [TestMethod]
+        public void ReviewLog_RecordsFlags_AndCountsRepeatTrades()
+        {
+            Fund(Buyer, 5000);
+            var id = OpenListing(price: 1000);
+            Assert.AreEqual(0, MarketDb.SalesBetween(Seller, Buyer, 7));
+            Assert.AreEqual(BuyResult.Ok, MarketDb.Buy(id, Buyer, 2, "Buyer", 0, TimeSpan.Zero, 1000, out var l));
+            Assert.AreEqual(1, MarketDb.SalesBetween(Seller, Buyer, 7));
+            Assert.AreEqual(1, MarketDb.SalesBetween(Buyer, Seller, 7), "either direction counts");
+            MarketDb.AddFlag("same_ip_blocked", l, Buyer, "Buyer", "shared IP 10.0.0.1");
+            MarketDb.AddFlag("cheap_sale", l, Buyer, "Buyer", "under a tenth");
+            var all = MarketDb.RecentFlags(10);
+            Assert.AreEqual(2, all.Count);
+            Assert.AreEqual("cheap_sale", all[0].Kind, "newest first");
+            Assert.AreEqual(id, all[1].ListingId);
+            Assert.AreEqual(Seller, all[1].SellerAccount);
+            Assert.AreEqual(1000L, all[1].Price);
+            var ip = MarketDb.RecentFlags(10, "same_ip_blocked");
+            Assert.AreEqual(1, ip.Count);
+            Assert.AreEqual("shared IP 10.0.0.1", ip[0].Detail);
         }
 
         [TestMethod]

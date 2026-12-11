@@ -75,6 +75,20 @@ failed (it may have landed), the item stays in the pack and the listing stays cl
 staff. Sweep: claiming/returning -> item container == escrow ? back to sold/stashed (only once nobody on the account
 is online) : claimed/returned; no item row at all -> frozen for staff.
 
+## Same-IP block + review log (Caleb, 2026-12-11)
+
+Ruling: no same-IP buying and selling between players; keep price logging for admins; flag very cheap or otherwise
+suspicious prices; track everything so it can be reviewed later.
+
+- Buy (chat and web): if the seller's and buyer's known addresses overlap (last login of each account plus every
+  online session; loopback ignored), the buy is refused with BuyResult.SameIp and a plain-ASCII message. The check
+  fails closed: if the addresses can't be read, the buy is refused as "could not do that right now".
+- Review log: table `market_flag` (kind, listing, seller and buyer accounts, price, detail), also in ACE_Log as
+  `[BLOCKED]` / `[FLAG kind]`. Kinds: same_ip_blocked (shared address in detail), cheap_sale (under a fifth of the
+  usual; "very cheap" under a tenth), dear_sale (over five times), repeat_pair (3+ sales between the same two
+  accounts in 7 days), cheap_listing (listed under a fifth of the usual, before anyone buys).
+- Staff: `@marketadmin flags [kind]` shows the newest 25 (`outliers` still works as an alias).
+
 ## Open
 - Suggested price: comps by same wcid/item type/tier, same currency, 60 days, ranked by set and spell overlap.
 - Economy supply: add wallets + escrow to supply snapshots.
