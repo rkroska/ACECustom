@@ -21,7 +21,7 @@ import pymysql
 CONFIG = r'C:\Scripting\ACECustom\Source\ACE.Server\bin\x64\Release\net10.0\Config.js'
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '2026-12-11-00-Rare-Exchange.sql')
 
-FILINGS, INGOT, VAEL = 78782000, 78782001, 78782002
+FILINGS, INGOT, VAEL, STEWARD = 78782000, 78782001, 78782002, 78782003
 PRISTINE_BASE, ASCENDANT_BASE = 78782009, 78782039          # + slot (1..25)
 
 SRC_FILINGS_LOOK = 20984        # Salvaged Gold
@@ -35,9 +35,13 @@ UNDERLAY_INGOT = 0x06006E9D
 # placement: prestige hub, beside Thalion the Lightkeeper (0x57560167 114.46,-55.99,0)
 VAEL_GUID = 0x75756F50
 VAEL_CELL = 0x57560167
-VAEL_POS = (114.46, -59.0, 0.0)
+VAEL_POS = (112.0, -56.0, 0.01)       # inside cell 0x0167 (y -59 is outside it: the NPC never spawned)
 VAEL_ROT = (-0.695, 0.0, 0.0, -0.719)      # w, x, y, z - the same facing as Thalion
 VAEL_VARIATION = 2                         # the hub's NPCs (Thalion, Moltencoat) are all on variation 2
+# The client opens the shop when an item is dropped on a vendor and never sends a give, so Vael (who takes the gives)
+# is a plain NPC and the commissions are sold by a vendor beside her.
+STEWARD_GUID = 0x75756F51
+STEWARD_POS = (109.5, -56.0, 0.01)         # same cell, a few steps from Vael
 
 LOOK_DIDS = (1, 3, 6, 7, 8, 22)            # Setup, SoundTable, PaletteBase, ClothingBase, Icon, PhysicsEffectTable
 
@@ -84,7 +88,7 @@ def main():
 
     out = []
     w = out.append
-    all_ids = [FILINGS, INGOT, VAEL] + [PRISTINE_BASE + n for n, _ in SLOTS] + [ASCENDANT_BASE + n for n, _ in SLOTS]
+    all_ids = [FILINGS, INGOT, VAEL, STEWARD] + [PRISTINE_BASE + n for n, _ in SLOTS] + [ASCENDANT_BASE + n for n, _ in SLOTS]
 
     def weenie(wcid, cname, wtype):
         w("INSERT INTO weenie (class_Id, class_Name, type, last_Modified) VALUES (%d, %s, %d, NOW());" % (wcid, q(cname), wtype))
@@ -111,11 +115,12 @@ def main():
     w('START TRANSACTION;')
     w('')
     w('-- remove an earlier copy: only these ids, and only when they are ours')
-    names = {FILINGS: 'sunforgedfilings', INGOT: 'sunforgedingot', VAEL: 'sunforgervael'}
+    names = {FILINGS: 'sunforgedfilings', INGOT: 'sunforgedingot', VAEL: 'sunforgervael', STEWARD: 'sunforgesteward'}
     for n, _ in SLOTS:
         names[PRISTINE_BASE + n] = 'pristinecommission%d' % n
         names[ASCENDANT_BASE + n] = 'ascendantcommission%d' % n
     w("DELETE FROM landblock_instance WHERE guid = %d AND weenie_Class_Id = %d;" % (VAEL_GUID, VAEL))
+    w("DELETE FROM landblock_instance WHERE guid = %d AND weenie_Class_Id = %d;" % (STEWARD_GUID, STEWARD))
     for wcid in all_ids:
         w("DELETE FROM weenie WHERE class_Id = %d AND class_Name = %s;" % (wcid, q(names[wcid])))
     w('')
@@ -138,8 +143,8 @@ def main():
     weenie(INGOT, names[INGOT], 51)
     ints(INGOT, stack_ints)
     strs(INGOT, [(1, 'Sunforged Ingot'), (20, 'Sunforged Ingots'),
-                 (14, 'Spend these with Sunforger Vael in the prestige hub on a Pristine or Ascendant commission.'),
-                 (16, 'A small ingot smelted from Sunforged Filings. Sunforger Vael accepts nothing else for a commission.')])
+                 (14, 'Spend these with the Sunforge Steward in the prestige hub on a Pristine or Ascendant commission.'),
+                 (16, 'A small ingot smelted from Sunforged Filings. The Sunforge Steward accepts nothing else for a commission.')])
     look(INGOT, SRC_INGOT_LOOK)
     dids(INGOT, [(52, UNDERLAY_INGOT)])
     w('')
@@ -164,34 +169,52 @@ def main():
             dids(wcid, [(52, underlay)])
         w('')
 
-    # ---- the NPC ------------------------------------------------------------------------------------------------
-    w('-- Sunforger Vael: a vendor body copied from Moltencoat Bravetail. Sells commissions for Ingots, buys nothing')
-    w('-- (merchandise 0); bool 51102 sends anything handed to her to ZoneRareExchange.HandleGive.')
-    weenie(VAEL, names[VAEL], 12)
-    for t in NPC_COPY_TABLES:
-        w(copy(t, VAEL, SRC_VENDOR))
+    # ---- the NPCs -----------------------------------------------------------------------------------------------
+    def body(wcid, wtype):
+        weenie(wcid, names[wcid], wtype)
+        for t in NPC_COPY_TABLES:
+            w(copy(t, wcid, SRC_VENDOR))
+
+    def emote(wcid, category, vendor_type, msg):
+        vt = 'NULL' if vendor_type is None else str(vendor_type)
+        w("INSERT INTO weenie_properties_emote (object_Id, category, probability, vendor_Type) VALUES (%d, %d, 1, %s);" % (wcid, category, vt))
+        w("INSERT INTO weenie_properties_emote_action (emote_Id, `order`, type, delay, extent, message) "
+          "VALUES (LAST_INSERT_ID(), 0, 10, 0, 1, %s);" % q(msg))
+
+    def place(guid, wcid, pos):
+        x, y, z = pos
+        aw, ax, ay, az = VAEL_ROT
+        w("INSERT INTO landblock_instance (guid, weenie_Class_Id, obj_Cell_Id, origin_X, origin_Y, origin_Z, angles_W, angles_X, angles_Y, angles_Z, is_Link_Child, last_Modified, variation_Id) "
+          "VALUES (%d, %d, %d, %s, %s, %s, %s, %s, %s, %s, 0, NOW(), %d);" % (guid, wcid, VAEL_CELL, x, y, z, aw, ax, ay, az, VAEL_VARIATION))
+
+    w('-- Sunforger Vael: a plain NPC (body copied from Moltencoat Bravetail). Bool 51102 sends anything handed to her')
+    w('-- to ZoneRareExchange.HandleGive: a rare to break down, Filings to smelt, a commission to redeem.')
+    body(VAEL, 10)
     w(copy('d_i_d', VAEL, SRC_VENDOR, ' AND type <> 57'))
-    dids(VAEL, [(57, INGOT)])
     w(copy('bool', VAEL, SRC_VENDOR))
     w("INSERT INTO weenie_properties_bool (object_Id, type, value) VALUES (%d, 51102, 1);" % VAEL)
     strs(VAEL, [(1, 'Sunforger Vael'), (5, 'Sunforger'),
                 (16, 'A smith of perfect things. Hand her a Pristine or Ascendant item to break it down, Sunforged Filings '
                      'to smelt, or a commission to redeem.')])
+    emote(VAEL, 7, None, 'Hand me a Pristine or Ascendant item and I will break it down into Sunforged Filings. '
+                         'Hand me Filings and I will smelt them into Ingots. Hand me a commission and I will make it, '
+                         'at your own tier, every line at its best. The Steward beside me sells commissions for Ingots.')
+    w('')
+    w('-- Sunforge Steward: the vendor beside Vael. Sells commissions for Sunforged Ingots, buys nothing (merchandise 0).')
+    body(STEWARD, 12)
+    w(copy('d_i_d', STEWARD, SRC_VENDOR, ' AND type <> 57'))
+    dids(STEWARD, [(57, INGOT)])
+    w(copy('bool', STEWARD, SRC_VENDOR))
+    strs(STEWARD, [(1, 'Sunforge Steward'), (5, 'Steward of the Sunforge'),
+                   (16, 'Keeps the order book of Sunforger Vael. Sells Pristine and Ascendant commissions for Sunforged Ingots.')])
     w("INSERT INTO weenie_properties_create_list (object_Id, destination_Type, weenie_Class_Id, stack_Size, palette, shade, try_To_Bond) VALUES " +
-      ', '.join('(%d, 4, %d, -1, 0, 0, 0)' % (VAEL, b + n) for b in (PRISTINE_BASE, ASCENDANT_BASE) for n, _ in SLOTS) + ';')
-    lines = [(1, 'Every line at its best, and you choose the slot. Ingots only.'),
-             (2, 'Bring me your perfect things. I will make them more perfect.'),
-             (4, 'Hand me the commission when you are ready, and the fee.')]
-    for vendor_type, msg in lines:
-        w("INSERT INTO weenie_properties_emote (object_Id, category, probability, vendor_Type) VALUES (%d, 2, 1, %d);" % (VAEL, vendor_type))
-        w("INSERT INTO weenie_properties_emote_action (emote_Id, `order`, type, delay, extent, message) "
-          "VALUES (LAST_INSERT_ID(), 0, 10, 0, 1, %s);" % q(msg))
+      ', '.join('(%d, 4, %d, -1, 0, 0, 0)' % (STEWARD, b + n) for b in (PRISTINE_BASE, ASCENDANT_BASE) for n, _ in SLOTS) + ';')
+    emote(STEWARD, 2, 1, 'Every line at its best, and you choose the slot. Ingots only.')
+    emote(STEWARD, 2, 4, 'Take the commission to Vael when you are ready, with her fee.')
     w('')
     w('-- placement: prestige hub, beside Thalion the Lightkeeper')
-    x, y, z = VAEL_POS
-    aw, ax, ay, az = VAEL_ROT
-    w("INSERT INTO landblock_instance (guid, weenie_Class_Id, obj_Cell_Id, origin_X, origin_Y, origin_Z, angles_W, angles_X, angles_Y, angles_Z, is_Link_Child, last_Modified, variation_Id) "
-      "VALUES (%d, %d, %d, %s, %s, %s, %s, %s, %s, %s, 0, NOW(), %d);" % (VAEL_GUID, VAEL, VAEL_CELL, x, y, z, aw, ax, ay, az, VAEL_VARIATION))
+    place(VAEL_GUID, VAEL, VAEL_POS)
+    place(STEWARD_GUID, STEWARD, STEWARD_POS)
     w('')
     w('COMMIT;')
 

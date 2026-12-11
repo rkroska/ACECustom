@@ -22,7 +22,7 @@ namespace ACE.Server.Managers.ZoneControl
     /// was handed over and offers the work in a Yes / No popup with the fee, and does it on Yes.
     ///   - a rare is broken down into Sunforged Filings (1 for a Pristine, 3 for an Ascendant - live settings);
     ///   - Filings are smelted into Sunforged Ingots (3 to 1);
-    ///   - a commission (bought from the Sunforger's vendor list with Ingots) is redeemed for a new rare of the commission's
+    ///   - a commission (bought with Ingots from the Sunforge Steward, the vendor beside her) is redeemed for a new rare of the commission's
     ///     slot at the redeemer's own tier, every roll at its maximum, the properties chosen at random as on a drop.
     /// Every step takes a pyreal fee (bank first, then pack coins), tagged in the pyreal ledger.
     ///

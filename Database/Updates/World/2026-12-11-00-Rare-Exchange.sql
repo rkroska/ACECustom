@@ -6,9 +6,11 @@ START TRANSACTION;
 
 -- remove an earlier copy: only these ids, and only when they are ours
 DELETE FROM landblock_instance WHERE guid = 1970630480 AND weenie_Class_Id = 78782002;
+DELETE FROM landblock_instance WHERE guid = 1970630481 AND weenie_Class_Id = 78782003;
 DELETE FROM weenie WHERE class_Id = 78782000 AND class_Name = 'sunforgedfilings';
 DELETE FROM weenie WHERE class_Id = 78782001 AND class_Name = 'sunforgedingot';
 DELETE FROM weenie WHERE class_Id = 78782002 AND class_Name = 'sunforgervael';
+DELETE FROM weenie WHERE class_Id = 78782003 AND class_Name = 'sunforgesteward';
 DELETE FROM weenie WHERE class_Id = 78782010 AND class_Name = 'pristinecommission1';
 DELETE FROM weenie WHERE class_Id = 78782011 AND class_Name = 'pristinecommission2';
 DELETE FROM weenie WHERE class_Id = 78782012 AND class_Name = 'pristinecommission3';
@@ -70,7 +72,7 @@ INSERT INTO weenie_properties_d_i_d (object_Id, type, value) VALUES (78782000, 5
 -- Sunforged Ingot: the currency Sunforger Vael sells commissions for.
 INSERT INTO weenie (class_Id, class_Name, type, last_Modified) VALUES (78782001, 'sunforgedingot', 51, NOW());
 INSERT INTO weenie_properties_int (object_Id, type, value) VALUES (78782001, 1, 128), (78782001, 5, 0), (78782001, 11, 1000), (78782001, 12, 1), (78782001, 13, 0), (78782001, 15, 0), (78782001, 16, 1), (78782001, 19, 0), (78782001, 93, 1044);
-INSERT INTO weenie_properties_string (object_Id, type, value) VALUES (78782001, 1, 'Sunforged Ingot'), (78782001, 20, 'Sunforged Ingots'), (78782001, 14, 'Spend these with Sunforger Vael in the prestige hub on a Pristine or Ascendant commission.'), (78782001, 16, 'A small ingot smelted from Sunforged Filings. Sunforger Vael accepts nothing else for a commission.');
+INSERT INTO weenie_properties_string (object_Id, type, value) VALUES (78782001, 1, 'Sunforged Ingot'), (78782001, 20, 'Sunforged Ingots'), (78782001, 14, 'Spend these with the Sunforge Steward in the prestige hub on a Pristine or Ascendant commission.'), (78782001, 16, 'A small ingot smelted from Sunforged Filings. The Sunforge Steward accepts nothing else for a commission.');
 INSERT INTO weenie_properties_d_i_d (object_Id, `type`, `value`) SELECT 78782001, `type`, `value` FROM weenie_properties_d_i_d WHERE object_Id = 6339 AND type IN (1, 3, 6, 7, 8, 22);
 INSERT INTO weenie_properties_d_i_d (object_Id, type, value) VALUES (78782001, 52, 100691613);
 
@@ -328,9 +330,9 @@ INSERT INTO weenie_properties_string (object_Id, type, value) VALUES (78782064, 
 INSERT INTO weenie_properties_d_i_d (object_Id, `type`, `value`) SELECT 78782064, `type`, `value` FROM weenie_properties_d_i_d WHERE object_Id = 11710 AND type IN (1, 3, 6, 7, 8, 22);
 INSERT INTO weenie_properties_d_i_d (object_Id, type, value) VALUES (78782064, 52, 100691613);
 
--- Sunforger Vael: a vendor body copied from Moltencoat Bravetail. Sells commissions for Ingots, buys nothing
--- (merchandise 0); bool 51102 sends anything handed to her to ZoneRareExchange.HandleGive.
-INSERT INTO weenie (class_Id, class_Name, type, last_Modified) VALUES (78782002, 'sunforgervael', 12, NOW());
+-- Sunforger Vael: a plain NPC (body copied from Moltencoat Bravetail). Bool 51102 sends anything handed to her
+-- to ZoneRareExchange.HandleGive: a rare to break down, Filings to smelt, a commission to redeem.
+INSERT INTO weenie (class_Id, class_Name, type, last_Modified) VALUES (78782002, 'sunforgervael', 10, NOW());
 INSERT INTO weenie_properties_int (object_Id, `type`, `value`) SELECT 78782002, `type`, `value` FROM weenie_properties_int WHERE object_Id = 19860004;
 INSERT INTO weenie_properties_int64 (object_Id, `type`, `value`) SELECT 78782002, `type`, `value` FROM weenie_properties_int64 WHERE object_Id = 19860004;
 INSERT INTO weenie_properties_float (object_Id, `type`, `value`) SELECT 78782002, `type`, `value` FROM weenie_properties_float WHERE object_Id = 19860004;
@@ -343,19 +345,37 @@ INSERT INTO weenie_properties_texture_map (object_Id, `index`, `old_Id`, `new_Id
 INSERT INTO weenie_properties_anim_part (object_Id, `index`, `animation_Id`) SELECT 78782002, `index`, `animation_Id` FROM weenie_properties_anim_part WHERE object_Id = 19860004;
 INSERT INTO weenie_properties_spell_book (object_Id, `spell`, `probability`) SELECT 78782002, `spell`, `probability` FROM weenie_properties_spell_book WHERE object_Id = 19860004;
 INSERT INTO weenie_properties_d_i_d (object_Id, `type`, `value`) SELECT 78782002, `type`, `value` FROM weenie_properties_d_i_d WHERE object_Id = 19860004 AND type <> 57;
-INSERT INTO weenie_properties_d_i_d (object_Id, type, value) VALUES (78782002, 57, 78782001);
 INSERT INTO weenie_properties_bool (object_Id, `type`, `value`) SELECT 78782002, `type`, `value` FROM weenie_properties_bool WHERE object_Id = 19860004;
 INSERT INTO weenie_properties_bool (object_Id, type, value) VALUES (78782002, 51102, 1);
 INSERT INTO weenie_properties_string (object_Id, type, value) VALUES (78782002, 1, 'Sunforger Vael'), (78782002, 5, 'Sunforger'), (78782002, 16, 'A smith of perfect things. Hand her a Pristine or Ascendant item to break it down, Sunforged Filings to smelt, or a commission to redeem.');
-INSERT INTO weenie_properties_create_list (object_Id, destination_Type, weenie_Class_Id, stack_Size, palette, shade, try_To_Bond) VALUES (78782002, 4, 78782010, -1, 0, 0, 0), (78782002, 4, 78782011, -1, 0, 0, 0), (78782002, 4, 78782012, -1, 0, 0, 0), (78782002, 4, 78782013, -1, 0, 0, 0), (78782002, 4, 78782014, -1, 0, 0, 0), (78782002, 4, 78782015, -1, 0, 0, 0), (78782002, 4, 78782016, -1, 0, 0, 0), (78782002, 4, 78782017, -1, 0, 0, 0), (78782002, 4, 78782018, -1, 0, 0, 0), (78782002, 4, 78782019, -1, 0, 0, 0), (78782002, 4, 78782020, -1, 0, 0, 0), (78782002, 4, 78782021, -1, 0, 0, 0), (78782002, 4, 78782022, -1, 0, 0, 0), (78782002, 4, 78782023, -1, 0, 0, 0), (78782002, 4, 78782024, -1, 0, 0, 0), (78782002, 4, 78782025, -1, 0, 0, 0), (78782002, 4, 78782026, -1, 0, 0, 0), (78782002, 4, 78782027, -1, 0, 0, 0), (78782002, 4, 78782028, -1, 0, 0, 0), (78782002, 4, 78782029, -1, 0, 0, 0), (78782002, 4, 78782030, -1, 0, 0, 0), (78782002, 4, 78782031, -1, 0, 0, 0), (78782002, 4, 78782032, -1, 0, 0, 0), (78782002, 4, 78782033, -1, 0, 0, 0), (78782002, 4, 78782034, -1, 0, 0, 0), (78782002, 4, 78782040, -1, 0, 0, 0), (78782002, 4, 78782041, -1, 0, 0, 0), (78782002, 4, 78782042, -1, 0, 0, 0), (78782002, 4, 78782043, -1, 0, 0, 0), (78782002, 4, 78782044, -1, 0, 0, 0), (78782002, 4, 78782045, -1, 0, 0, 0), (78782002, 4, 78782046, -1, 0, 0, 0), (78782002, 4, 78782047, -1, 0, 0, 0), (78782002, 4, 78782048, -1, 0, 0, 0), (78782002, 4, 78782049, -1, 0, 0, 0), (78782002, 4, 78782050, -1, 0, 0, 0), (78782002, 4, 78782051, -1, 0, 0, 0), (78782002, 4, 78782052, -1, 0, 0, 0), (78782002, 4, 78782053, -1, 0, 0, 0), (78782002, 4, 78782054, -1, 0, 0, 0), (78782002, 4, 78782055, -1, 0, 0, 0), (78782002, 4, 78782056, -1, 0, 0, 0), (78782002, 4, 78782057, -1, 0, 0, 0), (78782002, 4, 78782058, -1, 0, 0, 0), (78782002, 4, 78782059, -1, 0, 0, 0), (78782002, 4, 78782060, -1, 0, 0, 0), (78782002, 4, 78782061, -1, 0, 0, 0), (78782002, 4, 78782062, -1, 0, 0, 0), (78782002, 4, 78782063, -1, 0, 0, 0), (78782002, 4, 78782064, -1, 0, 0, 0);
-INSERT INTO weenie_properties_emote (object_Id, category, probability, vendor_Type) VALUES (78782002, 2, 1, 1);
+INSERT INTO weenie_properties_emote (object_Id, category, probability, vendor_Type) VALUES (78782002, 7, 1, NULL);
+INSERT INTO weenie_properties_emote_action (emote_Id, `order`, type, delay, extent, message) VALUES (LAST_INSERT_ID(), 0, 10, 0, 1, 'Hand me a Pristine or Ascendant item and I will break it down into Sunforged Filings. Hand me Filings and I will smelt them into Ingots. Hand me a commission and I will make it, at your own tier, every line at its best. The Steward beside me sells commissions for Ingots.');
+
+-- Sunforge Steward: the vendor beside Vael. Sells commissions for Sunforged Ingots, buys nothing (merchandise 0).
+INSERT INTO weenie (class_Id, class_Name, type, last_Modified) VALUES (78782003, 'sunforgesteward', 12, NOW());
+INSERT INTO weenie_properties_int (object_Id, `type`, `value`) SELECT 78782003, `type`, `value` FROM weenie_properties_int WHERE object_Id = 19860004;
+INSERT INTO weenie_properties_int64 (object_Id, `type`, `value`) SELECT 78782003, `type`, `value` FROM weenie_properties_int64 WHERE object_Id = 19860004;
+INSERT INTO weenie_properties_float (object_Id, `type`, `value`) SELECT 78782003, `type`, `value` FROM weenie_properties_float WHERE object_Id = 19860004;
+INSERT INTO weenie_properties_attribute (object_Id, `type`, `init_Level`, `level_From_C_P`, `c_P_Spent`) SELECT 78782003, `type`, `init_Level`, `level_From_C_P`, `c_P_Spent` FROM weenie_properties_attribute WHERE object_Id = 19860004;
+INSERT INTO weenie_properties_attribute_2nd (object_Id, `type`, `init_Level`, `level_From_C_P`, `c_P_Spent`, `current_Level`) SELECT 78782003, `type`, `init_Level`, `level_From_C_P`, `c_P_Spent`, `current_Level` FROM weenie_properties_attribute_2nd WHERE object_Id = 19860004;
+INSERT INTO weenie_properties_skill (object_Id, `type`, `level_From_P_P`, `s_a_c`, `p_p`, `init_Level`, `resistance_At_Last_Check`, `last_Used_Time`) SELECT 78782003, `type`, `level_From_P_P`, `s_a_c`, `p_p`, `init_Level`, `resistance_At_Last_Check`, `last_Used_Time` FROM weenie_properties_skill WHERE object_Id = 19860004;
+INSERT INTO weenie_properties_body_part (object_Id, `key`, `d_Type`, `d_Val`, `d_Var`, `base_Armor`, `armor_Vs_Slash`, `armor_Vs_Pierce`, `armor_Vs_Bludgeon`, `armor_Vs_Cold`, `armor_Vs_Fire`, `armor_Vs_Acid`, `armor_Vs_Electric`, `armor_Vs_Nether`, `b_h`, `h_l_f`, `m_l_f`, `l_l_f`, `h_r_f`, `m_r_f`, `l_r_f`, `h_l_b`, `m_l_b`, `l_l_b`, `h_r_b`, `m_r_b`, `l_r_b`) SELECT 78782003, `key`, `d_Type`, `d_Val`, `d_Var`, `base_Armor`, `armor_Vs_Slash`, `armor_Vs_Pierce`, `armor_Vs_Bludgeon`, `armor_Vs_Cold`, `armor_Vs_Fire`, `armor_Vs_Acid`, `armor_Vs_Electric`, `armor_Vs_Nether`, `b_h`, `h_l_f`, `m_l_f`, `l_l_f`, `h_r_f`, `m_r_f`, `l_r_f`, `h_l_b`, `m_l_b`, `l_l_b`, `h_r_b`, `m_r_b`, `l_r_b` FROM weenie_properties_body_part WHERE object_Id = 19860004;
+INSERT INTO weenie_properties_palette (object_Id, `sub_Palette_Id`, `offset`, `length`) SELECT 78782003, `sub_Palette_Id`, `offset`, `length` FROM weenie_properties_palette WHERE object_Id = 19860004;
+INSERT INTO weenie_properties_texture_map (object_Id, `index`, `old_Id`, `new_Id`) SELECT 78782003, `index`, `old_Id`, `new_Id` FROM weenie_properties_texture_map WHERE object_Id = 19860004;
+INSERT INTO weenie_properties_anim_part (object_Id, `index`, `animation_Id`) SELECT 78782003, `index`, `animation_Id` FROM weenie_properties_anim_part WHERE object_Id = 19860004;
+INSERT INTO weenie_properties_spell_book (object_Id, `spell`, `probability`) SELECT 78782003, `spell`, `probability` FROM weenie_properties_spell_book WHERE object_Id = 19860004;
+INSERT INTO weenie_properties_d_i_d (object_Id, `type`, `value`) SELECT 78782003, `type`, `value` FROM weenie_properties_d_i_d WHERE object_Id = 19860004 AND type <> 57;
+INSERT INTO weenie_properties_d_i_d (object_Id, type, value) VALUES (78782003, 57, 78782001);
+INSERT INTO weenie_properties_bool (object_Id, `type`, `value`) SELECT 78782003, `type`, `value` FROM weenie_properties_bool WHERE object_Id = 19860004;
+INSERT INTO weenie_properties_string (object_Id, type, value) VALUES (78782003, 1, 'Sunforge Steward'), (78782003, 5, 'Steward of the Sunforge'), (78782003, 16, 'Keeps the order book of Sunforger Vael. Sells Pristine and Ascendant commissions for Sunforged Ingots.');
+INSERT INTO weenie_properties_create_list (object_Id, destination_Type, weenie_Class_Id, stack_Size, palette, shade, try_To_Bond) VALUES (78782003, 4, 78782010, -1, 0, 0, 0), (78782003, 4, 78782011, -1, 0, 0, 0), (78782003, 4, 78782012, -1, 0, 0, 0), (78782003, 4, 78782013, -1, 0, 0, 0), (78782003, 4, 78782014, -1, 0, 0, 0), (78782003, 4, 78782015, -1, 0, 0, 0), (78782003, 4, 78782016, -1, 0, 0, 0), (78782003, 4, 78782017, -1, 0, 0, 0), (78782003, 4, 78782018, -1, 0, 0, 0), (78782003, 4, 78782019, -1, 0, 0, 0), (78782003, 4, 78782020, -1, 0, 0, 0), (78782003, 4, 78782021, -1, 0, 0, 0), (78782003, 4, 78782022, -1, 0, 0, 0), (78782003, 4, 78782023, -1, 0, 0, 0), (78782003, 4, 78782024, -1, 0, 0, 0), (78782003, 4, 78782025, -1, 0, 0, 0), (78782003, 4, 78782026, -1, 0, 0, 0), (78782003, 4, 78782027, -1, 0, 0, 0), (78782003, 4, 78782028, -1, 0, 0, 0), (78782003, 4, 78782029, -1, 0, 0, 0), (78782003, 4, 78782030, -1, 0, 0, 0), (78782003, 4, 78782031, -1, 0, 0, 0), (78782003, 4, 78782032, -1, 0, 0, 0), (78782003, 4, 78782033, -1, 0, 0, 0), (78782003, 4, 78782034, -1, 0, 0, 0), (78782003, 4, 78782040, -1, 0, 0, 0), (78782003, 4, 78782041, -1, 0, 0, 0), (78782003, 4, 78782042, -1, 0, 0, 0), (78782003, 4, 78782043, -1, 0, 0, 0), (78782003, 4, 78782044, -1, 0, 0, 0), (78782003, 4, 78782045, -1, 0, 0, 0), (78782003, 4, 78782046, -1, 0, 0, 0), (78782003, 4, 78782047, -1, 0, 0, 0), (78782003, 4, 78782048, -1, 0, 0, 0), (78782003, 4, 78782049, -1, 0, 0, 0), (78782003, 4, 78782050, -1, 0, 0, 0), (78782003, 4, 78782051, -1, 0, 0, 0), (78782003, 4, 78782052, -1, 0, 0, 0), (78782003, 4, 78782053, -1, 0, 0, 0), (78782003, 4, 78782054, -1, 0, 0, 0), (78782003, 4, 78782055, -1, 0, 0, 0), (78782003, 4, 78782056, -1, 0, 0, 0), (78782003, 4, 78782057, -1, 0, 0, 0), (78782003, 4, 78782058, -1, 0, 0, 0), (78782003, 4, 78782059, -1, 0, 0, 0), (78782003, 4, 78782060, -1, 0, 0, 0), (78782003, 4, 78782061, -1, 0, 0, 0), (78782003, 4, 78782062, -1, 0, 0, 0), (78782003, 4, 78782063, -1, 0, 0, 0), (78782003, 4, 78782064, -1, 0, 0, 0);
+INSERT INTO weenie_properties_emote (object_Id, category, probability, vendor_Type) VALUES (78782003, 2, 1, 1);
 INSERT INTO weenie_properties_emote_action (emote_Id, `order`, type, delay, extent, message) VALUES (LAST_INSERT_ID(), 0, 10, 0, 1, 'Every line at its best, and you choose the slot. Ingots only.');
-INSERT INTO weenie_properties_emote (object_Id, category, probability, vendor_Type) VALUES (78782002, 2, 1, 2);
-INSERT INTO weenie_properties_emote_action (emote_Id, `order`, type, delay, extent, message) VALUES (LAST_INSERT_ID(), 0, 10, 0, 1, 'Bring me your perfect things. I will make them more perfect.');
-INSERT INTO weenie_properties_emote (object_Id, category, probability, vendor_Type) VALUES (78782002, 2, 1, 4);
-INSERT INTO weenie_properties_emote_action (emote_Id, `order`, type, delay, extent, message) VALUES (LAST_INSERT_ID(), 0, 10, 0, 1, 'Hand me the commission when you are ready, and the fee.');
+INSERT INTO weenie_properties_emote (object_Id, category, probability, vendor_Type) VALUES (78782003, 2, 1, 4);
+INSERT INTO weenie_properties_emote_action (emote_Id, `order`, type, delay, extent, message) VALUES (LAST_INSERT_ID(), 0, 10, 0, 1, 'Take the commission to Vael when you are ready, with her fee.');
 
 -- placement: prestige hub, beside Thalion the Lightkeeper
-INSERT INTO landblock_instance (guid, weenie_Class_Id, obj_Cell_Id, origin_X, origin_Y, origin_Z, angles_W, angles_X, angles_Y, angles_Z, is_Link_Child, last_Modified, variation_Id) VALUES (1970630480, 78782002, 1465254247, 114.46, -59.0, 0.0, -0.695, 0.0, 0.0, -0.719, 0, NOW(), 2);
+INSERT INTO landblock_instance (guid, weenie_Class_Id, obj_Cell_Id, origin_X, origin_Y, origin_Z, angles_W, angles_X, angles_Y, angles_Z, is_Link_Child, last_Modified, variation_Id) VALUES (1970630480, 78782002, 1465254247, 112.0, -56.0, 0.01, -0.695, 0.0, 0.0, -0.719, 0, NOW(), 2);
+INSERT INTO landblock_instance (guid, weenie_Class_Id, obj_Cell_Id, origin_X, origin_Y, origin_Z, angles_W, angles_X, angles_Y, angles_Z, is_Link_Child, last_Modified, variation_Id) VALUES (1970630481, 78782003, 1465254247, 109.5, -56.0, 0.01, -0.695, 0.0, 0.0, -0.719, 0, NOW(), 2);
 
 COMMIT;

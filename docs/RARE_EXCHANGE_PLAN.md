@@ -8,7 +8,8 @@ Rulings so far: see memory `rare-exchange-and-bags-rulings`. Open questions are 
 1. **Break down** a rare at the NPC. Hand it over; a yes/no popup names the item, the fee and
    "this destroys it". A Pristine gives 1 Filings, an Ascendant gives 3.
 2. **Smelt** 3 Filings into 1 Ingot at the same NPC, for a fee.
-3. **Commission** a new rare. The NPC is a vendor whose currency is Ingots. A Pristine
+3. **Commission** a new rare. The Sunforge Steward, a vendor beside Vael, sells commissions for Ingots (the
+   client opens the shop when an item is dropped on a vendor, so Vael herself cannot be one). A Pristine
    commission costs 1 Ingot, an Ascendant commission 3. The player hands the commission back
    to the NPC with a pyreal fee and gets the rare: the slot from the commission, the tier from
    the player's own tier, lines random at max.
