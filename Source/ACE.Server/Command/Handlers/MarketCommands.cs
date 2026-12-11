@@ -430,7 +430,7 @@ namespace ACE.Server.Command.Handlers
                     });
                     return;
                 default:
-                    Out("Usage: @marketadmin books | freeze | open | listing <id>");
+                    Out("Usage: @marketadmin books | freeze | open | outliers | listing <id>");
                     return;
             }
         }

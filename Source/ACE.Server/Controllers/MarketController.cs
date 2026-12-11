@@ -38,6 +38,15 @@ namespace ACE.Server.Web.Controllers
 
         private IActionResult Closed() => StatusCode(409, new { message = MarketService.Ready ? "The market is closed right now." : "The market is not available." });
 
+        private IActionResult ReadFailed(string what, Exception ex)
+        {
+            Log.Error($"{MarketService.Tag} web {what} failed: {ex.Message}");
+            return StatusCode(409, new { message = "The market could not do that right now." });
+        }
+
+        /// <summary>States anyone may look at; everything else (the stash, returns, staff holds) is the seller's own.</summary>
+        private static readonly HashSet<string> PublicStates = new() { ListingState.Active, ListingState.Sold, ListingState.Claiming, ListingState.Claimed };
+
         public sealed class ListingDto
         {
             public long Id { get; set; }
@@ -144,7 +153,10 @@ namespace ACE.Server.Web.Controllers
                 Text = q, ItemType = itemType, Tier = tier, Currency = cur, MaxPrice = maxPrice, MaxWieldReq = maxWieldReq,
                 Sort = sort, Offset = Math.Max(0, offset), Limit = Math.Clamp(limit, 1, 100),
             };
-            var rows = MarketDb.SearchActive(f, out var total);
+            List<MarketListing> rows;
+            int total;
+            try { rows = MarketDb.SearchActive(f, out total); }
+            catch (Exception ex) { return ReadFailed("search", ex); }
             var me = CurrentAccountId;
             return Ok(new { total, items = rows.Select(l => Dto(l, me, false)) });
         }
@@ -153,11 +165,13 @@ namespace ACE.Server.Web.Controllers
         public IActionResult Listing(long id)
         {
             if (!MarketService.Ready) return Closed();
-            var l = MarketDb.GetListing(id);
+            MarketListing l;
+            try { l = MarketDb.GetListing(id); }
+            catch (Exception ex) { return ReadFailed("listing", ex); }
             var me = CurrentAccountId;
             if (l == null) return NotFound(new { message = "No such listing." });
-            // Listings that never opened are only visible to their seller.
-            if ((l.State == ListingState.PendingEscrow || l.State == ListingState.Failed) && l.SellerAccount != me && !IsAdmin)
+            // A stash is private: other people see a listing only while it is for sale or once it has sold.
+            if (!PublicStates.Contains(l.State) && l.SellerAccount != me && !IsAdmin)
                 return NotFound(new { message = "No such listing." });
             var snap = MarketSnapshot.FromJson(l.SnapshotJson);
             MarketPricing.Suggestion price = null;
@@ -177,7 +191,9 @@ namespace ACE.Server.Web.Controllers
             if (!string.IsNullOrEmpty(currency)) { if (!MarketCurrencies.TryParse(currency, out var c)) return BadRequest(new { message = "Unknown currency." }); cur = c; }
             var since = DateTime.UtcNow - TimeSpan.FromDays(Math.Clamp(days, 1, 365));
             var me = CurrentAccountId;
-            var rows = MarketDb.RecentSales(since, wcid, itemType, cur, Math.Clamp(limit, 1, 500));
+            List<MarketListing> rows;
+            try { rows = MarketDb.RecentSales(since, wcid, itemType, cur, Math.Clamp(limit, 1, 500)); }
+            catch (Exception ex) { return ReadFailed("history", ex); }
             return Ok(rows.Select(l => Dto(l, me, false)));
         }
 
@@ -187,8 +203,10 @@ namespace ACE.Server.Web.Controllers
             if (!MarketService.Ready) return Closed();
             var me = CurrentAccountId;
             if (me == null) return Unauthorized();
-            var w = MarketDb.GetWallet(me.Value);
-            var waiting = MarketDb.Claimable(me.Value);
+            Dictionary<MarketCurrency, (long Free, long Held)> w;
+            List<MarketListing> waiting;
+            try { w = MarketDb.GetWallet(me.Value); waiting = MarketDb.Claimable(me.Value); }
+            catch (Exception ex) { return ReadFailed("wallet", ex); }
             return Ok(new
             {
                 balances = MarketCurrencies.All.Select(c => new { code = MarketCurrencies.Unit(c), name = MarketCurrencies.Name(c), free = w[c].Free, held = w[c].Held }),
@@ -202,7 +220,10 @@ namespace ACE.Server.Web.Controllers
             if (!MarketService.Ready) return Closed();
             var me = CurrentAccountId;
             if (me == null) return Unauthorized();
-            return Ok(MarketDb.ListingsForAccount(me.Value, 200).Select(l => Dto(l, me, false)));
+            List<MarketListing> rows;
+            try { rows = MarketDb.ListingsForAccount(me.Value, 200); }
+            catch (Exception ex) { return ReadFailed("mine", ex); }
+            return Ok(rows.Select(l => Dto(l, me, false)));
         }
 
         [HttpGet("characters")]
@@ -224,9 +245,15 @@ namespace ACE.Server.Web.Controllers
             var me = CurrentAccountId;
             if (me == null) return Unauthorized();
             if (!TryCurrency(currency, out var c)) return BadRequest(new { message = "Unknown currency." });
-            var l = MarketDb.GetListing(id);
-            if (l == null || l.SellerAccount != me.Value) return NotFound(new { message = "That item isn't in your stash." });
-            return Ok(MarketPricing.Suggest(MarketSnapshot.FromJson(l.SnapshotJson), c));
+            try
+            {
+                var l = MarketDb.GetListing(id);
+                if (l == null || l.SellerAccount != me.Value) return NotFound(new { message = "That item isn't in your stash." });
+                var snap = MarketSnapshot.FromJson(l.SnapshotJson);
+                if (snap == null) return NotFound(new { message = "No price for that item." });
+                return Ok(MarketPricing.Suggest(snap, c));
+            }
+            catch (Exception ex) { return ReadFailed("price", ex); }
         }
 
         public sealed class ListBody

@@ -110,7 +110,7 @@ namespace ACE.Server.Market
 
     /// <summary>
     /// The market's own tables in the shard database. Every wallet change is one MySQL transaction that also writes a
-    /// journal row; no method here touches a character or item row except <see cref="MoveOfflineItemToEscrow"/>.
+    /// journal row; nothing here writes a character or item row (items reach escrow through MarketService.Stash).
     /// Uses its own connections (MySQL provider taken from the shard context) so tests can point it at a scratch schema.
     /// </summary>
     public static class MarketDb
@@ -819,19 +819,7 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
         }
 
         // ---------------------------------------------------------------------------------------------------------
-        // offline escrow move
-
-        /// <summary>
-        /// Web listing for an offline character: moves one item row into escrow by changing its Container from the character
-        /// to the escrow holder, only if it is still directly or indirectly that character's (the caller checks the pack chain
-        /// and that the character is not online, under the market login lock). True only when exactly one row moved.
-        /// </summary>
-        public static bool MoveOfflineItemToEscrow(uint itemGuid, uint currentContainer, uint escrowGuid)
-        {
-            using var con = Open();
-            return Exec(con, null, "UPDATE biota_properties_i_i_d SET value=@esc WHERE object_Id=@g AND type=@t AND value=@cur",
-                ("@esc", escrowGuid), ("@g", itemGuid), ("@t", (ushort)ACE.Entity.Enum.Properties.PropertyInstanceId.Container), ("@cur", currentContainer)) == 1;
-        }
+        // item rows (read only)
 
         /// <summary>The item's Container straight from the database (null when the row or property is missing).</summary>
         public static uint? ReadItemContainer(uint itemGuid)

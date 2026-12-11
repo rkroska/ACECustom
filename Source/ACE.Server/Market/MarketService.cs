@@ -387,31 +387,6 @@ namespace ACE.Server.Market
             };
         }
 
-        private static MarketItemFacts FactsFrom(ACE.Entity.Models.Biota b, ReaderWriterLockSlim rw)
-        {
-            int? I(PropertyInt p) => b.PropertiesInt != null && b.PropertiesInt.TryGetValue(p, out var v) ? v : null;
-            string S(PropertyString p) => b.PropertiesString != null && b.PropertiesString.TryGetValue(p, out var v) ? v : null;
-            rw.EnterReadLock();
-            try
-            {
-                return new MarketItemFacts
-                {
-                    Name = S(PropertyString.Name),
-                    WeenieType = b.WeenieType,
-                    ItemType = I(PropertyInt.ItemType) ?? 0,
-                    Attuned = (AttunedStatus)(I(PropertyInt.Attuned) ?? 0),
-                    CooldownId = I(PropertyInt.SharedCooldown),
-                    Lifespan = I(PropertyInt.Lifespan),
-                    StackSize = I(PropertyInt.StackSize) ?? 1,
-                    MaxStackSize = I(PropertyInt.MaxStackSize),
-                    Structure = I(PropertyInt.Structure),
-                    MaxStructure = I(PropertyInt.MaxStructure),
-                    Blocked = Blocked(b.WeenieClassId, S(PropertyString.Quest)),
-                };
-            }
-            finally { rw.ExitReadLock(); }
-        }
-
         /// <summary>Weenies the market never takes (quest items with a stamp to give).</summary>
         private static string Blocked(uint wcid, string quest)
         {
@@ -690,8 +665,8 @@ namespace ACE.Server.Market
 
             void Undo(string why)
             {
-                Background("undo claim", () => { try { MarketDb.SetState(listingId, to, from); } finally { NotBusy(p.Guid.Full, busyToken); } });
-                done(why);
+                // done() after NotBusy: "claim all" starts the next claim from done(), which must not find this one busy
+                Background("undo claim", () => { try { MarketDb.SetState(listingId, to, from); } finally { NotBusy(p.Guid.Full, busyToken); } done(why); });
             }
 
             ACE.Database.Models.Shard.Biota dbBiota;
@@ -709,8 +684,7 @@ namespace ACE.Server.Market
             {
                 // the row has already left escrow: a claim saved earlier but its state change was lost
                 log.Warn($"{Tag} claim {listingId}: item 0x{l.ItemGuid:X8} is not in escrow (row container 0x{(container ?? 0):X8}); closing the listing");
-                Background("close claim", () => { try { MarketDb.SetState(listingId, to, final); } finally { NotBusy(p.Guid.Full, busyToken); } });
-                done("That item was already delivered.");
+                Background("close claim", () => { try { MarketDb.SetState(listingId, to, final); } finally { NotBusy(p.Guid.Full, busyToken); } done("That item was already delivered."); });
                 return;
             }
 
