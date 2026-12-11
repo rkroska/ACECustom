@@ -222,8 +222,17 @@ namespace ACE.Server.Entity
             {
                 var ov = wo.GetProperty((PropertyFloat)ACE.Server.Managers.ZoneControl.ZoneLootMutator.ArmorRendOverridePropId);
                 if (ov.HasValue)
-                    return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0}: {1:P1} Ignored",
-                        ImbuedEffectType.ArmorRending.DisplayName(), Math.Clamp(ov.Value, 0.0, 1.0));
+                    return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0}: {1:0.0}% Ignored",
+                        ImbuedEffectType.ArmorRending.DisplayName(), Math.Clamp(ov.Value, 0.0, 1.0) * 100.0);
+            }
+            // Slayer: the panel names the species ("Olthoi Slayer: 1.94x Damage"), which also decides where the line sorts
+            if (trait == null && key == ZoneStatResolver.SpecSlayer.Key && described.StartsWith("Slayer", StringComparison.Ordinal))
+            {
+                var all = wo.GetProperty(PropertyBool.SlayerAllCreatures) == true;
+                var species = all ? "All Creatures"
+                    : wo.SlayerCreatureType.HasValue ? System.Text.RegularExpressions.Regex.Replace(wo.SlayerCreatureType.ToString(), @"(\B[A-Z])", " $1") : null;
+                if (species != null)
+                    described = species + " " + described;
             }
             if (trait != null)
             {
