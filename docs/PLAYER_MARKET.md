@@ -215,7 +215,25 @@ Usability: confirm/echo on list, help explains py/lum/ec, short price in buy hin
 split "already listed / 25 open", say how long "still finishing" lasts, claim all stops at first full-pack error,
 login line "N sold, M waiting", search paging hint + unknown-subcommand message, clearer queued message.
 
-## Build state (2026-12-10 18:40) - resume here
+## Build state (2026-12-10 19:30) - resume here
+
+Done in c06fba5ca (built and 31 market tests pass in ACECustom-marketcheck):
+- MarketDb stash states, ListFromStash, stash cap via SellerOwned (finding 4), open_item_guid migration.
+- MarketService.Stash (broker give), ListStashed, Stashed transitions in the sweeps, claim give-up fix (finding 8);
+  ListOffline, the login gate and the WorldManager hook are gone; MarketService.Web.cs deleted.
+- Broker: PropertyBool 56400 MarketBroker hooked in GiveObjectToNPC (packs and part stacks refused);
+  world SQL 2026-12-10-00-Market-Broker-NPC.sql, wcid 78781900, placed at 0x7016C0B0 (Marketplace entry room,
+  coordinates unverified in game).
+- Web: GET price/{id}, POST list/{id}; Sell tab lists the stash; web buyer shown by character name (finding 1).
+- Chat: /market stash, list <#> <price> <cur> [days] [note], unlist <#>, price <#>, help rewrite, short buy
+  price, claim all stops on a full pack and only collects bought items, unknown-subcommand reply.
+- Settings: market_max_stash_per_account (100), market_min_level (50).
+
+Still to do: findings 2 (outlier log + @marketadmin outliers), 3 (wash-trade pricing), 6 (1 s cooldown, no
+snapshot_json in list queries), 9 (cancel gated on ExitsEnabled?); login line "N sold, M waiting"; forced race
+tests; then the end-to-end test (apply the world SQL locally, server slot via the Orchestrator).
+
+## Build state (2026-12-10 18:40) - superseded
 Nothing of the broker build is in the code yet (first edit attempt did not apply). Helper for safe edits:
 scratchpad ed.py: `from ed import edit; edit(path, [(old, new), ...])` keeps BOM/CRLF, exits on 0 or 2+ matches.
 Order:
