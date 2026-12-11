@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Dices, Lock, RotateCcw, Skull, Undo2 } from 'lucide-react'
 
 // "Try it": the Salvage Bag sandbox. The server rolls a real T11+ item and runs the game's own bag code on it
@@ -101,31 +101,38 @@ export default function BagSandbox({ tier }: { tier: number }) {
   const item = steps.length > 0 ? steps[steps.length - 1].item : null
   const changes = useMemo(() => item ? diff(steps[steps.length - 2]?.item, item) : null, [steps, item])
 
-  // a new tier: the old item belongs to the old tier
-  useEffect(() => { setSteps([]); setPicked(null); setNotice(null) }, [tier])
+  // a new tier: the old item belongs to the old tier, and a roll or use still in flight is for the old tier too
+  const generation = useRef(0)
+  useEffect(() => {
+    generation.current++
+    setSteps([]); setPicked(null); setNotice(null); setBusy(false)
+  }, [tier])
 
   const roll = async () => {
+    const g = generation.current
     setBusy(true); setError(null); setNotice(null); setPicked(null)
     try {
       const it = await call<Item>('/api/t11-guide/bags/item', { tier, kind })
-      setSteps([{ item: it }])
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
-    finally { setBusy(false) }
+      if (g === generation.current) setSteps([{ item: it }])
+    } catch (e) { if (g === generation.current) setError(e instanceof Error ? e.message : String(e)) }
+    finally { if (g === generation.current) setBusy(false) }
   }
 
   const use = async (wcid: number) => {
     if (!item) return
+    const g = generation.current
     setBusy(true); setError(null); setNotice(null)
     try {
       const r = await call<UseResult>('/api/t11-guide/bags/use', { token: item.token, bag: wcid, species: species ?? undefined })
+      if (g !== generation.current) return
       if (r.used) {
         setSteps(s => [...s, { item: r.item, bag: r.bag, result: r.result }])
         setPicked(null)
       } else {
         setNotice({ bag: r.bag, refusal: r.refusal ?? 'The bag would not work.' })
       }
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)) }
-    finally { setBusy(false) }
+    } catch (e) { if (g === generation.current) setError(e instanceof Error ? e.message : String(e)) }
+    finally { if (g === generation.current) setBusy(false) }
   }
 
   if (error && !options) {
