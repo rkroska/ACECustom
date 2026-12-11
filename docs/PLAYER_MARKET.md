@@ -272,3 +272,28 @@ Order:
    2 outlier warn log + @marketadmin outliers. Portal: stash tab with list form, remove pack picker.
 7. Tests: update DB tests for stashed flow; forced race tests (crossing buys on two threads; late escrow save).
 8. Build in scratch C:\Scripting\ACECustom-marketcheck (server runs the market tree!), E2E slot via Orchestrator.
+
+## E2E test on test/caleb-1211 (2026-12-11 01:55-02:20) - resume here
+
+Branch feature/player-market at f871515dc (upstream/master incl. #681 merged; market menu entry is `menu: 'tools'`).
+Combined build test/caleb-1211 (bagsim + market) runs on local Schneenanigans until 09:00 for Caleb.
+Broker NPC SQL applied to local world DB (78781900 at 0x7016C0B0, visible at 59.5,-36.5 in 0x016C01C3).
+
+Passed in game (+Admin Test Two seller, Three buyer):
+- give to broker -> stash with tell; part stack refused with tell; whole stack (46) accepted
+- /market stash, price (no comps -> "not enough sales"), list, unlist -> stash, relist other currency, search, 14d default
+- buy needs price + currency; wrong currency/price -> "price changed"; brand-new listing delay works
+- seller "sold" notice + wallet credit; claim all; take-back claim of a stash item
+- chat throttle ("One market command a second")
+- restart: stash, listings, wallets intact and consistent; buy/claim work after restart
+
+Not covered:
+- pack give: client/Pilot never sent the give (server hook has a message for it)
+- login line: needs a relog with a sale waiting
+- any signed-in web call: all /api/market endpoints need auth; Caleb's click-through
+- late escrow-save / claim give-up paths (would need fault injection)
+- graceful restart finished the in-flight deposit and give before shutdown, so recovery sweeps were not exercised
+
+Open:
+- confirming local CodeRabbit run (rate limited twice; retry queued), then /code-review on the whole branch
+- push / PR need Caleb's OK (ask #55)
