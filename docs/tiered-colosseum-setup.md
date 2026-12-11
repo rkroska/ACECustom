@@ -310,8 +310,8 @@ those). Then check it landed - both counts must match before anything is switche
 SELECT COUNT(*) FROM ace_world.quest
  WHERE name IN ('TieredColoRooms', 'TieredColoTopTier', 'TieredColoRun', 'TieredColoPayTimer');   -- 4
 SELECT COUNT(*) FROM ace_world.weenie
- WHERE class_Id IN (78780800, 78780801, 78780802, 78780803,
-                    78780811, 78780812, 78780813, 78780814, 78780815);                          -- 9
+ WHERE class_Id IN (78780800, 78780801, 78780802,
+                    78780811, 78780812, 78780813, 78780814, 78780815);                          -- 8
 ```
 
 Without the quest rows the server credits no room and pays nothing (it logs
@@ -356,7 +356,7 @@ is your choice. Each one sends players to its tier's copy and checks that tier's
 | 15 | 78780815 | 6000 / 4000 |
 
 For each enabled tier: go to the entry spot on that tier's layer (0xF659000B 24.337 58.027 19.555, in that
-tier's Tou Tou; the lobby exit portal puts players 4 m from it), and run
+tier's Tou Tou), and run
 
 ```
 /createinst 78780813
