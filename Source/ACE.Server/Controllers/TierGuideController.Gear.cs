@@ -380,21 +380,27 @@ namespace ACE.Server.Controllers
 
         private static string P(double fraction) => fraction > 0 && fraction < 0.001 ? "under 0.1%" : $"{Math.Round(fraction * 100, 1)}%";
 
+        /// <summary>A <see cref="BagText"/> line with the tier's live numbers in place of its {placeholders}.</summary>
+        private static string FillBagText(string text, EvaluatedProfile p, int t)
+        {
+            var (up, down, topIndex) = GearEssences.TemperingSettings(p, t);
+            var mad = GearEssences.MadnessScaled(GearEssences.MadnessSettingsFrom(p, t));
+            var madTotal = mad.Nothing + mad.OverMax + mad.Shift + mad.Remove;
+            double Share(double part) => madTotal > 0 ? part / madTotal : 0.0;   // all four weights 0: no NaN%
+            return text
+                .Replace("{up}", P(up)).Replace("{down}", P(down)).Replace("{stay}", P(Math.Max(0.0, 1 - up - down)))
+                .Replace("{top}", WeaponScalingManager.SubGradeBands[Math.Clamp(topIndex, 0, WeaponScalingManager.SubGradeBands.Length - 1)].Grade)
+                .Replace("{nothing}", P(Share(mad.Nothing))).Replace("{over}", P(Share(mad.OverMax)))
+                .Replace("{shift}", P(Share(mad.Shift))).Replace("{remove}", P(Share(mad.Remove)));
+        }
+
         private static object SalvageBlock()
         {
             var tiers = TierProfiles().Select(x =>
             {
                 var p = x.P;
                 var t = x.Tier;
-                var (up, down, topIndex) = GearEssences.TemperingSettings(p, t);
-                var mad = GearEssences.MadnessScaled(GearEssences.MadnessSettingsFrom(p, t));
-                var madTotal = mad.Nothing + mad.OverMax + mad.Shift + mad.Remove;
-                double Share(double part) => madTotal > 0 ? part / madTotal : 0.0;   // all four weights 0: no NaN%
-                string Fill(string text) => text
-                    .Replace("{up}", P(up)).Replace("{down}", P(down)).Replace("{stay}", P(Math.Max(0.0, 1 - up - down)))
-                    .Replace("{top}", WeaponScalingManager.SubGradeBands[Math.Clamp(topIndex, 0, WeaponScalingManager.SubGradeBands.Length - 1)].Grade)
-                    .Replace("{nothing}", P(Share(mad.Nothing))).Replace("{over}", P(Share(mad.OverMax)))
-                    .Replace("{shift}", P(Share(mad.Shift))).Replace("{remove}", P(Share(mad.Remove)));
+                string Fill(string text) => FillBagText(text, p, t);
 
                 // the per-kill bag roll: 1 in bag_odds, unset or below 1 = bags never drop (GearEssences.TryRollDrop). Both the odds
                 // and the bag weights are read from the killed monster's rank row, so each rank is worked out on its own; ranks with

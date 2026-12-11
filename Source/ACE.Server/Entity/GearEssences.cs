@@ -75,7 +75,7 @@ namespace ACE.Server.Entity
     ///
     /// Bags drop only inside Zone Control zones: see Creature_Death (bag_odds).
     /// </summary>
-    public static class GearEssences
+    public static partial class GearEssences
     {
         private static readonly ILog log = LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
 
@@ -711,6 +711,13 @@ namespace ACE.Server.Entity
             if (player.IsTrading)
                 return "You can't use a bag while you are trading.";
 
+            return VerifyItem(essence, target);
+        }
+
+        /// <summary>The checks of <see cref="Verify"/> that read only the bag and the item, not where they are: what the
+        /// portal's bag sandbox (GearEssences.Sandbox.cs) runs on its in-memory copies. Null = OK.</summary>
+        private static string VerifyItem(WorldObject essence, WorldObject target)
+        {
             if (IsTainted(target))
                 return $"Your {target.Name} is Tainted. Bags no longer work on it.";
 
