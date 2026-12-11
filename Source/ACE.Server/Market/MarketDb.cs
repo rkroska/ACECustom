@@ -652,6 +652,16 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
         }
 
         /// <summary>Items waiting for this account: bought (sold) or own listings that came back (expired, cancelled).</summary>
+        /// <summary>For the login line: the account's items sold since <paramref name="since"/>, and bought items not yet
+        /// collected.</summary>
+        public static (int Sold, int Waiting) LoginCounts(uint accountId, DateTime since)
+        {
+            using var con = Open();
+            var sold = Convert.ToInt32(Scalar(con, null, "SELECT COUNT(*) FROM market_listing WHERE seller_account=@a AND sold_at >= @since", ("@a", accountId), ("@since", since)));
+            var waiting = Convert.ToInt32(Scalar(con, null, "SELECT COUNT(*) FROM market_listing WHERE buyer_account=@a AND state=@s", ("@a", accountId), ("@s", ListingState.Sold)));
+            return (sold, waiting);
+        }
+
         public static List<MarketListing> Claimable(uint accountId)
         {
             using var con = Open();

@@ -565,8 +565,55 @@ namespace ACE.Server.Market
                 var seller = PlayerManager.GetOnlinePlayer(listing.SellerChar);
                 if (seller != null)
                     Reply(seller, $"Your {listing.Name} sold for {MarketCurrencies.Format(listing.Price, listing.Currency)}; {MarketCurrencies.Format(listing.Price - (listing.Tax ?? 0), listing.Currency)} is in your market wallet.");
+                var sold = listing;
+                Background("outlier check", () => CheckOutlier(sold, sameIp));
             }
             return r;
+        }
+
+        /// <summary>At login: one line when anything sold since the last logoff, or bought items wait for collection.</summary>
+        public static void LoginNotice(Player p)
+        {
+            if (!Ready || p == null) return;
+            var account = AccountOf(p);
+            if (account == 0) return;
+            var off = p.GetProperty(PropertyFloat.LogoffTimestamp) ?? 0;
+            var since = off > 0 ? DateTimeOffset.FromUnixTimeSeconds((long)off).UtcDateTime : DateTime.UtcNow.AddDays(-1);
+            if (since > DateTime.UtcNow) since = DateTime.UtcNow.AddDays(-1); // the PK timer stores a future time there
+            Background("login notice", () =>
+            {
+                var (sold, waiting) = MarketDb.LoginCounts(account, since);
+                if (sold == 0 && waiting == 0) return;
+                var parts = new List<string>();
+                if (sold > 0) parts.Add($"{sold} of your item{(sold == 1 ? "" : "s")} sold while you were away (/market wallet)");
+                if (waiting > 0) parts.Add($"{waiting} bought item{(waiting == 1 ? "" : "s")} waiting for you (/market claim all)");
+                Reply(p, string.Join("; ", parts) + ".");
+            });
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
+        // outliers: sales far from the usual price, or between accounts on one IP (a possible free transfer)
+
+        public sealed class Outlier { public DateTime At; public long ListingId; public string Line; }
+
+        private static readonly ConcurrentQueue<Outlier> outliers = new();
+        private const int MaxOutliers = 100;
+
+        /// <summary>Most recent first.</summary>
+        public static List<Outlier> RecentOutliers() => outliers.Reverse().ToList();
+
+        private static void CheckOutlier(MarketListing l, bool sameIp)
+        {
+            var s = MarketPricing.Suggest(MarketSnapshot.FromJson(l.SnapshotJson), l.Currency);
+            string why = null;
+            if (s.HasPrices && l.Price < s.Fair / 5) why = $"under a fifth of the usual {MarketCurrencies.Format(s.Fair, l.Currency)}";
+            else if (s.HasPrices && l.Price / 5 > s.Fair) why = $"over five times the usual {MarketCurrencies.Format(s.Fair, l.Currency)}";
+            if (sameIp) why = why == null ? "same IP" : why + ", same IP";
+            if (why == null) return;
+            var line = $"#{l.Id} {l.Name} x{Math.Max(1, l.StackSize)} {MarketCurrencies.Format(l.Price, l.Currency)} from {l.SellerName} (acct {l.SellerAccount}) to {l.BuyerName} (acct {l.BuyerAccount}): {why}";
+            log.Warn($"{Tag} [OUTLIER] {line}");
+            outliers.Enqueue(new Outlier { At = DateTime.UtcNow, ListingId = l.Id, Line = line });
+            while (outliers.Count > MaxOutliers) outliers.TryDequeue(out _);
         }
 
         /// <summary>
@@ -827,6 +874,7 @@ namespace ACE.Server.Market
             if (Interlocked.Exchange(ref ticking, 1) == 1) return;
             try
             {
+                MarketThrottle.Prune();
                 MarketDb.ExpireDue();
                 foreach (var op in MarketDb.PendingOps(DateTime.UtcNow.AddMinutes(-2)))
                     ResolveOp(op, startup: false);

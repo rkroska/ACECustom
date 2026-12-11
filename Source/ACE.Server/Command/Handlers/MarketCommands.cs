@@ -77,6 +77,7 @@ namespace ACE.Server.Command.Handlers
 
             if (sub == "" || sub == "help") { Say(session, Help); return; }
             if (!MarketService.Ready) { Tagged(session, "The market is not available."); return; }
+            if (!MarketThrottle.AllowChat(MarketService.AccountOf(p))) { Tagged(session, "One market command a second, please."); return; }
 
             switch (sub)
             {
@@ -367,7 +368,7 @@ namespace ACE.Server.Command.Handlers
 
         [CommandHandler("marketadmin", AccessLevel.Admin, CommandHandlerFlag.None, 1,
             "Player market staff tools.",
-            "@marketadmin books | freeze | open | listing <id>")]
+            "@marketadmin books | freeze | open | listing <id> | outliers")]
         public static void HandleMarketAdmin(Session session, params string[] parameters)
         {
             var sub = parameters[0].ToLowerInvariant();
@@ -400,6 +401,15 @@ namespace ACE.Server.Command.Handlers
                     log.Warn($"{MarketService.Tag} opened by {session?.Player?.Name ?? "console"}");
                     Out("[Market] Open.");
                     return;
+                case "outliers":
+                    {
+                        var rows = MarketService.RecentOutliers();
+                        if (rows.Count == 0) { Out("[Market] No outlier sales since the server started."); return; }
+                        var sb = new StringBuilder($"[Market] {rows.Count} outlier sales since the server started (newest first; also in the log as [OUTLIER]):\n");
+                        foreach (var o in rows.Take(25)) sb.Append($"  {o.At:MM-dd HH:mm} {o.Line}\n");
+                        Out(sb.ToString());
+                        return;
+                    }
                 case "listing":
                     if (parameters.Length < 2 || !long.TryParse(parameters[1].TrimStart('#'), out var id)) { Out("Usage: @marketadmin listing <id>"); return; }
                     Task.Run(() =>

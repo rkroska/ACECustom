@@ -13,6 +13,10 @@ namespace ACE.Server.Market
     public static class MarketPricing
     {
         public const int MinSales = 5;
+
+        /// <summary>Prices need sales from at least this many different seller accounts, so one account (or a ring
+        /// trading among itself) can't set them.</summary>
+        public const int MinSellers = 3;
         public const int MaxComps = 20;
         public static readonly TimeSpan Window = TimeSpan.FromDays(60);
 
@@ -96,7 +100,7 @@ namespace ACE.Server.Market
         /// <summary>Pure core: picks and ranks comparables from candidate sales and returns the suggestion.</summary>
         public static Suggestion FromSales(Subject subject, MarketCurrency currency, IEnumerable<MarketListing> sales, DateTime now)
         {
-            var inWindow = sales.Where(s => s.SoldAt.HasValue && s.Currency == currency && now - s.SoldAt.Value <= Window && s.Price > 0).ToList();
+            var inWindow = Honest(sales.Where(s => s.SoldAt.HasValue && s.Currency == currency && now - s.SoldAt.Value <= Window && s.Price > 0));
             var same = inWindow.Where(s => s.Wcid == subject.Wcid).ToList();
             List<MarketListing> pool;
             string basis;
@@ -130,7 +134,8 @@ namespace ACE.Server.Market
                 .ToList();
 
             var result = new Suggestion { Currency = currency, Sales = comps.Count, Basis = basis, Closest = comps.Take(8).ToList() };
-            if (comps.Count < MinSales)
+            var sellers = pool.Where(s => comps.Any(c => c.ListingId == s.Id)).Select(s => s.SellerAccount).Distinct().Count();
+            if (comps.Count < MinSales || sellers < MinSellers)
                 return result;
 
             var unit = comps.Select(c => (decimal)c.Price / c.StackSize).OrderBy(x => x).ToList();
@@ -140,6 +145,19 @@ namespace ACE.Server.Market
             result.Fair = Scale(Percentile(unit, 0.50m));
             result.High = Scale(Percentile(unit, 0.75m));
             return result;
+        }
+
+        /// <summary>
+        /// Wash-trade filter: an item sold back and forth counts once (its latest sale), and so does a seller selling to the
+        /// same buyer again and again. Same-IP sales are already left out by the query.
+        /// </summary>
+        public static List<MarketListing> Honest(IEnumerable<MarketListing> sales)
+        {
+            return sales
+                .OrderByDescending(s => s.SoldAt)
+                .GroupBy(s => s.ItemGuid).Select(g => g.First())
+                .GroupBy(s => (s.SellerAccount, s.BuyerAccount)).Select(g => g.First())
+                .ToList();
         }
 
         /// <summary>Linear-interpolated percentile of a sorted list.</summary>

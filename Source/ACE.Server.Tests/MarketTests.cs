@@ -124,8 +124,36 @@ namespace ACE.Server.Tests
 
         private static readonly DateTime Now = new(2026, 12, 10, 12, 0, 0, DateTimeKind.Utc);
 
-        private static MarketListing Sale(long price, uint wcid = 100, int? tier = 12, int? set = null, string spells = null, int days = 1, int stack = 1, MarketCurrency c = MarketCurrency.Pyreals, int type = 1)
-            => new() { Id = price, Wcid = wcid, Name = $"item {wcid}", ItemType = type, Tier = tier, SetId = set, Spells = spells, Price = price, StackSize = stack, Currency = c, SoldAt = Now.AddDays(-days) };
+        private static uint saleSeq;
+
+        /// <summary>One honest sale: its own item, seller and buyer unless given.</summary>
+        private static MarketListing Sale(long price, uint wcid = 100, int? tier = 12, int? set = null, string spells = null, int days = 1, int stack = 1, MarketCurrency c = MarketCurrency.Pyreals, int type = 1,
+            uint? item = null, uint? seller = null, uint? buyer = null)
+        {
+            var n = ++saleSeq;
+            return new() { Id = n, ItemGuid = item ?? 0x80000000u + n, SellerAccount = seller ?? 1000 + n, BuyerAccount = buyer ?? 5000 + n, Wcid = wcid, Name = $"item {wcid}", ItemType = type, Tier = tier, SetId = set, Spells = spells, Price = price, StackSize = stack, Currency = c, SoldAt = Now.AddDays(-days) };
+        }
+
+        [TestMethod]
+        public void Pricing_WashTrades_CountOnce()
+        {
+            // one item sold back and forth five times: one sale
+            var s = MarketPricing.FromSales(Subject(), MarketCurrency.Pyreals, Enumerable.Range(0, 5).Select(i => Sale(100 + i, item: 42, days: i + 1)).ToList(), Now);
+            Assert.AreEqual(1, s.Sales);
+            Assert.IsFalse(s.HasPrices);
+
+            // one seller selling five items to one buyer: one sale
+            s = MarketPricing.FromSales(Subject(), MarketCurrency.Pyreals, Enumerable.Range(0, 5).Select(_ => Sale(100, seller: 7, buyer: 8)).ToList(), Now);
+            Assert.AreEqual(1, s.Sales);
+
+            // five buyers but only two sellers: not enough different sellers
+            s = MarketPricing.FromSales(Subject(), MarketCurrency.Pyreals, Enumerable.Range(0, 5).Select(i => Sale(100, seller: (uint)(7 + i % 2))).ToList(), Now);
+            Assert.AreEqual(5, s.Sales);
+            Assert.IsFalse(s.HasPrices, "two sellers can't set a price");
+
+            s = MarketPricing.FromSales(Subject(), MarketCurrency.Pyreals, Enumerable.Range(0, 5).Select(i => Sale(100, seller: (uint)(7 + i % 3))).ToList(), Now);
+            Assert.IsTrue(s.HasPrices, "three sellers can");
+        }
 
         private static MarketPricing.Subject Subject(uint wcid = 100, int? tier = 12, int? set = null, int stack = 1, params int[] spells)
             => new() { Wcid = wcid, ItemType = 1, Tier = tier, SetId = set, StackSize = stack, Spells = spells.ToHashSet() };

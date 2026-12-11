@@ -151,6 +151,53 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Race_TwoBuyersOneListing_OneSale_MoneyKept()
+        {
+            const uint Other = Buyer + 1;
+            Fund(Buyer, 5_000);
+            Fund(Other, 5_000);
+            for (var round = 0; round < 20; round++)
+            {
+                var id = OpenListing(itemGuid: 0x80000100u + (uint)round, price: 100);
+                var results = new BuyResult[2];
+                using var go = new System.Threading.ManualResetEventSlim();
+                var a = System.Threading.Tasks.Task.Run(() => { go.Wait(); results[0] = MarketDb.Buy(id, Buyer, 2, "A", 0, TimeSpan.Zero, null, out _); });
+                var b = System.Threading.Tasks.Task.Run(() => { go.Wait(); results[1] = MarketDb.Buy(id, Other, 3, "B", 0, TimeSpan.Zero, null, out _); });
+                go.Set();
+                System.Threading.Tasks.Task.WaitAll(a, b);
+                Assert.AreEqual(1, results.Count(r => r == BuyResult.Ok), $"round {round}: exactly one sale ({results[0]}, {results[1]})");
+            }
+            Assert.AreEqual(10_000L - 20 * 100, Free(Buyer) + Free(Other), "the buyers paid for exactly 20 sales");
+            Assert.AreEqual(20 * 100L, Free(Seller), "the seller got exactly 20 sales");
+            Assert.IsTrue(MarketDb.CheckBooks().All(x => x.Balanced));
+        }
+
+        [TestMethod]
+        public void Race_CrossingBuys_NoDeadlock()
+        {
+            // A buys B's listing while B buys A's: both wallets are locked in one order, so neither waits on the other
+            const uint A = Seller, B = Buyer;
+            Fund(A, 10_000);
+            Fund(B, 10_000);
+            for (var round = 0; round < 20; round++)
+            {
+                var ofA = OpenListing(itemGuid: 0x80000200u + (uint)round, price: 10, seller: A);
+                var ofB = OpenListing(itemGuid: 0x80000300u + (uint)round, price: 10, seller: B);
+                var results = new BuyResult[2];
+                using var go = new System.Threading.ManualResetEventSlim();
+                var t1 = System.Threading.Tasks.Task.Run(() => { go.Wait(); results[0] = MarketDb.Buy(ofB, A, 2, "A", 0, TimeSpan.Zero, null, out _); });
+                var t2 = System.Threading.Tasks.Task.Run(() => { go.Wait(); results[1] = MarketDb.Buy(ofA, B, 3, "B", 0, TimeSpan.Zero, null, out _); });
+                go.Set();
+                Assert.IsTrue(System.Threading.Tasks.Task.WaitAll(new[] { t1, t2 }, TimeSpan.FromSeconds(30)), $"round {round} hung");
+                Assert.AreEqual(BuyResult.Ok, results[0], $"round {round}");
+                Assert.AreEqual(BuyResult.Ok, results[1], $"round {round}");
+            }
+            Assert.AreEqual(10_000L, Free(A));
+            Assert.AreEqual(10_000L, Free(B));
+            Assert.IsTrue(MarketDb.CheckBooks().All(x => x.Balanced));
+        }
+
+        [TestMethod]
         public void StashCap_IgnoresItemsAlreadySold()
         {
             Fund(Buyer, 10_000);

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 
 using ACE.Database;
 using ACE.Server.Managers;
@@ -12,13 +13,27 @@ using ACE.Server.Market;
 namespace ACE.Server.Web.Controllers
 {
     /// <summary>
-    /// Player market for the web portal: browse, listing detail, sold history, wallet, my listings, list from the website
-    /// (online or offline character), buy, cancel and suggested prices. Deposits, withdrawals and claims stay in game,
-    /// because they change a character's bank or pack.
+    /// Player market for the web portal: browse, listing detail, sold history, wallet, my stash and listings, listing a
+    /// stashed item, buy, unlist and suggested prices. Items enter only through the Market Broker in game; deposits,
+    /// withdrawals and claims stay in game, because they change a character's bank or pack.
     /// </summary>
     [Route("api/market")]
+    [MarketThrottle]
     public class MarketController : BaseController
     {
+        /// <summary>Rate limit per account (or per address when signed out): a burst of 10, then 2 a second.</summary>
+        private sealed class MarketThrottleAttribute : ActionFilterAttribute
+        {
+            public override void OnActionExecuting(ActionExecutingContext context)
+            {
+                var user = context.HttpContext.User;
+                var idStr = user?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? user?.FindFirst("AccountId")?.Value;
+                var key = uint.TryParse(idStr, out var id) ? $"web:{id}" : $"ip:{context.HttpContext.Connection.RemoteIpAddress}";
+                if (!MarketThrottle.Allow(key, 10, 2))
+                    context.Result = new ObjectResult(new { message = "Too many market requests. Wait a moment and try again." }) { StatusCode = 429 };
+            }
+        }
+
         // 409, not 503: the portal client treats any 503 as the whole portal being offline.
 
         private IActionResult Closed() => StatusCode(409, new { message = MarketService.Ready ? "The market is closed right now." : "The market is not available." });
