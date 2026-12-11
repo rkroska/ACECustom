@@ -74,7 +74,7 @@ namespace ACE.Server.Entity
                     continue;
                 var at = panel.IndexOf(p.Text, StringComparison.Ordinal);
                 if (at < 0)
-                    return $"page line not on panel: \"{p.Text}\"";
+                    return $"page line not on panel: \"{p.Text}\" || PANEL: {PanelExcerpt(panel)}";
                 if (p.Role != "built-in" && p.Role != "fixed" && at < last)
                     return $"order differs at \"{p.Text}\"";
                 if (p.Role != "built-in" && p.Role != "fixed")
@@ -85,6 +85,27 @@ namespace ACE.Server.Entity
             if (line != null && f.Cap.HasValue && !line.Contains($"{f.Count}") )
                 return $"Properties line \"{line}\" vs page count {f.Count}";
             return null;
+        }
+
+        private static string PanelExcerpt(string panel)
+        {
+            var one = panel.Replace("\n", " / ");
+            return one.Length > 1400 ? one.Substring(0, 1400) : one;
+        }
+
+        /// <summary>Remove a test item from the pack and destroy it; falls back to the plain remove when the consume path refuses.</summary>
+        private static bool ParityRemove(Player player, WorldObject wo)
+        {
+            if (wo == null || wo.IsDestroyed)
+                return true;
+            if (player.TryConsumeFromInventoryWithNetworking(wo, int.MaxValue))
+                return true;
+            if (player.TryRemoveFromInventoryWithNetworking(wo.Guid.Full, out var removed, Player.RemoveFromInventoryAction.ConsumeItem))
+            {
+                removed?.Destroy();
+                return true;
+            }
+            return false;
         }
 
         private static string ParityFile()
@@ -171,7 +192,9 @@ namespace ACE.Server.Entity
                         var was = clone();
                         var realSig = ParitySig(was, item);
                         was.Destroy();
-                        if (!sigs.Contains(realSig))
+                        // a value bag can leave every value as it was ("rolled no better"): ~0 and ~some are the same shape here
+                        string Norm(string x) => x.Replace(" ~some ", " ~0 ");
+                        if (!sigs.Select(Norm).Contains(Norm(realSig)))
                             cell.Outcome = $"real change \"{realSig}\" not among sandbox's [{string.Join(" | ", sigs)}] in {repeats}";
                         if (SandboxProperties(item).Any(p => p.Grade.HasValue && (p.Grade < 0 || p.Grade > ZoneStatResolver.GradeOverMaxCeiling)))
                             cell.RangeCheck = "REAL GRADE OUT OF RANGE";
@@ -191,8 +214,8 @@ namespace ACE.Server.Entity
                 }
                 finally
                 {
-                    if (bag != null && !bag.IsDestroyed) player.TryConsumeFromInventoryWithNetworking(bag, int.MaxValue);
-                    if (item != null && !item.IsDestroyed) player.TryConsumeFromInventoryWithNetworking(item, int.MaxValue);
+                    if (!ParityRemove(player, bag)) cell.Detail += " bag cleanup failed;";
+                    if (!ParityRemove(player, item)) cell.Detail += " item cleanup failed;";
                 }
             }
 
@@ -205,7 +228,7 @@ namespace ACE.Server.Entity
                 sb.Append($"T{g.Key.Tier} | {g.Key.BagName} | {g.Count()} | {Bad(c => c.RefusalParity)} | {Bad(c => c.PromptParity)} | {Bad(c => c.Outcome)} | {Bad(c => c.RangeCheck)} | {Bad(c => c.IdPanel)}\n");
             }
             sb.Append("\nDETAILS (only cells with a difference)\n");
-            foreach (var c in cells.Where(c => c.RefusalParity != "ok" || c.PromptParity != "ok" || c.Outcome != "ok" || c.RangeCheck != "ok" || c.IdPanel != "ok"))
+            foreach (var c in cells.Where(c => c.RefusalParity != "ok" || c.PromptParity != "ok" || c.Outcome != "ok" || c.RangeCheck != "ok" || c.IdPanel != "ok" || c.Detail.Length > 0))
                 sb.Append($"T{c.Tier} {c.Kind} {c.BagName}: refusal={c.RefusalParity}; prompt={c.PromptParity}; outcome={c.Outcome}; range={c.RangeCheck}; idpanel={c.IdPanel};{c.Detail}\n");
             sb.Append($"\nTOTAL cells {cells.Count}; real used {cells.Count(c => c.RealUsed)}; real refused {cells.Count(c => !c.RealUsed && c.Outcome != "NO ITEM")}\n");
 
