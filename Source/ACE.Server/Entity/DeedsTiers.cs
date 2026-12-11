@@ -155,6 +155,7 @@ namespace ACE.Server.Entity
                 2980, 2010, 3208, 3570, 4759, 5152, 6172, 4906, 4072, 5313,
                 // mana
                 2016, 2014, 4757, 3569, 5149, 5127, 6171, 4068,
+                6173,                                               // Raging Heart
             } },
             new Tier { Number = 6, Spells = new uint[]
             {
