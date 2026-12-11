@@ -836,7 +836,11 @@ namespace ACE.Server.Market
                 // still in escrow: the claim may be saving right now. At runtime it is abandoned only when no claim is
                 // running for it, and nobody on the claiming account is online or still saving (so no copy is in memory).
                 if (!startup && !ClaimAbandoned(l, state, liveAccounts?.Value)) return;
-                to = state == ListingState.Claiming ? ListingState.Sold : ListingState.Stashed;
+                // look at the row again now that nobody can be saving it: a claim save may have landed (and its player
+                // logged out) between the first read and the abandonment check, and then the item is delivered
+                to = startup || MarketDb.ReadItemContainer(l.ItemGuid) == EscrowGuid
+                    ? (state == ListingState.Claiming ? ListingState.Sold : ListingState.Stashed)
+                    : (state == ListingState.Claiming ? ListingState.Claimed : ListingState.Returned);
             }
             else if (c == null && !MarketDb.ItemRowExists(l.ItemGuid))
             {
