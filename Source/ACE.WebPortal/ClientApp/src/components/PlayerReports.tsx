@@ -405,7 +405,8 @@ export default function PlayerReports() {
   const [waitingForRun, setWaitingForRun] = useState<{ run: number; instance: string } | null>(null)
   const wasRunning = useRef(false)
   /** Status answers are shown in the order their requests were sent: an answer to a request sent before the one already
-   *  shown (a Refresh sent just before Run now, say) is out of date, and is dropped. */
+   *  shown (a Refresh sent just before Run now, say) is out of date, and is dropped. A change (Save, Run now) drops every
+   *  request sent before its answer came: the server may have read those before the change. */
   const statusAsked = useRef(0)
   const statusShown = useRef(0)
   const shownStatus = useRef<PlayerReportsStatus | null>(null)
@@ -440,6 +441,18 @@ export default function PlayerReports() {
       return null
     }
   }, [showStatus])
+
+  /** Shows a change's own answer (Save, Run now). Every status request sent so far is dropped (it may have been read before
+   *  the change, and nothing may poll to correct it), then a fresh status is asked for, read after the change. */
+  const showChangedStatus = useCallback(
+    (data: PlayerReportsStatus) => {
+      statusShown.current = statusAsked.current
+      shownStatus.current = data
+      setStatus(data)
+      void loadStatus()
+    },
+    [loadStatus],
+  )
 
   /** Reloads the list. select: show that report (when it's listed); otherwise keep the current choice, or the newest. */
   const loadReports = useCallback(async (select: number | null) => {
@@ -541,13 +554,13 @@ export default function PlayerReports() {
 
   const runNow = async () => {
     setIsStarting(true)
-    const asked = ++statusAsked.current
     try {
       const data = await api.post<PlayerReportsStatus>(`${API}/run`)
       if (data) {
-        // followed even if a newer status is already shown: the run is known by its number and server instance
+        // the run is known by its number and server instance, whatever status answers come after this
         if (typeof data.startedRun === 'number') setWaitingForRun({ run: data.startedRun, instance: data.serverInstance })
-        if (showStatus(asked, data)) wasRunning.current = data.running
+        wasRunning.current = data.running
+        showChangedStatus(data)
       }
     } catch (err) {
       setToast({ message: errorText(err, 'The report could not be started.'), variant: 'error' })
@@ -559,11 +572,10 @@ export default function PlayerReports() {
   const saveSettings = async () => {
     if (!form) return
     setIsSaving(true)
-    const asked = ++statusAsked.current
     try {
       const data = await api.put<PlayerReportsStatus>(`${API}/settings`, form)
       if (data) {
-        showStatus(asked, data)
+        showChangedStatus(data)
         resetForm(data)
       }
       if (data?.settingsSavePending) {
