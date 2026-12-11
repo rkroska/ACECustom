@@ -183,6 +183,9 @@ namespace ACE.Server.Controllers
 
         /// <summary>The bags that drop at the tier for any monster rank, in their wcid order: the same weights
         /// GearEssences.TryRollDrop rolls from, and only bags whose item exists in the world database.</summary>
+        /// <summary>The bags the page lists at a tier, for the admin parity check (@bagparity).</summary>
+        internal static List<uint> SandboxBagsAtForParity(int tier) => SandboxBagsAt(tier);
+
         private static List<uint> SandboxBagsAt(int tier)
         {
             // every view and use reads it: keep each tier's list for a minute (live setting changes show within a minute)
