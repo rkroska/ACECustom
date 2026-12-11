@@ -175,6 +175,8 @@ export function Mine({ closed }: { closed: boolean }) {
   const groups = useMemo(() => {
     const m = new Map<string, Listing[]>()
     for (const l of mine) {
+      // bought items are listed under "Items waiting for you"; these tables are the account's own items
+      if (!l.mine) continue
       const k = STASHED.includes(l.state) ? 'stashed' : l.state
       m.set(k, [...(m.get(k) ?? []), l])
     }

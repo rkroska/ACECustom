@@ -177,7 +177,7 @@ namespace ACE.Server.Web.Controllers
             MarketPricing.Suggestion price = null;
             if (snap != null)
             {
-                try { price = MarketPricing.Suggest(snap, l.Currency); }
+                try { price = MarketPricing.Suggest(snap, l.Currency, l.Id); }
                 catch (Exception ex) { Log.Warn($"{MarketService.Tag} price for listing {id} failed: {ex.Message}"); }
             }
             return Ok(new { listing = Dto(l, me, true), price });
@@ -231,11 +231,16 @@ namespace ACE.Server.Web.Controllers
         {
             var me = CurrentAccountId;
             if (me == null) return Unauthorized();
-            var chars = DatabaseManager.Shard.BaseDatabase.GetCharacters(me.Value, false)
-                .Where(c => !c.IsDeleted)
-                .Select(c => new { id = c.Id, name = c.Name, online = PlayerManager.GetOnlinePlayer(c.Id) != null })
-                .OrderBy(c => c.name);
-            return Ok(chars);
+            try
+            {
+                var chars = DatabaseManager.Shard.BaseDatabase.GetCharacters(me.Value, false)
+                    .Where(c => !c.IsDeleted)
+                    .Select(c => new { id = c.Id, name = c.Name, online = PlayerManager.GetOnlinePlayer(c.Id) != null })
+                    .OrderBy(c => c.name)
+                    .ToList();
+                return Ok(chars);
+            }
+            catch (Exception ex) { return ReadFailed("characters", ex); }
         }
 
         [HttpGet("price/{id:long}")]
@@ -297,14 +302,19 @@ namespace ACE.Server.Web.Controllers
 
             // the buyer is shown to the seller by character name, never the login name: the chosen character, else the
             // one played last
-            var chars = DatabaseManager.Shard.BaseDatabase.GetCharacters(me.Value, false).Where(x => !x.IsDeleted).ToList();
+            List<ACE.Database.Models.Shard.Character> chars;
+            try { chars = DatabaseManager.Shard.BaseDatabase.GetCharacters(me.Value, false).Where(x => !x.IsDeleted).ToList(); }
+            catch (Exception ex) { return ReadFailed("buy", ex); }
             var ch = body.CharId != 0
                 ? chars.FirstOrDefault(x => x.Id == body.CharId)
                 : chars.OrderByDescending(x => x.LastLoginTimestamp).FirstOrDefault();
             if (ch == null) return BadRequest(new { message = body.CharId != 0 ? "That character isn't on your account." : "Your account has no characters." });
             var charId = ch.Id;
             var name = ch.Name;
-            var r = MarketService.Buy(body.ListingId, me.Value, charId, MarketText.Ascii(name, 64), body.ExpectedPrice, out var listing, HttpContext.Connection.RemoteIpAddress, expectedCurrency);
+            BuyResult r;
+            MarketListing listing;
+            try { r = MarketService.Buy(body.ListingId, me.Value, charId, MarketText.Ascii(name, 64), body.ExpectedPrice, out listing, HttpContext.Connection.RemoteIpAddress, expectedCurrency); }
+            catch (Exception ex) { return ReadFailed("buy", ex); }
             var message = r == BuyResult.Failed && listing != null && (listing.Price != body.ExpectedPrice || listing.Currency != expectedCurrency)
                 ? "The price changed. Check the listing again."
                 : MarketService.BuyMessage(r, listing);
@@ -318,7 +328,10 @@ namespace ACE.Server.Web.Controllers
             if (!MarketService.ExitsEnabled) return Closed();
             var me = CurrentAccountId;
             if (me == null) return Unauthorized();
-            return MarketDb.CancelBySeller(id, me.Value)
+            bool cancelled;
+            try { cancelled = MarketDb.CancelBySeller(id, me.Value); }
+            catch (Exception ex) { return ReadFailed("cancel", ex); }
+            return cancelled
                 ? Ok(new { message = $"#{id} is no longer for sale; it is back in your stash." })
                 : BadRequest(new { message = "That isn't one of your listings for sale." });
         }

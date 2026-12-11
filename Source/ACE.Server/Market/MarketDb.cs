@@ -661,7 +661,6 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             return own.Concat(bought).GroupBy(l => l.Id).Select(g => g.First()).OrderByDescending(l => l.Id).ToList();
         }
 
-        /// <summary>Items waiting for this account: bought (sold) or own listings that came back (expired, cancelled).</summary>
         /// <summary>For the login line: the account's items sold since <paramref name="since"/>, and bought items not yet
         /// collected.</summary>
         public static (int Sold, int Waiting) LoginCounts(uint accountId, DateTime since)
@@ -672,6 +671,7 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             return (sold, waiting);
         }
 
+        /// <summary>Items waiting for this account: bought (sold), or its own stash items (stashed, expired, cancelled).</summary>
         public static List<MarketListing> Claimable(uint accountId)
         {
             using var con = Open();
