@@ -69,8 +69,8 @@ Claim (in game, buyer; or seller for a stash take-back): conditional UPDATE sold
 stashed/expired/cancelled->returning (seller); load the item biota skipping cache; refuse unless its Container is still
 the escrow guid; create the WorldObject, add to pack, save item with callback -> claimed (buyer) or returned (seller).
 Failure before the item reaches the pack -> back to where it was. If it is in the pack but will not save, the claim
-retries and stays claiming/returning; after 5 tries the copy is taken out of the pack in memory and the listing goes
-back to sold (buyer) or stashed (seller). If it can't be taken out, or a save reported success but its read-back
+retries and stays claiming/returning; after 5 tries the copy is taken out of the pack in memory and the listing stays
+claiming/returning: only the sweep reopens it (the item flag can't prove no save is still in flight). If it can't be taken out, or a save reported success but its read-back
 failed (it may have landed), the item stays in the pack and the listing stays claiming/returning for the sweep and
 staff. Sweep: claiming/returning -> item container == escrow ? back to sold/stashed (only once nobody on the account
 is online) : claimed/returned; no item row at all -> frozen for staff.

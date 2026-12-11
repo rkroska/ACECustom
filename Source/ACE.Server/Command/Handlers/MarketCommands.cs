@@ -120,7 +120,7 @@ namespace ACE.Server.Command.Handlers
                 var sales = MarketDb.RecentSales(account, 7, 5);
                 if (sales.Count > 0)
                 {
-                    sb.Append("Recent sales (the money is in the wallet above):\n");
+                    sb.Append("Recent sales (last 7 days; the money was credited to this wallet when each sold):\n");
                     foreach (var l in sales)
                         sb.Append($"  {l.SoldAt:MM-dd HH:mm} UTC #{l.Id} {Line(l)}{(l.Tax > 0 ? $", you got {MarketCurrencies.Format(l.Price - l.Tax.Value, l.Currency)}" : "")}\n");
                 }
@@ -195,7 +195,7 @@ namespace ACE.Server.Command.Handlers
             sb.Append($" in {MarketCurrencies.Name(s.Currency)}:\n");
             if (!s.HasPrices)
             {
-                sb.Append($"  Not enough sales to suggest a price yet ({s.Sales} found, {MarketPricing.MinSales} needed). /market search <name> shows what others ask.\n");
+                sb.Append($"  Not enough sales to suggest a price yet (it needs {MarketPricing.MinSales} recent sales from at least {MarketPricing.MinSellers} different sellers; {s.Sales} found). /market search <name> shows what others ask.\n");
             }
             else
             {

@@ -872,44 +872,19 @@ namespace ACE.Server.Market
                             wo.ContainerId = EscrowGuid;
                             wo.ChangesDetected = false;
                         }
-                        log.Error($"{Tag} claim {listingId}: {wo.Name} (0x{wo.Guid.Full:X8}) would not save to {p.Name}'s pack after {attempt + 1} tries; {(gone ? "removed from the pack in memory, listing reopened for collection" : "COULD NOT be removed from the pack in memory, listing stays '" + to + "' for staff")}");
+                        log.Error($"{Tag} claim {listingId}: {wo.Name} (0x{wo.Guid.Full:X8}) would not save to {p.Name}'s pack after {attempt + 1} tries; {(gone ? "removed from the pack in memory, listing left '" + to + "' for the sweep" : "COULD NOT be removed from the pack in memory, listing stays '" + to + "' for staff")}");
                         if (!gone)
                         {
                             NotBusy(p.Guid.Full, busyToken);
                             done($"The market could not save {wo.Name} to your pack. Staff have been told; please don't drop or trade it until they check.");
                             return;
                         }
-                        // the copy is out of memory and every save reported failure, so the row still says escrow (a later
-                        // claim re-reads the row: if some save did land after all, it closes the listing as delivered instead)
-                        var back = to == ListingState.Claiming ? ListingState.Sold : ListingState.Stashed;
-                        Background("reopen claim", () =>
-                        {
-                            var reopened = false;
-                            try
-                            {
-                                // the copy is out of the pack, so no new save of it can start; wait for one already running
-                                // to finish (commit or fail) before reading, so nothing can commit the pack location after
-                                // the escrow check. If it never finishes, leave the listing in flight for the sweep.
-                                for (var w = 0; wo.SaveInProgress && w < 60; w++) Thread.Sleep(500);
-                                if (wo.SaveInProgress)
-                                    throw new InvalidOperationException("a save of the item is still running");
-                                // reopen only once a fresh read shows the row still in escrow: if some save landed after all,
-                                // the listing stays in flight and the sweep closes it as delivered (the row loads on relog)
-                                if (MarketDb.ReadItemContainer(wo.Guid.Full) == EscrowGuid)
-                                    reopened = MarketDb.SetState(listingId, to, back);
-                                else
-                                    log.Warn($"{Tag} claim {listingId}: 0x{wo.Guid.Full:X8} is not in escrow after the give-up; listing left '{to}' for the sweep");
-                            }
-                            catch (Exception ex) { log.Error($"{Tag} claim {listingId}: reopen failed: {ex.Message}"); }
-                            finally
-                            {
-                                NotBusy(p.Guid.Full, busyToken);
-                                // a row left 'claiming' with the item in escrow reopens once nobody on the account is online
-                                done(reopened
-                                    ? $"The market could not save {wo.Name} to your pack. It is still with the market; try /market claim {listingId} again in a minute."
-                                    : $"The market could not save {wo.Name} to your pack. It is still with the market; recovery is pending and runs after you have been logged out for a few minutes. Claim it again after that.");
-                            }
-                        });
+                        // never reopen here: the save-in-progress flag is shared by every save of the item (player batches
+                        // included), so a clear flag can't prove that no save carrying the pack location is still in
+                        // flight. The listing stays claiming/returning; the sweep reopens it (row still in escrow) or closes
+                        // it (row in a pack) once nobody on the account is online and no character save is pending.
+                        NotBusy(p.Guid.Full, busyToken);
+                        done($"The market could not save {wo.Name} to your pack. It is still with the market; recovery runs after you have been logged out for a few minutes. Claim it again after that.");
                         return;
                     }));
                     return;
