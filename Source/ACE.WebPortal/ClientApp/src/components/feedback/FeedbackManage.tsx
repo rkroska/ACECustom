@@ -69,8 +69,9 @@ function AllReports() {
   // The filter and page the shown list is for. While another one loads, the old rows are dimmed.
   const query = `${type}|${status}|${page}`
   const [listingQuery, setListingQuery] = useState(query)
-  const stale = listing !== null && listingQuery !== query
   const [error, setError] = useState<string | null>(null)
+  // A failed load stops the loading state: the error and its Try again show instead.
+  const stale = listing !== null && listingQuery !== query && !error
   // Only the newest request may fill the list: an older filter's answer can arrive late.
   const latest = useRef(0)
 
@@ -124,7 +125,7 @@ function AllReports() {
         {!listing ? (
           !error && <div className="h-24 rounded-2xl bg-neutral-800/50 animate-pulse" role="status" aria-label="Loading" />
         ) : (
-          <div className={`flex flex-col gap-4 transition-opacity ${stale ? 'opacity-40 pointer-events-none' : ''}`} aria-busy={stale}>
+          <div className={`flex flex-col gap-4 transition-opacity ${stale ? 'opacity-40' : ''}`} aria-busy={stale} inert={stale}>
             <p className="text-sm text-neutral-400">
               {stale ? 'Loading...' : `${listing.total} report${listing.total === 1 ? '' : 's'}, ${listing.newCount} new`}
             </p>

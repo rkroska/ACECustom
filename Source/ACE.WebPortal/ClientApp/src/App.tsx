@@ -117,7 +117,8 @@ function App() {
 
 
 
-  const normalizedPath = location.pathname.replace(/\/+$/, '') || '/';
+  // Lower case: the router matches paths whatever their case, so the guest checks below must too.
+  const normalizedPath = (location.pathname.replace(/\/+$/, '') || '/').toLowerCase();
 
   const isPetGuidePath = normalizedPath === '/pets' || normalizedPath.startsWith('/pets/');
 
@@ -139,9 +140,7 @@ function App() {
   const isRecipesPath = normalizedPath === '/recipes' || normalizedPath.startsWith('/recipes/');
   const isPatchNotesPath = isPublicPatchNotesPath(normalizedPath);
 
-  // The router matches paths whatever their case, so these checks must too (#/How-To-Play is the same page).
-  const guestPagePath = normalizedPath.toLowerCase();
-  const isGuestPage = ['/how-to-play', '/map', '/pet-breeding', '/dressing-room', '/t11', '/active-bonuses'].includes(guestPagePath);
+  const isGuestPage = ['/how-to-play', '/map', '/pet-breeding', '/dressing-room', '/t11', '/active-bonuses'].includes(normalizedPath);
 
   if (!isAuthenticated && (isGuestPage || isRecipesPath || isPatchNotesPath || isModPagePath || isPetGuidePath || isPlayerToolsPath)) {
     return (
