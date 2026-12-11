@@ -142,7 +142,8 @@ namespace ACE.Server.Controllers
                 var tier = ZoneStatResolver.TierOf(target);
                 if (!SandboxBagsAt(tier).Contains(req.Bag))
                     return BadRequest(new { error = "That bag doesn't drop at this tier." });
-                var species = req.Species.HasValue && Enum.IsDefined(typeof(CreatureType), req.Species.Value) ? (CreatureType?)req.Species.Value : null;
+                // CreatureType is a uint enum: check the cast value (IsDefined throws on an int)
+                var species = req.Species is > 0 && Enum.IsDefined((CreatureType)req.Species.Value) ? (CreatureType?)req.Species.Value : null;
                 var bag = GearEssences.SandboxBag(req.Bag, species);
                 if (bag == null)
                     return NotFound(new { error = "That bag isn't in the game right now." });
