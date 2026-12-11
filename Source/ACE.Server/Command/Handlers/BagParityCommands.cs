@@ -34,9 +34,12 @@ namespace ACE.Server.Command.Handlers
                     tiers.AddRange(Enumerable.Range(lo, Math.Max(0, hi - lo + 1)));
                 else if (int.TryParse(arg, out var n))
                 {
-                    if (n >= 11) tiers.Add(n);
+                    // a bare number: the first is a tier (11 and up) unless it follows a tier range; use "r20" for repeats
+                    if (n >= 11 && tiers.Count == 0) tiers.Add(n);
                     else repeats = Math.Clamp(n, 1, 50);
                 }
+                else if (arg.Length > 1 && (arg[0] == 'r' || arg[0] == 'R') && int.TryParse(arg.Substring(1), out var rn))
+                    repeats = Math.Clamp(rn, 1, 50);
                 else
                     kinds.Add(arg.ToLowerInvariant());
             }

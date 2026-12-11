@@ -182,7 +182,7 @@ namespace ACE.Server.Entity
                 int? grade = u.Trait == null ? GradeOf(wo, u.Key) : null;
                 var text = Describe(wo, u.Key, u.Def, u.Card, grade ?? 0);
                 if (weapon)
-                    text = WeaponPanelText(wo, u.Trait, text);
+                    text = WeaponPanelText(wo, u.Trait, text, u.Key);
                 list.Add(new SandboxProperty(u.Key, text, role, grade, u.Key == locked, removable.Contains(u.Key), graded.Contains(u.Key), true));
             }
 
@@ -191,7 +191,7 @@ namespace ACE.Server.Entity
                 var keys = ZoneStatResolver.Read(wo).Select(r => r.Key).ToHashSet();
                 foreach (var f in FixedWeaponProperties)
                     if (f.On(wo, keys))
-                        list.Add(new SandboxProperty(f.CardKey, f.Name, "fixed", null, false, false, false, true));
+                        list.Add(new SandboxProperty(f.CardKey, FixedPanelText(wo, f.Name), "fixed", null, false, false, false, true));
                 // the identify panel sorts a weapon's property lines (ordinal, as "- text"); list them the same way
                 list = list.OrderBy(x => "- " + x.Text, StringComparer.Ordinal).ToList();
             }
@@ -215,8 +215,16 @@ namespace ACE.Server.Entity
 
         /// <summary>A weapon property as the identify panel words it: "Fire Rending: +150% Dmg" (the chat line and the Describe
         /// text read "Fire Rending (+150% Dmg)"); a trait is the panel's own "Jinx, Unlucky: ..." line.</summary>
-        private static string WeaponPanelText(WorldObject wo, WeaponTrait trait, string described)
+        private static string WeaponPanelText(WorldObject wo, WeaponTrait trait, string described, int key)
         {
+            // Armor Rend: the panel says "Armor Rending: 16.3% Ignored" (one decimal), the card text "Armor Rend (16% Armor Ignored)"
+            if (trait == null && key == ZoneStatResolver.SpecArmorRend.Key)
+            {
+                var ov = wo.GetProperty((PropertyFloat)ACE.Server.Managers.ZoneControl.ZoneLootMutator.ArmorRendOverridePropId);
+                if (ov.HasValue)
+                    return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0}: {1:P1} Ignored",
+                        ImbuedEffectType.ArmorRending.DisplayName(), Math.Clamp(ov.Value, 0.0, 1.0));
+            }
             if (trait != null)
             {
                 var line = WeaponTraits.AppraisalLines(wo, false)
@@ -227,6 +235,20 @@ namespace ACE.Server.Entity
             if (open <= 0 || !described.EndsWith(")", StringComparison.Ordinal))
                 return described;
             return described.Substring(0, open) + ": " + described.Substring(open + 2, described.Length - open - 3);
+        }
+
+        /// <summary>The panel's wording for a Fixed weapon property: Cast on Strike reads "Cast on Strike: Force Arc (5% proc chance)".</summary>
+        private static string FixedPanelText(WorldObject wo, string name)
+        {
+            var arc = name == "Cast on Strike (Arc)";
+            if (arc || name == "Cast on Strike (Ring)")
+            {
+                var spell = arc ? wo.ProcSpell : wo.ProcSpell2;
+                var rate = (arc ? wo.ProcSpellRate : wo.ProcSpellRate2) ?? 0f;
+                if (spell.HasValue && ACE.Server.Managers.ZoneControl.ZoneLootMutator.TryGetProcDisplayName(spell.Value, out var spellName))
+                    return string.Format(System.Globalization.CultureInfo.InvariantCulture, "Cast on Strike: {0} ({1:0.#}% proc chance)", spellName, rate * 100f);
+            }
+            return name;
         }
 
         /// <summary>The item's header facts for the sandbox: tier, the "Properties: X of Y" pair, lock, taint, and on a weapon
