@@ -3,7 +3,7 @@
  * ACE.Server), so what the editor shows is what the menu will list after saving.
  */
 import { ModMenuArea, groupByHeading, headingKey } from './modPages'
-import { ADMIN_HEADINGS, builtInAdminHeading } from './portalRoutes'
+import { builtInHeading, builtInHeadings } from './portalRoutes'
 
 export const MAX_HEADING_LENGTH = 40
 const MAX_ORDER = 10000
@@ -65,11 +65,11 @@ export function arrange(draft: Draft, area: ModMenuArea): [string, LayoutPage[]]
   const groups = groupByHeading(draft.pages.filter(p => p.area === area), p => p.heading).map(([name, pages]) => {
     const inModOrder = [...pages].sort(byMod)
     const at = rank(name)
-    const builtIn = area === 'admin' ? builtInAdminHeading(name) : undefined
+    const builtIn = builtInHeading(area, name)
     return {
       name: builtIn ?? (at < 0 ? inModOrder[0].heading : saved[at]),
-      // The portal's own Admin Tools headings keep their places, ahead of added ones.
-      fixed: builtIn ? ADMIN_HEADINGS.indexOf(builtIn) : ADMIN_HEADINGS.length,
+      // The portal's own headings keep their places, ahead of added ones.
+      fixed: builtIn ? builtInHeadings(area).indexOf(builtIn) : builtInHeadings(area).length,
       at: at < 0 ? Number.MAX_SAFE_INTEGER : at,
       first: inModOrder[0],
       pages: [...inModOrder].sort((a, b) => (a.placedOrder ?? Number.MAX_SAFE_INTEGER) - (b.placedOrder ?? Number.MAX_SAFE_INTEGER)),
@@ -79,9 +79,9 @@ export function arrange(draft: Draft, area: ModMenuArea): [string, LayoutPage[]]
   return groups.map(g => [g.name, g.pages])
 }
 
-/** Headings an admin can pick in an area: the ones in use, and the portal's own under Admin Tools. */
+/** Headings an admin can pick in an area: the portal's own, and the ones in use. */
 export function headingChoices(draft: Draft, area: ModMenuArea): string[] {
-  const names = [...(area === 'admin' ? ADMIN_HEADINGS : []), ...arrange(draft, area).map(([name]) => name)]
+  const names = [...builtInHeadings(area), ...arrange(draft, area).map(([name]) => name)]
   return names.filter((name, i) => names.findIndex(n => same(n, name)) === i)
 }
 
@@ -141,7 +141,7 @@ export function shiftPage(draft: Draft, id: string, by: -1 | 1): Draft {
   }
 }
 
-/** Whether a heading may move that way: the portal's own Admin Tools headings don't move, nor go past. */
+/** Whether a heading may move that way: the portal's own headings don't move, nor go past. */
 export function canShiftHeading(draft: Draft, area: ModMenuArea, name: string, by: -1 | 1): boolean {
   const movable = movableHeadings(draft, area)
   const at = movable.findIndex(h => same(h, name))
@@ -151,7 +151,7 @@ export function canShiftHeading(draft: Draft, area: ModMenuArea, name: string, b
 const movableHeadings = (draft: Draft, area: ModMenuArea) =>
   arrange(draft, area)
     .map(([name]) => name)
-    .filter(name => area === 'player' || !builtInAdminHeading(name))
+    .filter(name => !builtInHeading(area, name))
 
 export function shiftHeading(draft: Draft, area: ModMenuArea, name: string, by: -1 | 1): Draft {
   if (!canShiftHeading(draft, area, name, by)) return draft

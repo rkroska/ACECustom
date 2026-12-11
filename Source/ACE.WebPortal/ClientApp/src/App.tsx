@@ -43,6 +43,7 @@ import Bonuses from './components/Bonuses'
 import BonusesPublic from './components/BonusesPublic'
 import BeyondRetail from './components/beyond-retail/BeyondRetail'
 import BeyondRetailPublicShell from './components/beyond-retail/BeyondRetailPublicShell'
+import HowToPlay from './components/how-to-play/HowToPlay'
 
 import QuestBuilder from './components/quest-builder/QuestBuilder'
 
@@ -58,12 +59,11 @@ import CorpseFinder from './components/CorpseFinder'
 import PetNameApprovals from './components/admin/PetNameApprovals'
 
 import MainLayout from './layouts/MainLayout'
+import { isPublicPatchNotesPath } from './utils/patchNotesPaths'
 
 import ProtectedRoute from './components/common/ProtectedRoute'
 
 import ModPageFrame from './components/common/ModPageFrame'
-
-import PatchNotesPublicShell from './components/patch-notes/PatchNotesPublicShell'
 
 import PatchNotesList from './components/patch-notes/PatchNotesList'
 
@@ -75,8 +75,6 @@ import PlayerTools from './components/player-tools/PlayerTools'
 import PlayerToolView from './components/player-tools/PlayerToolView'
 import PlayerToolsManage from './components/player-tools/PlayerToolsManage'
 
-import { isPublicPatchNotesPath } from './utils/patchNotesPaths'
-
 import { FileCode, Terminal, Activity } from 'lucide-react'
 
 
@@ -87,9 +85,6 @@ function App() {
 
   const location = useLocation()
 
-  const publicPatchNotes = isPublicPatchNotesPath(location.pathname)
-
-  
 
   useEffect(() => {
 
@@ -119,30 +114,6 @@ function App() {
 
 
 
-  if (!isAuthenticated && publicPatchNotes) {
-
-    return (
-
-      <PatchNotesPublicShell>
-
-        <Routes>
-
-          <Route path="/patch-notes" element={<PatchNotesList />} />
-
-          <Route path="/patch-notes/:slug" element={<PatchNoteDetail />} />
-
-          <Route path="*" element={<Navigate to="/patch-notes" replace />} />
-
-        </Routes>
-
-      </PatchNotesPublicShell>
-
-    )
-
-  }
-
-
-
   const normalizedPath = location.pathname.replace(/\/+$/, '') || '/';
 
   const isPetGuidePath = normalizedPath === '/pets' || normalizedPath.startsWith('/pets/');
@@ -156,29 +127,25 @@ function App() {
     );
   }
 
-  // Recipes: players look things up on their phones, so guests get it full width too.
-  const isRecipesPath = normalizedPath === '/recipes' || normalizedPath.startsWith('/recipes/');
-  if (!isAuthenticated && isRecipesPath) {
-    return (
-      <BeyondRetailPublicShell>
-        <Routes>
-          <Route path="/recipes/:wcid?" element={<RecipeGuide />} />
-          <Route path="*" element={<Navigate to="/recipes" replace />} />
-        </Routes>
-      </BeyondRetailPublicShell>
-    );
-  }
-
   // Player Tools: guests see the tools open to everyone. Managing them needs a login, so that page goes to sign-in.
   const isPlayerToolsPath = normalizedPath === '/tools' || (normalizedPath.startsWith('/tools/') && normalizedPath !== '/tools/manage');
 
   // Pages from server mods: guests see the public ones (the server only lists what this login may see).
   const isModPagePath = normalizedPath.startsWith('/mod/');
 
-  if (!isAuthenticated && (isModPagePath || normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || normalizedPath === '/t11' || normalizedPath === '/active-bonuses' || isPetGuidePath || isPlayerToolsPath)) {
+  const isRecipesPath = normalizedPath === '/recipes' || normalizedPath.startsWith('/recipes/');
+  const isPatchNotesPath = isPublicPatchNotesPath(normalizedPath);
+
+  if (!isAuthenticated && (normalizedPath === '/how-to-play' || isRecipesPath || isPatchNotesPath || isModPagePath || normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || normalizedPath === '/t11' || normalizedPath === '/active-bonuses' || isPetGuidePath || isPlayerToolsPath)) {
     return (
       <MainLayout>
         <Routes>
+          <Route path="/how-to-play" element={<HowToPlay />} />
+          <Route path="/patch-notes" element={<PatchNotesList />} />
+          <Route path="/patch-notes/:slug" element={<PatchNoteDetail />} />
+          <Route path="/patch-notes/*" element={<Navigate to="/patch-notes" replace />} />
+          <Route path="/recipes/:wcid?" element={<RecipeGuide />} />
+          <Route path="/recipes/*" element={<Navigate to="/recipes" replace />} />
           <Route path="/map" element={
             <div className="w-full h-full bg-neutral-950"><WorldViewer /></div>
           } />
@@ -488,6 +455,7 @@ function App() {
         } />
 
         <Route path="/beyond-retail" element={<BeyondRetail />} />
+        <Route path="/how-to-play" element={<HowToPlay />} />
 
         <Route path="/t11" element={<TierGuide />} />
         <Route path="/recipes/:wcid?" element={<RecipeGuide />} />

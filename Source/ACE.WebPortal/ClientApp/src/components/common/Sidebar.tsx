@@ -1,31 +1,49 @@
 import React, { useMemo } from 'react';
+import { create } from 'zustand';
 import { NavLink, useLocation } from 'react-router-dom';
-import { User, LogOut } from 'lucide-react';
+import { User, LogOut, ChevronDown, MessageCircle } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
 import { getRoleName } from '../../utils/auth';
 import { cn } from '../../utils/cn';
-import { ADMIN_HEADINGS, PORTAL_ROUTES, PortalRouteDefinition, TOP_LEVEL_ROUTE_KEYS, builtInAdminHeading } from '../../portalRoutes';
-import { ModPage, groupByHeading, modPageIcon, modPagePath, useModPages } from '../../modPages';
+import { ADMIN_HEADINGS, PLAYER_MENUS, PORTAL_ROUTES, PortalRouteDefinition, builtInAdminHeading } from '../../portalRoutes';
+import { SERVER_LINKS } from '../beyond-retail/links';
+import { ModPage, groupByHeading, headingKey, modPageIcon, modPagePath, useModPages } from '../../modPages';
 import logo from '../../assets/logo.svg';
 
-const Sidebar: React.FC = () => {
+const STAFF_OPEN_KEY = 'portal.staffMenuOpen';
+
+// Browsers that block site storage throw on access; the menu must still render, it just forgets the choice.
+const readStaffOpen = () => {
+  try { return localStorage.getItem(STAFF_OPEN_KEY) === '1'; } catch { return false; }
+};
+const saveStaffOpen = (open: boolean) => {
+  try { localStorage.setItem(STAFF_OPEN_KEY, open ? '1' : '0'); } catch { /* not saved */ }
+};
+
+// Shared, because the fixed sidebar and the pop-out menu are separate copies of this component.
+const useStaffMenu = create<{ open: boolean; setOpen: (open: boolean) => void }>(set => ({
+  open: readStaffOpen(),
+  setOpen: open => {
+    saveStaffOpen(open);
+    set({ open });
+  },
+}));
+
+const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
   const { user, logout, accessLevel, canAccessPage } = useAuthStore();
   const isStaff = accessLevel !== null && accessLevel > 0;
+  const { pathname } = useLocation();
 
   const visibleRoutes = useMemo(
     () => PORTAL_ROUTES.filter(r => canAccessPage(r.key)),
     [canAccessPage, accessLevel]
   );
 
-  const charactersRoute = visibleRoutes.find(r => r.key === 'characters');
-  const leaderboardsRoute = visibleRoutes.find(r => r.key === 'leaderboards');
-  const t11GuideRoute = visibleRoutes.find(r => r.key === 't11-guide');
-  const petGuideRoute = visibleRoutes.find(r => r.key === 'pet-guide');
-  const playerToolsRoute = visibleRoutes.find(r => r.key === 'player-tools');
-  const dressingRoomRoute = visibleRoutes.find(r => r.key === 'dressing-room');
-  const beyondRetailRoute = visibleRoutes.find(r => r.key === 'beyond-retail');
-  const recipesRoute = visibleRoutes.find(r => r.key === 'recipes');
-  const adminRoutes = visibleRoutes.filter(r => !TOP_LEVEL_ROUTE_KEYS.includes(r.key));
+  const adminRoutes = visibleRoutes.filter(r => !r.menu);
+
+  // Staff Tools is long, so it folds away; it is always open while you are on one of its pages.
+  const staffOpen = useStaffMenu(s => s.open);
+  const toggleStaff = useStaffMenu(s => s.setOpen);
 
   // Pages added by server mods, already placed and ordered by the server (mod's registration, or Menu Layout).
   const { pages: modPages } = useModPages();
@@ -34,7 +52,19 @@ const Sidebar: React.FC = () => {
     [modPages]
   );
 
-  // Admin Tools: each heading's built-in pages, then the mod pages placed there.
+  // The player menu: the portal's groups, each followed by mod pages under the same heading, then the mods' own headings.
+  const playerGroups = [
+    ...PLAYER_MENUS.map(menu => ({
+      label: menu.label,
+      routes: visibleRoutes.filter(r => r.menu === menu.id),
+      mods: modSections.find(([heading]) => headingKey(heading) === headingKey(menu.label))?.[1] ?? [],
+    })),
+    ...modSections
+      .filter(([heading]) => !PLAYER_MENUS.some(m => headingKey(m.label) === headingKey(heading)))
+      .map(([heading, pages]) => ({ label: heading, routes: [] as PortalRouteDefinition[], mods: pages })),
+  ].filter(g => g.routes.length > 0 || g.mods.length > 0);
+
+  // Staff Tools: each heading's built-in pages, then the mod pages placed there.
   const sections = useMemo(() => {
     const grouped = new Map<string, { routes: PortalRouteDefinition[]; mods: ModPage[] }>();
     const group = (name: string) => {
@@ -53,95 +83,53 @@ const Sidebar: React.FC = () => {
     return Array.from(grouped.entries()).sort((a, b) => place(a[0]) - place(b[0]));
   }, [adminRoutes, modPages]);
 
+  const onStaffPage = sections.some(([, { routes, mods }]) =>
+    routes.some(r => pathMatches(pathname, r.path)) || mods.some(p => pathname === modPagePath(p)));
+  const showStaff = staffOpen || onStaffPage;
+
   return (
-    <div className="w-64 bg-neutral-950 border-r border-neutral-800 flex flex-col z-10 shadow-2xl">
-      <div className="p-6 border-b border-neutral-800 flex items-center gap-3">
+    <div className="w-64 h-full bg-neutral-950 border-r border-neutral-800 flex flex-col z-10 shadow-2xl">
+      <div className="h-14 lg:h-auto shrink-0 px-6 lg:py-6 border-b border-neutral-800 flex items-center gap-3">
         <div className="w-8 h-8 rounded-lg flex items-center justify-center overflow-hidden">
           <img src={logo} alt="ACE Logo" className="w-full h-full object-contain" />
         </div>
         <h1 className="font-bold text-lg tracking-tight text-white">ILT Web Portal</h1>
       </div>
       
-      <nav className="flex-1 p-4 space-y-2 overflow-y-auto custom-scrollbar">
-        {beyondRetailRoute && (
-          <SidebarItem to={beyondRetailRoute.path} icon={(() => {
-            const Icon = beyondRetailRoute.icon;
-            return Icon ? <Icon className="w-4 h-4" /> : null;
-          })()} label={beyondRetailRoute.label} />
-        )}
-        {charactersRoute && (
-          <SidebarItem to={charactersRoute.path} icon={<User className="w-4 h-4" />} label={charactersRoute.label} />
-        )}
-        {leaderboardsRoute && (
-          <SidebarItem to={leaderboardsRoute.path} icon={(() => {
-            const Icon = leaderboardsRoute.icon;
-            return Icon ? <Icon className="w-4 h-4" /> : null;
-          })()} label={leaderboardsRoute.label} />
-        )}
-        {t11GuideRoute && (
-          <SidebarItem to={t11GuideRoute.path} icon={(() => {
-            const Icon = t11GuideRoute.icon;
-            return Icon ? <Icon className="w-4 h-4" /> : null;
-          })()} label={t11GuideRoute.label} />
-        )}
-        {petGuideRoute && (
-          <SidebarItem to={petGuideRoute.path} icon={(() => {
-            const Icon = petGuideRoute.icon;
-            return Icon ? <Icon className="w-4 h-4" /> : null;
-          })()} label={petGuideRoute.label} />
-        )}
-        {playerToolsRoute && (
-          <SidebarItem to={playerToolsRoute.path} icon={(() => {
-            const Icon = playerToolsRoute.icon;
-            return Icon ? <Icon className="w-4 h-4" /> : null;
-          })()} label={playerToolsRoute.label} />
-        )}
-        {dressingRoomRoute && (
-          <SidebarItem to={dressingRoomRoute.path} icon={(() => {
-            const Icon = dressingRoomRoute.icon;
-            return Icon ? <Icon className="w-4 h-4" /> : null;
-          })()} label={dressingRoomRoute.label} />
-        )}
-        {recipesRoute && (
-          <SidebarItem to={recipesRoute.path} icon={(() => {
-            const Icon = recipesRoute.icon;
-            return Icon ? <Icon className="w-4 h-4" /> : null;
-          })()} label={recipesRoute.label} />
-        )}
-
-        {modSections.map(([section, pages]) => (
-          <div key={`mod-${section}`}>
-            <NavSection label={section} />
-            <div className="space-y-1">
-              {pages.map(page => <ModPageItem key={`${page.mod}/${page.key}`} page={page} />)}
+      {/* Choosing the page you are already on does not change the route, so the pop-out menu closes on the click itself. */}
+      <nav
+        className="flex-1 min-h-0 p-3 overflow-y-auto custom-scrollbar"
+        onClick={e => { if ((e.target as HTMLElement).closest('a')) onNavigate?.(); }}
+      >
+        {playerGroups.map((group, index) => (
+          <div key={group.label}>
+            <NavSection label={group.label} className={index === 0 ? 'mt-1' : undefined} />
+            <div className="space-y-0.5">
+              {group.routes.map(route => <RouteItem key={route.key} route={route} />)}
+              {group.mods.map(page => <ModPageItem key={`${page.mod}/${page.key}`} page={page} />)}
             </div>
           </div>
         ))}
 
         {sections.length > 0 && (
           <>
-            <div className="h-px bg-neutral-800/50 my-6 mx-2" />
-            <div className="mt-10 mb-4 px-4">
-              <h2 className="text-[14px] font-black text-blue-400 uppercase tracking-[0.1em]">
-                Admin Tools
-              </h2>
-            </div>
+            <div className="h-px bg-neutral-800 mt-6 mb-2 mx-2" />
+            <button
+              type="button"
+              onClick={() => toggleStaff(!showStaff)}
+              disabled={onStaffPage}
+              aria-expanded={showStaff}
+              className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-[13px] font-black text-blue-400 uppercase tracking-[0.1em] hover:bg-neutral-900 disabled:hover:bg-transparent cursor-pointer disabled:cursor-default"
+            >
+              Staff Tools
+              <ChevronDown className={cn('w-4 h-4 transition-transform', showStaff && 'rotate-180', onStaffPage && 'opacity-30')} />
+            </button>
 
-            {sections.map(([section, { routes, mods }]) => (
+            {showStaff && sections.map(([section, { routes, mods }]) => (
               <div key={section}>
                 <NavSection label={section} />
-                <div className="space-y-1">
-                  {routes.map(route => {
-                    const Icon = route.icon;
-                    return (
-                      <SidebarItem
-                        key={route.key}
-                        to={route.path}
-                        icon={Icon ? <Icon className="w-4 h-4" /> : null}
-                        label={route.label}
-                      />
-                    );
-                  })}
+                <div className="space-y-0.5">
+                  {routes.map(route => <RouteItem key={route.key} route={route} />)}
                   {mods.map(page => <ModPageItem key={`${page.mod}/${page.key}`} page={page} />)}
                 </div>
               </div>
@@ -149,8 +137,8 @@ const Sidebar: React.FC = () => {
           </>
         )}
       </nav>
-      
-      <div className="p-4 border-t border-neutral-800 space-y-5">
+
+      <div className="shrink-0 p-3 border-t border-neutral-800 space-y-2">
         {user ? (
           <div className="flex items-center gap-3 px-2 py-1">
             <div className="w-10 h-10 rounded-full bg-blue-600/20 border border-blue-500/30 flex items-center justify-center text-blue-400 font-bold text-sm tracking-tighter">
@@ -177,7 +165,16 @@ const Sidebar: React.FC = () => {
           </div>
         )}
 
-        <div className="space-y-3">
+        <div className="space-y-1">
+          <a
+            href={SERVER_LINKS.discordUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200"
+          >
+            <MessageCircle className="w-4 h-4" />
+            <span className="text-sm font-medium">Discord</span>
+          </a>
           {user ? (
             <button 
               onClick={() => logout()}
@@ -189,17 +186,13 @@ const Sidebar: React.FC = () => {
           ) : (
             <NavLink 
               to="/characters"
+              onClick={onNavigate}
               className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-neutral-400 hover:bg-blue-600/20 hover:text-blue-400 transition-all duration-200 group"
             >
               <User className="w-4 h-4 group-hover:scale-110 transition-transform" />
               <span className="text-sm font-medium">Sign in</span>
             </NavLink>
           )}
-          
-          <div className="flex items-center gap-2 text-[10px] text-neutral-600 px-4 uppercase tracking-[0.2em] font-bold">
-            <div className="w-1.5 h-1.5 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.5)]"></div>
-            Server Status: <span className="text-green-500/80">Online</span>
-          </div>
         </div>
       </div>
     </div>
@@ -237,13 +230,18 @@ const SidebarItem: React.FC<{ to: string; icon: React.ReactNode; label: string }
   );
 };
 
+const RouteItem: React.FC<{ route: PortalRouteDefinition }> = ({ route }) => {
+  const Icon = route.icon;
+  return <SidebarItem to={route.path} icon={Icon ? <Icon className="w-4 h-4" /> : null} label={route.label} />;
+};
+
 const ModPageItem: React.FC<{ page: ModPage }> = ({ page }) => {
   const Icon = modPageIcon(page.icon);
   return <SidebarItem to={modPagePath(page)} icon={<Icon className="w-4 h-4" />} label={page.title} />;
 };
 
 const NavSection: React.FC<{ label: string; className?: string }> = ({ label, className }) => (
-  <div className={cn("mt-8 mb-3 px-4 flex items-center gap-2", className)}>
+  <div className={cn("mt-5 mb-1.5 px-4 flex items-center gap-2", className)}>
     <h3 className="text-[10px] font-bold text-neutral-500 uppercase tracking-[0.2em] whitespace-nowrap">
       {label}
     </h3>

@@ -42,7 +42,7 @@ const ModPageFrame: React.FC = () => {
   const dismissSignIn = () => { setLoginReturn(null); useAuthStore.getState().clearError(); setSigningIn(false) }
   const overlay = signingIn && !isAuthenticated && (
     <SignInOverlay onDismiss={loginPending ? undefined : dismissSignIn}>
-      <LoginPage />
+      <LoginPage siteLinks={false} />
       <button
         onClick={dismissSignIn}
         // leaving while a sign-in is on its way would drop the return path and land it on the character list

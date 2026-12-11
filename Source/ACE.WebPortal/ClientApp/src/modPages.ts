@@ -38,7 +38,7 @@ export interface ModPage {
   order: number
 }
 
-/** The player menu, or under Admin Tools. */
+/** The player menu, or under Staff Tools. */
 export type ModMenuArea = 'player' | 'admin'
 
 /**
