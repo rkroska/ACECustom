@@ -181,6 +181,8 @@ namespace ACE.Server.Entity
                     role = IsChase(u.Def) ? "key" : "filler";
                 int? grade = u.Trait == null ? GradeOf(wo, u.Key) : null;
                 var text = Describe(wo, u.Key, u.Def, u.Card, grade ?? 0);
+                if (weapon)
+                    text = WeaponPanelText(wo, u.Trait, text);
                 list.Add(new SandboxProperty(u.Key, text, role, grade, u.Key == locked, removable.Contains(u.Key), graded.Contains(u.Key), true));
             }
 
@@ -190,6 +192,8 @@ namespace ACE.Server.Entity
                 foreach (var f in FixedWeaponProperties)
                     if (f.On(wo, keys))
                         list.Add(new SandboxProperty(f.CardKey, f.Name, "fixed", null, false, false, false, true));
+                // the identify panel sorts a weapon's property lines (ordinal, as "- text"); list them the same way
+                list = list.OrderBy(x => "- " + x.Text, StringComparer.Ordinal).ToList();
             }
             else
             {
@@ -207,6 +211,22 @@ namespace ACE.Server.Entity
                     }
             }
             return list;
+        }
+
+        /// <summary>A weapon property as the identify panel words it: "Fire Rending: +150% Dmg" (the chat line and the Describe
+        /// text read "Fire Rending (+150% Dmg)"); a trait is the panel's own "Jinx, Unlucky: ..." line.</summary>
+        private static string WeaponPanelText(WorldObject wo, WeaponTrait trait, string described)
+        {
+            if (trait != null)
+            {
+                var line = WeaponTraits.AppraisalLines(wo, false)
+                    .FirstOrDefault(l => l.StartsWith("- " + (trait.IsBane ? "Jinx, " + trait.Name : trait.Name) + ":", StringComparison.Ordinal));
+                return line != null ? line.Substring(2) : described;
+            }
+            var open = described.IndexOf(" (", StringComparison.Ordinal);
+            if (open <= 0 || !described.EndsWith(")", StringComparison.Ordinal))
+                return described;
+            return described.Substring(0, open) + ": " + described.Substring(open + 2, described.Length - open - 3);
         }
 
         /// <summary>The item's header facts for the sandbox: tier, the "Properties: X of Y" pair, lock, taint, and on a weapon
