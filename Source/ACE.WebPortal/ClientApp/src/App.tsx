@@ -139,7 +139,11 @@ function App() {
   const isRecipesPath = normalizedPath === '/recipes' || normalizedPath.startsWith('/recipes/');
   const isPatchNotesPath = isPublicPatchNotesPath(normalizedPath);
 
-  if (!isAuthenticated && (normalizedPath === '/how-to-play' || isRecipesPath || isPatchNotesPath || isModPagePath || normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || normalizedPath === '/t11' || normalizedPath === '/active-bonuses' || isPetGuidePath || isPlayerToolsPath)) {
+  // The router matches paths whatever their case, so these checks must too (#/How-To-Play is the same page).
+  const guestPagePath = normalizedPath.toLowerCase();
+  const isGuestPage = ['/how-to-play', '/map', '/pet-breeding', '/dressing-room', '/t11', '/active-bonuses'].includes(guestPagePath);
+
+  if (!isAuthenticated && (isGuestPage || isRecipesPath || isPatchNotesPath || isModPagePath || isPetGuidePath || isPlayerToolsPath)) {
     return (
       <MainLayout>
         <Routes>
