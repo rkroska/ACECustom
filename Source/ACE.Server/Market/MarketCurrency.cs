@@ -91,6 +91,15 @@ namespace ACE.Server.Market
                 s = s[..^1];
             if (s.Length == 0)
                 return false;
+            // decimal.TryParse rounds digits past its precision: refuse more fraction digits than the suffix can carry
+            // ("1.5m" fine, "1.0000001k" or "1.5" without a suffix refused), ignoring trailing zeros
+            var dot = s.IndexOf('.');
+            if (dot >= 0)
+            {
+                var allowed = mult switch { 1_000m => 3, 1_000_000m => 6, 1_000_000_000m => 9, 1_000_000_000_000m => 12, _ => 0 };
+                if (s[(dot + 1)..].TrimEnd('0').Length > allowed)
+                    return false;
+            }
             if (!decimal.TryParse(s, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var n))
                 return false;
             decimal v;

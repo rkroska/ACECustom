@@ -4,7 +4,7 @@ import { AlertTriangle, Coins, Hammer } from 'lucide-react'
 import { api } from '../../services/api'
 import { CURRENCIES, endsIn, errText, fmtDate, fmtNum, fmtShort, parseAmount, taxFor } from './marketUtil'
 import type { Listing, MarketStatus, Suggestion, WalletInfo } from './marketUtil'
-import { ItemIcon, ItemName, Notice, Price, btnCls, cardCls, ghostCls, inputCls, tdCls, thCls } from './marketUi'
+import { ItemIcon, ItemName, Notice, Price, btnCls, cardCls, ghostCls, inputCls, tdCls, thCls, useMinuteTick } from './marketUi'
 import type { Msg } from './marketUi'
 
 /* ---------------- Sell ---------------- */
@@ -147,6 +147,7 @@ export function Sell({ status, closed }: { status: MarketStatus | null; closed: 
 /* ---------------- My market ---------------- */
 
 export function Mine({ closed }: { closed: boolean }) {
+  useMinuteTick()
   const [wallet, setWallet] = useState<WalletInfo | null>(null)
   const [mine, setMine] = useState<Listing[]>([])
   const [err, setErr] = useState<string | null>(null)

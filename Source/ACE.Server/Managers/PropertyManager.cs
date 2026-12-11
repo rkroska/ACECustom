@@ -1515,7 +1515,7 @@ namespace ACE.Server.Managers
 
         // -- Player market (2026-12-08) -------------------------------------------------------------
         /// <summary>Master switch for the player market: listing, buying, deposits and claims. Off by default.</summary>
-        public static ConfigProperty<bool> market_enabled { get; private set; } = new(false, "Player market: if TRUE, players can list, buy, deposit, withdraw and claim with /market and on the portal. FALSE stops new listings, buys and deposits; withdrawals and claims follow market_withdraw_enabled. Use /modifybool market_enabled.");
+        public static ConfigProperty<bool> market_enabled { get; private set; } = new(false, "Player market: if TRUE, players can list and buy with /market and on the portal, and deposit, withdraw and claim in game. FALSE stops new listings, buys and deposits; withdrawals and claims follow market_withdraw_enabled. Use /modifybool market_enabled.");
 
         /// <summary>Lets money and items leave the market (withdraw, claim) while market_enabled is off, so a pause never traps anything.</summary>
         public static ConfigProperty<bool> market_withdraw_enabled { get; private set; } = new(true, "Player market: if TRUE, players can withdraw from their market wallet and claim items even while market_enabled is FALSE. Set FALSE to freeze everything (the invariant check does this by itself if the books stop balancing). Use /modifybool market_withdraw_enabled.");

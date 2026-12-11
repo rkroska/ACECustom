@@ -8,7 +8,7 @@ import TabButton from '../common/TabButton'
 import Modal from '../common/Modal'
 import { CURRENCIES, ITEM_TYPES, endsIn, errText, fmtDate, fmtNum, fmtShort, parseAmount, prettyKey } from './marketUtil'
 import type { Listing, MarketSnapshot, MarketStatus, Suggestion, WalletInfo } from './marketUtil'
-import { ItemIcon, ItemName, Notice, Price, btnCls, cardCls, ghostCls, inputCls, tdCls, thCls } from './marketUi'
+import { ItemIcon, ItemName, Notice, Price, btnCls, cardCls, ghostCls, inputCls, tdCls, thCls, useMinuteTick } from './marketUi'
 import type { Msg } from './marketUi'
 import { Mine, Sell, Sold } from './MarketTabs'
 
@@ -62,6 +62,7 @@ export default function Market() {
 }
 
 function Browse() {
+  useMinuteTick()
   const nav = useNavigate()
   const [q, setQ] = useState('')
   const dq = useDebounce(q, 350)
@@ -85,7 +86,8 @@ function Browse() {
     if (itemType) p.set('itemType', itemType)
     if (tier) p.set('tier', tier)
     if (currency) p.set('currency', currency)
-    const mp = dMax.trim() ? parseAmount(dMax) : null
+    // a price ceiling means nothing across currencies: it applies once a currency is picked
+    const mp = currency && dMax.trim() ? parseAmount(dMax) : null
     if (mp) p.set('maxPrice', String(mp))
     p.set('sort', sort)
     p.set('offset', String(page * PAGE))
@@ -114,7 +116,7 @@ function Browse() {
           <option value="">Any currency</option>
           {CURRENCIES.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
         </select>
-        <input className={inputCls} placeholder="Max price (1.5b)" value={maxPrice} onChange={e => setMaxPrice(e.target.value)} />
+        <input className={inputCls} placeholder={currency ? 'Max price (1.5b)' : 'Max price (pick a currency)'} disabled={!currency} value={maxPrice} onChange={e => setMaxPrice(e.target.value)} />
         <select className={inputCls} value={sort} onChange={e => setSort(e.target.value)} aria-label="Sort">
           <option value="new">Newest</option>
           <option value="price">Price, low to high</option>
@@ -203,6 +205,7 @@ function ItemStats({ item, setName }: { item: MarketSnapshot; setName?: string |
 }
 
 function ListingDetail({ id, status }: { id: number; status: MarketStatus | null }) {
+  useMinuteTick()
   const [data, setData] = useState<{ listing: Listing; price: Suggestion | null } | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [msg, setMsg] = useState<Msg | null>(null)

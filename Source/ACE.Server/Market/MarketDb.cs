@@ -538,7 +538,9 @@ CREATE TABLE IF NOT EXISTS `market_tax` (
             using var tx = con.BeginTransaction();
             // serialise per seller so two posts can't both slip under the cap: make sure a row exists (an empty
             // pyreal wallet changes no balance), then lock it; a range lock on no rows would not block a second post
-            Exec(con, tx, "INSERT IGNORE INTO market_wallet (account_id, currency) VALUES (@a, @c)", ("@a", l.SellerAccount), ("@c", (byte)MarketCurrency.Pyreals));
+            // ON DUPLICATE KEY UPDATE locks an existing row exclusively at once (INSERT IGNORE would take a shared lock first,
+            // and two posts upgrading shared locks deadlock)
+            Exec(con, tx, "INSERT INTO market_wallet (account_id, currency) VALUES (@a, @c) ON DUPLICATE KEY UPDATE free = free", ("@a", l.SellerAccount), ("@c", (byte)MarketCurrency.Pyreals));
             Scalar(con, tx, "SELECT free FROM market_wallet WHERE account_id=@a AND currency=@c FOR UPDATE", ("@a", l.SellerAccount), ("@c", (byte)MarketCurrency.Pyreals));
             var open = Convert.ToInt64(Scalar(con, tx, $"SELECT COUNT(*) FROM market_listing WHERE seller_account=@a AND state IN ({StateList(ListingState.SellerOwned)})", ("@a", l.SellerAccount)));
             if (maxOpenPerAccount > 0 && open >= maxOpenPerAccount) { tx.Rollback(); return null; }
@@ -687,8 +689,9 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
 
         public static List<MarketListing> SearchActive(SearchFilter f, out int total)
         {
-            var where = new List<string> { "state='active'" };
-            var args = new List<(string, object)>();
+            // one cutoff for the count and the page: a listing past its end that the sweep hasn't expired yet is not for sale
+            var where = new List<string> { "state='active'", "ends_at > @now" };
+            var args = new List<(string, object)> { ("@now", Now) };
             if (!string.IsNullOrWhiteSpace(f.Text))
             {
                 where.Add("(name LIKE @q OR seller_name LIKE @q)");
@@ -697,13 +700,15 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             if (f.ItemType.HasValue) { where.Add("(item_type & @it) <> 0"); args.Add(("@it", f.ItemType.Value)); }
             if (f.Tier.HasValue) { where.Add("tier=@t"); args.Add(("@t", f.Tier.Value)); }
             if (f.Currency.HasValue) { where.Add("currency=@c"); args.Add(("@c", (byte)f.Currency.Value)); }
-            if (f.MaxPrice.HasValue) { where.Add("price<=@mp"); args.Add(("@mp", f.MaxPrice.Value)); }
+            // prices in different currencies can't be compared: a price ceiling needs a currency
+            if (f.MaxPrice.HasValue && f.Currency.HasValue) { where.Add("price<=@mp"); args.Add(("@mp", f.MaxPrice.Value)); }
             if (f.MaxWieldReq.HasValue) { where.Add("(wield_req IS NULL OR wield_req<=@wr)"); args.Add(("@wr", f.MaxWieldReq.Value)); }
             var order = f.Sort switch
             {
-                "price" => "price ASC",
-                "price_desc" => "price DESC",
-                "ending" => "ends_at ASC",
+                // without a currency filter, price sorts group by currency first; id breaks ties so pages never overlap
+                "price" => "currency ASC, price ASC, id ASC",
+                "price_desc" => "currency ASC, price DESC, id DESC",
+                "ending" => "ends_at ASC, id ASC",
                 _ => "id DESC",
             };
             var w = string.Join(" AND ", where);
@@ -852,7 +857,9 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             public long Gap => DepositsDone - WithdrawsNotCancelled - Wallets - Tax;
             /// <summary>Wallet total minus the journal's running total. Must be 0.</summary>
             public long JournalGap => Wallets - Journal;
-            public bool Balanced => Gap == 0 && JournalGap == 0;
+            /// <summary>Wallet rows whose free or held amount differs from that account's own journal. Must be 0.</summary>
+            public long AccountsOff;
+            public bool Balanced => Gap == 0 && JournalGap == 0 && AccountsOff == 0;
         }
 
         /// <summary>
@@ -878,6 +885,14 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             Sum("SELECT currency, SUM(free + held) FROM market_wallet GROUP BY currency", (l, v) => l.Wallets = v);
             Sum("SELECT currency, SUM(delta_free + delta_held) FROM market_journal GROUP BY currency", (l, v) => l.Journal = v);
             Sum("SELECT currency, SUM(total) FROM market_tax GROUP BY currency", (l, v) => l.Tax = v);
+            // per account too: money moved from one account's wallet to another's without journal rows nets out above
+            Sum(@"SELECT k.currency, COUNT(*) FROM (
+                    SELECT account_id, currency FROM market_wallet UNION SELECT account_id, currency FROM market_journal) k
+                  LEFT JOIN market_wallet w ON w.account_id = k.account_id AND w.currency = k.currency
+                  LEFT JOIN (SELECT account_id, currency, SUM(delta_free) f, SUM(delta_held) h FROM market_journal GROUP BY account_id, currency) j
+                    ON j.account_id = k.account_id AND j.currency = k.currency
+                  WHERE COALESCE(w.free, 0) <> COALESCE(j.f, 0) OR COALESCE(w.held, 0) <> COALESCE(j.h, 0)
+                  GROUP BY k.currency", (l, v) => l.AccountsOff = v);
             Sum($"SELECT currency, SUM(amount) FROM market_wallet_op WHERE kind='{OpDeposit}' AND state='{OpDone}' GROUP BY currency", (l, v) => l.DepositsDone = v);
             Sum($"SELECT currency, SUM(amount) FROM market_wallet_op WHERE kind='{OpWithdraw}' AND state<>'{OpCancelled}' GROUP BY currency", (l, v) => l.WithdrawsNotCancelled = v);
             tx.Commit();

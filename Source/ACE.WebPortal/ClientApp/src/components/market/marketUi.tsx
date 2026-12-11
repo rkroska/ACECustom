@@ -1,6 +1,16 @@
+import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { fmtNum } from './marketUtil'
 import { itemIconUrl } from './marketUtil'
+
+/** Re-renders the caller once a minute, so "ends in" times count down while the page is open. */
+export function useMinuteTick(): void {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => setTick(x => x + 1), 60_000)
+    return () => clearInterval(t)
+  }, [])
+}
 
 export const inputCls = 'w-full bg-neutral-900 border border-neutral-800 rounded-lg px-3 py-2 text-sm text-neutral-100 placeholder:text-neutral-600 focus:outline-none focus:border-blue-500'
 export const btnCls = 'px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold uppercase tracking-widest disabled:opacity-40 disabled:pointer-events-none transition-colors'

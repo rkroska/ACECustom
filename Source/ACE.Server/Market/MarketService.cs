@@ -665,8 +665,8 @@ namespace ACE.Server.Market
 
             void Undo(string why)
             {
-                // done() after NotBusy: "claim all" starts the next claim from done(), which must not find this one busy
-                Background("undo claim", () => { try { MarketDb.SetState(listingId, to, from); } finally { NotBusy(p.Guid.Full, busyToken); } done(why); });
+                // done() after NotBusy (and even if the write throws): "claim all" starts the next claim from done()
+                Background("undo claim", () => { try { MarketDb.SetState(listingId, to, from); } finally { NotBusy(p.Guid.Full, busyToken); done(why); } });
             }
 
             ACE.Database.Models.Shard.Biota dbBiota;
@@ -684,7 +684,7 @@ namespace ACE.Server.Market
             {
                 // the row has already left escrow: a claim saved earlier but its state change was lost
                 log.Warn($"{Tag} claim {listingId}: item 0x{l.ItemGuid:X8} is not in escrow (row container 0x{(container ?? 0):X8}); closing the listing");
-                Background("close claim", () => { try { MarketDb.SetState(listingId, to, final); } finally { NotBusy(p.Guid.Full, busyToken); } done("That item was already delivered."); });
+                Background("close claim", () => { try { MarketDb.SetState(listingId, to, final); } finally { NotBusy(p.Guid.Full, busyToken); done("That item was already delivered."); } });
                 return;
             }
 
@@ -704,12 +704,10 @@ namespace ACE.Server.Market
                 {
                     Background("finish claim", () =>
                     {
-                        try
-                        {
-                            MarketDb.SetState(listingId, to, final);
-                            done($"{wo.Name} is in your pack.");
-                        }
-                        finally { NotBusy(p.Guid.Full, busyToken); }
+                        // the item is saved in the pack: report delivery even if the listing write fails (the sweep sees
+                        // the row out of escrow and closes the listing)
+                        try { MarketDb.SetState(listingId, to, final); }
+                        finally { NotBusy(p.Guid.Full, busyToken); done($"{wo.Name} is in your pack."); }
                     });
                     return;
                 }
@@ -735,8 +733,11 @@ namespace ACE.Server.Market
                     Background("reopen claim", () =>
                     {
                         try { MarketDb.SetState(listingId, to, back); }
-                        finally { NotBusy(p.Guid.Full, busyToken); }
-                        done($"The market could not save {wo.Name} to your pack. It is still with the market; try /market claim {listingId} again in a minute.");
+                        finally
+                        {
+                            NotBusy(p.Guid.Full, busyToken);
+                            done($"The market could not save {wo.Name} to your pack. It is still with the market; try /market claim {listingId} again in a minute.");
+                        }
                     });
                     return;
                 }
@@ -901,6 +902,14 @@ namespace ACE.Server.Market
                         ResolvePendingEscrow(l);
                 }
                 var live = new Lazy<HashSet<uint>>(LiveAccounts);
+                // a failed stash whose save landed late: the row is in escrow. Only once nobody on the account is online or
+                // saving, because until then a copy put back in the pack in memory could still exist.
+                foreach (var l in MarketDb.FailedButInEscrow(EscrowGuid))
+                {
+                    if (live.Value.Contains(l.SellerAccount) || PlayerManager.GetAllOnline().Any(p => AccountOf(p) == l.SellerAccount)) continue;
+                    if (MarketDb.ReadItemContainer(l.ItemGuid) == EscrowGuid && MarketDb.SetState(l.Id, ListingState.Failed, ListingState.Stashed))
+                        log.Warn($"{Tag} listing {l.Id} was failed but item 0x{l.ItemGuid:X8} is in escrow; moved to the stash");
+                }
                 foreach (var state in new[] { ListingState.Claiming, ListingState.Returning })
                     foreach (var l in MarketDb.ListingsInState(state))
                         ResolveClaimRow(l, state, startup: false, live);
@@ -923,7 +932,7 @@ namespace ACE.Server.Market
             lastBooks = DateTime.UtcNow;
             if (bad.Count == 0) return;
             foreach (var b in bad)
-                log.Error($"{Tag} BOOKS DO NOT BALANCE for {b.Currency}: deposits {b.DepositsDone}, withdrawals {b.WithdrawsNotCancelled}, wallets {b.Wallets}, tax {b.Tax}, journal {b.Journal} (gap {b.Gap}, journal gap {b.JournalGap}). Freezing the market.");
+                log.Error($"{Tag} BOOKS DO NOT BALANCE for {b.Currency}: deposits {b.DepositsDone}, withdrawals {b.WithdrawsNotCancelled}, wallets {b.Wallets}, tax {b.Tax}, journal {b.Journal} (gap {b.Gap}, journal gap {b.JournalGap}, accounts off {b.AccountsOff}). Freezing the market.");
             ServerConfig.SetValue("market_enabled", false);
             ServerConfig.SetValue("market_withdraw_enabled", false);
         }

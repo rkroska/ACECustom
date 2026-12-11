@@ -98,49 +98,46 @@ namespace ACE.Server.Market
             return score;
         }
 
-        private static bool Eligible(List<MarketListing> sales) =>
-            Math.Min(sales.Count, MaxComps) >= MinSales && sales.Select(s => s.SellerAccount).Distinct().Count() >= MinSellers;
+        /// <summary>Scores and caps a pool: the comps a suggestion would use, best first, with each one's seller.</summary>
+        private static List<(Comp Comp, uint Seller)> Rank(Subject subject, IEnumerable<MarketListing> pool) => pool
+            .Select(s => (Comp: new Comp
+            {
+                ListingId = s.Id,
+                Name = s.Name,
+                Price = s.Price,
+                StackSize = Math.Max(1, s.StackSize),
+                Tier = s.Tier,
+                SetId = s.SetId,
+                SoldAt = s.SoldAt.Value,
+                SameWeenie = s.Wcid == subject.Wcid,
+                Score = Similarity(subject, s) + (s.Wcid == subject.Wcid ? 0.25 : 0),
+            }, Seller: s.SellerAccount))
+            .OrderByDescending(x => x.Comp.Score)
+            .ThenByDescending(x => x.Comp.SoldAt)
+            .Take(MaxComps)
+            .ToList();
+
+        /// <summary>Enough sales from enough sellers, judged on the capped sample a price would come from.</summary>
+        private static bool Eligible(List<(Comp Comp, uint Seller)> ranked) =>
+            ranked.Count >= MinSales && ranked.Select(x => x.Seller).Distinct().Count() >= MinSellers;
 
         /// <summary>Pure core: picks and ranks comparables from candidate sales and returns the suggestion.</summary>
         public static Suggestion FromSales(Subject subject, MarketCurrency currency, IEnumerable<MarketListing> sales, DateTime now)
         {
-            var inWindow = Honest(sales.Where(s => s.SoldAt.HasValue && s.Currency == currency && now - s.SoldAt.Value <= Window && s.Price > 0));
-            var same = inWindow.Where(s => s.Wcid == subject.Wcid).ToList();
-            List<MarketListing> pool;
-            string basis;
+            var inWindow = sales.Where(s => s.SoldAt.HasValue && s.Currency == currency && now - s.SoldAt.Value <= Window && s.Price > 0).ToList();
+            // the exact item is filtered on its own, so a sale of some other item can't knock an exact sale out of the pool
+            var ranked = Rank(subject, Honest(inWindow.Where(s => s.Wcid == subject.Wcid)));
+            var basis = "same item";
             // the exact item alone only when it could give a price by itself (same tests as below)
-            if (Eligible(same) || !subject.Tier.HasValue)
+            if (!Eligible(ranked) && subject.Tier.HasValue)
             {
-                pool = same;
-                basis = "same item";
-            }
-            else
-            {
-                pool = inWindow.Where(s => s.Wcid == subject.Wcid || (s.ItemType == subject.ItemType && s.Tier == subject.Tier)).ToList();
+                ranked = Rank(subject, Honest(inWindow.Where(s => s.Wcid == subject.Wcid || (s.ItemType == subject.ItemType && s.Tier == subject.Tier))));
                 basis = "same type and tier";
             }
 
-            var comps = pool
-                .Select(s => new Comp
-                {
-                    ListingId = s.Id,
-                    Name = s.Name,
-                    Price = s.Price,
-                    StackSize = Math.Max(1, s.StackSize),
-                    Tier = s.Tier,
-                    SetId = s.SetId,
-                    SoldAt = s.SoldAt.Value,
-                    SameWeenie = s.Wcid == subject.Wcid,
-                    Score = Similarity(subject, s) + (s.Wcid == subject.Wcid ? 0.25 : 0),
-                })
-                .OrderByDescending(c => c.Score)
-                .ThenByDescending(c => c.SoldAt)
-                .Take(MaxComps)
-                .ToList();
-
+            var comps = ranked.Select(x => x.Comp).ToList();
             var result = new Suggestion { Currency = currency, Sales = comps.Count, Basis = basis, Closest = comps.Take(8).ToList() };
-            var sellers = pool.Where(s => comps.Any(c => c.ListingId == s.Id)).Select(s => s.SellerAccount).Distinct().Count();
-            if (comps.Count < MinSales || sellers < MinSellers)
+            if (!Eligible(ranked))
                 return result;
 
             var unit = comps.Select(c => (decimal)c.Price / c.StackSize).OrderBy(x => x).ToList();

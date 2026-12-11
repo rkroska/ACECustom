@@ -96,6 +96,10 @@ namespace ACE.Server.Tests
             Assert.IsFalse(MarketCurrencies.TryParseAmount("abc", out _));
             Assert.IsFalse(MarketCurrencies.TryParseAmount("99999999999t", out _), "beyond long");
             Assert.IsFalse(MarketCurrencies.TryParseAmount("", out _));
+            Assert.IsFalse(MarketCurrencies.TryParseAmount("1.000000000000000000000000000001", out _), "digits decimal would round away");
+            Assert.IsFalse(MarketCurrencies.TryParseAmount("1.0000001k", out _));
+            Assert.IsTrue(MarketCurrencies.TryParseAmount("1.500k", out n)); Assert.AreEqual(1_500L, n);
+            Assert.IsTrue(MarketCurrencies.TryParseAmount("2.0", out n)); Assert.AreEqual(2L, n);
         }
 
         [TestMethod]
@@ -180,6 +184,18 @@ namespace ACE.Server.Tests
 
         private static MarketPricing.Subject Subject(uint wcid = 100, int? tier = 12, int? set = null, int stack = 1, params int[] spells)
             => new() { Wcid = wcid, ItemType = 1, Tier = tier, SetId = set, StackSize = stack, Spells = spells.ToHashSet() };
+
+        [TestMethod]
+        public void Pricing_OtherItemSale_DoesNotDisplaceAnExactSale()
+        {
+            // five exact sales, each its own seller and buyer; a newer sale of another item between the first pair
+            var sales = Enumerable.Range(0, 5).Select(i => Sale(100, seller: (uint)(7 + i), buyer: (uint)(20 + i), days: 2)).ToList();
+            sales.Add(Sale(500, wcid: 200, seller: 7, buyer: 20, days: 1));
+            var s = MarketPricing.FromSales(Subject(), MarketCurrency.Pyreals, sales, Now);
+            Assert.IsTrue(s.HasPrices);
+            Assert.AreEqual("same item", s.Basis);
+            Assert.AreEqual(5, s.Sales);
+        }
 
         [TestMethod]
         public void Pricing_FewerThanFiveSales_GivesNoPrices()

@@ -313,6 +313,8 @@ namespace ACE.Server.Tests
             var id = OpenListing();
             Assert.AreEqual(0, MarketDb.ExpireDue());
             MarketDb.RunRawForTests($"UPDATE market_listing SET ends_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE id={id}");
+            MarketDb.SearchActive(new MarketDb.SearchFilter(), out var shown);
+            Assert.AreEqual(0, shown, "past its end, not for sale, even before the sweep");
             Assert.AreEqual(1, MarketDb.ExpireDue());
             Assert.AreEqual(ListingState.Stashed, MarketDb.GetListing(id).State, "an unsold listing goes back to the stash");
             Assert.AreEqual(BuyResult.NotActive, MarketDb.Buy(id, Buyer, 2, "Buyer", 0.01, TimeSpan.Zero, null, out _));
@@ -327,6 +329,10 @@ namespace ACE.Server.Tests
             var all = MarketDb.SearchActive(new MarketDb.SearchFilter { Text = "sword" }, out var total);
             Assert.AreEqual(2, total);
             MarketDb.SearchActive(new MarketDb.SearchFilter { Currency = MarketCurrency.Luminance }, out total);
+            Assert.AreEqual(1, total);
+            MarketDb.SearchActive(new MarketDb.SearchFilter { MaxPrice = 150 }, out total);
+            Assert.AreEqual(2, total, "a price ceiling without a currency is ignored");
+            MarketDb.SearchActive(new MarketDb.SearchFilter { MaxPrice = 150, Currency = MarketCurrency.Pyreals }, out total);
             Assert.AreEqual(1, total);
             Assert.AreEqual(BuyResult.Ok, MarketDb.Buy(a, Buyer, 2, "Buyer", 0.01, TimeSpan.Zero, 100, out _));
             Assert.AreEqual(1, MarketDb.RecentSales(DateTime.UtcNow.AddDays(-1)).Count);
@@ -356,6 +362,23 @@ namespace ACE.Server.Tests
             var py = MarketDb.CheckBooks().First(b => b.Currency == MarketCurrency.Pyreals);
             Assert.IsFalse(py.Balanced);
             MarketDb.RunRawForTests($"UPDATE market_wallet SET free = free - 1 WHERE account_id={Buyer}");
+        }
+
+        [TestMethod]
+        public void Books_DetectMoneyMovedBetweenAccounts()
+        {
+            Fund(Buyer, 1000);
+            Fund(Seller, 1000);
+            // totals unchanged, but 1 left one account for another with no journal rows
+            MarketDb.RunRawForTests($"UPDATE market_wallet SET free = free - 1 WHERE account_id={Buyer} AND currency=1");
+            MarketDb.RunRawForTests($"UPDATE market_wallet SET free = free + 1 WHERE account_id={Seller} AND currency=1");
+            var py = MarketDb.CheckBooks().First(b => b.Currency == MarketCurrency.Pyreals);
+            Assert.AreEqual(0, py.Gap);
+            Assert.AreEqual(0, py.JournalGap);
+            Assert.AreEqual(2, py.AccountsOff);
+            Assert.IsFalse(py.Balanced);
+            MarketDb.RunRawForTests($"UPDATE market_wallet SET free = free + 1 WHERE account_id={Buyer} AND currency=1");
+            MarketDb.RunRawForTests($"UPDATE market_wallet SET free = free - 1 WHERE account_id={Seller} AND currency=1");
         }
     }
 }

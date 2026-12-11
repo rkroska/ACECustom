@@ -55,19 +55,22 @@ Startup sweep: pending deposit whose character row has MarketLastOpId >= op id (
 Withdraw (in game): tx { wallet.free -= amt (conditional free >= amt); op pending; journal } -> credit bank in memory,
 stamp op -> save with callback -> op done. Sweep: stamp saved -> done; else refund wallet (tx) and cancel.
 
-List (in game or web, online char): game thread validates the item (refusal list), inserts listing(pending_escrow),
-removes it from inventory (deferSave), sets Container = escrow guid, saves item with callback -> active.
-List (web, offline char): under the market login lock for that character and only if not online: one conditional
-UPDATE of the item's Container IID (value = char guid -> escrow guid), invalidate the biota cache for the item,
-listing active. Login is refused while the lock is held.
-Sweep: pending_escrow -> check the item row's container: escrow -> active, else cancelled.
+Stash (in game, Market Broker NPC; superseded the direct "list from inventory" flows, including the offline web move,
+which were removed): game thread validates the item (refusal list), inserts listing(pending_escrow), removes it from
+inventory (deferSave), sets Container = escrow guid, saves item with callback -> stashed. List (game or web) then only
+changes the listing row: stashed -> active.
+Sweep: pending_escrow -> check the item row's container: escrow -> stashed, else failed. A failed row whose item later
+shows up in escrow moves to stashed (at startup, or at runtime once nobody on the account is online).
 
 Buy (web or game): one DB tx: listing active (FOR UPDATE), buyer wallet free >= price, buyer -= price,
 seller += price - tax, tax += tax, listing sold, journal rows. No character row touched.
 
 Claim (in game, buyer; or seller for expired/cancelled): conditional UPDATE state sold->claiming; load the item biota
 skipping cache; refuse unless its Container is still the escrow guid; create the WorldObject, add to pack, save item
-with callback -> claimed. Failure -> back to sold. Sweep: claiming -> item container == escrow ? sold : claimed.
+with callback -> claimed. Failure before the item reaches the pack -> back to sold. If it is in the pack but will
+not save, the claim retries and stays claiming; after 5 tries the copy is taken out of the pack in memory and the
+listing goes back to sold (if it can't be taken out, it stays claiming for staff). Sweep: claiming -> item container
+== escrow ? sold (only once nobody on the account is online) : claimed; no item row at all -> frozen for staff.
 
 ## Open
 - Suggested price: comps by same wcid/item type/tier, same currency, 60 days, ranked by set and spell overlap.
