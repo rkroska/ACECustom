@@ -42,7 +42,8 @@ namespace ACE.Server.Controllers
 
         private static readonly ConcurrentDictionary<string, SandboxState> sandboxStates = new();
         private static readonly TimeSpan SandboxStateIdle = TimeSpan.FromHours(1);
-        private const int SandboxMaxStates = 20000;
+        // each state is a whole cloned Biota (tens of KB): the cap bounds what anonymous callers can make the server hold
+        private const int SandboxMaxStates = 5000;
 
         /// <summary>Per address: new items and bag uses allowed in one minute. Making an item runs the whole loot sweep.</summary>
         private const int SandboxItemsPerMinute = 20;

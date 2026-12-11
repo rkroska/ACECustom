@@ -101,7 +101,15 @@ namespace ACE.Server.Entity
                 return null;
 
             // the sweep stamps the tier (and everything else a drop gets), so the tier check comes after it
-            Creature.ApplyZoneDropSweep(wo, p, null, tier, false, null, dropFloor);
+            try
+            {
+                Creature.ApplyZoneDropSweep(wo, p, null, tier, false, null, dropFloor);
+            }
+            catch
+            {
+                wo.Destroy();   // the caller never sees it, so nothing else would give its guid back
+                throw;
+            }
             if (ZoneStatResolver.TierOf(wo) < LootGenerationFactory.ZoneLootSetMinTier)
             {
                 wo.Destroy();
