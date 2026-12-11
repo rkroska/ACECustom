@@ -51,6 +51,8 @@ namespace ACE.Server.Web
         bool MarkReplyRead(uint accountId, int id, string reply);
         /// <summary>The titles of the account's reports with an unopened reply, newest first.</summary>
         List<string> UnreadReplyTitles(uint accountId);
+        /// <summary>All of the account's reports with an unopened reply, whatever their age.</summary>
+        List<PortalFeedbackReport> WithUnreadReply(uint accountId);
     }
 
     /// <summary>
@@ -218,7 +220,17 @@ namespace ACE.Server.Web
 
         public List<string> UnreadReplyTitles(uint accountId) => storage.UnreadReplyTitles(accountId);
 
-        public List<PortalFeedbackReport> Mine(uint accountId) => storage.ForAccount(accountId, MineShown);
+        /// <summary>
+        /// The newest reports, plus every older one with an unopened reply: a reply that is not listed could never be
+        /// opened, so the unread count would never clear. Newest first.
+        /// </summary>
+        public List<PortalFeedbackReport> Mine(uint accountId)
+        {
+            var newest = storage.ForAccount(accountId, MineShown);
+            var shown = newest.Select(r => r.Id).ToHashSet();
+            return newest.Concat(storage.WithUnreadReply(accountId).Where(r => shown.Add(r.Id)))
+                .OrderByDescending(r => r.Id).ToList();
+        }
 
         /// <summary>One report for staff, or null.</summary>
         public PortalFeedbackReport Find(int id) => id > 0 ? storage.Get(id) : null;
@@ -329,11 +341,17 @@ namespace ACE.Server.Web
             public List<PortalFeedbackReport> ForAccount(uint accountId, int take)
             {
                 using var context = Open();
-                // Unread replies are kept whatever their age: one that is not listed could never be opened.
                 return context.PortalFeedbackReport.AsNoTracking()
                     .Where(r => r.AccountId == accountId)
-                    .OrderByDescending(r => r.ReplyUnread).ThenByDescending(r => r.Id).Take(take)
-                    .AsEnumerable().OrderByDescending(r => r.Id).ToList();
+                    .OrderByDescending(r => r.Id).Take(take).ToList();
+            }
+
+            public List<PortalFeedbackReport> WithUnreadReply(uint accountId)
+            {
+                using var context = Open();
+                return context.PortalFeedbackReport.AsNoTracking()
+                    .Where(r => r.AccountId == accountId && r.ReplyUnread)
+                    .OrderByDescending(r => r.Id).ToList();
             }
 
             public (List<PortalFeedbackReport> Items, int Total) Search(string type, string status, int skip, int take)
