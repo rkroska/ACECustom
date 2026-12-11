@@ -11,7 +11,7 @@ namespace ACE.Server.Entity
     /// hooks key off its tier numbers, and /deeds list is printed from it, so the three can never disagree.
     ///
     /// Spell id choices (Legendary Summoning Prowess, no Prodigal Summoning, Master Voidlock's, Sigil of Vigor XV = 5313, no Icy Shield, Sigil of Fury X = 5324 + 5218,
-    /// Timaru's Shelter = 2429, Rare Damage Reduction V = 5192, 7 Masterwork resistances). Every buff keeps its REAL power
+    /// Timaru's Shelter = 2429, Rare Damage Reduction V = 5192, 7 Masterwork resistances, Raging Heart = 6173 in place of Blazing Heart). Every buff keeps its REAL power
     /// level, so a stronger cantrip on gear still wins its category and Deeds never makes a player weaker.
     /// </summary>
     public static class DeedsTiers
@@ -149,13 +149,12 @@ namespace ACE.Server.Entity
             } },
             new Tier { Number = 5, Spells = new uint[]
             {
-                // health
-                3204, 2006, 4755, 3034, 3571, 5451, 5146, 5122, 5966, 6170, 6340, 2446, 5314,
+                // health (6173 Raging Heart +65 in place of 3204 Blazing Heart +50: both Life Giver Raising, so only one ever counts)
+                6173, 2006, 4755, 3034, 3571, 5451, 5146, 5122, 5966, 6170, 6340, 2446, 5314,
                 // stamina
                 2980, 2010, 3208, 3570, 4759, 5152, 6172, 4906, 4072, 5313,
                 // mana
                 2016, 2014, 4757, 3569, 5149, 5127, 6171, 4068,
-                6173,                                               // Raging Heart
             } },
             new Tier { Number = 6, Spells = new uint[]
             {
