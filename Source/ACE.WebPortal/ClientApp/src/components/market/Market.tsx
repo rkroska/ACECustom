@@ -38,7 +38,7 @@ export default function Market() {
       {closed && (
         <div className="mb-4"><Notice kind="warn">
           <span className="font-bold">The market is closed.</span>{' '}
-          {status && !status.ready ? 'It is not available right now.' : 'Buying, selling and cancelling are switched off. You can still look around.'}
+          {status && !status.ready ? 'It is not available right now.' : status?.exitsEnabled ? 'Buying and selling are switched off. You can still unlist your items and look around.' : 'Buying, selling and unlisting are switched off. You can still look around.'}
         </Notice></div>
       )}
       {id ? (

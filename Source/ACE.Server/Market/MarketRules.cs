@@ -41,7 +41,8 @@ namespace ACE.Server.Market
         public static string RefusalReason(MarketItemFacts f)
         {
             if (f == null || f.IsDestroyed) return "That item is gone.";
-            var name = string.IsNullOrEmpty(f.Name) ? "That item" : MarketText.Ascii(f.Name, 64);
+            var clean = MarketText.Ascii(f.Name ?? "", 64);
+            var name = string.IsNullOrWhiteSpace(clean) ? "That item" : clean;
             if (f.IsEquipped) return $"Take off the {name} first.";
             if (f.WeenieType == WeenieType.Container) return "Packs and other containers can't be listed.";
             if (f.WeenieType == WeenieType.Coin || f.WeenieType == WeenieType.Corpse || f.WeenieType == WeenieType.PetDevice

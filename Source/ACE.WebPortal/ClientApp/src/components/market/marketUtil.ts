@@ -150,7 +150,7 @@ export function fmtShort(n: number): string {
 export function parseAmount(text: string): number | null {
   const s = text.trim()
   if (s.includes(',') && !/^\d{1,3}(,\d{3})+(\.\d+)?[kmbt]?$/i.test(s)) return null
-  const m = /^([0-9]+)(?:\.([0-9]+))?\s*([kmbt]?)$/i.exec(s.replace(/,/g, ''))
+  const m = /^([0-9]+)(?:\.([0-9]+))?\s*([kmbt]?)$/i.exec(s.replace(/[,_]/g, ''))
   if (!m) return null
   const scale = { '': 0, k: 3, m: 6, b: 9, t: 12 }[m[3].toLowerCase() as '' | 'k' | 'm' | 'b' | 't']
   const frac = (m[2] ?? '').replace(/0+$/, '')
@@ -182,10 +182,13 @@ export function prettyKey(k: string): string {
 export function taxFor(price: number, rate: number): number {
   if (!(price > 0) || !(rate > 0)) return 0
   if (rate >= 1) return price
-  // decimal maths like the server: 100 x 0.29 is 29 there, but 28.999... in binary floating point
-  const digits = Math.min(15, (String(rate).split('.')[1] ?? '').length)
-  const scaled = BigInt(Math.round(rate * 10 ** digits))
-  const t = Number((BigInt(price) * scaled) / 10n ** BigInt(digits))
+  // decimal maths like the server: 100 x 0.29 is 29 there, but 28.999... in binary floating point. The rate is read at
+  // 15 significant digits (what C# keeps casting double to decimal), as digits x 10^exp, so 1e-7 works too.
+  const [mant, expText] = rate.toExponential(14).split('e')
+  const digits = mant.replace('.', '').replace(/0+$/, '') || '0'
+  const exp = Number(expText) - (digits.length - 1)
+  const prod = BigInt(price) * BigInt(digits)
+  const t = Number(exp >= 0 ? prod * 10n ** BigInt(exp) : prod / 10n ** BigInt(-exp))
   return Math.min(price, Math.max(1, t))
 }
 

@@ -646,13 +646,19 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
                 ("@s", ListingState.Failed), ("@t", (ushort)ACE.Entity.Enum.Properties.PropertyInstanceId.Container), ("@esc", escrowGuid));
         }
 
-        /// <summary>Everything the account sells or bought that is not finished, newest first.</summary>
+        /// <summary>Everything the account sells or bought that is not finished, newest first. Own rows and bought rows are
+        /// read separately, so unclaimed purchases never push stashed items out (the Sell picker reads this); own rows are
+        /// already bounded by the stash cap.</summary>
         public static List<MarketListing> ListingsForAccount(uint accountId, int limit = 200)
         {
             using var con = Open();
-            return ReadListings(con, null,
-                $"SELECT {ListingCols} FROM market_listing WHERE (seller_account=@a AND state IN ({OpenList()})) OR (buyer_account=@a AND state IN ('sold','claiming')) ORDER BY id DESC LIMIT {Math.Max(1, limit)}",
+            var own = ReadListings(con, null,
+                $"SELECT {ListingCols} FROM market_listing WHERE seller_account=@a AND state IN ({OpenList()}) ORDER BY id DESC LIMIT {Math.Max(1000, limit)}",
                 ("@a", accountId));
+            var bought = ReadListings(con, null,
+                $"SELECT {ListingCols} FROM market_listing WHERE buyer_account=@a AND state IN ('sold','claiming') ORDER BY id DESC LIMIT {Math.Max(1, limit)}",
+                ("@a", accountId));
+            return own.Concat(bought).GroupBy(l => l.Id).Select(g => g.First()).OrderByDescending(l => l.Id).ToList();
         }
 
         /// <summary>Items waiting for this account: bought (sold) or own listings that came back (expired, cancelled).</summary>

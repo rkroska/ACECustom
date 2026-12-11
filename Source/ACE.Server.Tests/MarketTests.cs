@@ -20,6 +20,8 @@ namespace ACE.Server.Tests
             Assert.AreEqual(1L, MarketRules.Tax(50, 0.01), "a tiny sale still pays 1");
             Assert.AreEqual(1L, MarketRules.Tax(1, 0.01));
             Assert.AreEqual(0L, MarketRules.Tax(1000, 0));
+            Assert.AreEqual(100L, MarketRules.Tax(1_000_000_000, 1e-7), "tiny rates (the portal mirrors this)");
+            Assert.AreEqual(29L, MarketRules.Tax(100, 0.29), "decimal maths, not binary floating point");
             Assert.AreEqual(500L, MarketRules.Tax(500, 1.5), "never more than the price");
             Assert.AreEqual(90_000_000_000_000L, MarketRules.Tax(9_000_000_000_000_000L, 0.01), "largest allowed price");
         }
@@ -41,6 +43,8 @@ namespace ACE.Server.Tests
             var f = Sword(); f.IsEquipped = true; f.Name = "Sword\u2014of\u00e9";
             var r = MarketRules.RefusalReason(f);
             Assert.IsTrue(r.All(ch => ch < 128), r);
+            f.Name = "\u00e9";
+            Assert.AreEqual("Take off the That item first.", MarketRules.RefusalReason(f), "a name with nothing ASCII falls back");
         }
 
         private static MarketItemFacts Sword() => new() { Name = "Sword", WeenieType = WeenieType.MeleeWeapon, Attuned = AttunedStatus.Normal };

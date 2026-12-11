@@ -745,7 +745,8 @@ namespace ACE.Server.Market
                     // a save can report success without writing (a concurrency conflict): close the listing only once the
                     // saved row has left escrow. A failed read means the database is down: retry the save, which also waits.
                     bool landed;
-                    try { landed = MarketDb.ReadItemContainer(wo.Guid.Full) != EscrowGuid; }
+                    // a missing row (null) is not proof of delivery either: retry, and the sweep freezes it for staff if it stays gone
+                    try { landed = MarketDb.ReadItemContainer(wo.Guid.Full) is uint c && c != EscrowGuid; }
                     catch (Exception ex) { log.Error($"{Tag} claim {listingId}: could not read back 0x{wo.Guid.Full:X8}: {ex.Message}"); landed = false; }
                     if (!landed) { Retry(); return; }
                     // the item is saved in the pack: report delivery even if the listing write fails (the sweep sees
@@ -795,7 +796,7 @@ namespace ACE.Server.Market
                                 // a row left 'claiming' with the item in escrow reopens once nobody on the account is online
                                 done(reopened
                                     ? $"The market could not save {wo.Name} to your pack. It is still with the market; try /market claim {listingId} again in a minute."
-                                    : $"The market could not save {wo.Name} to your pack. It is still with the market and can be claimed again after you log out and back in.");
+                                    : $"The market could not save {wo.Name} to your pack. It is still with the market; recovery is pending and runs after you have been logged out for a few minutes. Claim it again after that.");
                             }
                         });
                         return;
