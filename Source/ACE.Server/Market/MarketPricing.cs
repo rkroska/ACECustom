@@ -183,15 +183,16 @@ namespace ACE.Server.Market
         }
 
         /// <summary>Reads recent sales from the database and suggests prices for <paramref name="snap"/>.</summary>
-        public static Suggestion Suggest(MarketSnapshot snap, MarketCurrency currency)
+        /// <param name="excludeListingId">a sale to leave out of its own baseline (the outlier check of a sale just made)</param>
+        public static Suggestion Suggest(MarketSnapshot snap, MarketCurrency currency, long? excludeListingId = null)
         {
             var subject = Subject.From(snap);
             var since = DateTime.UtcNow - Window;
-            var sales = MarketDb.RecentSales(since, wcid: subject.Wcid, currency: currency, limit: 200, forPricing: true);
+            var sales = MarketDb.RecentSales(since, wcid: subject.Wcid, currency: currency, limit: 200, forPricing: true, excludeId: excludeListingId);
             // same type and tier too whenever the item has a tier: Honest() may drop exact-item sales, so the raw count
             // can't tell yet whether the exact item alone will be enough
             if (subject.Tier.HasValue)
-                sales = sales.Concat(MarketDb.RecentSales(since, itemType: subject.ItemType, currency: currency, limit: 500, tier: subject.Tier, forPricing: true)
+                sales = sales.Concat(MarketDb.RecentSales(since, itemType: subject.ItemType, currency: currency, limit: 500, tier: subject.Tier, forPricing: true, excludeId: excludeListingId)
                     .Where(s => s.Wcid != subject.Wcid)).ToList();
             return FromSales(subject, currency, sales, DateTime.UtcNow);
         }

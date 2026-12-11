@@ -314,7 +314,8 @@ namespace ACE.Server.Web.Controllers
         [HttpPost("cancel/{id:long}")]
         public IActionResult Cancel(long id)
         {
-            if (!MarketService.Enabled) return Closed();
+            // unlisting is an exit (it lets the item be collected), so it follows market_withdraw_enabled like claims
+            if (!MarketService.ExitsEnabled) return Closed();
             var me = CurrentAccountId;
             if (me == null) return Unauthorized();
             return MarketDb.CancelBySeller(id, me.Value)

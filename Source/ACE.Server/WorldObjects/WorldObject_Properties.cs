@@ -228,6 +228,37 @@ namespace ACE.Server.WorldObjects
                     ChangesDetected = true;
             }
         }
+        /// <summary>
+        /// Player market: writes a banked currency and the market op stamp under one biota write lock, through the same
+        /// bank lock and ledger paths as SetProperty, so no save can store the new balance without the stamp (or the
+        /// stamp without the balance). Refused bank writes set neither.
+        /// </summary>
+        internal void SetBankWithStamp(PropertyInt64 property, long value, PropertyInt64 stamp, long stampValue)
+        {
+            if (this is Player bankLockPlayer && BankLock.RefusesWrite(bankLockPlayer, property))
+                return;
+
+            if (PyrealLedger.Tracks(property))
+            {
+                PyrealLedger.TrackedWrite(this, value, () => GetProperty(property) ?? 0, () =>
+                {
+                    Biota.SetPropertyPair(property, value, stamp, stampValue, BiotaDatabaseLock, out _, out _, out var anyChanged);
+
+                    if (anyChanged)
+                        ChangesDetected = true;
+                });
+                return;
+            }
+
+            Biota.SetPropertyPair(property, value, stamp, stampValue, BiotaDatabaseLock, out var changed, out var previous, out var any);
+
+            if (any)
+                ChangesDetected = true;
+
+            if (changed && EconomyLedger.Tracks(property) && this is Player economyPlayer)
+                EconomyLedger.OnBalanceChanged(Guid.Full, Name, economyPlayer.Account?.AccountId ?? 0, economyPlayer.Account?.AccessLevel ?? 0, property, previous, value);
+        }
+
         // BankedPyreals goes through the pyreal ledger. Kept out of SetProperty / RemoveProperty so their lambdas
         // don't allocate on the hot int64 path (XP and luminance).
         private void SetTrackedProperty(PropertyInt64 property, long value)

@@ -24,6 +24,25 @@ namespace ACE.Server.Tests
             Assert.AreEqual(90_000_000_000_000L, MarketRules.Tax(9_000_000_000_000_000L, 0.01), "largest allowed price");
         }
 
+        [TestMethod]
+        public void Snapshot_HidesStaffOnlyAccountNames_FromOldSnapshotsToo()
+        {
+            var json = "{\"Wcid\":1,\"Name\":\"Note\",\"Strings\":{\"ScribeAccount\":\"secretlogin\",\"HouseOwnerAccount\":\"other\",\"ScribeName\":\"Bob\",\"Inscription\":\"hi\"}}";
+            var s = MarketSnapshot.FromJson(json);
+            Assert.IsFalse(s.Strings.ContainsKey("ScribeAccount"));
+            Assert.IsFalse(s.Strings.ContainsKey("HouseOwnerAccount"));
+            Assert.AreEqual("Bob", s.Strings["ScribeName"]);
+            Assert.AreEqual("hi", s.Strings["Inscription"]);
+        }
+
+        [TestMethod]
+        public void Refusal_NameIsAscii()
+        {
+            var f = Sword(); f.IsEquipped = true; f.Name = "Sword\u2014of\u00e9";
+            var r = MarketRules.RefusalReason(f);
+            Assert.IsTrue(r.All(ch => ch < 128), r);
+        }
+
         private static MarketItemFacts Sword() => new() { Name = "Sword", WeenieType = WeenieType.MeleeWeapon, Attuned = AttunedStatus.Normal };
 
         [TestMethod]

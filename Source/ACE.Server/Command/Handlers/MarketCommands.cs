@@ -197,7 +197,7 @@ namespace ACE.Server.Command.Handlers
             var noteFrom = 3;
             if (args.Length > 3 && int.TryParse(args[3], out var d)) { days = d; noteFrom = 4; }
             var note = args.Length > noteFrom ? string.Join(" ", args.Skip(noteFrom)) : null;
-            if (p.Level < ServerConfig.market_min_level.Value) { Tagged(session, $"You must be level {ServerConfig.market_min_level.Value} to use the market."); return; }
+            // market_min_level is a hand-in rule (the broker checks it): a stashed item lists from chat or the portal alike
             var account = MarketService.AccountOf(p);
             Off(session, "list", () => Tagged(session, MarketService.ListStashed(account, id, c, price, days, note).Message));
         }
@@ -325,7 +325,8 @@ namespace ACE.Server.Command.Handlers
         private static void Cancel(Session session, Player p, string[] args)
         {
             if (!ReadListingId(session, args, out var id, "Usage: /market unlist <#>")) return;
-            if (!MarketService.Enabled) { Tagged(session, "The market is closed."); return; }
+            // unlisting is an exit (it lets the item be collected), so it follows market_withdraw_enabled like claims
+            if (!MarketService.ExitsEnabled) { Tagged(session, "The market is paused."); return; }
             var account = MarketService.AccountOf(p);
             Off(session, "cancel", () =>
             {

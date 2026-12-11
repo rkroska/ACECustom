@@ -582,7 +582,7 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             if (l.SellerAccount != sellerAccount) { tx.Rollback(); return ListResult.NotYours; }
             if (!ListingState.Listable(l.State)) { tx.Rollback(); return ListResult.NotInStash; }
             Exec(con, tx, "INSERT INTO market_wallet (account_id, currency) VALUES (@a, @c) ON DUPLICATE KEY UPDATE free = free", ("@a", sellerAccount), ("@c", (byte)MarketCurrency.Pyreals));
-            var active = Convert.ToInt64(Scalar(con, tx, "SELECT COUNT(*) FROM market_listing WHERE seller_account=@a AND state=@s", ("@a", sellerAccount), ("@s", ListingState.Active)));
+            var active = Convert.ToInt64(Scalar(con, tx, "SELECT COUNT(*) FROM market_listing WHERE seller_account=@a AND state=@s AND ends_at > @now", ("@a", sellerAccount), ("@s", ListingState.Active), ("@now", Now)));
             if (maxActive > 0 && active >= maxActive) { tx.Rollback(); return ListResult.TooMany; }
             var n = Exec(con, tx, "UPDATE market_listing SET state=@to, currency=@c, price=@p, active_at=@at, ends_at=@ends, note=@note WHERE id=@id AND state=@from",
                 ("@to", ListingState.Active), ("@c", (byte)currency), ("@p", price), ("@at", Now), ("@ends", endsAt), ("@note", Trim(note, 200)), ("@id", id), ("@from", l.State));
@@ -720,7 +720,7 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
         }
 
         /// <summary>Recent sales for the sold-history page and price suggestions.</summary>
-        public static List<MarketListing> RecentSales(DateTime since, uint? wcid = null, int? itemType = null, MarketCurrency? currency = null, int limit = 200, int? tier = null, bool forPricing = false)
+        public static List<MarketListing> RecentSales(DateTime since, uint? wcid = null, int? itemType = null, MarketCurrency? currency = null, int limit = 200, int? tier = null, bool forPricing = false, long? excludeId = null)
         {
             var where = new List<string> { "sold_at IS NOT NULL", "sold_at >= @since" };
             if (forPricing) where.Add("same_ip=0"); // sales between accounts on one IP don't set prices
@@ -729,6 +729,7 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             if (itemType.HasValue) { where.Add("item_type=@it"); args.Add(("@it", itemType.Value)); }
             if (currency.HasValue) { where.Add("currency=@c"); args.Add(("@c", (byte)currency.Value)); }
             if (tier.HasValue) { where.Add("tier=@tier"); args.Add(("@tier", tier.Value)); }
+            if (excludeId.HasValue) { where.Add("id<>@ex"); args.Add(("@ex", excludeId.Value)); }
             using var con = Open();
             return ReadListings(con, null, $"SELECT {ListingCols} FROM market_listing WHERE {string.Join(" AND ", where)} ORDER BY sold_at DESC LIMIT {Math.Clamp(limit, 1, 1000)}", args.ToArray());
         }
@@ -793,7 +794,12 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             if (listing.State != ListingState.Active) { tx.Rollback(); return BuyResult.NotActive; }
             if (listing.EndsAt <= Now) { tx.Rollback(); return BuyResult.Ended; }
             if (listing.SellerAccount == buyerAccount) { tx.Rollback(); return BuyResult.OwnListing; }
-            if (listing.ActiveAt.HasValue && Now - listing.ActiveAt.Value < newListingDelay) { tx.Rollback(); return BuyResult.TooSoon; }
+            if (listing.ActiveAt.HasValue)
+            {
+                // the wait never takes more than half a listing's run, so a long delay (or one raised later) can't make it unbuyable
+                var half = TimeSpan.FromTicks(Math.Max(0, (listing.EndsAt - listing.ActiveAt.Value).Ticks / 2));
+                if (Now - listing.ActiveAt.Value < (newListingDelay < half ? newListingDelay : half)) { tx.Rollback(); return BuyResult.TooSoon; }
+            }
             if (expectedPrice.HasValue && expectedPrice.Value != listing.Price) { tx.Rollback(); return BuyResult.Failed; }
             if (expectedCurrency.HasValue && expectedCurrency.Value != listing.Currency) { tx.Rollback(); return BuyResult.Failed; }
 
@@ -811,11 +817,13 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             Credit(con, tx, listing.SellerAccount, listing.Currency, listing.Price - tax, "sale", listingId);
             if (tax > 0)
                 Exec(con, tx, "INSERT INTO market_tax (currency, total) VALUES (@c, @t) ON DUPLICATE KEY UPDATE total = total + @t", ("@c", (byte)listing.Currency), ("@t", tax));
+            var soldAt = Now;
             var n = Exec(con, tx, "UPDATE market_listing SET state=@s, buyer_account=@ba, buyer_char=@bc, buyer_name=@bn, sold_at=@at, tax=@tax, same_ip=@sip WHERE id=@id AND state=@active",
-                ("@s", ListingState.Sold), ("@ba", buyerAccount), ("@bc", buyerChar), ("@bn", Trim(buyerName, 64)), ("@at", Now), ("@tax", tax), ("@sip", sameIp ? 1 : 0), ("@id", listingId), ("@active", ListingState.Active));
+                ("@s", ListingState.Sold), ("@ba", buyerAccount), ("@bc", buyerChar), ("@bn", Trim(buyerName, 64)), ("@at", soldAt), ("@tax", tax), ("@sip", sameIp ? 1 : 0), ("@id", listingId), ("@active", ListingState.Active));
             if (n != 1) { tx.Rollback(); return BuyResult.Failed; }
             tx.Commit();
             listing.State = ListingState.Sold;
+            listing.SoldAt = soldAt;
             listing.Tax = tax;
             listing.BuyerAccount = buyerAccount;
             listing.BuyerChar = buyerChar;

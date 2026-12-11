@@ -59,9 +59,19 @@ namespace ACE.Server.Market
         public static MarketSnapshot FromJson(string json)
         {
             if (string.IsNullOrEmpty(json)) return null;
-            try { return JsonConvert.DeserializeObject<MarketSnapshot>(json, JsonSettings); }
+            try
+            {
+                var s = JsonConvert.DeserializeObject<MarketSnapshot>(json, JsonSettings);
+                // snapshots taken before staff-only strings were left out: never show them to other players
+                foreach (var hidden in StaffOnlyStrings)
+                    s?.Strings?.Remove(hidden.ToString());
+                return s;
+            }
             catch { return null; }
         }
+
+        /// <summary>Appraisal strings that normal appraisal shows only to staff (AppraiseInfo): account names.</summary>
+        private static readonly PropertyString[] StaffOnlyStrings = { PropertyString.ScribeAccount, PropertyString.HouseOwnerAccount };
 
         /// <summary>Builds a snapshot from an item biota, reading under <paramref name="rwLock"/>.</summary>
         public static MarketSnapshot From(Biota biota, ReaderWriterLockSlim rwLock, Func<int, string> spellName)
@@ -100,7 +110,7 @@ namespace ACE.Server.Market
                     foreach (var kv in biota.PropertiesBool.Where(kv => AssessmentProperties.PropertiesBool.Contains(kv.Key)))
                         s.Bools[kv.Key.ToString()] = kv.Value;
                 if (biota.PropertiesString != null)
-                    foreach (var kv in biota.PropertiesString.Where(kv => AssessmentProperties.PropertiesString.Contains(kv.Key)))
+                    foreach (var kv in biota.PropertiesString.Where(kv => AssessmentProperties.PropertiesString.Contains(kv.Key) && !StaffOnlyStrings.Contains(kv.Key)))
                         s.Strings[kv.Key.ToString()] = MarketText.Ascii(kv.Value, 4000);
                 if (biota.PropertiesSpellBook != null)
                     foreach (var id in biota.PropertiesSpellBook.Keys.OrderBy(k => k))

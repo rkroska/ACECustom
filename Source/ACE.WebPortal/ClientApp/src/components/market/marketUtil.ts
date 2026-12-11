@@ -142,14 +142,21 @@ export function fmtShort(n: number): string {
   return String(n)
 }
 
-/** Reads 1500000, 1,500,000, 1.5m, 25k, 2t, 1.5b. Returns null when it isn't a number. */
+/**
+ * Reads 1500000, 1,500,000, 1.5m, 25k, 2t, 1.5b with the server's rules (MarketCurrencies.TryParseAmount): commas only
+ * as thousands separators, and no more fraction digits than the suffix carries ("1.5" alone or "1.0001k" are refused).
+ * Exact integer maths, so nothing is rounded. Returns null when it isn't an amount.
+ */
 export function parseAmount(text: string): number | null {
-  const m = /^\s*([0-9][0-9,]*(?:\.[0-9]+)?)\s*([kmbt]?)\s*$/i.exec(text)
+  const s = text.trim()
+  if (s.includes(',') && !/^\d{1,3}(,\d{3})+(\.\d+)?[kmbt]?$/i.test(s)) return null
+  const m = /^([0-9]+)(?:\.([0-9]+))?\s*([kmbt]?)$/i.exec(s.replace(/,/g, ''))
   if (!m) return null
-  const base = Number(m[1].replace(/,/g, ''))
-  const mult = { '': 1, k: 1e3, m: 1e6, b: 1e9, t: 1e12 }[m[2].toLowerCase() as '' | 'k' | 'm' | 'b' | 't']
-  const v = Math.round(base * mult)
-  return Number.isFinite(v) && v > 0 && v <= Number.MAX_SAFE_INTEGER ? v : null
+  const scale = { '': 0, k: 3, m: 6, b: 9, t: 12 }[m[3].toLowerCase() as '' | 'k' | 'm' | 'b' | 't']
+  const frac = (m[2] ?? '').replace(/0+$/, '')
+  if (frac.length > scale) return null
+  const v = BigInt(m[1]) * 10n ** BigInt(scale) + (frac ? BigInt(frac.padEnd(scale, '0')) : 0n)
+  return v > 0n && v <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(v) : null
 }
 
 export function endsIn(iso: string): string {
@@ -171,9 +178,15 @@ export function prettyKey(k: string): string {
   return k.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ')
 }
 
+/** Same as the server's MarketRules.Tax: floor(price x rate) in decimal, at least 1 when the rate is above 0, at most the price. */
 export function taxFor(price: number, rate: number): number {
-  if (rate <= 0) return 0
-  return Math.max(1, Math.floor(price * rate))
+  if (!(price > 0) || !(rate > 0)) return 0
+  if (rate >= 1) return price
+  // decimal maths like the server: 100 x 0.29 is 29 there, but 28.999... in binary floating point
+  const digits = Math.min(15, (String(rate).split('.')[1] ?? '').length)
+  const scaled = BigInt(Math.round(rate * 10 ** digits))
+  const t = Number((BigInt(price) * scaled) / 10n ** BigInt(digits))
+  return Math.min(price, Math.max(1, t))
 }
 
 export function errText(e: unknown, fallback: string): string {

@@ -267,9 +267,12 @@ namespace ACE.Server.Market
                 {
                     try
                     {
-                        if (ok && MarketDb.FinishDeposit(opId))
+                        // a save can report success without writing (a concurrency conflict re-saves later): only the
+                        // stamp on the saved row proves the bank debit landed; otherwise the op stays pending for the sweep
+                        var saved = ok && (MarketDb.ReadSavedStamp(p.Guid.Full) ?? 0) >= opId;
+                        if (saved && MarketDb.FinishDeposit(opId))
                             Say($"Deposited {MarketCurrencies.Format(amount, c)} into your market wallet.");
-                        else if (!ok)
+                        else if (!saved)
                             Say($"Deposit of {MarketCurrencies.Format(amount, c)} is waiting for your character to save; it lands in your wallet within a few minutes.");
                         else
                             Say($"Your bank paid {MarketCurrencies.Format(amount, c)}; the market is still booking it and it reaches your wallet within a few minutes.");
@@ -328,9 +331,11 @@ namespace ACE.Server.Market
                 {
                     try
                     {
-                        if (ok && MarketDb.FinishWithdraw(id))
+                        // only the stamp on the saved row proves the bank credit landed (see Deposit)
+                        var saved = ok && (MarketDb.ReadSavedStamp(p.Guid.Full) ?? 0) >= id;
+                        if (saved && MarketDb.FinishWithdraw(id))
                             Say($"Withdrew {MarketCurrencies.Format(amount, c)} to your bank.");
-                        else if (!ok)
+                        else if (!saved)
                             Say($"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank and saves within a few minutes.");
                         else
                             Say($"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank; the market finishes its books within a few minutes.");
@@ -482,32 +487,45 @@ namespace ACE.Server.Market
             item.Location = null;
             item.SaveBiotaToDatabase(true, ok =>
             {
-                if (ok)
+                if (!ok) { PutBack(); return; }
+                Background("activate listing", () =>
                 {
-                    Background("activate listing", () =>
+                    // a save can report success without writing (a concurrency conflict): only the saved row proves the
+                    // item is in escrow. If it still names the character, take the failure path.
+                    uint? saved;
+                    try { saved = MarketDb.ReadItemContainer(item.Guid.Full); }
+                    catch (Exception ex)
                     {
-                        try
+                        // the database is down: leave the row pending; the sweep reads the container once it is back
+                        log.Error($"{Tag} stash {listingId}: could not read back {item.Name} (0x{item.Guid.Full:X8}): {ex.Message}");
+                        NotBusy(p.Guid.Full, busyToken);
+                        done(0, "The broker took it, but the market could not record it yet; it shows in /market stash within a few minutes.");
+                        return;
+                    }
+                    if (saved != EscrowGuid) { PutBack(); return; }
+                    try
+                    {
+                        // Failed -> Stashed covers a sweep that gave up on a slow save before it committed: the item is
+                        // in escrow now, so the row must be open
+                        var open = MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Stashed)
+                                || MarketDb.SetState(listingId, ListingState.Failed, ListingState.Stashed)
+                                || MarketDb.GetListing(listingId)?.State is string st
+                                   && st != ListingState.PendingEscrow && st != ListingState.Failed && st != ListingState.Frozen;
+                        if (open)
+                            done(listingId, $"The broker holds your {item.Name} (#{listingId}). Sell it with /market list {listingId} <price> <py|lum|ec>, or on the web.");
+                        else
                         {
-                            // Failed -> Stashed covers a sweep that gave up on a slow save before it committed: the item is
-                            // in escrow now, so the row must be open
-                            var open = MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Stashed)
-                                    || MarketDb.SetState(listingId, ListingState.Failed, ListingState.Stashed)
-                                    || MarketDb.GetListing(listingId)?.State is string st
-                                       && st != ListingState.PendingEscrow && st != ListingState.Failed && st != ListingState.Frozen;
-                            if (open)
-                                done(listingId, $"The broker holds your {item.Name} (#{listingId}). Sell it with /market list {listingId} <price> <py|lum|ec>, or on the web.");
-                            else
-                            {
-                                log.Error($"{Tag} stash {listingId}: {item.Name} (0x{item.Guid.Full:X8}) saved into escrow but the row could not be opened");
-                                done(0, "The broker took it, but the market could not record it; staff will check it.");
-                            }
+                            log.Error($"{Tag} stash {listingId}: {item.Name} (0x{item.Guid.Full:X8}) saved into escrow but the row could not be opened");
+                            done(0, "The broker took it, but the market could not record it; staff will check it.");
                         }
-                        finally { NotBusy(p.Guid.Full, busyToken); }
-                    });
-                    return;
-                }
+                    }
+                    finally { NotBusy(p.Guid.Full, busyToken); }
+                });
+            });
 
-                // the row still says this character: put the item back in the pack and fail the listing
+            // the row still says this character: put the item back in the pack and fail the listing
+            void PutBack()
+            {
                 p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
                 {
                     try
@@ -525,7 +543,7 @@ namespace ACE.Server.Market
                     }
                     finally { NotBusy(p.Guid.Full, busyToken); }
                 }));
-            });
+            }
         }
 
         // ---------------------------------------------------------------------------------------------------------
@@ -605,7 +623,7 @@ namespace ACE.Server.Market
             try
             {
                 // decimal so a price exactly on a threshold isn't flagged and one just past it isn't missed
-                var s = MarketPricing.Suggest(MarketSnapshot.FromJson(l.SnapshotJson), l.Currency);
+                var s = MarketPricing.Suggest(MarketSnapshot.FromJson(l.SnapshotJson), l.Currency, l.Id);
                 if (s.HasPrices && (decimal)l.Price < s.Fair * 0.2m) why = $"under a fifth of the usual {MarketCurrencies.Format(s.Fair, l.Currency)}";
                 else if (s.HasPrices && (decimal)l.Price > s.Fair * 5m) why = $"over five times the usual {MarketCurrencies.Format(s.Fair, l.Currency)}";
             }
@@ -721,17 +739,24 @@ namespace ACE.Server.Market
         {
             wo.SaveBiotaToDatabase(true, ok =>
             {
-                if (ok)
+                if (!ok) { Retry(); return; }
+                Background("finish claim", () =>
                 {
-                    Background("finish claim", () =>
-                    {
-                        // the item is saved in the pack: report delivery even if the listing write fails (the sweep sees
-                        // the row out of escrow and closes the listing)
-                        try { MarketDb.SetState(listingId, to, final); }
-                        finally { NotBusy(p.Guid.Full, busyToken); done($"{wo.Name} is in your pack."); }
-                    });
-                    return;
-                }
+                    // a save can report success without writing (a concurrency conflict): close the listing only once the
+                    // saved row has left escrow. A failed read means the database is down: retry the save, which also waits.
+                    bool landed;
+                    try { landed = MarketDb.ReadItemContainer(wo.Guid.Full) != EscrowGuid; }
+                    catch (Exception ex) { log.Error($"{Tag} claim {listingId}: could not read back 0x{wo.Guid.Full:X8}: {ex.Message}"); landed = false; }
+                    if (!landed) { Retry(); return; }
+                    // the item is saved in the pack: report delivery even if the listing write fails (the sweep sees
+                    // the row out of escrow and closes the listing)
+                    try { MarketDb.SetState(listingId, to, final); }
+                    finally { NotBusy(p.Guid.Full, busyToken); done($"{wo.Name} is in your pack."); }
+                });
+            });
+
+            void Retry()
+            {
                 // the item is in the pack in memory: never hand the listing back (that would allow a second claim). Retry.
                 wo.ChangesDetected = true;
                 if (attempt >= 5)
@@ -761,11 +786,16 @@ namespace ACE.Server.Market
                         var back = to == ListingState.Claiming ? ListingState.Sold : ListingState.Stashed;
                         Background("reopen claim", () =>
                         {
-                            try { MarketDb.SetState(listingId, to, back); }
+                            var reopened = false;
+                            try { reopened = MarketDb.SetState(listingId, to, back); }
+                            catch (Exception ex) { log.Error($"{Tag} claim {listingId}: reopen failed: {ex.Message}"); }
                             finally
                             {
                                 NotBusy(p.Guid.Full, busyToken);
-                                done($"The market could not save {wo.Name} to your pack. It is still with the market; try /market claim {listingId} again in a minute.");
+                                // a row left 'claiming' with the item in escrow reopens once nobody on the account is online
+                                done(reopened
+                                    ? $"The market could not save {wo.Name} to your pack. It is still with the market; try /market claim {listingId} again in a minute."
+                                    : $"The market could not save {wo.Name} to your pack. It is still with the market and can be claimed again after you log out and back in.");
                             }
                         });
                         return;
@@ -776,7 +806,7 @@ namespace ACE.Server.Market
                 chain.AddDelaySeconds(2 + attempt * 2);
                 chain.AddAction(p, ActionType.Market_PlayerAction, () => SaveClaim(p, wo, listingId, to, final, attempt + 1, busyToken, done));
                 chain.EnqueueChain();
-            });
+            }
         }
 
         // ---------------------------------------------------------------------------------------------------------

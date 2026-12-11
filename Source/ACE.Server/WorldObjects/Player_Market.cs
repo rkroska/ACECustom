@@ -22,10 +22,12 @@ namespace ACE.Server.WorldObjects
                 var next = current + delta;
                 if (next < 0)
                     return false;
-                SetProperty(prop, next);
+                // one biota write lock for both: a save between two separate writes could store the balance with the
+                // old stamp, and the startup sweep would then cancel an op whose bank change was saved
+                SetBankWithStamp(prop, next, PropertyInt64.MarketLastOpId, opId);
                 if ((GetProperty(prop) ?? 0) != next)
-                    return false; // refused by a bank guard
-                SetProperty(PropertyInt64.MarketLastOpId, opId);
+                    return false; // refused by a bank guard (the stamp was not written either)
+                QueueBankUpdate(prop);
                 return true;
             }
         }

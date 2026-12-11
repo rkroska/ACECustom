@@ -53,7 +53,7 @@ export default function Market() {
           </div>
           {tab === 'browse' && <Browse />}
           {tab === 'sell' && <Sell status={status} closed={closed} />}
-          {tab === 'mine' && <Mine closed={closed} />}
+          {tab === 'mine' && <Mine closed={status != null && (!status.ready || !status.exitsEnabled)} />}
           {tab === 'sold' && <Sold />}
         </>
       )}
@@ -264,6 +264,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
   const free = wallet?.balances.find(b => b.code === l?.currency)?.free
   // only a loaded, ready, switched-on market takes money or moves listings
   const enabled = status != null && status.ready && status.enabled
+  const exits = status != null && status.ready && status.exitsEnabled
 
   return (
     <div className="space-y-4">
@@ -291,7 +292,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
                 <div className="text-3xl mt-1"><Price value={l.price} cur={l.currency} /></div>
                 <div className="text-xs text-neutral-500 mt-1">{fmtShort(l.price)} {l.currency}</div>
                 <div className="mt-3 flex gap-2">
-                  {open && l.mine && <button className={ghostCls} disabled={busy || !enabled} onClick={cancel}>Unlist (back to stash)</button>}
+                  {open && l.mine && <button className={ghostCls} disabled={busy || !exits} onClick={cancel}>Unlist (back to stash)</button>}
                   {open && !l.mine && <button className={btnCls} disabled={busy || !enabled} onClick={openConfirm}>Buy</button>}
                 </div>
               </div>

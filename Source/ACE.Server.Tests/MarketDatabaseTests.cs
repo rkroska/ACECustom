@@ -251,6 +251,8 @@ namespace ACE.Server.Tests
             var r = MarketDb.Buy(id, Buyer, 2, "Buyer", 0.01, TimeSpan.Zero, 1000, out var l);
             Assert.AreEqual(BuyResult.Ok, r);
             Assert.AreEqual(ListingState.Sold, l.State);
+            Assert.IsNotNull(l.SoldAt, "Buy returns the sale time it wrote");
+            Assert.AreEqual(MarketDb.GetListing(id).SoldAt?.ToString("s"), l.SoldAt?.ToString("s"));
             Assert.AreEqual(10L, l.Tax);
             Assert.AreEqual(4000L, Free(Buyer));
             Assert.AreEqual(990L, Free(Seller));

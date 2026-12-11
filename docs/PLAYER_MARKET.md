@@ -69,7 +69,8 @@ Claim (in game, buyer; or seller for expired/cancelled): conditional UPDATE stat
 skipping cache; refuse unless its Container is still the escrow guid; create the WorldObject, add to pack, save item
 with callback -> claimed. Failure before the item reaches the pack -> back to sold. If it is in the pack but will
 not save, the claim retries and stays claiming; after 5 tries the copy is taken out of the pack in memory and the
-listing goes back to sold (if it can't be taken out, it stays claiming for staff). Sweep: claiming -> item container
+listing goes back to sold for a buyer's claim or stashed for a seller's take-back (if it can't be taken out, it stays
+claiming for staff). Sweep: claiming -> item container
 == escrow ? sold (only once nobody on the account is online) : claimed; no item row at all -> frozen for staff.
 
 ## Open
@@ -183,7 +184,7 @@ Known minors left (not fixed, each run finds new ones):
 - Sort tie-breakers on paginated lists, one timestamp per pricing window, same-wcid sales ahead of substitutes in pricing.
 - Extreme config values (market_max_listing_days beyond TimeSpan, reconciliation sum overflow) are not clamped.
 - Market DB connection copies ACE's own SslMode=Disabled setting (same as the shard context).
-- Portal: very large suffixed amounts lose JS number precision (server parses and validates the real value).
+- Portal: amounts are parsed with exact integer maths and the server's rules (no rounding of large suffixed amounts).
 Before push: /code-review on the whole branch (HARD RULE), then the PR_CHECKLIST.
 
 ## Broker stash redesign (Caleb, 2026-12-10: "should it be deposited manually into an NPC?")
@@ -197,7 +198,7 @@ Goal: items enter the market only in person, through a Market Broker NPC; everyt
   using the broker (claims as today: online, item created in the pack).
 - Removed: offline web listing (DB row move, login lock, offlineMovesInFlight), web pack reads (CharacterItems),
   appraise-and-list from the pack. Online escrow save stays (one path: the broker).
-- Stash cap per account (market_max_stash_per_account, default 50) on top of the listing cap.
+- Stash cap per account (market_max_stash_per_account, default 100) on top of the listing cap.
 - Open: broker spawn spots (start with one; easy to add more via landblock_instance SQL).
 
 ## Exploit + usability review (Fable, 2026-12-10) - work list
@@ -223,8 +224,9 @@ login line "N sold, M waiting", search paging hint + unknown-subcommand message,
 651f7f81a: wash-trade pricing (one sale per item and per seller/buyer pair, 3+ sellers), /market 1 per second,
 web API burst 10 then 2/s (429), [OUTLIER] log + @marketadmin outliers, login line, race tests. 34 market tests
 pass; built in the market tree itself (the server left it for lumwork). Portal dist built.
-snapshot_json kept in list queries (the list icons need it); the rate limit covers the flood risk. Finding 9 is moot:
-unlisting moves no item now.
+snapshot_json kept in list queries (the list icons need it); the rate limit covers the flood risk. Finding 9: unlisting
+moves no item, but it is an exit (the item can then be collected), so /market unlist and the web Unlist follow
+market_withdraw_enabled like claims and stay open while market_enabled is off.
 
 Next: end-to-end test. Slot asked of the Orchestrator 2026-12-10 20:00. Then: hold db/local, apply
 2026-12-10-00-Market-Broker-NPC.sql, restart, and test with +Admin Test One/Two/Three (claim them and
