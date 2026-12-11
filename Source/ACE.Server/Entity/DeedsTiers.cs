@@ -10,9 +10,12 @@ namespace ACE.Server.Entity
     /// QB Deeds: 15 cumulative tiers, tier N at N x 1,000 QB. THE one table - Player_Deeds applies the buff spells from it, the special-effect
     /// hooks key off its tier numbers, and /deeds list is printed from it, so the three can never disagree.
     ///
-    /// Spell id choices (Legendary Summoning Prowess, no Prodigal Summoning, Master Voidlock's, Sigil of Vigor XV = 5313, no Icy Shield, Sigil of Fury X = 5324 + 5218,
-    /// Timaru's Shelter = 2429, Rare Damage Reduction V = 5192, 7 Masterwork resistances). Every buff keeps its REAL power
-    /// level, so a stronger cantrip on gear still wins its category and Deeds never makes a player weaker.
+    /// Spell id choices (Legendary Summoning Prowess, no Prodigal Summoning, Master Voidlock's, Timaru's Shelter = 2429, Rare Damage
+    /// Reduction V = 5192, 7 Masterwork resistances, Raging Heart = 6173 in place of Blazing Heart, every Aetheria sigil at XV, the
+    /// strongest: Vigor 5313, Fury 5329 (Endurance) + 5223 (Critical Damage), Destruction 5238, Defense 5253, Growth 5268; no Icy Shield:
+    /// power 100 but only +20 armor, so it would override Legendary Armor's +80). Every buff keeps its REAL power level, and power (not
+    /// the value) decides a category: a higher-power spell on gear still wins, a lower-power one loses even with a bigger value
+    /// (Critical Damage Metamorphi X / XI under Fury XV).
     /// </summary>
     public static class DeedsTiers
     {
@@ -149,8 +152,8 @@ namespace ACE.Server.Entity
             } },
             new Tier { Number = 5, Spells = new uint[]
             {
-                // health
-                3204, 2006, 4755, 3034, 3571, 5451, 5146, 5122, 5966, 6170, 6340, 2446, 5314,
+                // health (6173 Raging Heart +65 in place of 3204 Blazing Heart +50: both Life Giver Raising, so only one ever counts)
+                6173, 2006, 4755, 3034, 3571, 5451, 5146, 5122, 5966, 6170, 6340, 2446, 5314,
                 // stamina
                 2980, 2010, 3208, 3570, 4759, 5152, 6172, 4906, 4072, 5313,
                 // mana
@@ -168,15 +171,15 @@ namespace ACE.Server.Entity
             } },
             new Tier { Number = 8, Spells = new uint[]
             {
-                4749, 4737, 5324, 6270,                             // Master Brute's, Master Hero's, Sigil of Fury X (Endurance), Paragon's Endurance V
-                5218,                                               // Sigil of Fury X (Critical Damage)
+                4749, 4737, 5329, 6270,                             // Master Brute's, Master Hero's, Sigil of Fury XV (Endurance), Paragon's Endurance V
+                5223,                                               // Sigil of Fury XV (Critical Damage)
                 4280, 4733, 4745,                                   // Deck of Hands Favor, Master Duelist's, Master Rover's
                 2347, 2348, 4281, 4741,                             // Concentration, Brilliance, Deck of Eyes Favor, Master Sage's
                 2638, 4753, 4904,                                   // Heart of Oak, Master Adherent's, Society Master's Blessing
-                5140, 5233, 5187, 5978, 6331, 6305,                 // damage rating
-                5143, 5248, 5450, 5192, 6333, 6310,                 // damage reduction rating
+                5140, 5238, 5187, 5978, 6331, 6305,                 // damage rating (5238 = Sigil of Destruction XV)
+                5143, 5253, 5450, 5192, 6333, 6310,                 // damage reduction rating (5253 = Sigil of Defense XV)
                 4015, 2429,                                         // Ruschk Skin, Timaru's Shelter (armor) - Icy Shield dropped
-                6337, 5263,                                         // Gauntlet Healing Boost II, Sigil of Growth X
+                6337, 5268,                                         // Gauntlet Healing Boost II, Sigil of Growth XV
             } },
             new Tier { Number = 9,
                 ListedSpells = new uint[] { 6088, 6090, 6092, 6093, 6096, 6097, 6099, 6095 },
