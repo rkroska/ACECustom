@@ -601,7 +601,7 @@ namespace ACE.Server.Entity
                 EssenceKind.Reforging => ReplaceConfirmText(EssenceKind.Reforging, target),
                 _ => throw new ArgumentOutOfRangeException(nameof(essence), essence.WeenieClassId, "no confirm text"),
             };
-            return $"Use the {essence.Name} on your {target.Name}?\n\n{what}";
+            return $"Use the {essence.Name} on your {target.Name}?\n\n{what}{ZoneRareExchange.BagConfirmNote(target)}";
         }
 
         /// <summary>What a removing bag leaves alone, said in its prompt: the key properties (a weapon's Rending, Slayer and
@@ -714,13 +714,18 @@ namespace ACE.Server.Entity
             if (IsTainted(target))
                 return $"Your {target.Name} is Tainted. Bags no longer work on it.";
 
-            // T11+ RARES (owner 2026-10-08): a rare takes no bag of any kind - every roll on it is already at the
-            // maximum, and a bag could only break that. Here, before the kind is even read, so every bag kind is covered
-            // (Edge returns early just below), and before the popup, so nothing is consumed.
-            if (ZoneRare.IsRare(target))
-                return ZoneRare.BagRefusalText(target.Name, ZoneRare.TierOfRare(target));
-
             var kind = KindOf(essence.WeenieClassId);
+
+            // T11+ RARES (owner 2026-12-11, was "no bag at all" since 2026-10-08): a rare takes up to rare_bag_max_uses bags,
+            // and only the ones that swap properties - every new property lands at its maximum (BuildPlan), so a bag can fix
+            // a weak line but never lower a roll. Checked before Edge's early return and before the popup, so a refused bag
+            // is never consumed; the fee is checked here too and taken in Apply.
+            if (ZoneRare.IsRare(target))
+            {
+                var rareRefusal = ZoneRareExchange.BagRefusal(player, target, kind);
+                if (rareRefusal != null)
+                    return rareRefusal;
+            }
 
             if (kind == EssenceKind.Edge)
             {
@@ -905,6 +910,17 @@ namespace ACE.Server.Entity
         // -- planning (all randomness happens here, before anything is consumed) ------------------
 
         private static Plan BuildPlan(WorldObject essence, WorldObject target, out string refusal)
+        {
+            var plan = BuildPlanFor(essence, target, out refusal);
+            // T11+ RARES (owner 2026-12-11): on a rare every property a bag adds lands at its maximum
+            if (plan != null && ZoneRare.IsRare(target))
+                foreach (var op in plan.Ops)
+                    if (op.Action == OpAction.Add || op.Action == OpAction.Regrade)
+                        op.Grade = ZoneStatResolver.GradeMax;
+            return plan;
+        }
+
+        private static Plan BuildPlanFor(WorldObject essence, WorldObject target, out string refusal)
         {
             refusal = null;
             var kind = KindOf(essence.WeenieClassId);
@@ -2026,9 +2042,20 @@ namespace ACE.Server.Entity
             var essenceWcid = essence.WeenieClassId;
             var huntSpecies = essence.GetProperty(PropertyInt.GearEssenceHuntCreatureType);
 
+            // T11+ RARES (owner 2026-12-11): the bag fee on a rare is taken first - it is the step that can fail - and handed
+            // back if the bag then cannot be used or the item comes through unchanged
+            var isRare = ZoneRare.IsRare(target);
+            var rareFee = isRare ? ZoneRareExchange.BagFee : 0;
+            if (rareFee > 0 && !ForgeService.ChargeFee(player, rareFee, "RareBag"))
+            {
+                player.SendTransientError($"Using a bag on a rare costs {rareFee:N0} pyreals, and you don't have enough between your bank and your pack.");
+                return;
+            }
+
             // transaction-first: the essence is gone before the item changes
             if (!player.TryConsumeFromInventoryWithNetworking(essence, 1))
             {
+                ZoneRareExchange.RefundFee(player, rareFee, "RareBag");
                 player.SendTransientError($"Could not use the {essenceName}.");
                 return;
             }
@@ -2043,6 +2070,8 @@ namespace ACE.Server.Entity
             try
             {
                 result = Execute(target, plan);
+                if (isRare)
+                    target.SetProperty(PropertyInt.ZcRareBagUses, (target.GetProperty(PropertyInt.ZcRareBagUses) ?? 0) + 1);
                 if (plan.Kind != EssenceKind.Edge)   // the appraisal's Tainted line reads Worked on an emptied piece
                     target.SetProperty(PropertyBool.GearEssenceWorked, true);
                 target.ChangesDetected = true;
@@ -2055,6 +2084,8 @@ namespace ACE.Server.Entity
                 // so client, memory and DB agree, and the log carries enough to review it.
                 var untouched = Fingerprint(target) == before;
                 var refunded = untouched && Refund(player, essenceWcid, huntSpecies, essenceName);
+                if (untouched)
+                    ZoneRareExchange.RefundFee(player, rareFee, "RareBag");
                 log.Error($"[SALVAGE BAG] {player.Name} used {essenceName} ({essenceWcid}) on {target.Name} (0x{target.Guid}) and it failed after the bag was consumed - {(untouched ? (refunded ? "item unchanged, essence refunded" : "item unchanged, REFUND FAILED") : "item changed part-way, NOT refunded")}. Record now: {target.GetProperty(PropertyString.ZcModifiers)}. {ex}");
                 try
                 {
