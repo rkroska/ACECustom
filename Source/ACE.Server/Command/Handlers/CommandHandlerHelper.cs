@@ -128,6 +128,40 @@ namespace ACE.Server.Command.Handlers
         }
 
         /// <summary>
+        /// The item @item-name renames: the first of the player's recent selections (the same three targets, in the same order,
+        /// as <see cref="GetSelectedOwnedItem"/>) that is in their pack or equipment AND can be renamed. Plugins appraise items
+        /// in the background (bounties, gems, salvage), which moves RequestedAppraisalTarget off the weapon the player clicked,
+        /// so the first owned target alone is often not the weapon. When none of them can be renamed, the weapon or caster the
+        /// player is wielding, if there is exactly one. <paramref name="firstOwned"/> is the first owned target found at all
+        /// (null when there was none), so the caller can tell "nothing selected" from "the selection cannot be renamed".
+        /// </summary>
+        public static WorldObject GetSelectedRenamableItem(Session session, out WorldObject firstOwned)
+        {
+            var player = session.Player;
+            var locations = Player.SearchLocations.MyInventory | Player.SearchLocations.MyEquippedItems;
+            firstOwned = null;
+
+            foreach (var targetID in new[] { player.RequestedAppraisalTarget, player.CurrentAppraisalTarget, player.ManaQueryTarget })
+            {
+                if (targetID == null) continue;
+                var item = player.FindObject(targetID.Value, locations);
+                if (item == null) continue;
+                firstOwned ??= item;
+                if (ItemRename.IsRenamable(item)) return item;
+            }
+
+            // nothing selected can be renamed: the weapon or caster in hand, if there is exactly one
+            WorldObject wielded = null;
+            foreach (var item in player.EquippedObjects.Values)
+            {
+                if (!ItemRename.IsRenamable(item)) continue;
+                if (wielded != null) return null;
+                wielded = item;
+            }
+            return wielded;
+        }
+
+        /// <summary>
         /// Gets the player to be used as the command target based on the current selection or a specified player name.
         ///
         /// If no player is found, a system chat message is sent to the session indicating the reason. The caller need not send any additional messages.
