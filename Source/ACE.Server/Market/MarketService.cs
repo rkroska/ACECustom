@@ -803,6 +803,15 @@ namespace ACE.Server.Market
                     {
                         // take the copy out of the pack in memory without saving it: the row still says escrow, so once nobody on
                         // the account is online the sweep hands the listing back to where it was and it can be collected again
+                        // a save the player started after the check above (e.g. by moving the item) may still commit the
+                        // pack location: keep the item and leave the listing in flight, as for an unconfirmed save
+                        if (wo.SaveInProgress)
+                        {
+                            log.Error($"{Tag} claim {listingId}: {wo.Name} (0x{wo.Guid.Full:X8}) has a save running at give-up; left in {p.Name}'s pack, listing stays '{to}' for the sweep");
+                            NotBusy(p.Guid.Full, busyToken);
+                            done($"{wo.Name} is in your pack, but the market could not confirm the save yet. It will finish on its own; please don't drop or trade it for a few minutes.");
+                            return;
+                        }
                         var gone = p.TryRemoveFromInventoryWithNetworking(wo.Guid, out _, Player.RemoveFromInventoryAction.ConsumeItem, deferSave: true);
                         if (gone)
                         {
@@ -825,6 +834,12 @@ namespace ACE.Server.Market
                             var reopened = false;
                             try
                             {
+                                // the copy is out of the pack, so no new save of it can start; wait for one already running
+                                // to finish (commit or fail) before reading, so nothing can commit the pack location after
+                                // the escrow check. If it never finishes, leave the listing in flight for the sweep.
+                                for (var w = 0; wo.SaveInProgress && w < 60; w++) Thread.Sleep(500);
+                                if (wo.SaveInProgress)
+                                    throw new InvalidOperationException("a save of the item is still running");
                                 // reopen only once a fresh read shows the row still in escrow: if some save landed after all,
                                 // the listing stays in flight and the sweep closes it as delivered (the row loads on relog)
                                 if (MarketDb.ReadItemContainer(wo.Guid.Full) == EscrowGuid)
