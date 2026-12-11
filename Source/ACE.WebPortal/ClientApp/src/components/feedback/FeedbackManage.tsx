@@ -126,10 +126,12 @@ function AllReports() {
         {!listing ? (
           !error && <div className="h-24 rounded-2xl bg-neutral-800/50 animate-pulse" role="status" aria-label="Loading" />
         ) : (
+          <>
+          {/* Outside the inert rows, so screen readers still hear it. */}
+          <p className="text-sm text-neutral-400" role="status">
+            {stale ? (error ? 'Not loaded: these are the previous results.' : 'Loading...') : `${listing.total} report${listing.total === 1 ? '' : 's'}, ${listing.newCount} new`}
+          </p>
           <div className={`flex flex-col gap-4 transition-opacity ${stale ? 'opacity-40' : ''}`} aria-busy={stale} inert={stale}>
-            <p className="text-sm text-neutral-400">
-              {stale ? (error ? 'Not loaded: these are the previous results.' : 'Loading...') : `${listing.total} report${listing.total === 1 ? '' : 's'}, ${listing.newCount} new`}
-            </p>
             {listing.items.map(r => <Report key={r.id} report={r} saved={reload} />)}
             {pages > 1 && (
               <div className="flex items-center justify-center gap-3 text-sm">
@@ -139,6 +141,7 @@ function AllReports() {
               </div>
             )}
           </div>
+          </>
         )}
       </div>
     </div>

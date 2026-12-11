@@ -229,6 +229,21 @@ namespace ACE.Server.Web
         /// </summary>
         public long ReadCount(uint accountId) => readCounts.TryGetValue(accountId, out var n) ? n : 0;
 
+        /// <summary>
+        /// Runs <paramref name="send"/> only if no reply was opened since <paramref name="readCount"/> was taken, under
+        /// the same lock as <see cref="MarkReplyRead"/>, so a reply cannot be opened between the check and the send.
+        /// </summary>
+        public bool SendIfNoneReadSince(uint accountId, long readCount, Action send)
+        {
+            lock (gate)
+            {
+                if (ReadCount(accountId) != readCount)
+                    return false;
+                send();
+                return true;
+            }
+        }
+
         private readonly System.Collections.Concurrent.ConcurrentDictionary<uint, long> readCounts = new();
 
         public List<string> UnreadReplyTitles(uint accountId) => storage.UnreadReplyTitles(accountId);

@@ -104,9 +104,7 @@ namespace ACE.Server.Web
                     // still the same character in game
                     if (PlayerManager.GetOnlinePlayer(player.Guid) != player)
                         return;
-                    if (feedback.ReadCount(accountId) == readCount)
-                        Send(player, text);
-                    else if (attemptsLeft > 1)
+                    if (!feedback.SendIfNoneReadSince(accountId, readCount, () => Send(player, text)) && attemptsLeft > 1)
                         _ = Task.Run(() => CheckAtLogin(player, accountId, attemptsLeft - 1));
                 }));
             }
