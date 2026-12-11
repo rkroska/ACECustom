@@ -222,8 +222,8 @@ namespace ACE.Server.Entity
             {
                 var ov = wo.GetProperty((PropertyFloat)ACE.Server.Managers.ZoneControl.ZoneLootMutator.ArmorRendOverridePropId);
                 if (ov.HasValue)
-                    return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0}: {1:0.0}% Ignored",
-                        ImbuedEffectType.ArmorRending.DisplayName(), Math.Clamp(ov.Value, 0.0, 1.0) * 100.0);
+                    return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0}: {1:P1} Ignored",
+                        ImbuedEffectType.ArmorRending.DisplayName(), Math.Clamp(ov.Value, 0.0, 1.0)).Replace(" %", "%");   // P1 exactly as the panel rounds it, minus the invariant culture's space
             }
             // Slayer: the panel names the species ("Olthoi Slayer: 1.94x Damage"), which also decides where the line sorts
             if (trait == null && key == ZoneStatResolver.SpecSlayer.Key && described.StartsWith("Slayer", StringComparison.Ordinal))
