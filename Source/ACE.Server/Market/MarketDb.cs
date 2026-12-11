@@ -646,6 +646,15 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
                 ("@s", ListingState.Failed), ("@t", (ushort)ACE.Entity.Enum.Properties.PropertyInstanceId.Container), ("@esc", escrowGuid));
         }
 
+        /// <summary>The newest sales of this account's items (any state after the sale), for /market wallet.</summary>
+        public static List<MarketListing> RecentSales(uint sellerAccount, int days, int limit)
+        {
+            using var con = Open();
+            return ReadListings(con, null,
+                $"SELECT {ListingCols} FROM market_listing WHERE seller_account=@a AND sold_at IS NOT NULL AND sold_at > @since ORDER BY sold_at DESC, id DESC LIMIT {Math.Max(1, limit)}",
+                ("@a", sellerAccount), ("@since", DateTime.UtcNow.AddDays(-days)));
+        }
+
         /// <summary>Everything the account sells or bought that is not finished, newest first. Own rows and bought rows are
         /// read separately, so unclaimed purchases never push stashed items out (the Sell picker reads this); own rows are
         /// already bounded by the stash cap.</summary>

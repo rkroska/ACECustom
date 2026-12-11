@@ -12,7 +12,7 @@ import type { Msg } from './marketUi'
 const STATE_LABEL: Record<string, string> = {
   pending_escrow: 'Going to the broker', stashed: 'In your stash', active: 'For sale', sold: 'Sold, waiting for collection',
   claiming: 'Being delivered', claimed: 'Collected', expired: 'In your stash', cancelled: 'In your stash',
-  returning: 'Being returned', returned: 'Taken back', failed: 'Failed', frozen: 'Held by staff',
+  delivering: 'Bought, being delivered to you', returning: 'Being returned', returned: 'Taken back', failed: 'Failed', frozen: 'Held by staff',
 }
 const stateLabel = (s: string) => STATE_LABEL[s] ?? s
 /** States where the item sits with the Market Broker, unpriced, and can be listed. */
@@ -175,12 +175,16 @@ export function Mine({ closed }: { closed: boolean }) {
   const groups = useMemo(() => {
     const m = new Map<string, Listing[]>()
     for (const l of mine) {
-      // bought items are listed under "Items waiting for you"; these tables are the account's own items
-      if (!l.mine) continue
-      const k = STASHED.includes(l.state) ? 'stashed' : l.state
+      // bought items waiting are listed under "Items waiting for you"; a purchase mid-delivery (or stuck in delivery
+      // recovery) gets its own table, so it never drops out of sight
+      let k: string
+      if (!l.mine) {
+        if (l.state !== 'claiming') continue
+        k = 'delivering'
+      } else k = STASHED.includes(l.state) ? 'stashed' : l.state
       m.set(k, [...(m.get(k) ?? []), l])
     }
-    const order = ['active', 'stashed', 'sold']
+    const order = ['delivering', 'active', 'stashed', 'sold']
     return [...m.entries()].sort((a, b) => (order.indexOf(a[0]) + 1 || 99) - (order.indexOf(b[0]) + 1 || 99))
   }, [mine])
 

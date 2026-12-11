@@ -150,7 +150,7 @@ export function fmtShort(n: number): string {
 export function parseAmount(text: string): number | null {
   const s = text.trim()
   if (s.includes(',') && !/^\d{1,3}(,\d{3})+(\.\d+)?[kmbt]?$/i.test(s)) return null
-  const m = /^([0-9]+)(?:\.([0-9]+))?\s*([kmbt]?)$/i.exec(s.replace(/[,_]/g, ''))
+  const m = /^([0-9]+)(?:\.([0-9]+))?([kmbt]?)$/i.exec(s.replace(/[,_]/g, ''))
   if (!m) return null
   const scale = { '': 0, k: 3, m: 6, b: 9, t: 12 }[m[3].toLowerCase() as '' | 'k' | 'm' | 'b' | 't']
   const frac = (m[2] ?? '').replace(/0+$/, '')

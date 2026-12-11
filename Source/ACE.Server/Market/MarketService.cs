@@ -368,7 +368,7 @@ namespace ACE.Server.Market
             catch (Exception ex) { log.Error($"{Tag} list {id} failed: {ex.Message}"); return (false, "The market could not do that right now."); }
             return (r == MarketDb.ListResult.Ok, r switch
             {
-                MarketDb.ListResult.Ok => $"#{id} is for sale at {MarketCurrencies.Format(price, currency)} until {ends:yyyy-MM-dd HH:mm} UTC.",
+                MarketDb.ListResult.Ok => $"#{id} is for sale at {MarketCurrencies.Format(price, currency)} until {ends:yyyy-MM-dd HH:mm} UTC. When it sells, the money goes to your market wallet.",
                 MarketDb.ListResult.NotFound => "No such item.",
                 MarketDb.ListResult.NotYours => "That item isn't in your stash.",
                 MarketDb.ListResult.NotInStash => "That item isn't in your stash. If it is for sale, unlist it first (/market unlist).",
@@ -562,13 +562,16 @@ namespace ACE.Server.Market
         };
 
         /// <summary>Seconds until a brand-new listing can be bought (the same rule as MarketDb.Buy), at least 1.</summary>
-        private static int TooSoonSeconds(MarketListing l)
+        private static int TooSoonSeconds(MarketListing l) => l?.ActiveAt == null ? 60 : Math.Max(1, SecondsUntilBuyable(l));
+
+        /// <summary>Seconds until a new listing can be bought (the same rule as MarketDb.Buy), 0 when it already can.</summary>
+        public static int SecondsUntilBuyable(MarketListing l)
         {
-            if (l?.ActiveAt == null) return 60;
+            if (l?.ActiveAt == null) return 0;
             var delay = TimeSpan.FromSeconds(Math.Max(0, ServerConfig.market_new_listing_delay_seconds.Value));
             var half = TimeSpan.FromTicks(Math.Max(0, (l.EndsAt - l.ActiveAt.Value).Ticks / 2));
             var wait = (delay < half ? delay : half) - (DateTime.UtcNow - l.ActiveAt.Value);
-            return Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds));
+            return wait > TimeSpan.Zero ? (int)Math.Ceiling(wait.TotalSeconds) : 0;
         }
 
         /// <summary>A hand-in the broker refuses whatever the amount (currency), so a part stack of coins is told the real
@@ -619,7 +622,7 @@ namespace ACE.Server.Market
                 var (sold, waiting) = MarketDb.LoginCounts(account, since);
                 if (sold == 0 && waiting == 0) return;
                 var parts = new List<string>();
-                if (sold > 0) parts.Add($"{sold} of your item{(sold == 1 ? "" : "s")} sold while you were away (/market wallet)");
+                if (sold > 0) parts.Add($"{sold} of your item{(sold == 1 ? "" : "s")} sold while you were away (/market wallet shows which, and the money)");
                 if (waiting > 0) parts.Add($"{waiting} bought item{(waiting == 1 ? "" : "s")} waiting for you (/market claim all)");
                 Reply(p, string.Join("; ", parts) + ".");
             });
@@ -751,23 +754,23 @@ namespace ACE.Server.Market
             if (!p.CheckUniques(wo)) { Undo("You can't carry another one of those."); return; }
             if (!p.TryCreateInInventoryWithNetworking(wo)) { Undo("Your pack is full or too heavy. Make room and try again."); return; }
 
-            SaveClaim(p, wo, listingId, to, final, 0, busyToken, done);
+            SaveClaim(p, wo, listingId, to, final, 0, false, busyToken, done);
         }
 
-        private static void SaveClaim(Player p, WorldObject wo, long listingId, string to, string final, int attempt, long busyToken, Action<string> done)
+        private static void SaveClaim(Player p, WorldObject wo, long listingId, string to, string final, int attempt, bool unsure, long busyToken, Action<string> done)
         {
             wo.SaveBiotaToDatabase(true, ok =>
             {
-                if (!ok) { Retry(); return; }
+                if (!ok) { Retry(false); return; }
                 Background("finish claim", () =>
                 {
                     // a save can report success without writing (a concurrency conflict): close the listing only once the
                     // saved row has left escrow. A failed read means the database is down: retry the save, which also waits.
-                    bool landed;
+                    bool landed, unreadable = false;
                     // a missing row (null) is not proof of delivery either: retry, and the sweep freezes it for staff if it stays gone
                     try { landed = MarketDb.ReadItemContainer(wo.Guid.Full) is uint c && c != EscrowGuid; }
-                    catch (Exception ex) { log.Error($"{Tag} claim {listingId}: could not read back 0x{wo.Guid.Full:X8}: {ex.Message}"); landed = false; }
-                    if (!landed) { Retry(); return; }
+                    catch (Exception ex) { log.Error($"{Tag} claim {listingId}: could not read back 0x{wo.Guid.Full:X8}: {ex.Message}"); landed = false; unreadable = true; }
+                    if (!landed) { Retry(unreadable); return; }
                     // the item is saved in the pack: report delivery even if the listing write fails (the sweep sees
                     // the row out of escrow and closes the listing)
                     try { MarketDb.SetState(listingId, to, final); }
@@ -775,10 +778,21 @@ namespace ACE.Server.Market
                 });
             });
 
-            void Retry()
+            void Retry(bool unreadable)
             {
                 // the item is in the pack in memory: never hand the listing back (that would allow a second claim). Retry.
                 wo.ChangesDetected = true;
+                // a save reported success but its read-back failed: it may have landed, so rolling back could leave the row
+                // in the pack while the listing reopens (and sells again). Keep the item in the pack and the listing in
+                // flight: the logout save or a later sweep sees where the row is and closes or reopens it from there.
+                var maybeSaved = unsure || unreadable;
+                if (attempt >= 5 && maybeSaved)
+                {
+                    log.Error($"{Tag} claim {listingId}: {wo.Name} (0x{wo.Guid.Full:X8}) could not be confirmed in {p.Name}'s pack after {attempt + 1} tries (database unreadable); left in the pack, listing stays '{to}' for the sweep");
+                    NotBusy(p.Guid.Full, busyToken);
+                    done($"{wo.Name} is in your pack, but the market could not confirm the save yet. It will finish on its own; please don't drop or trade it for a few minutes.");
+                    return;
+                }
                 if (attempt >= 5)
                 {
                     // save callbacks run off the player's thread: change the live pack on the player's action queue, like the
@@ -824,7 +838,7 @@ namespace ACE.Server.Market
                 }
                 var chain = new ActionChain();
                 chain.AddDelaySeconds(2 + attempt * 2);
-                chain.AddAction(p, ActionType.Market_PlayerAction, () => SaveClaim(p, wo, listingId, to, final, attempt + 1, busyToken, done));
+                chain.AddAction(p, ActionType.Market_PlayerAction, () => SaveClaim(p, wo, listingId, to, final, attempt + 1, maybeSaved, busyToken, done));
                 chain.EnqueueChain();
             }
         }

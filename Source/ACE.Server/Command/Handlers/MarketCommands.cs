@@ -26,20 +26,24 @@ namespace ACE.Server.Command.Handlers
         private static readonly ILog log = LogManager.GetLogger(typeof(MarketCommands));
 
         private const string Help =
-            "[Market] Selling: give an item to the Market Broker. It waits in your stash, where you can list it here or on\n" +
-            "the website; nothing has to stay on your character. Buying uses your market wallet: bank the money first\n" +
-            "(/bank), then /market deposit. Currencies: py = pyreals, lum = luminance, ec = Enlightened Coins.\n" +
-            "  /market wallet                         - your market wallet\n" +
+            "[Market] Selling: give an item to the Market Broker (Marketplace). It waits in your stash, where you list it\n" +
+            "here or on the website; nothing has to stay on your character. When it sells, the money goes to your market\n" +
+            "wallet; /market withdraw moves it to your bank. Buying pays from the same wallet: /market deposit moves money\n" +
+            "in from your bank (/bank deposit puts pack money in the bank). Currencies: py, lum, ec (Enlightened Coins).\n" +
+            "Flow: pack -> broker -> stash -> listed -> sold -> money in wallet -> /market withdraw -> bank.\n" +
+            "  /market wallet                         - your market wallet and your recent sales\n" +
             "  /market deposit <amount> <py|lum|ec>   - move from your bank into the wallet\n" +
             "  /market withdraw <amount> <py|lum|ec>  - move from the wallet to your bank\n" +
-            "  /market stash                          - what the broker holds for you, and what you sold\n" +
+            "  /market stash                          - what the broker holds for you (numbers to use below)\n" +
             "  /market price <#> [py|lum|ec]          - suggested price for a stash item (or the item you appraised)\n" +
             "  /market list <#> <price> <py|lum|ec> [days] [note] - put a stash item up for sale\n" +
             "  /market unlist <#>                     - take it off sale; it goes back to your stash\n" +
             "  /market search <words>                 - items for sale\n" +
             "  /market buy <#>                        - shows the price and how to confirm\n" +
-            "  /market claim <#|all>                  - collect bought items, or take a stash item back\n" +
-            "Amounts take k, m, b and t, e.g. 1.5b.";
+            "  /market claim all                      - collect everything you bought\n" +
+            "  /market claim <#>                      - collect one bought item, or take a stash item back\n" +
+            "Amounts: 250000, 250k, 1.5m, 2b (a dot for decimals, no commas). New listings can be bought after a short wait.\n" +
+            "The broker refuses packs, part stacks, coins, attuned, quest, timed or partly used items.";
 
         private static void Say(Session session, string msg)
         {
@@ -112,6 +116,14 @@ namespace ACE.Server.Command.Handlers
                 }
                 var claim = MarketDb.Claimable(account).Count(l => l.State == ListingState.Sold && l.BuyerAccount == account);
                 if (claim > 0) sb.Append($"  {claim} bought item(s) waiting: /market claim all\n");
+                // what sold lately (a seller who was offline sees here which item went and for how much)
+                var sales = MarketDb.RecentSales(account, 7, 5);
+                if (sales.Count > 0)
+                {
+                    sb.Append("Recent sales (the money is in the wallet above):\n");
+                    foreach (var l in sales)
+                        sb.Append($"  {l.SoldAt:MM-dd HH:mm} UTC #{l.Id} {Line(l)}{(l.Tax > 0 ? $", you got {MarketCurrencies.Format(l.Price - l.Tax.Value, l.Currency)}" : "")}\n");
+                }
                 Say(session, sb.ToString());
             });
         }
@@ -183,7 +195,7 @@ namespace ACE.Server.Command.Handlers
             sb.Append($" in {MarketCurrencies.Name(s.Currency)}:\n");
             if (!s.HasPrices)
             {
-                sb.Append($"  Not enough sales to suggest a price ({s.Sales} found, {MarketPricing.MinSales} needed).\n");
+                sb.Append($"  Not enough sales to suggest a price yet ({s.Sales} found, {MarketPricing.MinSales} needed). /market search <name> shows what others ask.\n");
             }
             else
             {
@@ -277,12 +289,20 @@ namespace ACE.Server.Command.Handlers
                     // In game the player confirms by repeating the price, so a listing can't change under them.
                     var l = MarketDb.GetListing(id);
                     if (l == null || l.State != ListingState.Active) { Tagged(session, "That listing is no longer for sale."); return; }
-                    Tagged(session, $"#{l.Id} {Line(l)} from {l.SellerName}. To buy, type: /market buy {l.Id} {TypedPrice(l.Price)} {MarketCurrencies.Unit(l.Currency).ToLowerInvariant()}");
+                    var wait = MarketService.SecondsUntilBuyable(l);
+                    Tagged(session, $"#{l.Id} {Line(l)} from {l.SellerName}. To confirm, type: /market buy {l.Id} {TypedPrice(l.Price)} {MarketCurrencies.Unit(l.Currency).ToLowerInvariant()}" +
+                        (wait > 0 ? $" (it is brand new: you can buy it in {wait} seconds)" : ""));
                     return;
                 }
                 var r = MarketService.Buy(id, account, charId, name, expected, out var listing, ip, expectedCur);
                 if (r == BuyResult.Failed && listing != null && (listing.Price != expected || listing.Currency != expectedCur))
                     Tagged(session, "The price changed. Check the listing again.");
+                else if (r == BuyResult.NotEnoughMoney && listing != null)
+                {
+                    var free = MarketDb.GetWallet(account).TryGetValue(listing.Currency, out var v) ? v.Free : 0;
+                    Tagged(session, $"That costs {MarketCurrencies.Exact(listing.Price, listing.Currency)} but your market wallet has {MarketCurrencies.Exact(free, listing.Currency)} free. " +
+                        $"/market deposit <amount> {MarketCurrencies.Unit(listing.Currency).ToLowerInvariant()} moves money in from your bank.");
+                }
                 else
                     Tagged(session, MarketService.BuyMessage(r, listing));
             });
@@ -340,7 +360,13 @@ namespace ACE.Server.Command.Handlers
                 if (MarketDb.CancelBySeller(id, account))
                     Tagged(session, $"#{id} is no longer for sale; it is back in your stash.");
                 else
-                    Tagged(session, "That isn't one of your listings for sale.");
+                {
+                    var l = MarketDb.GetListing(id);
+                    if (l == null || l.SellerAccount != account) Tagged(session, "That isn't one of your listings. /market stash shows your numbers.");
+                    else if (l.SoldAt.HasValue) Tagged(session, $"#{id} already sold for {MarketCurrencies.Format(l.Price, l.Currency)}; the money is in your market wallet (/market wallet).");
+                    else if (ListingState.ReturnsToSeller(l.State)) Tagged(session, $"#{id} isn't for sale; it is already in your stash. /market claim {id} takes it back.");
+                    else Tagged(session, $"#{id} isn't for sale right now.");
+                }
             });
         }
 

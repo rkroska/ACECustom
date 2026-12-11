@@ -65,13 +65,15 @@ shows up in escrow moves to stashed (at startup, or at runtime once nobody on th
 Buy (web or game): one DB tx: listing active (FOR UPDATE), buyer wallet free >= price, buyer -= price,
 seller += price - tax, tax += tax, listing sold, journal rows. No character row touched.
 
-Claim (in game, buyer; or seller for expired/cancelled): conditional UPDATE state sold->claiming; load the item biota
-skipping cache; refuse unless its Container is still the escrow guid; create the WorldObject, add to pack, save item
-with callback -> claimed. Failure before the item reaches the pack -> back to sold. If it is in the pack but will
-not save, the claim retries and stays claiming; after 5 tries the copy is taken out of the pack in memory and the
-listing goes back to sold for a buyer's claim or stashed for a seller's take-back (if it can't be taken out, it stays
-claiming for staff). Sweep: claiming -> item container
-== escrow ? sold (only once nobody on the account is online) : claimed; no item row at all -> frozen for staff.
+Claim (in game, buyer; or seller for a stash take-back): conditional UPDATE sold->claiming (buyer) or
+stashed/expired/cancelled->returning (seller); load the item biota skipping cache; refuse unless its Container is still
+the escrow guid; create the WorldObject, add to pack, save item with callback -> claimed (buyer) or returned (seller).
+Failure before the item reaches the pack -> back to where it was. If it is in the pack but will not save, the claim
+retries and stays claiming/returning; after 5 tries the copy is taken out of the pack in memory and the listing goes
+back to sold (buyer) or stashed (seller). If it can't be taken out, or a save reported success but its read-back
+failed (it may have landed), the item stays in the pack and the listing stays claiming/returning for the sweep and
+staff. Sweep: claiming/returning -> item container == escrow ? back to sold/stashed (only once nobody on the account
+is online) : claimed/returned; no item row at all -> frozen for staff.
 
 ## Open
 - Suggested price: comps by same wcid/item type/tier, same currency, 60 days, ranked by set and spell overlap.
