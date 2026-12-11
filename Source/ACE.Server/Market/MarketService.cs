@@ -786,7 +786,9 @@ namespace ACE.Server.Market
                 // in the pack while the listing reopens (and sells again). Keep the item in the pack and the listing in
                 // flight: the logout save or a later sweep sees where the row is and closes or reopens it from there.
                 var maybeSaved = unsure || unreadable;
-                if (attempt >= 5 && maybeSaved)
+                // a save still running (e.g. the one TryCreateInInventoryWithNetworking started) can still commit the item
+                // to the pack, and saves rejected meanwhile report failure: that is not proof the row stayed in escrow
+                if (attempt >= 5 && (maybeSaved || wo.SaveInProgress))
                 {
                     log.Error($"{Tag} claim {listingId}: {wo.Name} (0x{wo.Guid.Full:X8}) could not be confirmed in {p.Name}'s pack after {attempt + 1} tries (database unreadable); left in the pack, listing stays '{to}' for the sweep");
                     NotBusy(p.Guid.Full, busyToken);
@@ -821,7 +823,15 @@ namespace ACE.Server.Market
                         Background("reopen claim", () =>
                         {
                             var reopened = false;
-                            try { reopened = MarketDb.SetState(listingId, to, back); }
+                            try
+                            {
+                                // reopen only once a fresh read shows the row still in escrow: if some save landed after all,
+                                // the listing stays in flight and the sweep closes it as delivered (the row loads on relog)
+                                if (MarketDb.ReadItemContainer(wo.Guid.Full) == EscrowGuid)
+                                    reopened = MarketDb.SetState(listingId, to, back);
+                                else
+                                    log.Warn($"{Tag} claim {listingId}: 0x{wo.Guid.Full:X8} is not in escrow after the give-up; listing left '{to}' for the sweep");
+                            }
                             catch (Exception ex) { log.Error($"{Tag} claim {listingId}: reopen failed: {ex.Message}"); }
                             finally
                             {
