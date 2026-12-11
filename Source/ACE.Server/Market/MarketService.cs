@@ -715,30 +715,36 @@ namespace ACE.Server.Market
                 wo.ChangesDetected = true;
                 if (attempt >= 5)
                 {
-                    // take the copy out of the pack in memory without saving it: the row still says escrow, so once nobody on
-                    // the account is online the sweep hands the listing back to where it was and it can be collected again
-                    var gone = p.TryRemoveFromInventoryWithNetworking(wo.Guid, out _, Player.RemoveFromInventoryAction.ConsumeItem, deferSave: true);
-                    wo.ContainerId = EscrowGuid;
-                    wo.ChangesDetected = false;
-                    log.Error($"{Tag} claim {listingId}: {wo.Name} (0x{wo.Guid.Full:X8}) would not save to {p.Name}'s pack after {attempt + 1} tries; {(gone ? "removed from the pack in memory, listing reopened for collection" : "COULD NOT be removed from the pack in memory, listing stays '" + to + "' for staff")}");
-                    if (!gone)
+                    // save callbacks run off the player's thread: change the live pack on the player's action queue, like the
+                    // stash failure path (if the player logs out first, the logout save decides and the sweep follows the row)
+                    p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
                     {
-                        NotBusy(p.Guid.Full, busyToken);
-                        done($"The market could not save {wo.Name} to your pack. Staff have been told; please don't drop or trade it until they check.");
-                        return;
-                    }
-                    // the copy is out of memory and every save reported failure, so the row still says escrow (a later
-                    // claim re-reads the row: if some save did land after all, it closes the listing as delivered instead)
-                    var back = to == ListingState.Claiming ? ListingState.Sold : ListingState.Stashed;
-                    Background("reopen claim", () =>
-                    {
-                        try { MarketDb.SetState(listingId, to, back); }
-                        finally
+                        // take the copy out of the pack in memory without saving it: the row still says escrow, so once nobody on
+                        // the account is online the sweep hands the listing back to where it was and it can be collected again
+                        var gone = p.TryRemoveFromInventoryWithNetworking(wo.Guid, out _, Player.RemoveFromInventoryAction.ConsumeItem, deferSave: true);
+                        wo.ContainerId = EscrowGuid;
+                        wo.ChangesDetected = false;
+                        log.Error($"{Tag} claim {listingId}: {wo.Name} (0x{wo.Guid.Full:X8}) would not save to {p.Name}'s pack after {attempt + 1} tries; {(gone ? "removed from the pack in memory, listing reopened for collection" : "COULD NOT be removed from the pack in memory, listing stays '" + to + "' for staff")}");
+                        if (!gone)
                         {
                             NotBusy(p.Guid.Full, busyToken);
-                            done($"The market could not save {wo.Name} to your pack. It is still with the market; try /market claim {listingId} again in a minute.");
+                            done($"The market could not save {wo.Name} to your pack. Staff have been told; please don't drop or trade it until they check.");
+                            return;
                         }
-                    });
+                        // the copy is out of memory and every save reported failure, so the row still says escrow (a later
+                        // claim re-reads the row: if some save did land after all, it closes the listing as delivered instead)
+                        var back = to == ListingState.Claiming ? ListingState.Sold : ListingState.Stashed;
+                        Background("reopen claim", () =>
+                        {
+                            try { MarketDb.SetState(listingId, to, back); }
+                            finally
+                            {
+                                NotBusy(p.Guid.Full, busyToken);
+                                done($"The market could not save {wo.Name} to your pack. It is still with the market; try /market claim {listingId} again in a minute.");
+                            }
+                        });
+                        return;
+                    }));
                     return;
                 }
                 var chain = new ActionChain();
