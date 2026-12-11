@@ -34,6 +34,8 @@ namespace ACE.Server.Controllers
     {
         private static readonly ILog sandboxLog = LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
 
+        private static readonly object sandboxStateLock = new();
+
         private sealed class SandboxState
         {
             public ACE.Entity.Models.Biota Biota;
@@ -185,8 +187,8 @@ namespace ACE.Server.Controllers
         /// directive like AttackNonSelf, and one the game has a plain name for.</summary>
         private static bool IsSandboxSpecies(CreatureType c)
         {
-            if (c == CreatureType.Invalid || (int)c <= 0 || (int)c >= 1000)
-                return false;
+            if (c == CreatureType.Invalid || (int)c <= 0 || (int)c >= 990 || c.ToString().StartsWith("Attack", StringComparison.Ordinal))
+                return false;   // 998/999 are the AttackAll / AttackNonSelf targeting directives
             var name = GearEssences.SpeciesName(c);
             return name.Length > 0 && !name.Any(char.IsDigit);
         }
@@ -280,6 +282,7 @@ namespace ACE.Server.Controllers
         private static string SandboxStore(ACE.Entity.Models.Biota biota)
         {
             var now = DateTime.UtcNow;
+            lock (sandboxStateLock)
             if (sandboxStates.Count >= SandboxMaxStates)
             {
                 foreach (var kv in sandboxStates)
@@ -304,12 +307,18 @@ namespace ACE.Server.Controllers
             if (string.IsNullOrEmpty(token) || !sandboxStates.TryGetValue(token, out var state))
                 return null;
             var now = DateTime.UtcNow;
-            if (now - state.UsedAt > SandboxStateIdle)
+            // the refresh and the expiry/eviction removals take the same lock, so a token read here is never removed in the same breath
+            lock (sandboxStateLock)
             {
-                sandboxStates.TryRemove(token, out _);
-                return null;
+                if (!sandboxStates.TryGetValue(token, out state))
+                    return null;
+                if (now - state.UsedAt > SandboxStateIdle)
+                {
+                    sandboxStates.TryRemove(token, out _);
+                    return null;
+                }
+                state.UsedAt = now;
             }
-            state.UsedAt = now;
             return WorldObjectFactory.CreateWorldObject(state.Biota.Clone());
         }
 

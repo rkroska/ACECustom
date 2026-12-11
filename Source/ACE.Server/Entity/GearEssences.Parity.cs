@@ -48,7 +48,9 @@ namespace ACE.Server.Entity
             var lockChanged = LockedKey(before) != LockedKey(after);
             var fb = SandboxFacts(before);
             var fa = SandboxFacts(after);
-            var wg = fb.WeaponGrade != fa.WeaponGrade ? 1 : 0;
+            // Weapon Grade as a direction (-1 down, 0 same, 1 up), so a real rise and a sandbox drop do not look alike
+            static int GradeRank(string g) => string.IsNullOrEmpty(g) ? 0 : ('F' - char.ToUpperInvariant(g[0])) * 3 + (g.EndsWith("-") ? 0 : g.EndsWith("+") ? 2 : 1);
+            var wg = Math.Sign(GradeRank(fa.WeaponGrade) - GradeRank(fb.WeaponGrade));
             return $"+{added} -{removed} ~{(regraded > 0 ? "some" : "0")} lock:{(lockChanged ? 1 : 0)} dmg:{(fb.DamageType != fa.DamageType ? 1 : 0)} slayer:{(fb.Slayer != fa.Slayer ? 1 : 0)}"
                 + $" taint:{(fb.Tainted != fa.Tainted ? 1 : 0)} wgrade:{wg}";
         }
