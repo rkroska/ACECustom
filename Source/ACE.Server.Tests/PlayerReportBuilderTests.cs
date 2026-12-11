@@ -111,7 +111,7 @@ namespace ACE.Server.Tests
             var messages = new List<PlayerReportMessage> { report, chatter, lol };
 
             // room for the report only
-            var kept = PlayerReportBuilder.FitToBudget(messages, PlayerReportBuilder.Cost(report) + 5, out var leftOut);
+            var kept = PlayerReportBuilder.FitToBudget(messages, PlayerReportBuilder.HeadingCost("#general") + PlayerReportBuilder.Cost(report) + 5, out var leftOut);
 
             Assert.AreEqual(2, leftOut);
             CollectionAssert.AreEqual(new[] { report }, kept);
@@ -131,7 +131,8 @@ namespace ACE.Server.Tests
 
             Assert.IsTrue(kept.Contains(quiet), "the quiet channel keeps its message");
             Assert.AreEqual(messages.Count - kept.Count, leftOut);
-            Assert.IsTrue(kept.Sum(PlayerReportBuilder.Cost) <= budget);
+            Assert.IsTrue(kept.Sum(PlayerReportBuilder.Cost) + PlayerReportBuilder.HeadingCost("#general") + PlayerReportBuilder.HeadingCost("#feedback") <= budget);
+            Assert.IsTrue(PlayerReportBuilder.BuildTranscript(PlayerReportBuilder.Number(kept)).Length <= budget, "the transcript itself fits");
 
             // inside the busy channel the newest are the ones kept, in the original order
             var busy = kept.Where(m => m.ChannelId == 1).ToList();
@@ -139,6 +140,37 @@ namespace ACE.Server.Tests
             CollectionAssert.AreEqual(busy.OrderBy(m => m.TimeUtc).ToList(), busy);
             Assert.AreEqual(messages.Where(m => m.ChannelId == 1).Max(m => m.TimeUtc), busy.Last().TimeUtc);
             Assert.IsFalse(busy.Any(m => m.MessageId == 100), "the oldest went first");
+        }
+
+        [TestMethod]
+        public void BuildWithinBudget_CountsTheTranscriptAsSent()
+        {
+            // 800 picture-only posts by a one-letter author: the markers and headings would push a text-only count far over
+            var messages = Enumerable.Range(0, 800).Select(i => Msg((ulong)(1000 + i), 1, "a", "", i % 600, attachment: true)).ToList();
+
+            var (sent, transcript) = PlayerReportBuilder.BuildWithinBudget(messages, 20_000, out var leftOut);
+
+            Assert.IsTrue(transcript.Length <= 20_000, $"transcript is {transcript.Length} characters");
+            Assert.IsTrue(leftOut > 0);
+            Assert.AreEqual(800, sent.Count + leftOut);
+            Assert.AreEqual(PlayerReportBuilder.BuildTranscript(sent), transcript);
+        }
+
+        [TestMethod]
+        public void BuildWithinBudget_SendsEverythingThatFits()
+        {
+            var messages = new List<PlayerReportMessage>
+            {
+                Msg(1, 1, "Ann", "the ledger crashes", 0, replyTo: 99),
+                Msg(2, 2, "Ben", "same", 1, staff: true, inGame: true, attachment: true),
+            };
+
+            var (sent, transcript) = PlayerReportBuilder.BuildWithinBudget(messages, 20_000, out var leftOut);
+
+            Assert.AreEqual(0, leftOut);
+            Assert.AreEqual(2, sent.Count);
+            Assert.IsTrue(transcript.Length <= messages.Sum(PlayerReportBuilder.Cost) + PlayerReportBuilder.HeadingCost("#general") + PlayerReportBuilder.HeadingCost("#feedback"),
+                "the costs are upper bounds of what is written");
         }
 
         // --- what Claude reads ---
@@ -314,14 +346,29 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void NextDue_IsTheMissedSlotOrTomorrow()
+        public void NextDailyRun_FollowsTheSchedulersRules()
         {
             var now = new DateTime(2026, 12, 11, 15, 0, 0, DateTimeKind.Utc);
             var slot = new DateTime(2026, 12, 11, 11, 0, 0, DateTimeKind.Utc);
 
-            Assert.AreEqual(slot, PlayerReportBuilder.NextDueUtc(now, 11, DateTime.MinValue), "never made: due now");
-            Assert.AreEqual(slot, PlayerReportBuilder.NextDueUtc(now, 11, slot.AddMinutes(-1)), "yesterday's doesn't count");
-            Assert.AreEqual(slot.AddDays(1), PlayerReportBuilder.NextDueUtc(now, 11, slot.AddMinutes(4)), "made today: tomorrow");
+            Assert.AreEqual(slot, PlayerReportBuilder.NextDailyRunUtc(now, 11, false, 0, null, 3), "not made yet: due now");
+            Assert.AreEqual(slot.AddDays(1), PlayerReportBuilder.NextDailyRunUtc(now, 11, true, 1, null, 3), "made today: tomorrow");
+            Assert.AreEqual(slot.AddDays(1), PlayerReportBuilder.NextDailyRunUtc(now, 11, false, 3, null, 3), "tries used up: tomorrow");
+            Assert.AreEqual(now.AddMinutes(20), PlayerReportBuilder.NextDailyRunUtc(now, 11, false, 1, now.AddMinutes(20), 3), "waiting to try again");
+            Assert.AreEqual(slot, PlayerReportBuilder.NextDailyRunUtc(now, 11, false, 1, now.AddMinutes(-1), 3), "the wait is over");
+        }
+
+        [TestMethod]
+        public void MovingTheHourKeepsTheSameDay()
+        {
+            // made at 11:05 for the 11:00 slot; the hour moves to 12; at 12:05 the latest slot is still on the same UTC day, so the
+            // scheduler (which asks whether that day has its report) doesn't make a second one
+            var madeFor = PlayerReportBuilder.LastSlotUtc(new DateTime(2026, 12, 11, 11, 5, 0, DateTimeKind.Utc), 11).Date;
+            var laterDay = PlayerReportBuilder.LastSlotUtc(new DateTime(2026, 12, 11, 12, 5, 0, DateTimeKind.Utc), 12).Date;
+
+            Assert.AreEqual(madeFor, laterDay);
+            Assert.AreEqual(new DateTime(2026, 12, 12, 12, 0, 0, DateTimeKind.Utc),
+                PlayerReportBuilder.NextDailyRunUtc(new DateTime(2026, 12, 11, 12, 5, 0, DateTimeKind.Utc), 12, true, 1, null, 3));
         }
 
         // --- reading Claude's streamed answer ---
@@ -379,6 +426,67 @@ namespace ACE.Server.Tests
             Assert.IsTrue(ex.Retryable);
         }
 
+        [TestMethod]
+        public async Task Stream_StopsAtMessageStop()
+        {
+            var sse = string.Join("\n", new[]
+            {
+                @"data: {""type"":""content_block_start"",""index"":0,""content_block"":{""type"":""text"",""text"":""{}""}}",
+                "",
+                @"data: {""type"":""message_stop""}",
+                "",
+                "data: {this is never read",
+                "",
+            });
+
+            var answer = await ReadStream(sse);
+
+            Assert.AreEqual("{}", answer.Text);
+        }
+
+        [TestMethod]
+        public void RetryDelay_NeverCutsTheApisWaitShort()
+        {
+            var limited = new ClaudeApiException("429", 429, retryable: true, retryAfter: TimeSpan.FromSeconds(180));
+            Assert.IsNull(ClaudeApiClient.RetryDelay(limited, 1), "a wait past a minute ends the tries");
+
+            var shortWait = new ClaudeApiException("429", 429, retryable: true, retryAfter: TimeSpan.FromSeconds(20));
+            Assert.AreEqual(TimeSpan.FromSeconds(20), ClaudeApiClient.RetryDelay(shortWait, 1));
+
+            var overloaded = new ClaudeApiException("529", 529, retryable: true);
+            Assert.AreEqual(TimeSpan.FromSeconds(2), ClaudeApiClient.RetryDelay(overloaded, 1));
+            Assert.IsNull(ClaudeApiClient.RetryDelay(overloaded, 3), "three tries at most");
+            Assert.IsNull(ClaudeApiClient.RetryDelay(new ClaudeApiException("401", 401), 1));
+        }
+
+        // --- the API key in the startup log ---
+
+        [TestMethod]
+        public void ConfigLog_RedactsSecretsWhereverTheyAre()
+        {
+            var text = string.Join("\n", new[]
+            {
+                @"  ""Anthropic"": { ""ApiKey"": ""sk-ant-one"" },",
+                @"    ""ApiKey"": ""sk-ant-two"" // the key",
+                @"    ""JwtSecret"": ""0123456789abcdef"",",
+                @"    ""Password"": ""pa""ss"", ""Username"": ""root"",",
+                @"    ""PasswordMinLength"": 8,",
+                @"    ""DiscordToken"": """",",
+            });
+
+            var redacted = ACE.Common.ConfigManager.RedactSecrets(text);
+
+            Assert.IsFalse(redacted.Contains("sk-ant-one"));
+            Assert.IsFalse(redacted.Contains("sk-ant-two"));
+            Assert.IsFalse(redacted.Contains("0123456789abcdef"));
+            Assert.IsFalse(redacted.Contains("pa\\\"ss"));
+            StringAssert.Contains(redacted, @"""ApiKey"": ""******"" },");
+            StringAssert.Contains(redacted, @"""ApiKey"": ""******"" // the key");
+            StringAssert.Contains(redacted, @"""Username"": ""root""");
+            StringAssert.Contains(redacted, @"""PasswordMinLength"": 8");
+            StringAssert.Contains(redacted, @"""DiscordToken"": """"");
+        }
+
         // --- who can see it ---
 
         [TestMethod]
@@ -387,6 +495,20 @@ namespace ACE.Server.Tests
             var page = PortalAccessManager.PageDefinitions.First(p => p.Key == PortalPages.PlayerReports);
             Assert.AreEqual((int)ACE.Entity.Enum.AccessLevel.Admin, page.DefaultMinLevel);
             Assert.AreEqual("/player-reports", page.Route);
+        }
+
+        [TestMethod]
+        public void Page_StaysAdminOnlyWhateverIsStored()
+        {
+            // a lower level stored for the page (an old row, or the database edited by hand) is raised to Admin
+            Assert.AreEqual((int)ACE.Entity.Enum.AccessLevel.Admin, PortalAccessManager.ApplyFloor(PortalPages.PlayerReports, 0));
+            Assert.AreEqual((int)ACE.Entity.Enum.AccessLevel.Admin,
+                PortalAccessManager.ApplyFloor(PortalPages.PlayerReports, (int)ACE.Entity.Enum.AccessLevel.Developer));
+
+            // and Portal Security can't store one
+            Assert.IsFalse(PortalAccessManager.UpdateLevels(
+                new Dictionary<string, int> { [PortalPages.PlayerReports] = (int)ACE.Entity.Enum.AccessLevel.Developer }, out var error));
+            StringAssert.Contains(error, "can't be opened below");
         }
     }
 }

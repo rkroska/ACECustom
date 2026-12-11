@@ -41,19 +41,22 @@ namespace ACE.Server.Managers
         public const int MinChars = 20_000;
         public const int MaxChars = 2_000_000;
         public const int MaxWindowHours = 72;
+        /// <summary>Channels read at most, however many player_reports_channels names (/modifystring can set more).</summary>
         public const int MaxChannels = 20;
 
         /// <summary>At most this many messages are read from one channel or thread.</summary>
         private const int MaxMessagesPerChannel = 5000;
         /// <summary>Open threads read per channel (the busiest Discord forum has far fewer open at once).</summary>
         private const int MaxThreadsPerChannel = 50;
-        /// <summary>People looked up to see whether they are staff; the rest count as players.</summary>
+        /// <summary>People not in the bot's cache looked up one at a time to see whether they are staff; past it they count as players.</summary>
         private const int MaxMemberLookups = 300;
         /// <summary>Room for Claude's answer and, on models that think by default, its thinking.</summary>
         private const int MaxOutputTokens = 32000;
         private const int ReportsListed = 90;
         private const int MaxDailyTries = 3;
         private static readonly TimeSpan DailyRetryWait = TimeSpan.FromMinutes(30);
+        /// <summary>How long the page's view of the daily state may be reused before the database is asked again.</summary>
+        private static readonly TimeSpan DailyStateMaxAge = TimeSpan.FromMinutes(1);
 
         private const string ApiKeyHelp =
             "No Claude API key is set. Put an Anthropic API key in Config.js (\"Anthropic\": { \"ApiKey\": \"...\" }) or in the " +
@@ -65,28 +68,38 @@ namespace ACE.Server.Managers
         private static System.Threading.Timer _scheduleTimer;   // held here so the timer isn't garbage collected
         private static readonly SemaphoreSlim _runGate = new(1, 1);
 
-        // the report being made and how the daily ones went (guarded by _stateLock)
+        // the report being made and the last one finished (guarded by _stateLock)
         private static readonly object _stateLock = new();
         private static DateTime? _runningSinceUtc;
         private static string _runningFor;
         private static string _runningStep;
+        private static long _runsStarted;               // numbers the reports made since the server started (1, 2, 3 ...)
+        private static long _runsFinished;              // the number of the last one that ended
+        private static bool? _lastRunOk;
+        private static long? _lastRunReportId;
         private static string _lastError;
         private static DateTime? _lastErrorUtc;
-        private static DateTime? _lastDailyUtc;          // null = not read from the database yet; DateTime.MinValue = never
-        private static DateTime _failedSlotUtc;          // the daily slot the failures below are for
-        private static int _slotFailures;
-        private static DateTime _retryDailyAfterUtc;
+        private static DailyState _daily;               // the page's view of today's daily report; null = not read yet
 
-        private sealed record ReportSettings(bool Enabled, IReadOnlyList<string> Channels, int HourUtc, int WindowHours, string Model, int MaxChars, int KeepDays);
+        /// <summary>Whether the day's daily report is made, the tries at it, and the last daily report (from the database).</summary>
+        private sealed record DailyState(DateTime Day, bool Done, int Attempts, DateTime? RetryAfterUtc, DateTime? LastDailyUtc, DateTime ReadUtc);
 
-        private static ReportSettings CurrentSettings() => new(
-            ServerConfig.player_reports_enabled.Value,
-            PlayerReportBuilder.ParseChannelList(ServerConfig.player_reports_channels.Value),
-            (int)Math.Clamp(ServerConfig.player_reports_hour_utc.Value, 0, 23),
-            (int)Math.Clamp(ServerConfig.player_reports_window_hours.Value, 1, MaxWindowHours),
-            string.IsNullOrWhiteSpace(ServerConfig.player_reports_model.Value) ? SuggestedModels[0] : ServerConfig.player_reports_model.Value.Trim(),
-            (int)Math.Clamp(ServerConfig.player_reports_max_chars.Value, MinChars, MaxChars),
-            (int)Math.Clamp(ServerConfig.player_reports_keep_days.Value, 0, 3650));
+        private sealed record ReportSettings(bool Enabled, IReadOnlyList<string> Channels, int ConfiguredChannels, int HourUtc, int WindowHours,
+            string Model, int MaxChars, int KeepDays);
+
+        private static ReportSettings CurrentSettings()
+        {
+            var channels = PlayerReportBuilder.ParseChannelList(ServerConfig.player_reports_channels.Value);
+            return new ReportSettings(
+                ServerConfig.player_reports_enabled.Value,
+                channels.Take(MaxChannels).ToList(),
+                channels.Count,
+                (int)Math.Clamp(ServerConfig.player_reports_hour_utc.Value, 0, 23),
+                (int)Math.Clamp(ServerConfig.player_reports_window_hours.Value, 1, MaxWindowHours),
+                string.IsNullOrWhiteSpace(ServerConfig.player_reports_model.Value) ? SuggestedModels[0] : ServerConfig.player_reports_model.Value.Trim(),
+                (int)Math.Clamp(ServerConfig.player_reports_max_chars.Value, MinChars, MaxChars),
+                (int)Math.Clamp(ServerConfig.player_reports_keep_days.Value, 0, 3650));
+        }
 
         /// <summary>DiscordChatManager.Initialize calls this once with the server's bot. Starts the daily check.</summary>
         public static void Attach(DiscordSocketClient client)
@@ -201,6 +214,31 @@ namespace ACE.Server.Managers
             return ids;
         }
 
+        /// <summary>
+        /// The Discord channels the server mirrors in-game chat to (Config.js Chat: General, Trade, LFG, Roleplay and the society
+        /// channels). Only there is one of the bot's own "Name : text" posts in-game chat: the bot posts that form elsewhere too
+        /// (the admin audit channel, exports, performance alerts).
+        /// </summary>
+        private static HashSet<ulong> ChatMirrorChannelIds()
+        {
+            var ids = new HashSet<ulong>();
+            var chat = ConfigManager.Config?.Chat;
+            if (chat == null)
+                return ids;
+
+            foreach (var id in new[]
+                     {
+                         chat.GeneralChannelId, chat.TradeChannelId, chat.LFGChannelId, chat.RoleplayChannelId,
+                         chat.SocietyCelHanChannelId, chat.SocietyEldrytchWebChannelId, chat.SocietyRadiantBloodChannelId,
+                     })
+            {
+                if (id > 0)
+                    ids.Add((ulong)id);
+            }
+
+            return ids;
+        }
+
         // ---------------------------------------------------------------------------------------------------------------
         // The page
         // ---------------------------------------------------------------------------------------------------------------
@@ -235,18 +273,33 @@ namespace ACE.Server.Managers
                 status.RunningSinceUtc = _runningSinceUtc;
                 status.RunningFor = _runningFor;
                 status.RunningStep = _runningStep;
+                status.RunsStarted = _runsStarted;
+                status.RunsFinished = _runsFinished;
+                status.LastRunOk = _lastRunOk;
+                status.LastRunReportId = _lastRunReportId;
                 status.LastError = _lastError;
                 status.LastErrorUtc = _lastErrorUtc;
             }
 
-            var lastDaily = LastDailyUtc();
-            if (lastDaily != null && lastDaily.Value != DateTime.MinValue)
-                status.LastDailyUtc = lastDaily;
-            if (settings.Enabled && lastDaily != null)
-                status.NextRunUtc = PlayerReportBuilder.NextDueUtc(DateTime.UtcNow, settings.HourUtc, lastDaily.Value);
+            // when the daily report can next run, by the scheduler's own rules (a day already made, tries used up, a retry wait)
+            var now = DateTime.UtcNow;
+            var daily = DailyStateForPage(PlayerReportBuilder.LastSlotUtc(now, settings.HourUtc).Date);
+            if (daily != null)
+            {
+                status.LastDailyUtc = daily.LastDailyUtc;
+                status.DailyTriesToday = daily.Attempts;
+                if (settings.Enabled)
+                    status.NextRunUtc = PlayerReportBuilder.NextDailyRunUtc(now, settings.HourUtc, daily.Done, daily.Attempts, daily.RetryAfterUtc, MaxDailyTries);
+            }
+            else
+            {
+                status.Problems.Add("The report history couldn't be read from the database. Check the server log.");
+            }
 
             if (!status.ApiKeySet)
                 status.Problems.Add(ApiKeyHelp);
+            if (settings.ConfiguredChannels > MaxChannels)
+                status.Problems.Add($"player_reports_channels names {settings.ConfiguredChannels} channels; only the first {MaxChannels} are read. Pick fewer under Settings.");
 
             var guild = TryGetGuild();
             if (guild == null)
@@ -321,12 +374,19 @@ namespace ACE.Server.Managers
             if (errors.Count > 0)
                 throw new PlayerReportsException(string.Join(" ", errors));
 
-            var set = ServerConfig.SetValue(nameof(ServerConfig.player_reports_enabled), dto.Enabled)
+            // inside the property save lock, so a reload that read the database before this can't put an old value back
+            var set = false;
+            var changed = ServerConfig.TryChange(() =>
+            {
+                set = ServerConfig.SetValue(nameof(ServerConfig.player_reports_enabled), dto.Enabled)
                       & ServerConfig.SetValue(nameof(ServerConfig.player_reports_channels), string.Join(",", channels))
                       & ServerConfig.SetValue(nameof(ServerConfig.player_reports_hour_utc), (long)dto.HourUtc)
                       & ServerConfig.SetValue(nameof(ServerConfig.player_reports_window_hours), (long)dto.WindowHours)
                       & ServerConfig.SetValue(nameof(ServerConfig.player_reports_model), model)
                       & ServerConfig.SetValue(nameof(ServerConfig.player_reports_max_chars), (long)dto.MaxChars);
+            });
+            if (!changed)
+                throw new PlayerReportsException("The server is busy saving settings right now. Nothing was changed; try again in a moment.");
             if (!set)
                 throw new PlayerReportsException("The server refused one of the settings. Check the server log.");
 
@@ -338,19 +398,17 @@ namespace ACE.Server.Managers
             if (!saved)
                 log.Warn("[PlayerReports] Settings changed, but writing them to the database couldn't be confirmed yet; the next property pass writes any that are left.");
 
-            lock (_stateLock)
-            {
-                // new settings deserve a fresh try at today's report
-                _slotFailures = 0;
-                _retryDailyAfterUtc = DateTime.MinValue;
-            }
-
             log.Info($"[PlayerReports] {accountName} changed the settings: daily report {(dto.Enabled ? "on" : "off")} at {dto.HourUtc:00}:00 UTC, " +
-                     $"{dto.WindowHours} hours of messages from {string.Join(", ", channels)}, model {model}, at most {dto.MaxChars} characters.");
-            return GetStatus();
+                     $"{dto.WindowHours} hours of messages from {string.Join(", ", channels)}, model {model}, at most {dto.MaxChars} characters" +
+                     (saved ? "." : " (database write not confirmed yet)."));
+
+            var status = GetStatus();
+            status.SettingsSavePending = !saved;
+            return status;
         }
 
-        /// <summary>Run now: starts a report in the background. The page follows it through the status.</summary>
+        /// <summary>Run now: starts a report in the background. The answer carries its number (StartedRun): the page follows it
+        /// until RunsFinished reaches that number, even when it ends before the answer arrives.</summary>
         public static PlayerReportsStatusDto Start(string accountName)
         {
             if (TryGetGuild() == null)
@@ -360,10 +418,10 @@ namespace ACE.Server.Managers
             if (!_runGate.Wait(0))
                 throw new PlayerReportsException("A report is being made right now. It shows up here when it's done.", busy: true);
 
+            var runNumber = MarkRunning(accountName);
             try
             {
-                MarkRunning(accountName);
-                _ = Task.Run(() => RunHeldAsync(TriggerManual, accountName, default));
+                _ = Task.Run(() => RunHeldAsync(TriggerManual, accountName, null, runNumber));
             }
             catch
             {
@@ -372,40 +430,57 @@ namespace ACE.Server.Managers
                 throw;
             }
 
-            return GetStatus();
+            var status = GetStatus();
+            status.StartedRun = runNumber;
+            return status;
         }
 
         // ---------------------------------------------------------------------------------------------------------------
         // The daily report
         // ---------------------------------------------------------------------------------------------------------------
 
-        /// <summary>When the last daily report was made (DateTime.MinValue = never); null when the database couldn't say.</summary>
-        private static DateTime? LastDailyUtc()
+        /// <summary>Reads <paramref name="day"/>'s daily state from the database, and keeps it for the page.</summary>
+        private static DailyState ReadDailyState(DateTime day)
+        {
+            var (done, attempts, retryAfter) = PlayerReportStore.DailyState(day);
+            var last = PlayerReportStore.LastCreatedUtc(TriggerDaily);
+            var state = new DailyState(day.Date, done, attempts, retryAfter, last, DateTime.UtcNow);
+            lock (_stateLock)
+                _daily = state;
+            return state;
+        }
+
+        /// <summary>The page's view of <paramref name="day"/>'s daily state: kept for up to a minute; null when the database can't say.</summary>
+        private static DailyState DailyStateForPage(DateTime day)
         {
             lock (_stateLock)
             {
-                if (_lastDailyUtc != null)
-                    return _lastDailyUtc;
+                if (_daily != null && _daily.Day == day.Date && DateTime.UtcNow - _daily.ReadUtc < DailyStateMaxAge)
+                    return _daily;
             }
 
             try
             {
-                var last = PlayerReportStore.LastCreatedUtc(TriggerDaily) ?? DateTime.MinValue;
-                lock (_stateLock)
-                {
-                    _lastDailyUtc ??= last;
-                    return _lastDailyUtc;
-                }
+                return ReadDailyState(day);
             }
             catch (Exception ex)
             {
-                log.Warn($"[PlayerReports] Couldn't read when the last daily report was made: {ex.GetBaseException().Message}");
+                log.Warn($"[PlayerReports] Couldn't read the daily report state: {ex.GetBaseException().Message}");
                 return null;
             }
         }
 
-        /// <summary>Every 5 minutes: makes the daily report once its time has come, at most once per day, trying again after 30
-        /// minutes when it failed (three tries a day).</summary>
+        private static void ForgetDailyState()
+        {
+            lock (_stateLock)
+                _daily = null;
+        }
+
+        /// <summary>
+        /// Every 5 minutes: makes the day's daily report once its time has come. Decided after taking the run gate, from the
+        /// database, so a report that just finished (or one made before a restart) is seen: the day's report is made once, a failed
+        /// try waits 30 minutes, and a day is given up after three tries (the tries are stored, so a restart doesn't reset them).
+        /// </summary>
         private static void CheckSchedule()
         {
             try
@@ -414,49 +489,56 @@ namespace ACE.Server.Managers
                 if (!settings.Enabled || ApiKey(out _) == null || TryGetGuild() == null)
                     return;
 
-                var lastDaily = LastDailyUtc();
-                if (lastDaily == null)
-                    return;   // the database couldn't say: never risk a second report for the same day
-
-                var now = DateTime.UtcNow;
-                var slot = PlayerReportBuilder.LastSlotUtc(now, settings.HourUtc);
-                if (lastDaily.Value >= slot)
-                    return;
-
-                lock (_stateLock)
-                {
-                    if (_failedSlotUtc == slot && (_slotFailures >= MaxDailyTries || now < _retryDailyAfterUtc))
-                        return;
-                }
-
                 if (!_runGate.Wait(0))
                     return;   // a report is being made right now
 
+                var started = false;
                 try
                 {
-                    MarkRunning("the daily report");
-                    _ = Task.Run(() => RunHeldAsync(TriggerDaily, null, slot));
+                    var now = DateTime.UtcNow;
+                    var day = PlayerReportBuilder.LastSlotUtc(now, settings.HourUtc).Date;
+                    var state = ReadDailyState(day);
+                    var next = PlayerReportBuilder.NextDailyRunUtc(now, settings.HourUtc, state.Done, state.Attempts, state.RetryAfterUtc, MaxDailyTries);
+                    if (next > now)
+                        return;
+
+                    // counted before it runs: a try that never finishes (a crash, a restart) still uses one of the day's tries
+                    PlayerReportStore.RecordDailyAttempt(day, now + DailyRetryWait);
+                    ForgetDailyState();
+
+                    var runNumber = MarkRunning("the daily report");
+                    try
+                    {
+                        _ = Task.Run(() => RunHeldAsync(TriggerDaily, null, day, runNumber));
+                        started = true;
+                    }
+                    catch
+                    {
+                        ClearRunning();
+                        throw;
+                    }
                 }
-                catch
+                finally
                 {
-                    ClearRunning();
-                    _runGate.Release();
-                    throw;
+                    if (!started)
+                        _runGate.Release();
                 }
             }
             catch (Exception ex)
             {
-                log.Warn($"[PlayerReports] Checking whether the daily report is due failed: {ex.Message}");
+                log.Warn($"[PlayerReports] Checking whether the daily report is due failed: {ex.GetBaseException().Message}");
             }
         }
 
-        private static void MarkRunning(string runningFor)
+        /// <summary>Marks a report as being made and returns its number.</summary>
+        private static long MarkRunning(string runningFor)
         {
             lock (_stateLock)
             {
                 _runningSinceUtc = DateTime.UtcNow;
                 _runningFor = runningFor;
                 _runningStep = "Starting";
+                return ++_runsStarted;
             }
         }
 
@@ -477,7 +559,8 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>Makes and saves one report. The caller holds _runGate; this releases it.</summary>
-        private static async Task RunHeldAsync(string trigger, string requestedBy, DateTime slotUtc)
+        /// <param name="dailyDay">The UTC day a daily report is for; null for Run now.</param>
+        private static async Task RunHeldAsync(string trigger, string requestedBy, DateTime? dailyDay, long runNumber)
         {
             var stopwatch = Stopwatch.StartNew();
             try
@@ -489,7 +572,7 @@ namespace ACE.Server.Managers
                 var keepDays = CurrentSettings().KeepDays;
                 var id = await Task.Run(() =>
                 {
-                    var newId = PlayerReportStore.Save(report);
+                    var newId = PlayerReportStore.Save(report, dailyDay);
                     try
                     {
                         var pruned = PlayerReportStore.Prune(keepDays);
@@ -506,13 +589,10 @@ namespace ACE.Server.Managers
 
                 lock (_stateLock)
                 {
+                    _lastRunOk = true;
+                    _lastRunReportId = id;
                     _lastError = null;
                     _lastErrorUtc = null;
-                    if (trigger == TriggerDaily)
-                    {
-                        _lastDailyUtc = report.CreatedUtc;
-                        _slotFailures = 0;
-                    }
                 }
 
                 log.Info($"[PlayerReports] Report {id} ({trigger}{(requestedBy == null ? "" : ", " + requestedBy)}): {report.Items.Count} action item(s) " +
@@ -531,23 +611,29 @@ namespace ACE.Server.Managers
 
                 lock (_stateLock)
                 {
+                    _lastRunOk = false;
+                    _lastRunReportId = null;
                     _lastError = message;
                     _lastErrorUtc = DateTime.UtcNow;
-                    if (trigger == TriggerDaily)
-                    {
-                        if (_failedSlotUtc != slotUtc)
-                        {
-                            _failedSlotUtc = slotUtc;
-                            _slotFailures = 0;
-                        }
+                }
 
-                        _slotFailures++;
-                        _retryDailyAfterUtc = DateTime.UtcNow + DailyRetryWait;
+                if (dailyDay is DateTime day)
+                {
+                    try
+                    {
+                        PlayerReportStore.RecordDailyFailure(day, message, DateTime.UtcNow + DailyRetryWait);
+                    }
+                    catch (Exception storeEx)
+                    {
+                        log.Warn($"[PlayerReports] Couldn't record the failed daily report: {storeEx.GetBaseException().Message}");
                     }
                 }
             }
             finally
             {
+                lock (_stateLock)
+                    _runsFinished = runNumber;
+                ForgetDailyState();
                 ClearRunning();
                 _runGate.Release();
             }
@@ -558,7 +644,7 @@ namespace ACE.Server.Managers
         // ---------------------------------------------------------------------------------------------------------------
 
         /// <summary>A message read from Discord, before it is cleaned: where it is and what it is.</summary>
-        private sealed record RawMessage(IMessage Message, ulong ChannelId, string Place, PlayerReportChannelDto Channel);
+        private sealed record RawMessage(IMessage Message, ulong ChannelId, bool ChatMirror, string Place, PlayerReportChannelDto Channel);
 
         private static async Task<PlayerReportDto> MakeReportAsync(string trigger, string requestedBy)
         {
@@ -581,13 +667,19 @@ namespace ACE.Server.Managers
             var (channels, missing) = ResolveChannels(guild, settings.Channels);
             foreach (var entry in missing)
                 report.Notes.Add($"No channel matches \"{entry}\" (Settings), so it wasn't read.");
+            if (settings.ConfiguredChannels > MaxChannels)
+                report.Notes.Add($"Only the first {MaxChannels} of the {settings.ConfiguredChannels} channels in Settings were read.");
             if (channels.Count == 0)
                 throw new PlayerReportsException("None of the report's channels were found in the Discord server. Pick them under Settings.");
 
-            // 1. read the messages
+            // 1. read the messages (only those inside the window: anything posted while reading belongs to the next report)
             var raw = new List<RawMessage>();
             var since = new DateTimeOffset(start);
+            var until = new DateTimeOffset(end);
+            var chatMirrors = ChatMirrorChannelIds();
             var readable = 0;
+            var sourcesRead = 0;
+            string firstReadError = null;
             foreach (var channel in channels)
             {
                 var info = new PlayerReportChannelDto { Id = channel.Id.ToString(CultureInfo.InvariantCulture), Name = "#" + channel.Name };
@@ -599,17 +691,18 @@ namespace ACE.Server.Managers
                 }
 
                 readable++;
-
                 SetStep($"Reading #{channel.Name}");
                 if (channel is SocketTextChannel text)
                 {
                     try
                     {
-                        foreach (var message in await ReadSinceAsync(text, since).ConfigureAwait(false))
-                            raw.Add(new RawMessage(message, channel.Id, info.Name, info));
+                        foreach (var message in await ReadWindowAsync(text, since, until).ConfigureAwait(false))
+                            raw.Add(new RawMessage(message, channel.Id, chatMirrors.Contains(channel.Id), info.Name, info));
+                        sourcesRead++;
                     }
                     catch (HttpException ex)
                     {
+                        firstReadError ??= ex.Message;
                         report.Notes.Add($"#{channel.Name} couldn't be read ({ex.Message}).");
                     }
                 }
@@ -623,9 +716,14 @@ namespace ACE.Server.Managers
                         SocketTextChannel textChannel => await textChannel.GetActiveThreadsAsync().ConfigureAwait(false),
                         _ => Array.Empty<RestThreadChannel>(),
                     };
+
+                    // a forum has no messages of its own: listing its posts is reading it (an empty forum is a successful read)
+                    if (channel is SocketForumChannel)
+                        sourcesRead++;
                 }
                 catch (HttpException ex)
                 {
+                    firstReadError ??= ex.Message;
                     report.Notes.Add($"The open threads in #{channel.Name} couldn't be listed ({ex.Message}), so only the channel itself was read.");
                     threads = Array.Empty<RestThreadChannel>();
                 }
@@ -636,16 +734,18 @@ namespace ACE.Server.Managers
                     try
                     {
                         var place = $"#{channel.Name} > {thread.Name}";
-                        var messages = await ReadSinceAsync(thread, since).ConfigureAwait(false);
+                        var messages = await ReadWindowAsync(thread, since, until).ConfigureAwait(false);
+                        sourcesRead++;
                         if (messages.Count == 0)
                             continue;
 
                         info.Threads++;
                         foreach (var message in messages)
-                            raw.Add(new RawMessage(message, thread.Id, place, info));
+                            raw.Add(new RawMessage(message, thread.Id, false, place, info));
                     }
-                    catch (HttpException)
+                    catch (HttpException ex)
                     {
+                        firstReadError ??= ex.Message;
                         unreadable++;
                     }
                 }
@@ -656,6 +756,8 @@ namespace ACE.Server.Managers
 
             if (readable == 0)
                 throw new PlayerReportsException("The bot can't read any of the report's channels. In Discord, give its role View Channel and Read Message History there.");
+            if (sourcesRead == 0)
+                throw new PlayerReportsException($"Discord didn't return any of the report's channels ({firstReadError ?? "no answer"}). Nothing was saved; try again later.");
 
             // 2. who wrote what: in-game chat by player name, staff marked, names for the mentions
             SetStep("Looking up who wrote what");
@@ -666,7 +768,7 @@ namespace ACE.Server.Managers
             {
                 var author = item.Message.Author;
                 if (author != null && !names.ContainsKey(author.Id))
-                    names[author.Id] = members.TryGetValue(author.Id, out var member) ? member.Name : DisplayName(author);
+                    names[author.Id] = members.TryGetValue(author.Id, out var member) && member.Name != null ? member.Name : DisplayName(author);
             }
 
             string UserName(ulong id) => names.TryGetValue(id, out var name) ? name : guild.GetUser(id) is { } user ? DisplayName(user) : null;
@@ -691,8 +793,8 @@ namespace ACE.Server.Managers
                 return report;
             }
 
-            // 3. what Claude reads
-            var sent = PlayerReportBuilder.Number(PlayerReportBuilder.FitToBudget(all, settings.MaxChars, out var leftOut));
+            // 3. what Claude reads: the transcript itself is kept under the size limit
+            var (sent, transcript) = PlayerReportBuilder.BuildWithinBudget(all, settings.MaxChars, out var leftOut);
             report.MessagesSent = sent.Count;
             report.MessagesLeftOut = leftOut;
             var channelOf = raw.GroupBy(r => r.ChannelId).ToDictionary(g => g.Key, g => g.First().Channel);
@@ -705,9 +807,11 @@ namespace ACE.Server.Managers
             if (leftOut > 0)
                 report.Notes.Add($"{leftOut.ToString("N0", CultureInfo.InvariantCulture)} of {all.Count.ToString("N0", CultureInfo.InvariantCulture)} messages " +
                                  "(very short ones, then ones with no sign of a problem, then the oldest) were left out to stay under the size limit in Settings.");
+            if (sent.Count == 0)
+                throw new PlayerReportsException("None of the messages fit under the size limit in Settings. Raise it and try again.");
 
             var places = report.Channels.Where(c => c.MessagesSent > 0).Select(c => c.Name).ToList();
-            var prompt = PlayerReportBuilder.BuildUserPrompt(PlayerReportBuilder.BuildTranscript(sent), start, end, places, leftOut);
+            var prompt = PlayerReportBuilder.BuildUserPrompt(transcript, start, end, places, leftOut);
 
             // 4. Claude writes and ranks the action items
             SetStep($"Claude ({settings.Model}) is reading {sent.Count.ToString("N0", CultureInfo.InvariantCulture)} messages");
@@ -754,9 +858,9 @@ namespace ACE.Server.Managers
             return report;
         }
 
-        /// <summary>The messages of a channel or thread sent at or after <paramref name="since"/>, newest first (at most
-        /// MaxMessagesPerChannel). Discord pages them newest first, so reading stops at the first older one.</summary>
-        private static async Task<List<IMessage>> ReadSinceAsync(IMessageChannel channel, DateTimeOffset since)
+        /// <summary>The messages of a channel or thread sent from <paramref name="since"/> to <paramref name="until"/> (at most
+        /// MaxMessagesPerChannel). Discord pages them newest first, so reading stops at the first one before the window.</summary>
+        private static async Task<List<IMessage>> ReadWindowAsync(IMessageChannel channel, DateTimeOffset since, DateTimeOffset until)
         {
             var list = new List<IMessage>();
             await foreach (var page in channel.GetMessagesAsync(MaxMessagesPerChannel, CacheMode.AllowDownload).ConfigureAwait(false))
@@ -770,7 +874,8 @@ namespace ACE.Server.Managers
                         continue;
                     }
 
-                    list.Add(message);
+                    if (message.Timestamp <= until)
+                        list.Add(message);
                 }
 
                 if (reachedOlder)
@@ -780,11 +885,13 @@ namespace ACE.Server.Managers
             return list;
         }
 
+        /// <summary>Whether someone is staff, and their server nickname (null when they couldn't be read).</summary>
         private sealed record MemberFacts(bool Staff, string Name);
 
         /// <summary>
-        /// Whether each person who wrote is staff, and their server nickname. From the bot's cache when it holds them, otherwise one
-        /// REST lookup each (reading one member doesn't need the Server Members intent), at most MaxMemberLookups people.
+        /// Whether each person who wrote is staff, and their server nickname: the server owner always is; everyone in the bot's
+        /// cache is checked from it; people not in the cache are read one at a time (reading one member doesn't need the Server
+        /// Members intent), at most MaxMemberLookups of them, and the rest count as players.
         /// </summary>
         private static async Task<Dictionary<ulong, MemberFacts>> LookUpMembersAsync(SocketGuild guild, IReadOnlyList<RawMessage> raw)
         {
@@ -794,14 +901,15 @@ namespace ACE.Server.Managers
                 .Where(a => a != null && !a.IsBot && !a.IsWebhook)
                 .Select(a => a.Id)
                 .Distinct()
-                .Take(MaxMemberLookups)
                 .ToList();
 
+            var lookups = 0;
             foreach (var id in people)
             {
                 IGuildUser member = guild.GetUser(id);
-                if (member == null)
+                if (member == null && lookups < MaxMemberLookups)
                 {
+                    lookups++;
                     try
                     {
                         member = await _client.Rest.GetGuildUserAsync(guild.Id, id).ConfigureAwait(false);
@@ -812,11 +920,11 @@ namespace ACE.Server.Managers
                     }
                 }
 
-                if (member == null)
-                    continue;   // left the server, or couldn't be read: a player
+                var staff = id == guild.OwnerId || (member != null && member.RoleIds.Any(staffRoles.Contains));
+                if (member == null && !staff)
+                    continue;   // left the server, or not read: a player
 
-                var staff = id == guild.OwnerId || member.RoleIds.Any(staffRoles.Contains);
-                result[id] = new MemberFacts(staff, member.Nickname ?? member.GlobalName ?? member.Username);
+                result[id] = new MemberFacts(staff, member == null ? null : member.Nickname ?? member.GlobalName ?? member.Username);
             }
 
             return result;
@@ -825,7 +933,7 @@ namespace ACE.Server.Managers
         private static string DisplayName(IUser user) => (user as IGuildUser)?.Nickname ?? user.GlobalName ?? user.Username;
 
         /// <summary>One message as the report reads it; null for messages that aren't a person speaking (system messages, other
-        /// bots, webhooks, and the bot's own posts other than its mirror of in-game chat).</summary>
+        /// bots, webhooks, and the bot's own posts other than its mirror of in-game chat in a chat mirror channel).</summary>
         private static PlayerReportMessage ToReportMessage(RawMessage item, ulong guildId, ulong botId, IReadOnlyDictionary<ulong, MemberFacts> members,
             IReadOnlyDictionary<ulong, string> names, Func<ulong, string> userName, Func<ulong, string> roleName, Func<ulong, string> channelName)
         {
@@ -849,8 +957,9 @@ namespace ACE.Server.Managers
 
             if (author.IsBot || author.IsWebhook || m.Source != MessageSource.User)
             {
-                // the only bot posts that count are the bot's own mirror of in-game chat
-                if (author.Id != botId || !PlayerReportBuilder.TryParseRelayLine(content, out var player, out var said))
+                // the only bot posts that count: the bot's own mirror of in-game chat (TurbineChatHandler), which it posts only in
+                // the chat mirror channels; the name and text are read from its "Name : text" form
+                if (author.Id != botId || !item.ChatMirror || !PlayerReportBuilder.TryParseRelayLine(content, out var player, out var said))
                     return null;
 
                 message.InGame = true;

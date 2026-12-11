@@ -389,6 +389,8 @@ export default function PlayerReports() {
   const [reports, setReports] = useState<PlayerReportListItem[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [report, setReport] = useState<PlayerReport | null>(null)
+  /** Bumped by Refresh so the chosen report is fetched again even when the choice didn't change. */
+  const [reportReload, setReportReload] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [reportError, setReportError] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
@@ -398,6 +400,8 @@ export default function PlayerReports() {
   const [form, setForm] = useState<PlayerReportSettings | null>(null)
   const [savedForm, setSavedForm] = useState<PlayerReportSettings | null>(null)
   const [toast, setToast] = useState<{ message: string; variant: AdminToastVariant } | null>(null)
+  /** The report Run now started (its number), followed until the server says it ended. */
+  const [waitingForRun, setWaitingForRun] = useState<number | null>(null)
   const wasRunning = useRef(false)
   const dismissToast = useCallback(() => setToast(null), [])
 
@@ -420,11 +424,16 @@ export default function PlayerReports() {
     }
   }, [])
 
-  const loadReports = useCallback(async (selectNewest: boolean) => {
+  /** Reloads the list. select: show that report (when it's listed); otherwise keep the current choice, or the newest. */
+  const loadReports = useCallback(async (select: number | null) => {
     try {
       const list = (await api.get<PlayerReportListItem[]>(API)) ?? []
       setReports(list)
-      setSelectedId((current) => (selectNewest || current === null || !list.some((r) => r.id === current) ? list[0]?.id ?? null : current))
+      setSelectedId((current) => {
+        if (select !== null && list.some((r) => r.id === select)) return select
+        if (current !== null && list.some((r) => r.id === current)) return current
+        return list[0]?.id ?? null
+      })
     } catch (err) {
       setError(errorText(err, 'Failed to load the reports.'))
     }
@@ -437,7 +446,8 @@ export default function PlayerReports() {
       resetForm(data)
       wasRunning.current = data.running
     }
-    await loadReports(false)
+    await loadReports(null)
+    setReportReload((n) => n + 1)
     setIsLoading(false)
   }, [loadStatus, loadReports, resetForm])
 
@@ -445,7 +455,7 @@ export default function PlayerReports() {
     void refresh()
   }, [refresh])
 
-  // the chosen report
+  // the chosen report (again after Refresh, even when the choice is the same)
   useEffect(() => {
     if (selectedId === null) {
       setReport(null)
@@ -467,37 +477,50 @@ export default function PlayerReports() {
     return () => {
       cancelled = true
     }
-  }, [selectedId])
+  }, [selectedId, reportReload])
 
-  // while a report is being made, follow it; when it ends, show the new one (or say why it failed)
+  // while a report is being made (or Run now's report hasn't been seen to end), ask every 3 seconds: a failed request
+  // doesn't stop the asking
+  const polling = (status?.running ?? false) || waitingForRun !== null
   useEffect(() => {
-    if (!status?.running) return
-    const timer = window.setTimeout(() => {
+    if (!polling) return
+    const timer = window.setInterval(() => {
       void loadStatus()
     }, 3000)
-    return () => window.clearTimeout(timer)
-  }, [status, loadStatus])
+    return () => window.clearInterval(timer)
+  }, [polling, loadStatus])
 
+  // when a report ends: show the new one, or say why it failed
   useEffect(() => {
     if (!status) return
-    if (wasRunning.current && !status.running) {
-      if (status.lastError && (minutesSince(status.lastErrorUtc) ?? 99) < 5) {
-        setToast({ message: `The report failed: ${status.lastError}`, variant: 'error' })
-      } else {
-        setToast({ message: 'The new report is ready.', variant: 'success' })
-        void loadReports(true)
+    if (waitingForRun !== null) {
+      if (status.runsFinished >= waitingForRun) {
+        setWaitingForRun(null)
+        if (status.lastRunOk) {
+          setToast({ message: 'The new report is ready.', variant: 'success' })
+          void loadReports(status.lastRunReportId)
+        } else {
+          setToast({ message: `The report failed: ${status.lastError ?? 'see the server log'}`, variant: 'error' })
+        }
+      } else if (!status.running && status.runsStarted < waitingForRun) {
+        setWaitingForRun(null)
+        setToast({ message: 'The server restarted before the report finished. Press Run now to try again.', variant: 'warning' })
       }
+    } else if (wasRunning.current && !status.running && status.lastRunOk) {
+      // a daily report ended while the page was open
+      void loadReports(null)
     }
     wasRunning.current = status.running
-  }, [status, loadReports])
+  }, [status, waitingForRun, loadReports])
 
   const runNow = async () => {
     setIsStarting(true)
     try {
       const data = await api.post<PlayerReportsStatus>(`${API}/run`)
       if (data) {
-        setStatus(data)
         wasRunning.current = data.running
+        if (typeof data.startedRun === 'number') setWaitingForRun(data.startedRun)
+        setStatus(data)
       }
     } catch (err) {
       setToast({ message: errorText(err, 'The report could not be started.'), variant: 'error' })
@@ -515,7 +538,14 @@ export default function PlayerReports() {
         setStatus(data)
         resetForm(data)
       }
-      setToast({ message: 'Settings saved.', variant: 'success' })
+      if (data?.settingsSavePending) {
+        setToast({
+          message: "Settings applied, but saving them to the database isn't confirmed yet. The server keeps trying every few minutes.",
+          variant: 'warning',
+        })
+      } else {
+        setToast({ message: 'Settings saved.', variant: 'success' })
+      }
     } catch (err) {
       setToast({ message: errorText(err, 'The settings could not be saved.'), variant: 'error' })
     } finally {
@@ -536,7 +566,7 @@ export default function PlayerReports() {
   const hours = useMemo(() => Array.from({ length: 24 }, (_, h) => h), [])
   const running = status?.running ?? false
   const runningMinutes = minutesSince(status?.runningSinceUtc)
-  const canRun = !!status && status.connected && status.apiKeySet && !running
+  const canRun = !!status && status.connected && status.apiKeySet && !running && waitingForRun === null
 
   return (
     <div className="p-6 space-y-6 max-w-6xl">
@@ -545,7 +575,7 @@ export default function PlayerReports() {
           <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} /> Refresh
         </button>
         <button type="button" onClick={() => void runNow()} disabled={!canRun || isStarting} className={blueButton}>
-          {running || isStarting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />} Run now
+          {running || isStarting || waitingForRun !== null ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />} Run now
         </button>
       </PageHeader>
 
@@ -609,6 +639,7 @@ export default function PlayerReports() {
         actions={
           reports.length > 0 && (
             <select
+              aria-label="Report to show"
               value={selectedId ?? ''}
               onChange={(e) => setSelectedId(Number(e.target.value))}
               className="px-3 py-1.5 text-sm rounded-lg bg-neutral-950 border border-neutral-800 text-neutral-100 focus:outline-none focus:border-blue-500/60"
@@ -630,7 +661,13 @@ export default function PlayerReports() {
             No reports yet. Press Run now for the first one, or turn on the daily report under Settings.
           </p>
         )}
-        {!reportError && report && <ReportView key={report.id} report={report} />}
+        {!reportError && selectedId !== null && (report?.id === selectedId ? (
+          <ReportView key={report.id} report={report} />
+        ) : (
+          <p className="inline-flex items-center gap-2 text-sm text-neutral-400">
+            <Loader2 className="w-4 h-4 animate-spin" /> Loading the report...
+          </p>
+        ))}
       </Card>
 
       <Card
@@ -664,8 +701,11 @@ export default function PlayerReports() {
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
-                <label className="block text-[10px] font-bold text-neutral-500 uppercase tracking-wider mb-1.5">Time of day</label>
+                <label htmlFor="player-reports-hour" className="block text-[10px] font-bold text-neutral-500 uppercase tracking-wider mb-1.5">
+                  Time of day
+                </label>
                 <select
+                  id="player-reports-hour"
                   value={form.hourUtc}
                   onChange={(e) => setForm({ ...form, hourUtc: Number(e.target.value) })}
                   className={inputClass}
@@ -678,10 +718,11 @@ export default function PlayerReports() {
                 </select>
               </div>
               <div>
-                <label className="block text-[10px] font-bold text-neutral-500 uppercase tracking-wider mb-1.5">
+                <label htmlFor="player-reports-window" className="block text-[10px] font-bold text-neutral-500 uppercase tracking-wider mb-1.5">
                   Hours of messages read
                 </label>
                 <input
+                  id="player-reports-window"
                   type="number"
                   min={1}
                   max={status.maxWindowHours}
@@ -691,8 +732,11 @@ export default function PlayerReports() {
                 />
               </div>
               <div>
-                <label className="block text-[10px] font-bold text-neutral-500 uppercase tracking-wider mb-1.5">Claude model</label>
+                <label htmlFor="player-reports-model" className="block text-[10px] font-bold text-neutral-500 uppercase tracking-wider mb-1.5">
+                  Claude model
+                </label>
                 <input
+                  id="player-reports-model"
                   list="player-report-models"
                   value={form.model}
                   onChange={(e) => setForm({ ...form, model: e.target.value.trim() })}
@@ -707,10 +751,11 @@ export default function PlayerReports() {
             </div>
 
             <div>
-              <label className="block text-[10px] font-bold text-neutral-500 uppercase tracking-wider mb-1.5">
+              <label htmlFor="player-reports-size" className="block text-[10px] font-bold text-neutral-500 uppercase tracking-wider mb-1.5">
                 Size limit (characters of messages sent to Claude)
               </label>
               <input
+                id="player-reports-size"
                 type="number"
                 min={status.minChars}
                 max={status.maxChars}
@@ -726,19 +771,19 @@ export default function PlayerReports() {
               </p>
             </div>
 
-            <div>
-              <div className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider mb-1.5">Channels read</div>
+            <fieldset>
+              <legend className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider mb-1.5">Channels read</legend>
               <ChannelPicker channels={status.channels} selected={new Set(form.channels)} onToggle={toggleChannel} />
               <p className="mt-1 text-xs text-neutral-500">
-                Open threads and forum posts in these channels are read too. In-game chat the bot mirrors to Discord counts as
-                the player's own message.
+                Open threads and forum posts in these channels are read too. In-game chat the bot mirrors to Discord (in the
+                chat channels Config.js names) counts as the player's own message.
               </p>
               {status.missingChannels.length > 0 && (
                 <p className="mt-1 text-xs text-amber-300">
                   Not found: {status.missingChannels.join(', ')}. Saving drops them.
                 </p>
               )}
-            </div>
+            </fieldset>
 
             <div className="text-xs text-neutral-500 leading-relaxed space-y-1">
               <p>
@@ -747,7 +792,8 @@ export default function PlayerReports() {
               </p>
               <p>
                 The messages are sent to Anthropic's Claude API. Reports keep quotes of them and are kept{' '}
-                {status.keepDays > 0 ? `${plural(status.keepDays, 'day')}` : 'forever'} (player_reports_keep_days).
+                {status.keepDays > 0 ? `${plural(status.keepDays, 'day')}` : 'forever'}. That isn't set here: use{' '}
+                <code>/modifylong player_reports_keep_days &lt;days&gt;</code> (0 keeps them all).
               </p>
             </div>
 

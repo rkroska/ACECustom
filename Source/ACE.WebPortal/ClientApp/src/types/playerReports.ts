@@ -101,10 +101,25 @@ export interface PlayerReportsStatus {
   runningStep: string | null
   runningSinceUtc: string | null
   runningFor: string | null
+  /** Reports started since the server started; each one's number is the count when it started. */
+  runsStarted: number
+  /** The number of the last report that ended (made or failed). */
+  runsFinished: number
+  /** Run now's answer only: the number of the report it started. */
+  startedRun?: number | null
+  /** How the last report that ended went (null = none since the server started). */
+  lastRunOk: boolean | null
+  /** The report the last run saved (null when it failed). */
+  lastRunReportId: number | null
+  /** When the daily report can next run, by the scheduler's rules. In the past = due now. */
   nextRunUtc: string | null
   lastDailyUtc: string | null
+  /** Tries at today's daily report so far (three at most). */
+  dailyTriesToday: number
   lastError: string | null
   lastErrorUtc: string | null
+  /** Save settings' answer only: in use, but the database write isn't confirmed yet. */
+  settingsSavePending?: boolean
   problems: string[]
   suggestedModels: string[]
   keepDays: number

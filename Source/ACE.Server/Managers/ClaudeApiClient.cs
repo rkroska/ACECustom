@@ -45,7 +45,8 @@ namespace ACE.Server.Managers
     /// <summary>
     /// The Claude Messages API over HTTPS, without an SDK (owner 2026-12-11, for Player Reports). The answer is streamed so a
     /// long one never sits on an idle connection, and a request is tried up to three times on the errors Anthropic says are
-    /// worth retrying (408, 409, 429, 5xx, 529 overloaded, a dropped connection), honouring x-should-retry and retry-after.
+    /// worth retrying (408, 409, 429, 5xx, 529 overloaded, a dropped connection), honouring x-should-retry and retry-after (a
+    /// retry-after longer than a minute ends the tries instead of being cut short).
     /// </summary>
     public static class ClaudeApiClient
     {
@@ -83,13 +84,25 @@ namespace ACE.Server.Managers
                 {
                     return await SendOnceAsync(apiKey.Trim(), json, cancel).ConfigureAwait(false);
                 }
-                catch (ClaudeApiException ex) when (ex.Retryable && attempt < MaxAttempts && !cancel.IsCancellationRequested)
+                catch (ClaudeApiException ex) when (!cancel.IsCancellationRequested && RetryDelay(ex, attempt) is TimeSpan wait)
                 {
-                    var wait = ex.RetryAfter ?? Backoff(attempt);
                     log.Warn($"[PlayerReports] Claude API try {attempt} of {MaxAttempts} failed ({ex.Message}); trying again in {wait.TotalSeconds:0} s.");
                     await Task.Delay(wait, cancel).ConfigureAwait(false);
                 }
             }
+        }
+
+        /// <summary>
+        /// How long to wait before trying <paramref name="attempt"/> again; null = don't. Never sooner than the API's retry-after:
+        /// when that is longer than MaxRetryWait the error is returned instead (the report fails, saying how long to wait).
+        /// </summary>
+        internal static TimeSpan? RetryDelay(ClaudeApiException ex, int attempt)
+        {
+            if (ex == null || !ex.Retryable || attempt >= MaxAttempts)
+                return null;
+            if (ex.RetryAfter is TimeSpan hint)
+                return hint <= MaxRetryWait ? hint : null;
+            return Backoff(attempt);
         }
 
         /// <summary>2, 6, 18 seconds ...</summary>
@@ -161,7 +174,7 @@ namespace ACE.Server.Managers
                     {
                         try
                         {
-                            finished |= HandleEvent(data.ToString(), answer, text, textBlocks);
+                            finished = HandleEvent(data.ToString(), answer, text, textBlocks);
                         }
                         catch (JsonException ex)
                         {
@@ -169,6 +182,8 @@ namespace ACE.Server.Managers
                         }
 
                         data.Clear();
+                        if (finished)
+                            break;   // message_stop: the answer is complete, whatever the connection does next
                     }
 
                     if (line == null)
@@ -295,10 +310,13 @@ namespace ACE.Server.Managers
                 >= 500 => $"The Claude API had a problem ({status}): {detail}",
                 _ => $"The Claude API refused the request ({status}): {detail}",
             };
+            var retryAfter = RetryAfterOf(response);
+            if (retryable && retryAfter > MaxRetryWait)
+                text += $" It asks to wait {Math.Ceiling(retryAfter.Value.TotalMinutes):0} minute(s) before trying again.";
             if (!string.IsNullOrEmpty(requestId))
                 text += $" (request {requestId})";
 
-            return new ClaudeApiException(text, status, retryable, RetryAfterOf(response));
+            return new ClaudeApiException(text, status, retryable, retryAfter);
         }
 
         private static TimeSpan? RetryAfterOf(HttpResponseMessage response)
@@ -312,9 +330,7 @@ namespace ACE.Server.Managers
 
             if (wait == null)
                 return null;
-            if (wait < TimeSpan.Zero)
-                return TimeSpan.Zero;
-            return wait > MaxRetryWait ? MaxRetryWait : wait;
+            return wait < TimeSpan.Zero ? TimeSpan.Zero : wait;   // the full wait: RetryDelay decides whether to wait it
         }
 
         private static string HeaderValue(HttpResponseMessage response, string name) =>

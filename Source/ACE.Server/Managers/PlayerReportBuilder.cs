@@ -171,8 +171,38 @@ namespace ACE.Server.Managers
             @"kicked|banned|nerf\w*|unfair|help)\b",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-        /// <summary>About what a message takes up in the transcript, in characters.</summary>
-        internal static int Cost(PlayerReportMessage message) => (message.Text?.Length ?? 0) + (message.AuthorName?.Length ?? 0) + 24;
+        private const string StaffMark = " (staff)";
+        private const string InGameMark = " (in game)";
+        private const string ReplyMark = " (reply to ";
+        private const string AttachmentMark = "[picture or file]";
+        /// <summary>Digits a message's number or a channel's message count is costed at (up to 9,999,999 messages).</summary>
+        private const int MaxNumberDigits = 7;
+
+        /// <summary>
+        /// The most characters a message's line can take in the transcript (BuildTranscript): its number and the count costed at
+        /// their longest, and the reply marker counted whenever the message is a reply, so the transcript never comes out longer.
+        /// </summary>
+        internal static int Cost(PlayerReportMessage message)
+        {
+            var cost = 1 + MaxNumberDigits + 2                   // "[1234567] "
+                       + 11 + 1                                  // "MM-dd HH:mm "
+                       + (message.AuthorName?.Length ?? 0)
+                       + 2                                       // ": "
+                       + (message.Text?.Length ?? 0)
+                       + 1;                                      // "\n"
+            if (message.Staff)
+                cost += StaffMark.Length;
+            if (message.InGame)
+                cost += InGameMark.Length;
+            if (message.ReplyToId != 0)
+                cost += ReplyMark.Length + MaxNumberDigits + 1;
+            if (message.HasAttachment)
+                cost += 1 + AttachmentMark.Length;
+            return cost;
+        }
+
+        /// <summary>The most characters a channel's (or thread's) heading takes in the transcript, with the blank line before it.</summary>
+        internal static int HeadingCost(string place) => "\n== ".Length + (place?.Length ?? 0) + " (9999999 messages) ==\n".Length;
 
         /// <summary>0 = left out first (very short and nothing attached), 1 = no sign of a problem, 2 = looks like a report.</summary>
         internal static int DropTier(PlayerReportMessage message)
@@ -185,10 +215,10 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
-        /// The messages sent to Claude. All of them when they fit in <paramref name="maxChars"/>; otherwise every channel (and
-        /// thread) gets a fair share of the room, a quiet one's unused room going to the busy ones, and inside a channel over its
-        /// share the first left out are very short messages, then messages with no sign of a problem, then the oldest. Returned in
-        /// the order given.
+        /// The messages sent to Claude, counted as BuildTranscript writes them (lines and headings). All of them when they fit in
+        /// <paramref name="maxChars"/>; otherwise every channel (and thread) gets a fair share of the room, a quiet one's unused
+        /// room going to the busy ones, and inside a channel over its share the first left out are very short messages, then
+        /// messages with no sign of a problem, then the oldest. Returned in the order given.
         /// </summary>
         public static List<PlayerReportMessage> FitToBudget(IReadOnlyList<PlayerReportMessage> messages, int maxChars, out int leftOut)
         {
@@ -196,26 +226,28 @@ namespace ACE.Server.Managers
             if (messages == null || messages.Count == 0)
                 return new List<PlayerReportMessage>();
 
-            if (messages.Sum(m => (long)Cost(m)) <= maxChars)
-                return messages.ToList();
+            var groups = messages.GroupBy(m => m.ChannelId).Select(g => g.ToList()).ToList();
+            static long GroupCost(List<PlayerReportMessage> group) => HeadingCost(group[0].Place) + group.Sum(m => (long)Cost(m));
 
-            var groups = messages.GroupBy(m => m.ChannelId)
-                .Select(g => g.ToList())
-                .OrderBy(g => g.Sum(m => (long)Cost(m)))
-                .ToList();
+            if (groups.Sum(GroupCost) <= maxChars)
+                return messages.ToList();
 
             var kept = new HashSet<PlayerReportMessage>();
             long room = Math.Max(0, maxChars);
             var groupsLeft = groups.Count;
-            foreach (var group in groups)
+            foreach (var group in groups.OrderBy(GroupCost))
             {
                 var share = room / groupsLeft;
                 groupsLeft--;
 
-                var keep = KeepWithin(group, share);
+                var heading = HeadingCost(group[0].Place);
+                var keep = KeepWithin(group, share - heading);
+                if (keep.Count == 0)
+                    continue;
+
                 foreach (var message in keep)
                     kept.Add(message);
-                room -= keep.Sum(m => (long)Cost(m));
+                room -= heading + keep.Sum(m => (long)Cost(m));
             }
 
             var result = messages.Where(kept.Contains).ToList();
@@ -225,6 +257,9 @@ namespace ACE.Server.Managers
 
         private static List<PlayerReportMessage> KeepWithin(List<PlayerReportMessage> group, long share)
         {
+            if (share <= 0)
+                return new List<PlayerReportMessage>();
+
             long cost = group.Sum(m => (long)Cost(m));
             if (cost <= share)
                 return group;
@@ -240,6 +275,26 @@ namespace ACE.Server.Managers
             }
 
             return group.Where(m => !dropped.Contains(m)).ToList();
+        }
+
+        /// <summary>
+        /// The messages Claude reads, numbered, and the transcript itself, never longer than <paramref name="maxChars"/>.
+        /// <see cref="Cost"/> and <see cref="HeadingCost"/> are upper bounds, so the first choice fits; the final length is
+        /// checked anyway, and the choice tightened until it fits.
+        /// </summary>
+        public static (List<PlayerReportMessage> Sent, string Transcript) BuildWithinBudget(IReadOnlyList<PlayerReportMessage> messages,
+            int maxChars, out int leftOut)
+        {
+            var budget = maxChars;
+            while (true)
+            {
+                var sent = Number(FitToBudget(messages, budget, out leftOut));
+                var transcript = BuildTranscript(sent);
+                if (transcript.Length <= maxChars || sent.Count == 0)
+                    return (sent, transcript);
+
+                budget -= transcript.Length - maxChars;
+            }
         }
 
         /// <summary>
@@ -290,15 +345,15 @@ namespace ACE.Server.Managers
                     .Append(message.TimeUtc.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture)).Append(' ')
                     .Append(message.AuthorName);
                 if (message.Staff)
-                    sb.Append(" (staff)");
+                    sb.Append(StaffMark);
                 if (message.InGame)
-                    sb.Append(" (in game)");
+                    sb.Append(InGameMark);
                 if (message.ReplyToId != 0 && refById.TryGetValue(message.ReplyToId, out var parent))
-                    sb.Append(" (reply to ").Append(parent.ToString(CultureInfo.InvariantCulture)).Append(')');
+                    sb.Append(ReplyMark).Append(parent.ToString(CultureInfo.InvariantCulture)).Append(')');
 
                 sb.Append(": ").Append(message.Text);
                 if (message.HasAttachment)
-                    sb.Append(string.IsNullOrEmpty(message.Text) ? "[picture or file]" : " [picture or file]");
+                    sb.Append(string.IsNullOrEmpty(message.Text) ? AttachmentMark : " " + AttachmentMark);
                 sb.Append('\n');
             }
 
@@ -550,11 +605,20 @@ overview: two or three sentences on the period: the biggest problems and the gen
             return today <= nowUtc ? today : today.AddDays(-1);
         }
 
-        /// <summary>When the daily report is due: the latest slot when no daily report was made since it, else the next one.</summary>
-        public static DateTime NextDueUtc(DateTime nowUtc, int hourUtc, DateTime lastDailyUtc)
+        /// <summary>
+        /// When the daily report may run next, by the scheduler's rules: the day's report is made once (the day being the UTC
+        /// date of the latest slot, so moving the hour never reopens a day that has its report), a failed try waits until
+        /// <paramref name="retryAfterUtc"/>, and after <paramref name="maxTries"/> tries the day is given up. In the past or now =
+        /// due now.
+        /// </summary>
+        public static DateTime NextDailyRunUtc(DateTime nowUtc, int hourUtc, bool dayDone, int attempts, DateTime? retryAfterUtc, int maxTries)
         {
             var slot = LastSlotUtc(nowUtc, hourUtc);
-            return lastDailyUtc >= slot ? slot.AddDays(1) : slot;
+            if (dayDone || attempts >= maxTries)
+                return slot.AddDays(1);
+            if (retryAfterUtc is DateTime retry && retry > nowUtc)
+                return retry;
+            return slot;
         }
     }
 }

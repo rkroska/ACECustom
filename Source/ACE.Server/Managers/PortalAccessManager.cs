@@ -279,8 +279,12 @@ namespace ACE.Server.Managers
                 level = def?.DefaultMinLevel ?? DefaultRestrictedPageMinLevel;
             }
 
-            return LevelFloors.TryGetValue(pageKey, out var floor) ? Math.Max(level, floor) : level;
+            return ApplyFloor(pageKey, level);
         }
+
+        /// <summary>A page's level raised to its floor (LevelFloors): what a stored or default level becomes in effect.</summary>
+        internal static int ApplyFloor(string pageKey, int level) =>
+            LevelFloors.TryGetValue(pageKey, out var floor) ? Math.Max(level, floor) : level;
 
         public static bool CanAccess(AccessLevel userLevel, string pageKey)
         {

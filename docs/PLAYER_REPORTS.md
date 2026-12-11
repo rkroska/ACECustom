@@ -37,9 +37,13 @@ a lower level.
 ## How a report is made
 
 1. The bot reads the last `player_reports_window_hours` hours (default 24) of each channel in `player_reports_channels`
-   (default `general,feedback,in-game-general`), and of the **open threads and forum posts** in them (not private threads).
-2. **In-game chat** the bot mirrors to Discord (`Name : text`) counts as that player's own message. The bot's other posts,
-   other bots, webhooks and system messages are skipped.
+   (default `general,feedback,in-game-general`; at most 20 channels), and of the **open threads and forum posts** in them
+   (not private threads). Messages posted while the report is being read belong to the next report.
+2. **In-game chat** the bot mirrors to Discord (`Name : text`) counts as that player's own message, but only in the chat
+   channels `Config.js` names for the mirror (`Chat.GeneralChannelId`, `TradeChannelId`, `LFGChannelId`,
+   `RoleplayChannelId` and the society channels). The bot's other posts (broadcasts, Enlightenment announcements, posts in
+   other channels), other bots, webhooks and system messages are skipped. Enlightenment announcements are now posted to
+   Discord as plain announcements ("Name has achieved ...") instead of in the chat form ("Name : Name has achieved ...").
 3. People with a role that has Administrator, Manage Server, Manage Messages, Kick or Ban Members, an active Dev role (from
    the Discord Roles page) or the server owner are marked **staff**, so Claude can see when staff already answered. Staff
    are not counted as reporters.
@@ -64,16 +68,18 @@ Severity:
 | medium | A real bug with a workaround, one quest, item or area misbehaving, or a balance concern several players share. |
 | low | Minor or cosmetic bugs, typos, small quality-of-life wishes and one-off suggestions. |
 
-The daily report is made at `player_reports_hour_utc` (default 11:00 UTC, 6 AM US Eastern in winter). If the server was
-down at that time it is made as soon as the server is back. A failed daily report is tried again after 30 minutes, three
-tries a day; the page shows why it failed.
+The daily report is made at `player_reports_hour_utc` (default 11:00 UTC, 6 AM US Eastern in winter), once per UTC day:
+moving the hour never makes a second report for a day that has one. If the server was down at that time it is made as soon
+as the server is back. A failed daily report is tried again after 30 minutes, three tries a day; the tries are stored
+(`player_report_daily`), so a restart doesn't start them over. The page shows why it failed and when the next try is.
 
 ## What leaves the server, and what is kept
 
 - The messages read (the names people show on Discord, and what they wrote) are sent to **Anthropic's Claude API** to make
   the report.
 - Each report, including quotes of the messages behind each item, is kept in the shard table `player_report` for
-  `player_reports_keep_days` days (default 90; 0 keeps them all). Older ones are deleted when a new report is saved.
+  `player_reports_keep_days` days (default 90; 0 keeps them all). Older ones are deleted when a new report is saved. This
+  one isn't on the page: change it with `/modifylong player_reports_keep_days <days>`.
 
 ## Cost
 
@@ -84,17 +90,18 @@ less; `claude-opus-5-5` costs about twice as much. Current prices: Anthropic's p
 
 ## Settings
 
-All of these are set on the page; `/modify*` works too.
+All of these except `player_reports_keep_days` are set on the page; `/modify*` works for all of them, and is the only way
+to change `player_reports_keep_days` (`/modifylong player_reports_keep_days <days>`).
 
 | Setting | Default | What it does |
 |---|---|---|
 | `player_reports_enabled` | false | Make the report on its own once a day. |
-| `player_reports_channels` | `general,feedback,in-game-general` | Channels read: names (a leading `#` is optional) or channel ids. The page saves ids. |
+| `player_reports_channels` | `general,feedback,in-game-general` | Channels read: names (a leading `#` is optional) or channel ids; the first 20 are read. The page saves ids. |
 | `player_reports_hour_utc` | 11 | The UTC hour (0-23) the daily report is made. |
 | `player_reports_window_hours` | 24 | Hours of messages each report reads (1-72). |
 | `player_reports_model` | `claude-sonnet-5-5` | The Claude model. |
 | `player_reports_max_chars` | 200000 | Characters of messages sent to Claude at most (20,000 - 2,000,000). |
-| `player_reports_keep_days` | 90 | Days a report is kept. 0 = forever. |
+| `player_reports_keep_days` | 90 | Days a report is kept. 0 = forever. Not on the page: `/modifylong player_reports_keep_days <days>`. |
 
 `Config.js`: `Anthropic.ApiKey` (or the `ANTHROPIC_API_KEY` environment variable).
 
@@ -115,7 +122,7 @@ The page lists problems at the top, and the reason the last report failed.
 - `Source/ACE.Server/Managers/PlayerReportManager.cs` - reading Discord, the daily schedule, Run now, settings.
 - `Source/ACE.Server/Managers/PlayerReportBuilder.cs` - what Claude reads, the size limit, the answer's shape and ranking.
 - `Source/ACE.Server/Managers/ClaudeApiClient.cs` - the Claude Messages API (streamed, with retries).
-- `Source/ACE.Server/Managers/PlayerReportStore.cs` - the `player_report` table.
+- `Source/ACE.Server/Managers/PlayerReportStore.cs` - the `player_report` and `player_report_daily` tables.
 - `Source/ACE.Server/Controllers/PlayerReportsController.cs` - `/api/player-reports`.
 - `Source/ACE.WebPortal/ClientApp/src/components/PlayerReports.tsx` - the page.
-- `Database/Updates/Shard/2026-12-11-00-Player-Report.sql` - the table (the server also creates it on first use).
+- `Database/Updates/Shard/2026-12-11-00-Player-Report.sql` - the tables (the server also creates them on first use).

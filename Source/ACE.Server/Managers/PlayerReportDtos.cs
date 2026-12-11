@@ -147,11 +147,25 @@ namespace ACE.Server.Managers
         public DateTime? RunningSinceUtc { get; set; }
         /// <summary>"the daily report" or the account that pressed Run now.</summary>
         public string RunningFor { get; set; }
-        /// <summary>When the next daily report is due (null when it is off). In the past = due now.</summary>
+        /// <summary>Reports started since the server started; each one's number is the count when it started.</summary>
+        public long RunsStarted { get; set; }
+        /// <summary>The number of the last report that ended (made or failed).</summary>
+        public long RunsFinished { get; set; }
+        /// <summary>Run now's answer only: the number of the report it started. It has ended once RunsFinished reaches it.</summary>
+        public long? StartedRun { get; set; }
+        /// <summary>How the last report that ended went (null = none yet since the server started).</summary>
+        public bool? LastRunOk { get; set; }
+        /// <summary>The report the last run saved (null when it failed).</summary>
+        public long? LastRunReportId { get; set; }
+        /// <summary>When the daily report can next run, by the scheduler's rules (null when it is off). In the past = due now.</summary>
         public DateTime? NextRunUtc { get; set; }
         public DateTime? LastDailyUtc { get; set; }
+        /// <summary>Tries at today's daily report so far (three at most).</summary>
+        public int DailyTriesToday { get; set; }
         public string LastError { get; set; }
         public DateTime? LastErrorUtc { get; set; }
+        /// <summary>Save settings' answer only: the settings are in use, but writing them to the database isn't confirmed yet.</summary>
+        public bool SettingsSavePending { get; set; }
         public List<string> Problems { get; set; } = new();
         public List<string> SuggestedModels { get; set; } = new();
         public int KeepDays { get; set; }
