@@ -498,6 +498,11 @@ namespace ACE.Entity.Enum.Properties
         /// in EVERY Property enum. Server-only - not an assessment property.</summary>
         BankLocked = 56300,
 
+        /// <summary>Market Broker (2026-12-10): on an NPC, a whole item handed to it goes into the giver's account market stash
+        /// (MarketService.Stash), from where it is listed in chat or on the website. 56400, free in EVERY Property enum.
+        /// Server-only - not an assessment property.</summary>
+        MarketBroker = 56400,
+
         /// <summary>T11+ Slash Rending (2026-10-28): on a melee weapon whose Slashing/Piercing damage type was rewritten to
         /// Slashing only (ZoneSlashRendDamageType.Normalize). Tells a converted weapon from one that was always Slashing, so
         /// only converted weapons play slashes in place of thrusts. 59000, free in EVERY Property enum on master and the

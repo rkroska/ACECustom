@@ -17,7 +17,7 @@ using ACE.Server.WorldObjects;
 namespace ACE.Server.Command.Handlers
 {
     /// <summary>
-    /// /market: wallet, deposit, withdraw, list, price, buy, claim, cancel, mine, search. Database reads and the buy
+    /// /market: wallet, deposit, withdraw, stash, list, unlist, price, buy, claim, search. Database reads and the buy
     /// transaction run off the game thread; anything that moves an item or a bank balance runs on the player's thread.
     /// All output is plain ASCII with "\n" line breaks.
     /// </summary>
@@ -26,17 +26,19 @@ namespace ACE.Server.Command.Handlers
         private static readonly ILog log = LogManager.GetLogger(typeof(MarketCommands));
 
         private const string Help =
-            "[Market] Commands:\n" +
-            "  /market wallet                     - your market wallet\n" +
-            "  /market deposit <amount> <py|lum|ec> - move from your bank into the wallet\n" +
-            "  /market withdraw <amount> <py|lum|ec> - move from the wallet to your bank\n" +
-            "  /market price [py|lum|ec]          - suggested price for the item you last appraised\n" +
-            "  /market list <price> <py|lum|ec> [days] - list the item you last appraised\n" +
-            "  /market search <words>             - items for sale\n" +
-            "  /market buy <listing> [price]      - buy a listing with your wallet\n" +
-            "  /market claim [listing|all]        - collect bought or returned items\n" +
-            "  /market cancel <listing>           - take your listing down\n" +
-            "  /market mine                       - your listings\n" +
+            "[Market] Selling: give an item to the Market Broker. It waits in your stash, where you can list it here or on\n" +
+            "the website; nothing has to stay on your character. Buying uses your market wallet: bank the money first\n" +
+            "(/bank), then /market deposit. Currencies: py = pyreals, lum = luminance, ec = Enlightened Coins.\n" +
+            "  /market wallet                         - your market wallet\n" +
+            "  /market deposit <amount> <py|lum|ec>   - move from your bank into the wallet\n" +
+            "  /market withdraw <amount> <py|lum|ec>  - move from the wallet to your bank\n" +
+            "  /market stash                          - what the broker holds for you, and what you sold\n" +
+            "  /market price <#> [py|lum|ec]          - suggested price for a stash item (or the item you appraised)\n" +
+            "  /market list <#> <price> <py|lum|ec> [days] [note] - put a stash item up for sale\n" +
+            "  /market unlist <#>                     - take it off sale; it goes back to your stash\n" +
+            "  /market search <words>                 - items for sale\n" +
+            "  /market buy <#> [price]                - buy with your wallet\n" +
+            "  /market claim <#|all>                  - collect bought items, or take a stash item back\n" +
             "Amounts take k, m, b and t, e.g. 1.5b.";
 
         private static void Say(Session session, string msg)
@@ -83,12 +85,12 @@ namespace ACE.Server.Command.Handlers
                 case "withdraw": Move(session, p, args, deposit: false); return;
                 case "price": Price(session, p, args); return;
                 case "list": case "sell": List(session, p, args); return;
+                case "unlist": case "cancel": Cancel(session, p, args); return;
                 case "search": case "find": Search(session, args); return;
                 case "buy": Buy(session, p, args); return;
                 case "claim": case "collect": Claim(session, p, args); return;
-                case "cancel": Cancel(session, p, args); return;
-                case "mine": case "my": Mine(session, p); return;
-                default: Say(session, Help); return;
+                case "stash": case "mine": case "my": Mine(session, p); return;
+                default: Tagged(session, $"Unknown command '{MarketText.Ascii(sub, 20)}'. Type /market help."); return;
             }
         }
 
@@ -145,7 +147,21 @@ namespace ACE.Server.Command.Handlers
         private static void Price(Session session, Player p, string[] args)
         {
             var c = MarketCurrency.Pyreals;
-            if (args.Length > 0 && !MarketCurrencies.TryParse(args[0], out c)) { Tagged(session, "Usage: /market price [py|lum|ec]"); return; }
+            const string usage = "Usage: /market price <#> [py|lum|ec] (a stash item), or /market price [py|lum|ec] (the item you appraised)";
+            if (args.Length > 0 && long.TryParse(args[0].TrimStart('#'), out var stashId) && stashId > 0)
+            {
+                if (args.Length > 1 && !MarketCurrencies.TryParse(args[1], out c)) { Tagged(session, usage); return; }
+                var account = MarketService.AccountOf(p);
+                Off(session, "price", () =>
+                {
+                    var l = MarketDb.GetListing(stashId);
+                    if (l == null || l.SellerAccount != account) { Tagged(session, "That item isn't in your stash."); return; }
+                    var s = MarketSnapshot.FromJson(l.SnapshotJson);
+                    Say(session, PriceText(s, MarketPricing.Suggest(s, c)));
+                });
+                return;
+            }
+            if (args.Length > 0 && !MarketCurrencies.TryParse(args[0], out c)) { Tagged(session, usage); return; }
             var item = AppraisedOwnItem(p);
             if (item == null) { Tagged(session, "Appraise (ID) an item in your pack first."); return; }
             var snap = MarketSnapshot.From(item.Biota, item.BiotaDatabaseLock, MarketService.SpellName);
@@ -173,13 +189,16 @@ namespace ACE.Server.Command.Handlers
 
         private static void List(Session session, Player p, string[] args)
         {
-            if (!ReadAmountAndCurrency(session, args, out var price, out var c, "Usage: /market list <price> <py|lum|ec> [days] (lists the item you last appraised)")) return;
+            const string usage = "Usage: /market list <#> <price> <py|lum|ec> [days] [note]. Give the item to the Market Broker first; /market stash shows the numbers.";
+            if (!ReadListingId(session, args, out var id, usage)) return;
+            if (!ReadAmountAndCurrency(session, args.Skip(1).ToArray(), out var price, out var c, usage)) return;
             var days = 0;
-            if (args.Length > 2 && !int.TryParse(args[2], out days)) { Tagged(session, "Days must be a number."); return; }
-            var item = AppraisedOwnItem(p);
-            if (item == null) { Tagged(session, "Appraise (ID) the item in your pack first, then /market list."); return; }
-            var req = new MarketService.ListRequest { ItemGuid = item.Guid.Full, Currency = c, Price = price, Days = days };
-            OnPlayer(p, () => MarketService.ListOnline(p, req, (id, msg) => Tagged(session, msg)));
+            var noteFrom = 3;
+            if (args.Length > 3 && int.TryParse(args[3], out var d)) { days = d; noteFrom = 4; }
+            var note = args.Length > noteFrom ? string.Join(" ", args.Skip(noteFrom)) : null;
+            if (p.Level < ServerConfig.market_min_level.Value) { Tagged(session, $"You must be level {ServerConfig.market_min_level.Value} to use the market."); return; }
+            var account = MarketService.AccountOf(p);
+            Off(session, "list", () => Tagged(session, MarketService.ListStashed(account, id, c, price, days, note).Message));
         }
 
         private static void Search(Session session, string[] args)
@@ -202,7 +221,9 @@ namespace ACE.Server.Command.Handlers
         {
             var tier = l.Tier.HasValue ? $" [T{l.Tier}]" : "";
             var stack = l.StackSize > 1 ? $" x{l.StackSize}" : "";
-            return $"{l.Name}{stack}{tier} for {MarketCurrencies.Format(l.Price, l.Currency)}";
+            // a stashed row has no price yet
+            var price = l.Price > 0 && !ListingState.ReturnsToSeller(l.State) && l.State != ListingState.PendingEscrow ? $" for {MarketCurrencies.Format(l.Price, l.Currency)}" : "";
+            return $"{l.Name}{stack}{tier}{price}";
         }
 
         private static string Ends(DateTime endsAtUtc)
@@ -245,7 +266,7 @@ namespace ACE.Server.Command.Handlers
                     // In game the player confirms by repeating the price, so a listing can't change under them.
                     var l = MarketDb.GetListing(id);
                     if (l == null || l.State != ListingState.Active) { Tagged(session, "That listing is no longer for sale."); return; }
-                    Tagged(session, $"#{l.Id} {Line(l)} from {l.SellerName}. To buy, type: /market buy {l.Id} {l.Price}");
+                    Tagged(session, $"#{l.Id} {Line(l)} from {l.SellerName}. To buy, type: /market buy {l.Id} {TypedPrice(l.Price)}");
                     return;
                 }
                 var r = MarketService.Buy(id, account, charId, name, expected, out var listing, ip);
@@ -256,19 +277,29 @@ namespace ACE.Server.Command.Handlers
             });
         }
 
+        /// <summary>The shortest form of a price that still reads back as exactly that price (1.5b, else all digits).</summary>
+        private static string TypedPrice(long price)
+        {
+            var s = MarketCurrencies.Short(price).Replace(",", "");
+            return MarketCurrencies.TryParseAmount(s, out var back) && back == price ? s : price.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
         private static void Claim(Session session, Player p, string[] args)
         {
             var account = MarketService.AccountOf(p);
             long? only = null;
             if (args.Length > 0 && args[0].ToLowerInvariant() != "all")
             {
-                if (!ReadListingId(session, args, out var id, "Usage: /market claim [listing|all]")) return;
+                if (!ReadListingId(session, args, out var id, "Usage: /market claim <#|all>")) return;
                 only = id;
             }
             Off(session, "claim", () =>
             {
-                var ids = MarketDb.Claimable(account).Select(l => l.Id).Where(x => only == null || x == only).ToList();
-                if (ids.Count == 0) { Tagged(session, only == null ? "Nothing is waiting for you." : "Nothing to collect on that listing."); return; }
+                // "all" collects what was bought; stash items stay with the broker unless named
+                var ids = MarketDb.Claimable(account)
+                    .Where(l => only == null ? l.State == ListingState.Sold && l.BuyerAccount == account : l.Id == only)
+                    .Select(l => l.Id).ToList();
+                if (ids.Count == 0) { Tagged(session, only == null ? "No bought items are waiting for you." : "Nothing to collect on that number."); return; }
                 ClaimNext(session, p, new Queue<long>(ids));
             });
         }
@@ -281,19 +312,21 @@ namespace ACE.Server.Command.Handlers
             OnPlayer(p, () => MarketService.Claim(p, id, msg =>
             {
                 Tagged(session, msg);
-                if (ids.Count > 0) ClaimNext(session, p, ids);
+                // a full pack fails every later one the same way
+                if (ids.Count > 0 && !msg.StartsWith("Your pack is full")) ClaimNext(session, p, ids);
+                else if (ids.Count > 0) Tagged(session, $"{ids.Count} more waiting. Make room and /market claim all again.");
             }));
         }
 
         private static void Cancel(Session session, Player p, string[] args)
         {
-            if (!ReadListingId(session, args, out var id, "Usage: /market cancel <listing>")) return;
+            if (!ReadListingId(session, args, out var id, "Usage: /market unlist <#>")) return;
             if (!MarketService.Enabled) { Tagged(session, "The market is closed."); return; }
             var account = MarketService.AccountOf(p);
             Off(session, "cancel", () =>
             {
                 if (MarketDb.CancelBySeller(id, account))
-                    Tagged(session, $"Listing #{id} is down. Collect the item with /market claim {id}.");
+                    Tagged(session, $"#{id} is no longer for sale; it is back in your stash.");
                 else
                     Tagged(session, "That isn't one of your listings for sale.");
             });
@@ -305,18 +338,17 @@ namespace ACE.Server.Command.Handlers
             Off(session, "mine", () =>
             {
                 var rows = MarketDb.ListingsForAccount(account, 40).Where(l => ListingState.Open.Contains(l.State)).ToList();
-                if (rows.Count == 0) { Tagged(session, "You have no open listings."); return; }
-                var sb = new StringBuilder("[Market] Your listings:\n");
+                if (rows.Count == 0) { Tagged(session, "The Market Broker holds nothing for you. Give an item to the broker to sell it."); return; }
+                var sb = new StringBuilder("[Market] Your stash and listings:\n");
                 foreach (var l in rows)
                 {
                     var what = l.State switch
                     {
                         ListingState.Active => $"for sale, ends {Ends(l.EndsAt)}",
-                        ListingState.PendingEscrow => "going into escrow",
+                        ListingState.PendingEscrow => "going to the broker",
+                        ListingState.Stashed or ListingState.Expired or ListingState.Cancelled => "in stash (/market list, or /market claim to take it back)",
                         ListingState.Sold when l.SellerAccount == account => $"sold to {l.BuyerName}",
                         ListingState.Sold => "bought, waiting for /market claim",
-                        ListingState.Expired => "expired, /market claim to get it back",
-                        ListingState.Cancelled => "taken down, /market claim to get it back",
                         ListingState.Claiming or ListingState.Returning => "being delivered",
                         ListingState.Frozen => "held by staff",
                         _ => l.State,

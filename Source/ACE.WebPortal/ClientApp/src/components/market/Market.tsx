@@ -251,7 +251,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
       const r = await api.post<{ message: string }>(`/api/market/cancel/${l.id}`)
       setMsg({ kind: 'ok', text: r?.message ?? 'Cancelled.' })
     } catch (e) {
-      setMsg({ kind: 'bad', text: errText(e, 'Could not cancel.') })
+      setMsg({ kind: 'bad', text: errText(e, 'Could not unlist.') })
     } finally {
       setBusy(false)
       load()
@@ -287,7 +287,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
                 <div className="text-3xl mt-1"><Price value={l.price} cur={l.currency} /></div>
                 <div className="text-xs text-neutral-500 mt-1">{fmtShort(l.price)} {l.currency}</div>
                 <div className="mt-3 flex gap-2">
-                  {open && l.mine && <button className={ghostCls} disabled={busy || !enabled} onClick={cancel}>Cancel listing</button>}
+                  {open && l.mine && <button className={ghostCls} disabled={busy || !enabled} onClick={cancel}>Unlist (back to stash)</button>}
                   {open && !l.mine && <button className={btnCls} disabled={busy || !enabled} onClick={openConfirm}>Buy</button>}
                 </div>
               </div>

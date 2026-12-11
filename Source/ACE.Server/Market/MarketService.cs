@@ -133,47 +133,6 @@ namespace ACE.Server.Market
             return uint.Parse(stored);
         }
 
-        // ---------------------------------------------------------------------------------------------------------
-        // login / move gate
-
-        private static readonly object gateLock = new();
-        private static readonly Dictionary<uint, DateTime> loginsInFlight = new();
-        private static readonly HashSet<uint> movesInFlight = new();
-        private static readonly ConcurrentDictionary<long, byte> offlineMovesInFlight = new();
-        // a login normally takes seconds; this only matters when one died before EndLogin ran
-        private static readonly TimeSpan StaleLogin = TimeSpan.FromSeconds(60);
-
-        /// <summary>WorldManager.PlayerEnterWorld: false while the market is moving one of this character's items offline.</summary>
-        public static bool TryBeginLogin(uint charId)
-        {
-            lock (gateLock)
-            {
-                if (movesInFlight.Contains(charId)) return false;
-                loginsInFlight[charId] = DateTime.UtcNow;
-                return true;
-            }
-        }
-
-        public static void EndLogin(uint charId)
-        {
-            lock (gateLock) loginsInFlight.Remove(charId);
-        }
-
-        private static bool TryBeginMove(uint charId)
-        {
-            lock (gateLock)
-            {
-                if (loginsInFlight.TryGetValue(charId, out var at) && DateTime.UtcNow - at < StaleLogin) return false;
-                if (PlayerManager.GetOnlinePlayer(charId) != null) return false;
-                return movesInFlight.Add(charId);
-            }
-        }
-
-        private static void EndMove(uint charId)
-        {
-            lock (gateLock) movesInFlight.Remove(charId);
-        }
-
         // per-character "one market action at a time" (deposit, withdraw, list, claim)
         private sealed class BusyEntry { public long Token; public DateTime At; public volatile string Tag; }
         private static readonly ConcurrentDictionary<uint, BusyEntry> busy = new();
@@ -367,13 +326,28 @@ namespace ACE.Server.Market
         // ---------------------------------------------------------------------------------------------------------
         // listing
 
-        public sealed class ListRequest
+        /// <summary>Puts an item from the account's market stash up for sale. Market tables only; no item moves. Returns the
+        /// message for the player.</summary>
+        public static (bool Ok, string Message) ListStashed(uint account, long id, MarketCurrency currency, long price, int days, string note)
         {
-            public uint ItemGuid;
-            public MarketCurrency Currency;
-            public long Price;
-            public int Days;
-            public string Note;
+            if (!Enabled) return (false, "The market is closed.");
+            if (account == 0) return (false, "No account.");
+            var priceProblem = MarketRules.PriceProblem(price);
+            if (priceProblem != null) return (false, priceProblem);
+            var max = (int)ServerConfig.market_max_listings_per_account.Value;
+            var ends = DateTime.UtcNow + MarketRules.Duration(days, (int)ServerConfig.market_max_listing_days.Value);
+            MarketDb.ListResult r;
+            try { r = MarketDb.ListFromStash(id, account, currency, price, ends, MarketText.Ascii(note?.Trim(), 200), max); }
+            catch (Exception ex) { log.Error($"{Tag} list {id} failed: {ex.Message}"); return (false, "The market could not do that right now."); }
+            return (r == MarketDb.ListResult.Ok, r switch
+            {
+                MarketDb.ListResult.Ok => $"#{id} is for sale at {MarketCurrencies.Format(price, currency)} until {ends:yyyy-MM-dd HH:mm} UTC.",
+                MarketDb.ListResult.NotFound => "No such item.",
+                MarketDb.ListResult.NotYours => "That item isn't in your stash.",
+                MarketDb.ListResult.NotInStash => "That item isn't in your stash. If it is for sale, unlist it first (/market unlist).",
+                MarketDb.ListResult.TooMany => $"You already have {max} items for sale. Unlist one first.",
+                _ => "The market could not do that right now.",
+            });
         }
 
         private static MarketItemFacts FactsFrom(WorldObject wo, bool equipped, bool inTrade)
@@ -433,11 +407,11 @@ namespace ACE.Server.Market
             return null;
         }
 
-        private static MarketListing Draft(ListRequest r, MarketSnapshot snap, uint account, uint charId, string charName)
+        private static MarketListing Draft(uint itemGuid, MarketSnapshot snap, uint account, uint charId, string charName)
         {
             return new MarketListing
             {
-                ItemGuid = r.ItemGuid,
+                ItemGuid = itemGuid,
                 Wcid = snap.Wcid,
                 StackSize = snap.StackSize,
                 Name = snap.Name,
@@ -449,24 +423,23 @@ namespace ACE.Server.Market
                 SellerAccount = account,
                 SellerChar = charId,
                 SellerName = charName,
-                Currency = r.Currency,
-                Price = r.Price,
-                EndsAt = DateTime.UtcNow + MarketRules.Duration(r.Days, (int)ServerConfig.market_max_listing_days.Value),
-                Note = MarketText.Ascii(r.Note?.Trim(), 200),
+                // a stashed row has no price yet; ListStashed sets currency, price, end time and note
+                Currency = MarketCurrency.Pyreals,
+                Price = 0,
+                EndsAt = DateTime.UtcNow,
                 SnapshotJson = snap.ToJson(),
             };
         }
 
-        /// <summary>Lists an item from an online character's pack. Runs on the player's thread. <paramref name="done"/> gets
-        /// (listing id or 0, message).</summary>
-        public static void ListOnline(Player p, ListRequest r, Action<long, string> done)
+        /// <summary>Takes an item handed to the Market Broker from the player's pack into the account's market stash. Runs on
+        /// the player's thread. <paramref name="done"/> gets (stash id or 0, message). Listing it later moves no item.</summary>
+        public static void Stash(Player p, uint itemGuid, Action<long, string> done)
         {
             if (!Enabled) { done(0, "The market is closed."); return; }
-            var priceProblem = MarketRules.PriceProblem(r.Price);
-            if (priceProblem != null) { done(0, priceProblem); return; }
+            if (p.Level < ServerConfig.market_min_level.Value) { done(0, $"You must be level {ServerConfig.market_min_level.Value} to use the market."); return; }
             if (p.SaveInProgress) { done(0, "Your character is saving. Try again in a moment."); return; }
 
-            var item = p.FindObject(r.ItemGuid, Player.SearchLocations.MyInventory | Player.SearchLocations.MyEquippedItems, out _, out _, out var wasEquipped);
+            var item = p.FindObject(itemGuid, Player.SearchLocations.MyInventory | Player.SearchLocations.MyEquippedItems, out _, out _, out var wasEquipped);
             if (item == null) { done(0, "That item isn't in your pack."); return; }
             var inTrade = p.IsTrading && p.ItemsInTradeWindow.Contains(item.Guid);
             var refusal = MarketRules.RefusalReason(FactsFrom(item, wasEquipped, inTrade));
@@ -480,11 +453,11 @@ namespace ACE.Server.Market
             try
             {
                 var snap = MarketSnapshot.From(item.Biota, item.BiotaDatabaseLock, SpellName);
-                var id = MarketDb.InsertListing(Draft(r, snap, account, p.Guid.Full, p.Name), (int)ServerConfig.market_max_listings_per_account.Value);
+                var id = MarketDb.InsertListing(Draft(item.Guid.Full, snap, account, p.Guid.Full, p.Name), (int)ServerConfig.market_max_stash_per_account.Value);
                 if (id == null)
                 {
                     NotBusy(p.Guid.Full, busyToken);
-                    done(0, $"That item is already listed, or you have {ServerConfig.market_max_listings_per_account.Value} listings open.");
+                    done(0, $"The broker already holds that item, or you have {ServerConfig.market_max_stash_per_account.Value} items with the broker. Collect some first (/market stash).");
                     return;
                 }
                 listingId = id.Value;
@@ -518,18 +491,18 @@ namespace ACE.Server.Market
                     {
                         try
                         {
-                            // Failed -> Active covers a sweep that gave up on a slow save before it committed: the item is
-                            // in escrow now, so the listing must be open (same rule as the offline move)
-                            var open = MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Active)
-                                    || MarketDb.SetState(listingId, ListingState.Failed, ListingState.Active)
+                            // Failed -> Stashed covers a sweep that gave up on a slow save before it committed: the item is
+                            // in escrow now, so the row must be open
+                            var open = MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Stashed)
+                                    || MarketDb.SetState(listingId, ListingState.Failed, ListingState.Stashed)
                                     || MarketDb.GetListing(listingId)?.State is string st
                                        && st != ListingState.PendingEscrow && st != ListingState.Failed && st != ListingState.Frozen;
                             if (open)
-                                done(listingId, $"{item.Name} is listed for {MarketCurrencies.Format(r.Price, r.Currency)} (listing {listingId}).");
+                                done(listingId, $"The broker holds your {item.Name} (#{listingId}). Sell it with /market list {listingId} <price> <py|lum|ec>, or on the web.");
                             else
                             {
-                                log.Error($"{Tag} listing {listingId}: {item.Name} (0x{item.Guid.Full:X8}) saved into escrow but the listing could not be opened");
-                                done(0, "Listed, but the listing could not be opened; staff will check it.");
+                                log.Error($"{Tag} stash {listingId}: {item.Name} (0x{item.Guid.Full:X8}) saved into escrow but the row could not be opened");
+                                done(0, "The broker took it, but the market could not record it; staff will check it.");
                             }
                         }
                         finally { NotBusy(p.Guid.Full, busyToken); }
@@ -556,86 +529,6 @@ namespace ACE.Server.Market
                     finally { NotBusy(p.Guid.Full, busyToken); }
                 }));
             });
-        }
-
-        /// <summary>
-        /// Lists an item from an OFFLINE character (web). Refused while the character is online, logging in or saving. The
-        /// item row moves into escrow with one conditional update run on the save queue, after any save of it still queued.
-        /// </summary>
-        public static Task<(long Id, string Message)> ListOffline(uint account, uint charId, ListRequest r)
-        {
-            var tcs = new TaskCompletionSource<(long, string)>(TaskCreationOptions.RunContinuationsAsynchronously);
-            if (!Enabled) { tcs.SetResult((0, "The market is closed.")); return tcs.Task; }
-            var priceProblem = MarketRules.PriceProblem(r.Price);
-            if (priceProblem != null) { tcs.SetResult((0, priceProblem)); return tcs.Task; }
-
-            var offline = PlayerManager.GetOfflinePlayer(charId);
-            if (offline == null || (offline.Account?.AccountId ?? 0) != account) { tcs.SetResult((0, "That character isn't yours or is online.")); return tcs.Task; }
-            if (offline.SaveInProgress) { tcs.SetResult((0, "That character is still saving. Try again in a moment.")); return tcs.Task; }
-            if (!TryBeginMove(charId)) { tcs.SetResult((0, "That character is online or logging in. List from the game, or try again.")); return tcs.Task; }
-
-            var handedOff = false;
-            try
-            {
-                var possessed = DatabaseManager.Shard.BaseDatabase.GetPossessedBiotasInParallel(charId);
-                var dbItem = possessed.Inventory.FirstOrDefault(b => b.Id == r.ItemGuid);
-                if (dbItem == null)
-                {
-                    var worn = possessed.WieldedItems.Any(b => b.Id == r.ItemGuid);
-                    tcs.SetResult((0, worn ? "Take that item off first." : "That item isn't in that character's pack."));
-                    return tcs.Task;
-                }
-                var biota = ACE.Database.Adapter.BiotaConverter.ConvertToEntityBiota(dbItem);
-                var rw = new ReaderWriterLockSlim();
-                var refusal = MarketRules.RefusalReason(FactsFrom(biota, rw));
-                if (refusal != null) { tcs.SetResult((0, refusal)); return tcs.Task; }
-
-                var currentContainer = biota.PropertiesIID != null && biota.PropertiesIID.TryGetValue(PropertyInstanceId.Container, out var cont) ? cont : 0u;
-                var packIds = possessed.Inventory.Where(b => b.WeenieType == (int)WeenieType.Container).Select(b => b.Id).ToHashSet();
-                if (currentContainer != charId && !packIds.Contains(currentContainer)) { tcs.SetResult((0, "That item isn't in that character's pack.")); return tcs.Task; }
-
-                var snap = MarketSnapshot.From(biota, rw, SpellName);
-                var id = MarketDb.InsertListing(Draft(r, snap, account, charId, offline.Name), (int)ServerConfig.market_max_listings_per_account.Value);
-                if (id == null) { tcs.SetResult((0, $"That item is already listed, or you have {ServerConfig.market_max_listings_per_account.Value} listings open.")); return tcs.Task; }
-                var listingId = id.Value;
-
-                handedOff = true;
-                offlineMovesInFlight[listingId] = 0;
-                DatabaseManager.Shard.EnqueueWork($"MarketMove: {r.ItemGuid}", () =>
-                {
-                    try
-                    {
-                        var moved = MarketDb.MoveOfflineItemToEscrow(r.ItemGuid, currentContainer, EscrowGuid);
-                        (DatabaseManager.Shard.BaseDatabase as ShardDatabaseWithCaching)?.InvalidateBiotaCache(r.ItemGuid);
-                        // Failed -> Active covers a sweep that gave up on the listing before the queue reached the move
-                        if (moved && (MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Active)
-                                      || MarketDb.SetState(listingId, ListingState.Failed, ListingState.Active)))
-                            tcs.TrySetResult((listingId, $"{snap.Name} is listed for {MarketCurrencies.Format(r.Price, r.Currency)} (listing {listingId})."));
-                        else
-                        {
-                            if (!moved) MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Failed);
-                            tcs.TrySetResult((0, moved ? "Listed, but the listing could not be opened; staff will check it." : "That item moved before the market could take it."));
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        log.Error($"{Tag} offline move of 0x{r.ItemGuid:X8} for listing {listingId} failed: {ex.Message}");
-                        tcs.TrySetResult((0, "The market could not move that item; the sweep will check it."));
-                    }
-                    finally { offlineMovesInFlight.TryRemove(listingId, out _); EndMove(charId); }
-                });
-                return tcs.Task;
-            }
-            catch (Exception ex)
-            {
-                log.Error($"{Tag} offline listing for 0x{charId:X8} failed: {ex.Message}");
-                tcs.TrySetResult((0, "The market could not take that right now."));
-                return tcs.Task;
-            }
-            finally
-            {
-                if (!handedOff) EndMove(charId);
-            }
         }
 
         // ---------------------------------------------------------------------------------------------------------
@@ -784,9 +677,14 @@ namespace ACE.Server.Market
                 wo.ChangesDetected = true;
                 if (attempt >= 5)
                 {
-                    log.Error($"{Tag} claim {listingId}: {wo.Name} (0x{wo.Guid.Full:X8}) is in {p.Name}'s pack but would not save after {attempt + 1} tries; the listing stays '{to}' for the sweep");
+                    // take the copy out of the pack in memory without saving it: the row still says escrow, so once nobody on
+                    // the account is online the sweep hands the listing back to where it was and it can be collected again
+                    var gone = p.TryRemoveFromInventoryWithNetworking(wo.Guid, out _, Player.RemoveFromInventoryAction.ConsumeItem, deferSave: true);
+                    wo.ContainerId = EscrowGuid;
+                    wo.ChangesDetected = false;
+                    log.Error($"{Tag} claim {listingId}: {wo.Name} (0x{wo.Guid.Full:X8}) would not save to {p.Name}'s pack after {attempt + 1} tries; {(gone ? "removed from the pack in memory" : "COULD NOT be removed from the pack in memory")}, listing stays '{to}' for the sweep");
                     NotBusy(p.Guid.Full, busyToken);
-                    done($"{wo.Name} is in your pack; it finishes saving shortly.");
+                    done($"The market could not save {wo.Name} to your pack. It stays with the market; collect it again after your next login.");
                     return;
                 }
                 var chain = new ActionChain();
@@ -809,13 +707,13 @@ namespace ACE.Server.Market
             foreach (var l in MarketDb.ListingsInState(ListingState.PendingEscrow))
                 ResolvePendingEscrow(l);
 
-            // a failed listing whose item reached escrow after all: open it (ExpireDue below returns it if its time is up)
+            // a failed stash whose item reached escrow after all: put it in the stash
             foreach (var l in MarketDb.FailedButInEscrow(EscrowGuid))
             {
                 try
                 {
-                    if (MarketDb.SetState(l.Id, ListingState.Failed, ListingState.Active))
-                        log.Warn($"{Tag} startup: listing {l.Id} was failed but item 0x{l.ItemGuid:X8} is in escrow; listing opened");
+                    if (MarketDb.SetState(l.Id, ListingState.Failed, ListingState.Stashed))
+                        log.Warn($"{Tag} startup: listing {l.Id} was failed but item 0x{l.ItemGuid:X8} is in escrow; moved to the stash");
                 }
                 catch (Exception ex) { log.Error($"{Tag} startup: could not reopen listing {l.Id}: {ex.Message}"); }
             }
@@ -842,7 +740,7 @@ namespace ACE.Server.Market
                 NotBusyTag(l.SellerChar, $"listing:{l.Id}");
                 return;
             }
-            var to = c == EscrowGuid ? ListingState.Active : ListingState.Failed;
+            var to = c == EscrowGuid ? ListingState.Stashed : ListingState.Failed;
             if (MarketDb.SetState(l.Id, ListingState.PendingEscrow, to))
                 log.Info($"{Tag} listing {l.Id} pending_escrow -> {to} (item container {(c.HasValue ? "0x" + c.Value.ToString("X8") : "none")})");
             NotBusyTag(l.SellerChar, $"listing:{l.Id}");
@@ -878,7 +776,7 @@ namespace ACE.Server.Market
                 // still in escrow: the claim may be saving right now. At runtime it is abandoned only when no claim is
                 // running for it, and nobody on the claiming account is online or still saving (so no copy is in memory).
                 if (!startup && !ClaimAbandoned(l, state, liveAccounts?.Value)) return;
-                to = state == ListingState.Claiming ? ListingState.Sold : ListingState.Expired;
+                to = state == ListingState.Claiming ? ListingState.Sold : ListingState.Stashed;
             }
             else if (c == null && !MarketDb.ItemRowExists(l.ItemGuid))
             {
@@ -934,7 +832,6 @@ namespace ACE.Server.Market
                     ResolveOp(op, startup: false);
                 foreach (var l in MarketDb.ListingsInState(ListingState.PendingEscrow).Where(l => DateTime.UtcNow - l.CreatedAt > TimeSpan.FromMinutes(2)))
                 {
-                    if (offlineMovesInFlight.ContainsKey(l.Id)) continue; // the save queue has not run the move yet
                     // a lost save callback (same-key replacement) leaves pending_escrow behind; the row decides, unless the
                     // seller is online and the item could still be in their pack in memory
                     if (MarketDb.ReadItemContainer(l.ItemGuid) == EscrowGuid)

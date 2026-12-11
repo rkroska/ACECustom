@@ -4256,6 +4256,27 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
+            // Player market: the broker takes the whole item into the account's market stash (MarketService.Stash). The client is
+            // told the give failed first; the stash then removes the item from the pack itself, or leaves it with a reason.
+            if (target.GetProperty(PropertyBool.MarketBroker) == true)
+            {
+                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
+                string refusal = null;
+                if (item is Container)
+                    refusal = "The broker takes single items, not packs. Take the items out first.";
+                else if (item.StackSize.HasValue && amount < item.StackSize.Value)
+                    refusal = "The broker takes whole stacks only. Split the stack first, then give the part you want to sell.";
+                if (refusal != null)
+                {
+                    Session.Network.EnqueueSend(new GameMessageSystemChat($"{target.Name} tells you, \"{refusal}\"", ChatMessageType.Tell));
+                    return;
+                }
+                var brokerName = target.Name;
+                ACE.Server.Market.MarketService.Stash(this, item.Guid.Full, (id, msg) =>
+                    Session?.Network?.EnqueueSend(new GameMessageSystemChat($"{brokerName} tells you, \"{msg}\"", ChatMessageType.Tell)));
+                return;
+            }
+
             // Blacksmithing: a forge smith never takes the weapon. It notes it as the main weapon, or offers the forge.
             if (target.GetProperty(PropertyBool.ForgeSmith) == true)
             {

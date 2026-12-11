@@ -88,15 +88,6 @@ export interface WalletInfo {
 
 export interface MarketCharacter { id: number; name: string; online: boolean }
 
-export interface ItemChoice {
-  guid: number
-  name: string
-  stackSize: number
-  equipped: boolean
-  refusal: string | null
-  snapshot: MarketSnapshot
-}
-
 export const CURRENCIES = [
   { code: 'py', name: 'Pyreals' },
   { code: 'lum', name: 'Luminance' },

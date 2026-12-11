@@ -20,13 +20,6 @@ namespace ACE.Server.Web.Controllers
     public class MarketController : BaseController
     {
         // 409, not 503: the portal client treats any 503 as the whole portal being offline.
-        private IActionResult ReadFailed(uint charId, Exception ex)
-        {
-            Log.Error($"{MarketService.Tag} item read for 0x{charId:X8} failed: {ex}");
-            return StatusCode(409, new { message = "Could not read that character's items right now." });
-        }
-
-        private IActionResult Busy() => StatusCode(409, new { message = "That character is busy in game. Try again in a moment." });
 
         private IActionResult Closed() => StatusCode(409, new { message = MarketService.Ready ? "The market is closed right now." : "The market is not available." });
 
@@ -209,56 +202,36 @@ namespace ACE.Server.Web.Controllers
             return Ok(chars);
         }
 
-        [HttpGet("characters/{charId}/items")]
-        public async Task<IActionResult> CharacterItems(uint charId)
-        {
-            if (!MarketService.Ready) return Closed();
-            var me = CurrentAccountId;
-            if (me == null) return Unauthorized();
-            List<MarketService.ItemChoice> items;
-            try { items = await MarketService.CharacterItems(me.Value, charId); }
-            catch (TimeoutException) { return Busy(); }
-            catch (Exception ex) { return ReadFailed(charId, ex); }
-            if (items == null) return NotFound(new { message = "That character isn't on your account." });
-            return Ok(items.OrderBy(i => i.Refusal != null).ThenBy(i => i.Name));
-        }
-
-        [HttpGet("price")]
-        public async Task<IActionResult> Price([FromQuery] uint charId, [FromQuery] uint itemGuid, [FromQuery] string currency)
+        [HttpGet("price/{id:long}")]
+        public IActionResult Price(long id, [FromQuery] string currency)
         {
             if (!MarketService.Ready) return Closed();
             var me = CurrentAccountId;
             if (me == null) return Unauthorized();
             if (!TryCurrency(currency, out var c)) return BadRequest(new { message = "Unknown currency." });
-            List<MarketService.ItemChoice> items;
-            try { items = await MarketService.CharacterItems(me.Value, charId); }
-            catch (TimeoutException) { return Busy(); }
-            catch (Exception ex) { return ReadFailed(charId, ex); }
-            var item = items?.FirstOrDefault(i => i.Guid == itemGuid);
-            if (item == null) return NotFound(new { message = "That item isn't on that character." });
-            return Ok(MarketPricing.Suggest(item.Snapshot, c));
+            var l = MarketDb.GetListing(id);
+            if (l == null || l.SellerAccount != me.Value) return NotFound(new { message = "That item isn't in your stash." });
+            return Ok(MarketPricing.Suggest(MarketSnapshot.FromJson(l.SnapshotJson), c));
         }
 
         public sealed class ListBody
         {
-            public uint CharId { get; set; }
-            public uint ItemGuid { get; set; }
             public string Currency { get; set; }
             public long Price { get; set; }
             public int Days { get; set; }
             public string Note { get; set; }
         }
 
-        [HttpPost("list")]
-        public async Task<IActionResult> List([FromBody] ListBody body)
+        /// <summary>Puts a stashed item up for sale (the item is already with the Market Broker; nothing moves).</summary>
+        [HttpPost("list/{id:long}")]
+        public IActionResult List(long id, [FromBody] ListBody body)
         {
             if (!MarketService.Enabled) return Closed();
             var me = CurrentAccountId;
             if (me == null) return Unauthorized();
             if (body == null || !TryCurrency(body.Currency, out var c)) return BadRequest(new { message = "Unknown currency." });
-            var (id, msg) = await MarketService.ListFromWeb(me.Value, body.CharId,
-                new MarketService.ListRequest { ItemGuid = body.ItemGuid, Currency = c, Price = body.Price, Days = body.Days, Note = body.Note });
-            return id > 0 ? Ok(new { id, message = msg }) : BadRequest(new { message = msg });
+            var (ok, msg) = MarketService.ListStashed(me.Value, id, c, body.Price, body.Days, body.Note);
+            return ok ? Ok(new { id, message = msg }) : BadRequest(new { message = msg });
         }
 
         public sealed class BuyBody
@@ -277,15 +250,15 @@ namespace ACE.Server.Web.Controllers
             if (me == null) return Unauthorized();
             if (body == null || body.ListingId <= 0) return BadRequest(new { message = "No listing." });
 
-            uint charId = 0;
-            string name = User?.Identity?.Name ?? $"account {me}";
-            if (body.CharId != 0)
-            {
-                var ch = DatabaseManager.Shard.BaseDatabase.GetCharacters(me.Value, false).FirstOrDefault(x => x.Id == body.CharId && !x.IsDeleted);
-                if (ch == null) return BadRequest(new { message = "That character isn't on your account." });
-                charId = ch.Id;
-                name = ch.Name;
-            }
+            // the buyer is shown to the seller by character name, never the login name: the chosen character, else the
+            // one played last
+            var chars = DatabaseManager.Shard.BaseDatabase.GetCharacters(me.Value, false).Where(x => !x.IsDeleted).ToList();
+            var ch = body.CharId != 0
+                ? chars.FirstOrDefault(x => x.Id == body.CharId)
+                : chars.OrderByDescending(x => x.LastLoginTimestamp).FirstOrDefault();
+            if (ch == null) return BadRequest(new { message = body.CharId != 0 ? "That character isn't on your account." : "Your account has no characters." });
+            var charId = ch.Id;
+            var name = ch.Name;
             var r = MarketService.Buy(body.ListingId, me.Value, charId, MarketText.Ascii(name, 64), body.ExpectedPrice, out var listing, HttpContext.Connection.RemoteIpAddress);
             var message = r == BuyResult.Failed && listing != null && listing.Price != body.ExpectedPrice
                 ? "The price changed. Check the listing again."
@@ -300,7 +273,7 @@ namespace ACE.Server.Web.Controllers
             var me = CurrentAccountId;
             if (me == null) return Unauthorized();
             return MarketDb.CancelBySeller(id, me.Value)
-                ? Ok(new { message = $"Listing {id} is down. Collect the item in game with /market claim {id}." })
+                ? Ok(new { message = $"#{id} is no longer for sale; it is back in your stash." })
                 : BadRequest(new { message = "That isn't one of your listings for sale." });
         }
     }

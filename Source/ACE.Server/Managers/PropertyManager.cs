@@ -1523,7 +1523,13 @@ namespace ACE.Server.Managers
         public static ConfigProperty<double> market_tax_rate { get; private set; } = new(0.0, "Player market: sales tax as a fraction of the price (0 = none, 0.01 = 1%), taken from the seller's proceeds in the sale's currency. Rounded down; at least 1 when the rate is above 0. Use /modifydouble market_tax_rate.");
 
         /// <summary>The most active listings one account may have at once.</summary>
-        public static ConfigProperty<long> market_max_listings_per_account { get; private set; } = new(25, "Player market: the most open listings (waiting, active or unclaimed) one account may have at once. Use /modifylong market_max_listings_per_account.");
+        public static ConfigProperty<long> market_max_listings_per_account { get; private set; } = new(25, "Player market: the most items one account may have for sale at once. Use /modifylong market_max_listings_per_account.");
+
+        /// <summary>The most items one account may keep with the Market Broker (stashed, for sale or waiting to be collected).</summary>
+        public static ConfigProperty<long> market_max_stash_per_account { get; private set; } = new(100, "Player market: the most items one account may keep with the Market Broker (stashed, for sale or waiting to be collected). Use /modifylong market_max_stash_per_account.");
+
+        /// <summary>The lowest character level that may give items to the Market Broker or list them.</summary>
+        public static ConfigProperty<long> market_min_level { get; private set; } = new(50, "Player market: the lowest character level that may give items to the Market Broker or list them. Use /modifylong market_min_level.");
 
         /// <summary>The longest a listing may run, in days.</summary>
         public static ConfigProperty<long> market_max_listing_days { get; private set; } = new(14, "Player market: the longest a listing may run, in days. Use /modifylong market_max_listing_days.");

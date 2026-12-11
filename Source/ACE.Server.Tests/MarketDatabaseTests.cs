@@ -106,17 +106,58 @@ namespace ACE.Server.Tests
 
         private static long Free(uint account, MarketCurrency c = MarketCurrency.Pyreals) => MarketDb.GetWallet(account)[c].Free;
 
-        private static long OpenListing(uint itemGuid = 0x80000001, long price = 1000, MarketCurrency c = MarketCurrency.Pyreals, uint seller = Seller)
+        /// <summary>An item handed to the broker: a stashed row with no price.</summary>
+        private static long Stashed(uint itemGuid = 0x80000001, uint seller = Seller, int stashCap = 25)
         {
             var id = MarketDb.InsertListing(new MarketListing
             {
                 ItemGuid = itemGuid, Wcid = 100, StackSize = 1, Name = "Test Sword", ItemType = 1, Tier = 12,
-                SellerAccount = seller, SellerChar = seller + 0x50000000u, SellerName = "Seller", Currency = c, Price = price,
-                EndsAt = DateTime.UtcNow.AddDays(1), SnapshotJson = "{}",
-            }, 25);
+                SellerAccount = seller, SellerChar = seller + 0x50000000u, SellerName = "Seller", Currency = MarketCurrency.Pyreals, Price = 0,
+                EndsAt = DateTime.UtcNow, SnapshotJson = "{}",
+            }, stashCap);
             Assert.IsNotNull(id);
-            Assert.IsTrue(MarketDb.SetState(id.Value, ListingState.PendingEscrow, ListingState.Active));
+            Assert.IsTrue(MarketDb.SetState(id.Value, ListingState.PendingEscrow, ListingState.Stashed));
             return id.Value;
+        }
+
+        /// <summary>A stashed item put up for sale, the way /market list and the website do it.</summary>
+        private static long OpenListing(uint itemGuid = 0x80000001, long price = 1000, MarketCurrency c = MarketCurrency.Pyreals, uint seller = Seller)
+        {
+            var id = Stashed(itemGuid, seller);
+            Assert.AreEqual(MarketDb.ListResult.Ok, MarketDb.ListFromStash(id, seller, c, price, DateTime.UtcNow.AddDays(1), null, 25));
+            return id;
+        }
+
+        [TestMethod]
+        public void ListFromStash_Guards()
+        {
+            var id = Stashed(0x80000010);
+            Assert.AreEqual(MarketDb.ListResult.NotFound, MarketDb.ListFromStash(999999999, Seller, MarketCurrency.Pyreals, 5, DateTime.UtcNow.AddDays(1), null, 25));
+            Assert.AreEqual(MarketDb.ListResult.NotYours, MarketDb.ListFromStash(id, Buyer, MarketCurrency.Pyreals, 5, DateTime.UtcNow.AddDays(1), null, 25));
+            Assert.AreEqual(MarketDb.ListResult.Ok, MarketDb.ListFromStash(id, Seller, MarketCurrency.Luminance, 5, DateTime.UtcNow.AddDays(1), "note", 25));
+            var l = MarketDb.GetListing(id);
+            Assert.AreEqual(ListingState.Active, l.State);
+            Assert.AreEqual(MarketCurrency.Luminance, l.Currency);
+            Assert.AreEqual(5L, l.Price);
+            Assert.AreEqual(MarketDb.ListResult.NotInStash, MarketDb.ListFromStash(id, Seller, MarketCurrency.Pyreals, 7, DateTime.UtcNow.AddDays(1), null, 25), "re-pricing needs an unlist first");
+
+            // the for-sale cap counts active listings only
+            var second = Stashed(0x80000011);
+            Assert.AreEqual(MarketDb.ListResult.TooMany, MarketDb.ListFromStash(second, Seller, MarketCurrency.Pyreals, 5, DateTime.UtcNow.AddDays(1), null, 1));
+            Assert.IsTrue(MarketDb.CancelBySeller(id, Seller));
+            Assert.AreEqual(ListingState.Stashed, MarketDb.GetListing(id).State, "unlisting puts it back in the stash");
+            Assert.AreEqual(MarketDb.ListResult.Ok, MarketDb.ListFromStash(second, Seller, MarketCurrency.Pyreals, 5, DateTime.UtcNow.AddDays(1), null, 1));
+            Assert.AreEqual(MarketDb.ListResult.Ok, MarketDb.ListFromStash(id, Seller, MarketCurrency.Pyreals, 9, DateTime.UtcNow.AddDays(1), null, 2), "re-listed at a new price");
+        }
+
+        [TestMethod]
+        public void StashCap_IgnoresItemsAlreadySold()
+        {
+            Fund(Buyer, 10_000);
+            var id = OpenListing(itemGuid: 0x80000012, price: 100);
+            Assert.AreEqual(BuyResult.Ok, MarketDb.Buy(id, Buyer, 2, "Buyer", 0, TimeSpan.Zero, null, out _));
+            // the seller's one stash slot is free again once the item is sold, even before the buyer collects it
+            Stashed(0x80000013, stashCap: 1);
         }
 
         [TestMethod]
@@ -212,8 +253,8 @@ namespace ACE.Server.Tests
             Assert.IsTrue(MarketDb.CancelBySeller(id, Seller));
             Assert.IsFalse(MarketDb.CancelBySeller(id, Seller), "only once");
             Assert.AreEqual(1, MarketDb.Claimable(Seller).Count);
-            Assert.IsTrue(MarketDb.SetState(id, ListingState.Cancelled, ListingState.Returning));
-            Assert.IsFalse(MarketDb.SetState(id, ListingState.Cancelled, ListingState.Returning), "a second claim can't start");
+            Assert.IsTrue(MarketDb.SetState(id, ListingState.Stashed, ListingState.Returning));
+            Assert.IsFalse(MarketDb.SetState(id, ListingState.Stashed, ListingState.Returning), "a second claim can't start");
             Assert.IsTrue(MarketDb.SetState(id, ListingState.Returning, ListingState.Returned));
             Assert.AreEqual(0, MarketDb.Claimable(Seller).Count);
         }
@@ -225,7 +266,7 @@ namespace ACE.Server.Tests
             Assert.AreEqual(0, MarketDb.ExpireDue());
             MarketDb.RunRawForTests($"UPDATE market_listing SET ends_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE id={id}");
             Assert.AreEqual(1, MarketDb.ExpireDue());
-            Assert.AreEqual(ListingState.Expired, MarketDb.GetListing(id).State);
+            Assert.AreEqual(ListingState.Stashed, MarketDb.GetListing(id).State, "an unsold listing goes back to the stash");
             Assert.AreEqual(BuyResult.NotActive, MarketDb.Buy(id, Buyer, 2, "Buyer", 0.01, TimeSpan.Zero, null, out _));
         }
 

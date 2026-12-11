@@ -3,27 +3,27 @@ import { Link, useNavigate } from 'react-router-dom'
 import { AlertTriangle, Coins, Hammer } from 'lucide-react'
 import { api } from '../../services/api'
 import { CURRENCIES, endsIn, errText, fmtDate, fmtNum, fmtShort, parseAmount, taxFor } from './marketUtil'
-import type { ItemChoice, Listing, MarketCharacter, MarketStatus, Suggestion, WalletInfo } from './marketUtil'
+import type { Listing, MarketStatus, Suggestion, WalletInfo } from './marketUtil'
 import { ItemIcon, ItemName, Notice, Price, btnCls, cardCls, ghostCls, inputCls, tdCls, thCls } from './marketUi'
 import type { Msg } from './marketUi'
 
 /* ---------------- Sell ---------------- */
 
 const STATE_LABEL: Record<string, string> = {
-  pending_escrow: 'Going into escrow', active: 'For sale', sold: 'Sold, waiting for collection', claiming: 'Being delivered',
-  claimed: 'Collected', expired: 'Expired (collect it back in game)', cancelled: 'Taken down (collect it back in game)',
-  returning: 'Being returned', returned: 'Returned', failed: 'Failed', frozen: 'Held by staff',
+  pending_escrow: 'Going to the broker', stashed: 'In your stash', active: 'For sale', sold: 'Sold, waiting for collection',
+  claiming: 'Being delivered', claimed: 'Collected', expired: 'In your stash', cancelled: 'In your stash',
+  returning: 'Being returned', returned: 'Taken back', failed: 'Failed', frozen: 'Held by staff',
 }
 const stateLabel = (s: string) => STATE_LABEL[s] ?? s
+/** States where the item sits with the Market Broker, unpriced, and can be listed. */
+const STASHED = ['stashed', 'expired', 'cancelled']
 
 export function Sell({ status, closed }: { status: MarketStatus | null; closed: boolean }) {
   const nav = useNavigate()
-  const [chars, setChars] = useState<MarketCharacter[]>([])
-  const [charId, setCharId] = useState<number | null>(null)
-  const [items, setItems] = useState<ItemChoice[]>([])
-  const [loadingItems, setLoadingItems] = useState(false)
+  const [items, setItems] = useState<Listing[]>([])
+  const [loadingItems, setLoadingItems] = useState(true)
   const [itemErr, setItemErr] = useState<string | null>(null)
-  const [pick, setPick] = useState<ItemChoice | null>(null)
+  const [pick, setPick] = useState<Listing | null>(null)
   const [currency, setCurrency] = useState('py')
   const [priceText, setPriceText] = useState('')
   const [days, setDays] = useState(0)
@@ -33,34 +33,23 @@ export function Sell({ status, closed }: { status: MarketStatus | null; closed: 
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
-    api.get<MarketCharacter[]>('/api/market/characters').then(c => setChars(c ?? [])).catch(e => setItemErr(errText(e, 'Could not load your characters.')))
+    api.get<Listing[]>('/api/market/mine')
+      .then(m => setItems((m ?? []).filter(l => l.mine && STASHED.includes(l.state))))
+      .catch(e => setItemErr(errText(e, 'Could not load your stash.')))
+      .finally(() => setLoadingItems(false))
   }, [])
 
   const maxDays = status?.maxDays ?? 7
   useEffect(() => { if (status) setDays(status.maxDays) }, [status])
 
   useEffect(() => {
-    setPick(null)
-    setItems([])
-    setItemErr(null)
-    if (charId == null) { setLoadingItems(false); return }
-    let stale = false
-    setLoadingItems(true)
-    api.get<ItemChoice[]>(`/api/market/characters/${charId}/items`)
-      .then(r => { if (!stale) setItems(r ?? []) })
-      .catch(e => { if (!stale) setItemErr(errText(e, 'Could not load that character\'s items.')) })
-      .finally(() => { if (!stale) setLoadingItems(false) })
-    return () => { stale = true }
-  }, [charId])
-
-  useEffect(() => {
     setSugg(null)
-    if (charId == null || !pick) return
+    if (!pick) return
     let stale = false
-    api.get<Suggestion>(`/api/market/price?charId=${charId}&itemGuid=${pick.guid}&currency=${encodeURIComponent(currency)}`)
+    api.get<Suggestion>(`/api/market/price/${pick.id}?currency=${encodeURIComponent(currency)}`)
       .then(s => { if (!stale) setSugg(s) }).catch(() => { if (!stale) setSugg(null) })
     return () => { stale = true }
-  }, [charId, pick, currency])
+  }, [pick, currency])
 
   const price = parseAmount(priceText)
   const rate = status?.taxRate ?? 0
@@ -69,11 +58,11 @@ export function Sell({ status, closed }: { status: MarketStatus | null; closed: 
   const warn = price && fair ? (price < fair * 0.3 ? 'That is far below the usual price.' : price > fair * 3 ? 'That is far above the usual price. It may not sell.' : null) : null
 
   const submit = async () => {
-    if (charId == null || !pick || !price) return
+    if (!pick || !price) return
     setBusy(true)
     setMsg(null)
     try {
-      await api.post<{ message: string }>('/api/market/list', { charId, itemGuid: pick.guid, currency, price, days: days || maxDays, note: note.trim() || null })
+      await api.post<{ message: string }>(`/api/market/list/${pick.id}`, { currency, price, days: days || maxDays, note: note.trim() || null })
       nav('/market?tab=mine')
     } catch (e) {
       setMsg({ kind: 'bad', text: errText(e, 'Could not list the item.') })
@@ -85,31 +74,25 @@ export function Sell({ status, closed }: { status: MarketStatus | null; closed: 
   return (
     <div className="grid lg:grid-cols-2 gap-4 items-start">
       <div className={`${cardCls} space-y-3`}>
-        <h3 className="text-sm font-bold text-white">1. Pick a character and an item</h3>
-        <select className={inputCls} value={charId ?? ''} onChange={e => setCharId(e.target.value ? Number(e.target.value) : null)} aria-label="Character">
-          <option value="">Choose a character</option>
-          {chars.map(c => <option key={c.id} value={c.id}>{c.name}{c.online ? ' (online)' : ''}</option>)}
-        </select>
+        <h3 className="text-sm font-bold text-white">1. Pick an item from your stash</h3>
+        <p className="text-xs text-neutral-400">To sell something, give it to the Market Broker in the Marketplace. It waits here, off your
+          character, until you list it. Use /market claim &lt;#&gt; in game to take an item back.</p>
         {itemErr && <Notice kind="bad">{itemErr}</Notice>}
-        {loadingItems && <div className="text-sm text-neutral-500">Loading items...</div>}
+        {loadingItems && <div className="text-sm text-neutral-500">Loading your stash...</div>}
         <ul className="max-h-[28rem] overflow-y-auto divide-y divide-neutral-900">
           {items.map(it => {
-            const refused = !!it.refusal
-            const sel = pick?.guid === it.guid
+            const sel = pick?.id === it.id
             return (
-              <li key={it.guid}>
-                <button type="button" disabled={refused} onClick={() => setPick(it)}
-                  className={`w-full flex items-center gap-3 px-2 py-2 text-left ${refused ? 'opacity-40 cursor-not-allowed' : 'hover:bg-neutral-900'} ${sel ? 'bg-blue-950/40' : ''}`}>
-                  <ItemIcon item={it.snapshot} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm"><ItemName name={it.name} stack={it.stackSize} />{it.equipped && <span className="ml-2 text-[10px] text-neutral-500 uppercase">worn</span>}</span>
-                    {refused && <span className="block text-xs text-red-300">{it.refusal}</span>}
-                  </span>
+              <li key={it.id}>
+                <button type="button" onClick={() => setPick(it)}
+                  className={`w-full flex items-center gap-3 px-2 py-2 text-left hover:bg-neutral-900 ${sel ? 'bg-blue-950/40' : ''}`}>
+                  <ItemIcon item={it} />
+                  <span className="min-w-0 flex-1 text-sm"><ItemName name={it.name} stack={it.stackSize} /><span className="ml-2 text-[10px] text-neutral-500">#{it.id}</span></span>
                 </button>
               </li>
             )
           })}
-          {charId != null && !loadingItems && items.length === 0 && !itemErr && <li className="text-sm text-neutral-500 py-2">No items found.</li>}
+          {!loadingItems && items.length === 0 && !itemErr && <li className="text-sm text-neutral-500 py-2">Your stash is empty. Give an item to the Market Broker to sell it.</li>}
         </ul>
       </div>
 
@@ -117,7 +100,7 @@ export function Sell({ status, closed }: { status: MarketStatus | null; closed: 
         <h3 className="text-sm font-bold text-white">2. Set the price</h3>
         {!pick ? <div className="text-sm text-neutral-500">Pick an item first.</div> : (
           <>
-            <div className="flex items-center gap-3"><ItemIcon item={pick.snapshot} size={44} /><ItemName name={pick.name} stack={pick.stackSize} /></div>
+            <div className="flex items-center gap-3"><ItemIcon item={pick} size={44} /><ItemName name={pick.name} stack={pick.stackSize} /></div>
             <div className="grid grid-cols-2 gap-2">
               <label className="text-xs text-neutral-400">Currency
                 <select className={`${inputCls} mt-1`} value={currency} onChange={e => setCurrency(e.target.value)}>
@@ -181,17 +164,20 @@ export function Mine({ closed }: { closed: boolean }) {
   const cancel = async (id: number) => {
     try {
       const r = await api.post<{ message: string }>(`/api/market/cancel/${id}`)
-      setMsg({ kind: 'ok', text: r?.message ?? 'Cancelled.' })
+      setMsg({ kind: 'ok', text: r?.message ?? 'Unlisted.' })
     } catch (e) {
-      setMsg({ kind: 'bad', text: errText(e, 'Could not cancel.') })
+      setMsg({ kind: 'bad', text: errText(e, 'Could not unlist.') })
     }
     load()
   }
 
   const groups = useMemo(() => {
     const m = new Map<string, Listing[]>()
-    for (const l of mine) m.set(l.state, [...(m.get(l.state) ?? []), l])
-    const order = ['active', 'sold', 'expired', 'cancelled']
+    for (const l of mine) {
+      const k = STASHED.includes(l.state) ? 'stashed' : l.state
+      m.set(k, [...(m.get(k) ?? []), l])
+    }
+    const order = ['active', 'stashed', 'sold']
     return [...m.entries()].sort((a, b) => (order.indexOf(a[0]) + 1 || 99) - (order.indexOf(b[0]) + 1 || 99))
   }, [mine])
 
@@ -209,17 +195,18 @@ export function Mine({ closed }: { closed: boolean }) {
         ))}
       </div>
       <div className={`${cardCls} text-sm text-neutral-300 space-y-1`}>
-        <div className="font-semibold text-white">Deposits, withdrawals and claims happen in game</div>
+        <div className="font-semibold text-white">Deposits, withdrawals and collecting happen in game</div>
         <div><code className="text-blue-300">/market deposit &lt;amount&gt; &lt;py|lum|ec&gt;</code> puts money in your market wallet.</div>
         <div><code className="text-blue-300">/market withdraw &lt;amount&gt; &lt;py|lum|ec&gt;</code> takes it back out.</div>
-        <div><code className="text-blue-300">/market claim all</code> collects items you bought and listings that ended unsold.</div>
+        <div><code className="text-blue-300">/market claim all</code> collects items you bought. <code className="text-blue-300">/market claim &lt;#&gt;</code> takes a stash item back.</div>
+        <div>To sell, give items to the Market Broker in the Marketplace; they wait in your stash until you list them.</div>
       </div>
-      {wallet && wallet.waiting.length > 0 && (
+      {wallet && wallet.waiting.some(l => l.boughtByMe) && (
         <div className={cardCls}>
           <h3 className="text-sm font-bold text-white mb-1">Items waiting for you</h3>
           <p className="text-xs text-neutral-400 mb-2">Collect in game with /market claim all</p>
           <ul className="space-y-1">
-            {wallet.waiting.map(l => (
+            {wallet.waiting.filter(l => l.boughtByMe).map(l => (
               <li key={l.id} className="flex items-center gap-3 text-sm"><ItemIcon item={l} size={28} /><ItemName name={l.name} stack={l.stackSize} /><span className="text-neutral-500 text-xs">{l.boughtByMe ? 'Bought' : stateLabel(l.state)}</span></li>
             ))}
           </ul>
@@ -235,9 +222,12 @@ export function Mine({ closed }: { closed: boolean }) {
                   <tr key={l.id} className="border-t border-neutral-900">
                     <td className="py-1.5 pr-2"><ItemIcon item={l} size={28} /></td>
                     <td className={tdCls}><Link to={`/market/listing/${l.id}`} className="hover:text-blue-300"><ItemName name={l.name} stack={l.stackSize} /></Link></td>
-                    <td className={`${tdCls} text-right`}><Price value={l.price} cur={l.currency} /></td>
-                    <td className={tdCls}>{state === 'active' ? `ends in ${endsIn(l.endsAt)}` : fmtDate(l.soldAt ?? l.endsAt)}</td>
-                    <td className={`${tdCls} text-right`}>{state === 'active' && <button className={ghostCls} disabled={closed} onClick={() => cancel(l.id)}>Cancel</button>}</td>
+                    <td className={`${tdCls} text-right`}>{state === 'stashed' ? <span className="text-neutral-500 text-xs">#{l.id}</span> : <Price value={l.price} cur={l.currency} />}</td>
+                    <td className={tdCls}>{state === 'active' ? `ends in ${endsIn(l.endsAt)}` : state === 'stashed' ? '' : fmtDate(l.soldAt ?? l.endsAt)}</td>
+                    <td className={`${tdCls} text-right`}>
+                      {state === 'active' && <button className={ghostCls} disabled={closed} onClick={() => cancel(l.id)}>Unlist</button>}
+                      {state === 'stashed' && <Link className={ghostCls} to="/market?tab=sell">Sell</Link>}
+                    </td>
                   </tr>
                 ))}
               </tbody>

@@ -24,7 +24,10 @@ namespace ACE.Server.Market
         public const string Claiming = "claiming";
         /// <summary>Buyer has the item.</summary>
         public const string Claimed = "claimed";
-        /// <summary>Ran out unsold; item waits in escrow for the seller.</summary>
+        /// <summary>In the seller's market stash (given to the Market Broker, unlisted, or ran out): not for sale; can be
+        /// listed again or taken home with a claim.</summary>
+        public const string Stashed = "stashed";
+        /// <summary>Old rows only (before the stash): ran out unsold; treated like Stashed.</summary>
         public const string Expired = "expired";
         /// <summary>Seller took it down; item waits in escrow for the seller.</summary>
         public const string Cancelled = "cancelled";
@@ -38,10 +41,16 @@ namespace ACE.Server.Market
         public const string Frozen = "frozen";
 
         /// <summary>States in which the listing still owns the item (or may: pending). One open listing per item.</summary>
-        public static readonly string[] Open = { PendingEscrow, Active, Sold, Claiming, Expired, Cancelled, Returning, Frozen };
+        public static readonly string[] Open = { PendingEscrow, Stashed, Active, Sold, Claiming, Expired, Cancelled, Returning, Frozen };
+
+        /// <summary>States where the item still counts against the seller's stash (sold items belong to the buyer).</summary>
+        public static readonly string[] SellerOwned = { PendingEscrow, Stashed, Active, Expired, Cancelled, Returning, Frozen };
 
         /// <summary>States where the seller gets the item back with a claim.</summary>
-        public static bool ReturnsToSeller(string s) => s == Expired || s == Cancelled;
+        public static bool ReturnsToSeller(string s) => s == Stashed || s == Expired || s == Cancelled;
+
+        /// <summary>States from which the seller can put the item up for sale.</summary>
+        public static bool Listable(string s) => ReturnsToSeller(s);
     }
 
     public sealed class MarketListing
@@ -176,7 +185,7 @@ CREATE TABLE IF NOT EXISTS `market_listing` (
   `note` VARCHAR(200) NULL,
   `snapshot_json` MEDIUMTEXT NULL,
   `same_ip` TINYINT NOT NULL DEFAULT 0,
-  `open_item_guid` INT UNSIGNED AS (IF(`state` IN ('pending_escrow','active','sold','claiming','expired','cancelled','returning','frozen'), `item_guid`, NULL)) STORED,
+  `open_item_guid` INT UNSIGNED AS (IF(`state` IN ('pending_escrow','stashed','active','sold','claiming','expired','cancelled','returning','frozen'), `item_guid`, NULL)) STORED,
   PRIMARY KEY (`id`),
   UNIQUE KEY `ux_open_item` (`open_item_guid`),
   KEY `ix_state_ends` (`state`, `ends_at`),
@@ -278,9 +287,16 @@ CREATE TABLE IF NOT EXISTS `market_tax` (
                     if (Convert.ToInt64(chk.ExecuteScalar()) == 0)
                         using (var alter = Cmd(con, null, "ALTER TABLE market_listing ADD COLUMN `same_ip` TINYINT NOT NULL DEFAULT 0"))
                             alter.ExecuteNonQuery();
+                // the stash state (broker redesign): the one-open-row-per-item key must cover stashed rows too
+                using (var chk = Cmd(con, null, "SELECT GENERATION_EXPRESSION FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='market_listing' AND COLUMN_NAME='open_item_guid'"))
+                    if (!(chk.ExecuteScalar()?.ToString() ?? "").Contains("stashed"))
+                        using (var alter = Cmd(con, null, "ALTER TABLE market_listing MODIFY COLUMN `open_item_guid` INT UNSIGNED AS (IF(`state` IN " + OpenStatesSql + "), `item_guid`, NULL)) STORED"))
+                            alter.ExecuteNonQuery();
                 schemaReady = true;
             }
         }
+
+        private const string OpenStatesSql = "('pending_escrow','stashed','active','sold','claiming','expired','cancelled','returning','frozen')";
 
         /// <summary>Tests only: runs one statement on the market connection (scratch schema), without creating tables first.</summary>
         public static int RunRawForTests(string sql)
@@ -524,7 +540,7 @@ CREATE TABLE IF NOT EXISTS `market_tax` (
             // pyreal wallet changes no balance), then lock it; a range lock on no rows would not block a second post
             Exec(con, tx, "INSERT IGNORE INTO market_wallet (account_id, currency) VALUES (@a, @c)", ("@a", l.SellerAccount), ("@c", (byte)MarketCurrency.Pyreals));
             Scalar(con, tx, "SELECT free FROM market_wallet WHERE account_id=@a AND currency=@c FOR UPDATE", ("@a", l.SellerAccount), ("@c", (byte)MarketCurrency.Pyreals));
-            var open = Convert.ToInt64(Scalar(con, tx, $"SELECT COUNT(*) FROM market_listing WHERE seller_account=@a AND state IN ({OpenList()})", ("@a", l.SellerAccount)));
+            var open = Convert.ToInt64(Scalar(con, tx, $"SELECT COUNT(*) FROM market_listing WHERE seller_account=@a AND state IN ({StateList(ListingState.SellerOwned)})", ("@a", l.SellerAccount)));
             if (maxOpenPerAccount > 0 && open >= maxOpenPerAccount) { tx.Rollback(); return null; }
             try
             {
@@ -544,7 +560,32 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             return id;
         }
 
-        private static string OpenList() => string.Join(",", ListingState.Open.Select(s => $"'{s}'"));
+        private static string OpenList() => StateList(ListingState.Open);
+        private static string StateList(IEnumerable<string> states) => string.Join(",", states.Select(s => $"'{s}'"));
+
+        public enum ListResult { Ok, NotFound, NotYours, NotInStash, TooMany }
+
+        /// <summary>
+        /// Puts a stashed item up for sale: only the row changes (the item is already in escrow). The seller's wallet row is
+        /// locked first so two posts can't both slip under the cap of <paramref name="maxActive"/> active listings.
+        /// </summary>
+        public static ListResult ListFromStash(long id, uint sellerAccount, MarketCurrency currency, long price, DateTime endsAt, string note, int maxActive)
+        {
+            using var con = Open();
+            using var tx = con.BeginTransaction();
+            Exec(con, tx, "INSERT INTO market_wallet (account_id, currency) VALUES (@a, @c) ON DUPLICATE KEY UPDATE free = free", ("@a", sellerAccount), ("@c", (byte)MarketCurrency.Pyreals));
+            var l = ReadListings(con, tx, $"SELECT {ListingCols} FROM market_listing WHERE id=@id FOR UPDATE", ("@id", id)).FirstOrDefault();
+            if (l == null) { tx.Rollback(); return ListResult.NotFound; }
+            if (l.SellerAccount != sellerAccount) { tx.Rollback(); return ListResult.NotYours; }
+            if (!ListingState.Listable(l.State)) { tx.Rollback(); return ListResult.NotInStash; }
+            var active = Convert.ToInt64(Scalar(con, tx, "SELECT COUNT(*) FROM market_listing WHERE seller_account=@a AND state=@s", ("@a", sellerAccount), ("@s", ListingState.Active)));
+            if (maxActive > 0 && active >= maxActive) { tx.Rollback(); return ListResult.TooMany; }
+            var n = Exec(con, tx, "UPDATE market_listing SET state=@to, currency=@c, price=@p, active_at=@at, ends_at=@ends, note=@note WHERE id=@id AND state=@from",
+                ("@to", ListingState.Active), ("@c", (byte)currency), ("@p", price), ("@at", Now), ("@ends", endsAt), ("@note", Trim(note, 200)), ("@id", id), ("@from", l.State));
+            if (n != 1) { tx.Rollback(); return ListResult.NotInStash; }
+            tx.Commit();
+            return ListResult.Ok;
+        }
 
         /// <summary>Moves a listing from one state to another only if it is still in <paramref name="from"/>.</summary>
         public static bool SetState(long id, string from, string to)
@@ -564,7 +605,7 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
         {
             using var con = Open();
             return Exec(con, null, "UPDATE market_listing SET state=@to WHERE id=@id AND seller_account=@a AND state=@from",
-                ("@to", ListingState.Cancelled), ("@id", id), ("@a", sellerAccount), ("@from", ListingState.Active)) == 1;
+                ("@to", ListingState.Stashed), ("@id", id), ("@a", sellerAccount), ("@from", ListingState.Active)) == 1;
         }
 
         /// <summary>Active listings past their end time become expired (item waits for the seller). Returns how many.</summary>
@@ -572,7 +613,7 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
         {
             using var con = Open();
             return Exec(con, null, "UPDATE market_listing SET state=@to WHERE state=@from AND ends_at <= @now",
-                ("@to", ListingState.Expired), ("@from", ListingState.Active), ("@now", Now));
+                ("@to", ListingState.Stashed), ("@from", ListingState.Active), ("@now", Now));
         }
 
         public static MarketListing GetListing(long id)
@@ -615,8 +656,8 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
         {
             using var con = Open();
             return ReadListings(con, null,
-                $"SELECT {ListingCols} FROM market_listing WHERE (buyer_account=@a AND state=@sold) OR (seller_account=@a AND state IN (@exp, @can)) ORDER BY id",
-                ("@a", accountId), ("@sold", ListingState.Sold), ("@exp", ListingState.Expired), ("@can", ListingState.Cancelled));
+                $"SELECT {ListingCols} FROM market_listing WHERE (buyer_account=@a AND state=@sold) OR (seller_account=@a AND state IN (@st, @exp, @can)) ORDER BY id",
+                ("@a", accountId), ("@sold", ListingState.Sold), ("@st", ListingState.Stashed), ("@exp", ListingState.Expired), ("@can", ListingState.Cancelled));
         }
 
         public sealed class SearchFilter
