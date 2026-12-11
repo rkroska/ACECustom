@@ -215,7 +215,19 @@ Usability: confirm/echo on list, help explains py/lum/ec, short price in buy hin
 split "already listed / 25 open", say how long "still finishing" lasts, claim all stops at first full-pack error,
 login line "N sold, M waiting", search paging hint + unknown-subcommand message, clearer queued message.
 
-## Build state (2026-12-10 19:30) - resume here
+## Build state (2026-12-10 20:00) - resume here
+
+651f7f81a: wash-trade pricing (one sale per item and per seller/buyer pair, 3+ sellers), /market 1 per second,
+web API burst 10 then 2/s (429), [OUTLIER] log + @marketadmin outliers, login line, race tests. 34 market tests
+pass; built in the market tree itself (the server left it for lumwork). Portal dist built.
+snapshot_json kept in list queries (the list icons need it); the rate limit covers the flood risk. Finding 9 is moot:
+unlisting moves no item now.
+
+Next: end-to-end test. Slot asked of the Orchestrator 2026-12-10 20:00. Then: hold db/local, apply
+2026-12-10-00-Market-Broker-NPC.sql, restart, and test with +Admin Test One/Two/Three (claim them and
+server/Schneenanigans). Check the broker spot in game. Then /code-review, CodeRabbit, and report.
+
+## Build state (2026-12-10 19:30) - superseded
 
 Done in c06fba5ca (built and 31 market tests pass in ACECustom-marketcheck):
 - MarketDb stash states, ListFromStash, stash cap via SellerOwned (finding 4), open_item_guid migration.
