@@ -743,8 +743,12 @@ namespace ACE.Server.Market
                         // take the copy out of the pack in memory without saving it: the row still says escrow, so once nobody on
                         // the account is online the sweep hands the listing back to where it was and it can be collected again
                         var gone = p.TryRemoveFromInventoryWithNetworking(wo.Guid, out _, Player.RemoveFromInventoryAction.ConsumeItem, deferSave: true);
-                        wo.ContainerId = EscrowGuid;
-                        wo.ChangesDetected = false;
+                        if (gone)
+                        {
+                            // only the copy just taken out: one still on the player (e.g. wielded) keeps its owner and dirty flag
+                            wo.ContainerId = EscrowGuid;
+                            wo.ChangesDetected = false;
+                        }
                         log.Error($"{Tag} claim {listingId}: {wo.Name} (0x{wo.Guid.Full:X8}) would not save to {p.Name}'s pack after {attempt + 1} tries; {(gone ? "removed from the pack in memory, listing reopened for collection" : "COULD NOT be removed from the pack in memory, listing stays '" + to + "' for staff")}");
                         if (!gone)
                         {
