@@ -105,7 +105,11 @@ namespace ACE.Server.Web
                     if (PlayerManager.GetOnlinePlayer(player.Guid) != player)
                         return;
                     if (!feedback.SendIfNoneReadSince(accountId, readCount, () => Send(player, text)) && attemptsLeft > 1)
-                        _ = Task.Run(() => CheckAtLogin(player, accountId, attemptsLeft - 1));
+                        _ = Task.Run(async () =>
+                        {
+                            await Task.Delay(TimeSpan.FromSeconds(2)); // the lock may be busy with a save
+                            CheckAtLogin(player, accountId, attemptsLeft - 1);
+                        });
                 }));
             }
             catch (Exception ex)

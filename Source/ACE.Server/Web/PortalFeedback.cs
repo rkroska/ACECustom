@@ -232,15 +232,22 @@ namespace ACE.Server.Web
         /// <summary>
         /// Runs <paramref name="send"/> only if no reply was opened since <paramref name="readCount"/> was taken, under
         /// the same lock as <see cref="MarkReplyRead"/>, so a reply cannot be opened between the check and the send.
+        /// Never waits for the lock (the caller is the world thread): returns false when it is busy, like a reply read.
         /// </summary>
         public bool SendIfNoneReadSince(uint accountId, long readCount, Action send)
         {
-            lock (gate)
+            if (!System.Threading.Monitor.TryEnter(gate))
+                return false;
+            try
             {
                 if (ReadCount(accountId) != readCount)
                     return false;
                 send();
                 return true;
+            }
+            finally
+            {
+                System.Threading.Monitor.Exit(gate);
             }
         }
 
