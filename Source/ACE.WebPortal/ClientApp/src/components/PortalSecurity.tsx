@@ -48,7 +48,13 @@ function groupByMenuHeading(pages: PortalPageRow[]): [string, PortalPageRow[]][]
   const rank = (h: string) => (HEADING_ORDER.indexOf(h) < 0 ? HEADING_ORDER.length : HEADING_ORDER.indexOf(h));
   return [...groups.entries()]
     .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
-    .map(([h, rows]) => [h, rows.sort((a, b) => (a.label || a.key).localeCompare(b.label || b.key))]);
+    .map(([h, rows]) => [h, rows.sort((a, b) => menuPosition(a) - menuPosition(b) || (a.label || a.key).localeCompare(b.label || b.key))]);
+}
+
+/** A page's place in the menu (PORTAL_ROUTES order); pages the menu does not know go last, alphabetically. */
+function menuPosition(page: PortalPageRow): number {
+  const i = PORTAL_ROUTES.findIndex(r => r.key === page.key);
+  return i < 0 ? PORTAL_ROUTES.length : i;
 }
 
 function roleLabel(level: number) {
