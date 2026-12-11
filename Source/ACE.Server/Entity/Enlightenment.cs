@@ -685,8 +685,10 @@ namespace ACE.Server.Entity
             var msg = $"{player.Name} has achieved the {lvl} level of Enlightenment!";
             PlayerManager.BroadcastToAll(new GameMessageSystemChat(msg, ChatMessageType.WorldBroadcast));
             
+            // posted as the announcement it is, not in the in-game chat mirror's "Name : text" form (the text already names the
+            // player), so the portal's Player Reports never reads it as something the player said
             if (ACE.Server.Managers.ServerConfig.discord_broadcast_level.Value >= (long)ACE.Common.DiscordLogLevel.Info)
-                _ = DiscordChatManager.SendDiscordMessage(player.Name, msg, ConfigManager.Config.Chat.GeneralChannelId);
+                _ = DiscordChatManager.SendDiscordChannelMessageAsync(msg, ConfigManager.Config.Chat.GeneralChannelId);
             
             PlayerManager.LogBroadcastChat(Channel.AllBroadcast, null, msg);
 

@@ -35,7 +35,8 @@ import {
   MessageCircle,
   Wrench,
   FlaskConical,
-  Bug
+  Bug,
+  ListChecks
 } from 'lucide-react'
 import { headingKey } from './modPages'
 
@@ -81,6 +82,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'corpse-finder', path: '/corpse-finder', label: 'Corpse Finder', section: 'Players', icon: Skull },
   { key: 'pet-naming', path: '/pet-names', label: 'Name Approvals', section: 'Players', icon: Tag },
   { key: 'feedback-admin', path: '/feedback/manage', label: 'Bug Reports', section: 'Players', icon: Bug },
+  { key: 'player-reports', path: '/player-reports', label: 'Player Reports', section: 'Players', icon: ListChecks },
   { key: 'portal-security', path: '/portal-security', label: 'Portal Security', section: 'Players', icon: Shield },
   { key: 'discord-roles', path: '/discord-roles', label: 'Discord Roles', section: 'Players', icon: MessageCircle },
   { key: 'audit-log', path: '/audit', label: 'Audit Log', section: 'Economy and logs', icon: ClipboardList },

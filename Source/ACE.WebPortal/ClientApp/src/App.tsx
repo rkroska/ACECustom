@@ -58,6 +58,7 @@ import PyrealLedger from './components/PyrealLedger'
 import Economy from './components/Economy'
 import KillRates from './components/KillRates'
 import DiscordRoles from './components/DiscordRoles'
+import PlayerReports from './components/PlayerReports'
 import CorpseFinder from './components/CorpseFinder'
 import PetNameApprovals from './components/admin/PetNameApprovals'
 
@@ -516,6 +517,12 @@ function App() {
         <Route path="/discord-roles" element={
           <ProtectedRoute pageKey="discord-roles">
             <DiscordRoles />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/player-reports" element={
+          <ProtectedRoute pageKey="player-reports">
+            <PlayerReports />
           </ProtectedRoute>
         } />
 

@@ -41,6 +41,8 @@ namespace ACE.Server.Managers
         public const string KillRates = "kill-rates";
         public const string Bonuses = "bonuses";
         public const string DiscordRoles = "discord-roles";
+        /// <summary>Player Reports: the daily action items from what players say on Discord, ranked by Claude (admins only).</summary>
+        public const string PlayerReports = "player-reports";
         /// <summary>Manage Player Tools: add, change, hide and order the tools on the public Player Tools page.</summary>
         public const string PlayerToolsAdmin = "player-tools-admin";
     }
@@ -82,10 +84,11 @@ namespace ACE.Server.Managers
         private static Dictionary<string, int> _minLevels = new(StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Pages that never open below this level, whatever Portal Security stores (owner 2026-12-02: Discord Roles is
-        /// for admin accounts only).</summary>
+        /// for admin accounts only; owner 2026-12-11: Player Reports is visible to admins only).</summary>
         private static readonly Dictionary<string, int> LevelFloors = new(StringComparer.OrdinalIgnoreCase)
         {
             [PortalPages.DiscordRoles] = (int)AccessLevel.Admin,
+            [PortalPages.PlayerReports] = (int)AccessLevel.Admin,
         };
 
         /// <summary>
@@ -167,6 +170,8 @@ namespace ACE.Server.Managers
             new(PortalPages.CorpseFinder, "Corpse Finder", "/corpse-finder", "Monitoring", DefaultRestrictedPageMinLevel),
             new(PortalPages.PetNaming, "Name Approvals", "/pet-names", "Monitoring", DefaultRestrictedPageMinLevel),
             new(PortalPages.FeedbackAdmin, "Bug Reports", "/feedback/manage", "Monitoring", DefaultRestrictedPageMinLevel),
+            // owner 2026-12-11: "visible to admins only" (Portal Security can't lower it)
+            new(PortalPages.PlayerReports, "Player Reports", "/player-reports", "Monitoring", (int)AccessLevel.Admin),
         };
 
         /// <summary>True when at least one page level has been saved to the database.</summary>
@@ -274,8 +279,12 @@ namespace ACE.Server.Managers
                 level = def?.DefaultMinLevel ?? DefaultRestrictedPageMinLevel;
             }
 
-            return LevelFloors.TryGetValue(pageKey, out var floor) ? Math.Max(level, floor) : level;
+            return ApplyFloor(pageKey, level);
         }
+
+        /// <summary>A page's level raised to its floor (LevelFloors): what a stored or default level becomes in effect.</summary>
+        internal static int ApplyFloor(string pageKey, int level) =>
+            LevelFloors.TryGetValue(pageKey, out var floor) ? Math.Max(level, floor) : level;
 
         public static bool CanAccess(AccessLevel userLevel, string pageKey)
         {

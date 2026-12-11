@@ -12,6 +12,26 @@ namespace ACE.Common
         private static readonly ILog log = LogManager.GetLogger(typeof(ConfigManager));
         public static MasterConfiguration Config { get; private set; }
 
+        /// <summary>Keys whose values never reach the log: any key ending in one of these (ApiKey, DiscordToken, JwtSecret ...).</summary>
+        private const string SecretKeyEndings = "Password|ApiToken|ApiKey|DiscordToken|WebhookURL|Secret";
+
+        // a quoted value after a secret key, wherever it is on the line: on a line of its own, inside a one-line object
+        // ("Anthropic": { "ApiKey": "..." }), or followed by a comment
+        private static readonly Regex SecretValue = new(
+            $@"([""']?\w*(?:{SecretKeyEndings})[""']?\s*[:=]\s*)([""'])((?:\\.|(?!\2)[^\\\r\n])*)\2",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+        /// <summary>The config file's text with every secret value replaced by ****** (an empty value is left empty).</summary>
+        public static string RedactSecrets(string configText)
+        {
+            if (string.IsNullOrEmpty(configText))
+                return configText;
+
+            return SecretValue.Replace(configText, m => m.Groups[3].Length == 0
+                ? m.Value
+                : m.Groups[1].Value + m.Groups[2].Value + "******" + m.Groups[2].Value);
+        }
+
         /// <summary>
         /// initializes from a preloaded configuration
         /// </summary>
@@ -75,13 +95,8 @@ namespace ACE.Common
                     string pattern = @"^\s*(?://|#).*$\n?|^\s*$\n?";
                     redactedFileText = Regex.Replace(redactedFileText, pattern, "", RegexOptions.Multiline);
                 }
-                {
-                    // Redact secrets from the logs.
-                    string secretKeys = "Password|ApiToken|DiscordToken|WebhookURL|Secret";
-                    string pattern = $@"^(\s*[""']?(?:{secretKeys})[""']?\s*[:=]\s*[""']).*([""']\s*,?)$";
-                    string replacement = @"$1******$2";
-                    redactedFileText = Regex.Replace(redactedFileText, pattern, replacement, RegexOptions.Multiline);
-                }
+                // Redact secrets from the logs.
+                redactedFileText = RedactSecrets(redactedFileText);
                 log.Info($"Config file contents (trimmed blank lines and comments):\n{redactedFileText}");
 
                 Config = JsonSerializer.Deserialize<MasterConfiguration>(fileText, SerializerOptions);

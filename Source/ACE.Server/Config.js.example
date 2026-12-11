@@ -234,6 +234,12 @@
     "DiscordChannelId": 0,
     "DiscordEnabled": true
   },
+  // The Claude API, for the web portal's Player Reports page (a daily, ranked list of action items from what players say on
+  // Discord). Get a key at console.anthropic.com > API Keys. Empty = the ANTHROPIC_API_KEY environment variable is used.
+  // See docs/PLAYER_REPORTS.md.
+  "Anthropic": {
+    "ApiKey": ""
+  },
   // Configuration for an OpenTelemetry OLTP provider (e.g. Grafana, Honeycomb, Datadog, etc).
   "Metrics": {
     "Enabled": true,
