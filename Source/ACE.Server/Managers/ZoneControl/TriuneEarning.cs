@@ -1412,7 +1412,17 @@ namespace ACE.Server.Managers.ZoneControl
         }
 
         /// <summary>
-        /// The "Hunting rewards this week" block of /aug (owner-trimmed 2026-11-22). Example at T15:
+        /// Whether /aug shows the hunting-rewards block (StatusLines), owner 2026-12-11: only in the T11+ lands, where kills earn
+        /// it (<paramref name="inEndgameZone"/>: ZoneControlManager.InEndgameZone). In a town or anywhere below T11 the block was
+        /// noise in every /aug, the client mods' timed ones included. "/aug all" shows it anywhere. Pure, tested.
+        /// </summary>
+        public static bool ShowStatusLines(bool inEndgameZone, string[] parameters)
+            => inEndgameZone
+                || (parameters != null && parameters.Length > 0 && string.Equals(parameters[0]?.Trim(), "all", StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>
+        /// The "Hunting rewards this week" block of /aug (owner-trimmed 2026-11-22), shown only in the T11+ lands or with
+        /// "/aug all" (ShowStatusLines). Example at T15:
         ///   Hunting rewards this week:
         ///     Each reward adds 1 to Creature, Item or Life at random. Attack school gems drop on their own
         ///     Kills this week: 12,400
