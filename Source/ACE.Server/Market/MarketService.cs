@@ -366,7 +366,7 @@ namespace ACE.Server.Market
             MarketDb.ListResult r;
             try { r = MarketDb.ListFromStash(id, account, currency, price, ends, MarketText.Ascii(note?.Trim(), 200), max); }
             catch (Exception ex) { log.Error($"{Tag} list {id} failed: {ex.Message}"); return (false, "The market could not do that right now."); }
-            if (r == MarketDb.ListResult.Ok) Background("listing price check", () => CheckListing(id));
+            if (r == MarketDb.ListResult.Ok) Background("listing price check", () => CheckListing(id, price, currency));
             return (r == MarketDb.ListResult.Ok, r switch
             {
                 MarketDb.ListResult.Ok => $"#{id} is for sale at {MarketCurrencies.Format(price, currency)} until {ends:yyyy-MM-dd HH:mm} UTC. When it sells, the money goes to your market wallet.",
@@ -488,7 +488,9 @@ namespace ACE.Server.Market
             item.Location = null;
             item.SaveBiotaToDatabase(true, ok =>
             {
-                if (!ok) { PutBack(); return; }
+                // read the row back whatever the save reported: a reported failure can still have written it, and a
+                // reported success can be a conflict that wrote nothing
+                if (!ok) log.Warn($"{Tag} stash {listingId}: escrow save of 0x{item.Guid.Full:X8} reported failure; checking the row");
                 Background("activate listing", () =>
                 {
                     // a save can report success without writing (a concurrency conflict): only the saved row proves the
@@ -503,7 +505,33 @@ namespace ACE.Server.Market
                         done(0, "I have it, but the market could not record it yet; it shows in /market stash within a few minutes.");
                         return;
                     }
-                    if (saved != EscrowGuid) { PutBack(); return; }
+                    if (saved != EscrowGuid)
+                    {
+                        // restore the item only while the row is failed (this attempt failing it, or a sweep that gave up on
+                        // the save): if the sweep opened the stash instead, the item belongs to the market now and another
+                        // character may already have collected it, so putting it back would make a second copy
+                        bool failed;
+                        try
+                        {
+                            failed = MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Failed)
+                                || MarketDb.GetListing(listingId)?.State == ListingState.Failed;
+                        }
+                        catch (Exception ex)
+                        {
+                            log.Error($"{Tag} stash {listingId}: could not fail the listing for 0x{item.Guid.Full:X8}: {ex.Message}");
+                            NotBusy(p.Guid.Full, busyToken);
+                            done(0, "The market could not save that. Relog to get the item back; staff have been told.");
+                            return;
+                        }
+                        if (failed) PutBack(saved);
+                        else
+                        {
+                            log.Error($"{Tag} stash {listingId}: 0x{item.Guid.Full:X8} row names 0x{(saved ?? 0):X8} but the listing is no longer pending or failed; not restored");
+                            NotBusy(p.Guid.Full, busyToken);
+                            done(0, "The market could not confirm that hand-in; check /market stash. Staff have been told.");
+                        }
+                        return;
+                    }
                     try
                     {
                         // Failed -> Stashed covers a sweep that gave up on a slow save before it committed: the item is
@@ -524,20 +552,28 @@ namespace ACE.Server.Market
                 });
             });
 
-            // the row still says this character: put the item back in the pack and fail the listing
-            void PutBack()
+            // the listing is failed and the row is not in escrow: put the item back in the pack, if the row still names
+            // this character (or one of its packs); a row naming anyone else is left for staff
+            void PutBack(uint? savedContainer)
             {
                 p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
                 {
                     try
                     {
+                        var mine = savedContainer == p.Guid.Full
+                            || savedContainer is uint sc && p.GetInventoryItem(new ObjectGuid(sc)) is Container;
+                        if (!mine)
+                        {
+                            log.Error($"{Tag} listing {listingId}: {item.Name} (0x{item.Guid.Full:X8}) row names 0x{(savedContainer ?? 0):X8}, not {p.Name}; not restored");
+                            done(0, "The market could not save that. Staff have been told and will return the item.");
+                            return;
+                        }
                         item.ContainerId = null;
                         var back = p.Session != null && p.TryCreateInInventoryWithNetworking(item);
                         if (back)
                             item.SaveBiotaToDatabase();
                         else
                             log.Error($"{Tag} listing {listingId}: escrow save failed and {item.Name} (0x{item.Guid.Full:X8}) could not go back into {p.Name}'s pack in memory; its row still names the character");
-                        Background("fail listing", () => MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Failed));
                         done(0, back
                             ? "The market could not save that; the item is back in your pack."
                             : "The market could not save that, and the item could not be put back in your pack right now. Relog to get it back; staff have been told.");
@@ -701,12 +737,16 @@ namespace ACE.Server.Market
         }
 
         /// <summary>A listing priced far under the usual goes in the review log when it is listed (before anyone buys it).</summary>
-        private static void CheckListing(long id)
+        private static void CheckListing(long id, long price, MarketCurrency currency)
         {
             try
             {
+                // judge the price that was posted, even if the seller has unlisted and reposted since
                 var l = MarketDb.GetListing(id);
-                if (l != null && PriceFlag(l, FlagKind.CheapListing, null) is { } f) Flag(f.Kind, l, 0, null, f.Why);
+                if (l == null) return;
+                l.Price = price;
+                l.Currency = currency;
+                if (PriceFlag(l, FlagKind.CheapListing, null) is { } f) Flag(f.Kind, l, 0, null, f.Why);
             }
             catch (Exception ex) { log.Warn($"{Tag} listing price check for {id} failed: {ex.Message}"); }
         }
