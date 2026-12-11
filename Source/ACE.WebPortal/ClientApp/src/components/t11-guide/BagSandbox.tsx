@@ -166,6 +166,10 @@ export default function BagSandbox({ tier }: { tier: number }) {
         Roll a T{tier} item and use bags on it, one at a time, to see what each one does. The item is made by the same code as a real drop
         and every bag runs the game's own rules and rolls, so what happens here is what can happen in game. Nothing here touches your characters.
       </p>
+      <p className="text-[13px] text-neutral-400 leading-relaxed">
+        Note: the item you roll here uses the tier's default drop settings. A zone with its own settings can roll a slightly different starting item.
+        Bags don't care which zone an item came from; they only look at the item's tier and properties.
+      </p>
 
       <div className="flex flex-wrap items-center gap-2">
         {options.kinds.map(k => (
