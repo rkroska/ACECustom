@@ -147,11 +147,15 @@ namespace ACE.Server.WorldObjects
             // send network actions
             var targetDist = GetCachedDistanceToTarget();
             // an approaching archetype (Creature_Archetype) runs in like a melee monster instead of only turning
-            var turnTo = AiImmobile || (!ZcApproaching && (IsRanged || (CurrentAttack == CombatType.Magic && targetDist <= GetSpellMaxRange())));
+            var turnTo = TurnsInPlace(targetDist);
             if (turnTo)
                 TurnTo(AttackTarget);
             else
                 MoveTo(AttackTarget, RunRate);
+            if (!turnTo)
+                runClosest = float.MaxValue;    // a new run: StopCirclingRun measures its closest approach afresh
+            if (!turnTo && circleWatchStart > 0)
+                circleRunOrders++;      // circling watch: run orders given while close to the target
 
             // need turning listener?
             IsTurning = false;
@@ -539,6 +543,167 @@ namespace ACE.Server.WorldObjects
             return angle < threshold;
         }
 
+        // -- melee run-in that cannot come round (monster_melee_turn_in_reach, 2026-12-09) ------------------------------
+        //
+        // While a monster runs at its target, MoveToManager steers with TurnLeft / TurnRight on top of the run, so it moves in
+        // an arc whose size grows with its run speed. A fast monster that overshoots a nearby target can circle it: the arc is
+        // too wide to come back round, the run only ends on arrival, and the stuck check counts progress from where the run
+        // started, so a monster that ran in from far away does not count as stuck for a long time. A run started from a
+        // standstill turns in place first and then runs straight (MoveToManager.MoveToObject_Internal), so stopping the run
+        // is enough: the next StartTurn turns the monster in place (TurnsInPlace when in reach) or starts a fresh run.
+
+        /// <summary>Within this distance of its target a running melee monster is watched for circling. Circles seen in
+        /// testing were 25 m across (12.5 m radius) and touched the target once a lap, so this covers the far side too.</summary>
+        private const float CirclingRange = 30.0f;
+
+        /// <summary>Degrees off its target a running monster may point before it counts as coming round.</summary>
+        private const float CirclingAngle = 45.0f;
+
+        /// <summary>Seconds a running monster may point more than CirclingAngle off its target while close before its run is
+        /// stopped. A monster chasing a fleeing target keeps pointing at it, so a normal chase never reaches this.</summary>
+        private const double CirclingSeconds = 2.0;
+
+        /// <summary>When the running monster first pointed more than CirclingAngle off its close target (0 = it is not).</summary>
+        private double circlingSince;
+
+        /// <summary>A run that has brought the monster within this distance of its target has reached it ...</summary>
+        private const float OvershootNear = 4.0f;
+
+        /// <summary>... so if the same run then takes it this much further away again, it overshot and is going round.</summary>
+        private const float OvershootGap = 5.0f;
+
+        /// <summary>Closest the monster has been to its target during the current run (MaxValue = no run, or not yet measured).</summary>
+        private float runClosest = float.MaxValue;
+
+        /// <summary>
+        /// Stops a melee run-in that cannot come round to its target. True when it stopped one this tick:
+        ///   - within weapon reach but not facing the target: at once (it only needs to turn to swing);
+        ///   - overshot: the run brought it within OvershootNear of the target and has since taken it OvershootGap further
+        ///     away (a run toward a target only moves away from it when it has gone past and is coming round);
+        ///   - within CirclingRange and pointing more than CirclingAngle off the target for CirclingSeconds: a fresh run
+        ///     from a standstill turns to face the target first, then runs straight at it.
+        /// Off with monster_melee_turn_in_reach FALSE. Called from Monster_Tick before the move / attack decision.
+        /// </summary>
+        private bool StopCirclingRun(float targetDist)
+        {
+            if (!ZcRunIn || !IsMoving || CurrentAttack != CombatType.Melee || AttackTarget == null
+                || !ServerConfig.monster_melee_turn_in_reach.Value)
+            {
+                circlingSince = 0;
+                runClosest = float.MaxValue;
+                return false;
+            }
+
+            if (MeleeInReach(targetDist) && !IsFacing(AttackTarget))
+            {
+                HaltCirclingRun();
+                return true;
+            }
+
+            if (targetDist < runClosest)
+                runClosest = targetDist;
+            if (runClosest <= OvershootNear && targetDist >= runClosest + OvershootGap)
+            {
+                HaltCirclingRun();
+                return true;
+            }
+
+            if (targetDist > CirclingRange || GetAngle(AttackTarget) <= CirclingAngle)
+            {
+                circlingSince = 0;
+                return false;
+            }
+
+            var now = Timers.RunningTime;
+            if (circlingSince == 0)
+            {
+                circlingSince = now;
+                return false;
+            }
+            if (now - circlingSince < CirclingSeconds)
+                return false;
+
+            HaltCirclingRun();
+            return true;
+        }
+
+        /// <summary>Stops the run where the monster stands (clients are told) and drops the cached distance, so the StartTurn
+        /// that follows decides between turning in place and a fresh run on the current distance.</summary>
+        private void HaltCirclingRun()
+        {
+            circlingSince = 0;
+            runClosest = float.MaxValue;
+            ZcHaltMove(broadcast: true);
+            InvalidateDistanceCache();
+        }
+
+        // -- circling watch (monster_circling_log, 2026-12-09) ---------------------------------------------------------
+
+        /// <summary>Within this distance of its target a melee monster is expected to be attacking (wide enough for a
+        /// 25 m circle that touches the target once a lap).</summary>
+        private const float CircleWatchRange = 25.0f;
+
+        /// <summary>Seconds within CircleWatchRange without an attack before the monster is logged.</summary>
+        private const double CircleWatchSeconds = 10.0;
+
+        /// <summary>When the monster came within CircleWatchRange without attacking since (0 = not watching).</summary>
+        private double circleWatchStart;
+        private double circleNextLog;
+        private int circleRunOrders, circleHalts;
+
+        /// <summary>
+        /// Logs a melee monster that stays within CircleWatchRange of its target for CircleWatchSeconds without attacking
+        /// (monster_circling_log): one line, at most once a minute per monster, with the movement state needed to tell
+        /// circling, a stuck decision and a client / server position mismatch apart. An attack or the target moving off
+        /// starts the watch again. Logging only: it changes nothing about the monster. Called from Monster_Tick.
+        /// </summary>
+        private void WatchForCircling(float targetDist)
+        {
+            if (!ServerConfig.monster_circling_log.Value || targetDist > CircleWatchRange)
+            {
+                circleWatchStart = 0;
+                return;
+            }
+
+            var now = Timers.RunningTime;
+            if (circleWatchStart == 0)
+            {
+                circleWatchStart = now;
+                circleRunOrders = 0;
+                circleHalts = 0;
+                return;
+            }
+
+            if (now - circleWatchStart < CircleWatchSeconds || now < circleNextLog)
+                return;
+
+            circleNextLog = now + 60.0;
+            log.Warn($"[MonsterCircling] {Name} (wcid {WeenieClassId}, 0x{Guid.Full:X8}) within {CircleWatchRange:F0}m of {AttackTarget?.Name} for {now - circleWatchStart:F0}s without attacking:"
+                + $" dist {targetDist:F1}m, reach {MaxRange:F1}m, facing {IsFacing(AttackTarget)}, moving {IsMoving}, turning {IsTurning}, runIn {ZcRunIn},"
+                + $" run orders {circleRunOrders}, halts {circleHalts}, next attack in {Math.Max(0, NextAttackTime - now):F1}s,"
+                + $" runRate {RunRate:F2}, moveSpeed {MoveSpeed:F1}, archetype {ZcArchetype}, approach {ZcApproaching},"
+                + $" turnInReach {ServerConfig.monster_melee_turn_in_reach.Value}, at {Location}");
+        }
+
+        /// <summary>
+        /// True when the monster should turn in place toward its target rather than run at it: immobile monsters, ranged and
+        /// in-range casters (unless an archetype approach is walking them in), and a melee monster already within weapon
+        /// reach (<see cref="MeleeInReach"/>). StartTurn and GetMovementParameters both use this, so the order sent and its
+        /// movement parameters always agree.
+        /// </summary>
+        private bool TurnsInPlace(float targetDist)
+            => AiImmobile
+                || (!ZcApproaching && (IsRanged || (CurrentAttack == CombatType.Magic && targetDist <= GetSpellMaxRange())))
+                || MeleeInReach(targetDist);
+
+        /// <summary>
+        /// A melee monster within weapon reach of its target (monster_melee_turn_in_reach). It only needs to face the target
+        /// to swing, so it turns in place: a run toward a target it is already next to overshoots at a high run speed, and a
+        /// run only ends on arrival, so it can circle the target without ever swinging.
+        /// </summary>
+        public bool MeleeInReach(float targetDist)
+            => CurrentAttack == CombatType.Melee && targetDist <= MaxRange && ServerConfig.monster_melee_turn_in_reach.Value;
+
         public MovementParameters GetMovementParameters(float? targetDistance = null)
         {
             var mvp = new MovementParameters();
@@ -547,7 +712,7 @@ namespace ACE.Server.WorldObjects
             mvp.Flags &= ~MovementParamFlags.CanWalk;
 
             var distance = targetDistance ?? GetCachedDistanceToTarget();
-            var turnTo = AiImmobile || (!ZcApproaching && (IsRanged || (CurrentAttack == CombatType.Magic && distance <= GetSpellMaxRange())));
+            var turnTo = TurnsInPlace(distance);
 
             if (!turnTo)
                 mvp.Flags |= MovementParamFlags.FailWalk | MovementParamFlags.UseFinalHeading | MovementParamFlags.Sticky | MovementParamFlags.MoveAway;
