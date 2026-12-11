@@ -400,10 +400,25 @@ export default function PlayerReports() {
   const [form, setForm] = useState<PlayerReportSettings | null>(null)
   const [savedForm, setSavedForm] = useState<PlayerReportSettings | null>(null)
   const [toast, setToast] = useState<{ message: string; variant: AdminToastVariant } | null>(null)
-  /** The report Run now started (its number), followed until the server says it ended. */
-  const [waitingForRun, setWaitingForRun] = useState<number | null>(null)
+  /** The report Run now started, followed until the server says it ended: its number, and the server instance it belongs
+   *  to (the numbers start again at 1 when the server restarts). */
+  const [waitingForRun, setWaitingForRun] = useState<{ run: number; instance: string } | null>(null)
   const wasRunning = useRef(false)
+  /** Status answers are shown in the order their requests were sent: an answer to a request sent before the one already
+   *  shown (a Refresh sent just before Run now, say) is out of date, and is dropped. */
+  const statusAsked = useRef(0)
+  const statusShown = useRef(0)
+  const shownStatus = useRef<PlayerReportsStatus | null>(null)
   const dismissToast = useCallback(() => setToast(null), [])
+
+  /** Shows a status answer unless a newer one is already shown. asked: the number its request got from statusAsked. */
+  const showStatus = useCallback((asked: number, data: PlayerReportsStatus): boolean => {
+    if (asked <= statusShown.current) return false
+    statusShown.current = asked
+    shownStatus.current = data
+    setStatus(data)
+    return true
+  }, [])
 
   /** The form follows the server only when asked (first load, Refresh, after Save), so polling never wipes an edit. */
   const resetForm = useCallback((data: PlayerReportsStatus) => {
@@ -412,17 +427,19 @@ export default function PlayerReports() {
     setSavedForm(next)
   }, [])
 
+  /** Asks for the status. Returns the newest status shown afterwards (this answer, or a newer one already shown); null when
+   *  the request failed. */
   const loadStatus = useCallback(async (): Promise<PlayerReportsStatus | null> => {
+    const asked = ++statusAsked.current
     try {
       const data = await api.get<PlayerReportsStatus>(`${API}/status`)
-      setStatus(data)
-      setError(null)
-      return data
+      if (data && showStatus(asked, data)) setError(null)
+      return shownStatus.current
     } catch (err) {
       setError(errorText(err, 'Failed to load the Player Reports status.'))
       return null
     }
-  }, [])
+  }, [showStatus])
 
   /** Reloads the list. select: show that report (when it's listed); otherwise keep the current choice, or the newest. */
   const loadReports = useCallback(async (select: number | null) => {
@@ -490,24 +507,33 @@ export default function PlayerReports() {
     return () => window.clearInterval(timer)
   }, [polling, loadStatus])
 
-  // when a report ends: show the new one, or say why it failed
+  // when Run now's report ends: show it, or say why it failed (by that report's own outcome, never the latest one's)
   useEffect(() => {
     if (!status) return
     if (waitingForRun !== null) {
-      if (status.runsFinished >= waitingForRun) {
+      if (status.serverInstance !== waitingForRun.instance) {
+        // the server restarted: its report numbers started again, so they say nothing about this report
         setWaitingForRun(null)
-        if (status.lastRunOk) {
+        setToast({
+          message: "The server restarted, so this page can't tell how the report went. Check the list, or press Run now to try again.",
+          variant: 'warning',
+        })
+        void loadReports(null)
+      } else if (status.runsFinished >= waitingForRun.run) {
+        setWaitingForRun(null)
+        const outcome = status.recentRuns.find((r) => r.run === waitingForRun.run)
+        if (!outcome) {
+          setToast({ message: 'The report ended, but the server no longer says how it went. Check the list.', variant: 'warning' })
+          void loadReports(null)
+        } else if (outcome.ok) {
           setToast({ message: 'The new report is ready.', variant: 'success' })
-          void loadReports(status.lastRunReportId)
+          void loadReports(outcome.reportId)
         } else {
-          setToast({ message: `The report failed: ${status.lastError ?? 'see the server log'}`, variant: 'error' })
+          setToast({ message: `The report failed: ${outcome.error ?? 'see the server log'}`, variant: 'error' })
         }
-      } else if (!status.running && status.runsStarted < waitingForRun) {
-        setWaitingForRun(null)
-        setToast({ message: 'The server restarted before the report finished. Press Run now to try again.', variant: 'warning' })
       }
-    } else if (wasRunning.current && !status.running && status.lastRunOk) {
-      // a daily report ended while the page was open
+    } else if (wasRunning.current && !status.running) {
+      // a report ended while the page was open (the daily one, or one another admin started): list it
       void loadReports(null)
     }
     wasRunning.current = status.running
@@ -515,12 +541,13 @@ export default function PlayerReports() {
 
   const runNow = async () => {
     setIsStarting(true)
+    const asked = ++statusAsked.current
     try {
       const data = await api.post<PlayerReportsStatus>(`${API}/run`)
       if (data) {
-        wasRunning.current = data.running
-        if (typeof data.startedRun === 'number') setWaitingForRun(data.startedRun)
-        setStatus(data)
+        // followed even if a newer status is already shown: the run is known by its number and server instance
+        if (typeof data.startedRun === 'number') setWaitingForRun({ run: data.startedRun, instance: data.serverInstance })
+        if (showStatus(asked, data)) wasRunning.current = data.running
       }
     } catch (err) {
       setToast({ message: errorText(err, 'The report could not be started.'), variant: 'error' })
@@ -532,10 +559,11 @@ export default function PlayerReports() {
   const saveSettings = async () => {
     if (!form) return
     setIsSaving(true)
+    const asked = ++statusAsked.current
     try {
       const data = await api.put<PlayerReportsStatus>(`${API}/settings`, form)
       if (data) {
-        setStatus(data)
+        showStatus(asked, data)
         resetForm(data)
       }
       if (data?.settingsSavePending) {

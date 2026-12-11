@@ -469,7 +469,7 @@ namespace ACE.Server.Tests
                 @"  ""Anthropic"": { ""ApiKey"": ""sk-ant-one"" },",
                 @"    ""ApiKey"": ""sk-ant-two"" // the key",
                 @"    ""JwtSecret"": ""0123456789abcdef"",",
-                @"    ""Password"": ""pa""ss"", ""Username"": ""root"",",
+                @"    ""Password"": ""pa\""ss"", ""Username"": ""root"",",   // "pa\"ss": an escaped quote inside the value
                 @"    ""PasswordMinLength"": 8,",
                 @"    ""DiscordToken"": """",",
             });
@@ -479,10 +479,10 @@ namespace ACE.Server.Tests
             Assert.IsFalse(redacted.Contains("sk-ant-one"));
             Assert.IsFalse(redacted.Contains("sk-ant-two"));
             Assert.IsFalse(redacted.Contains("0123456789abcdef"));
-            Assert.IsFalse(redacted.Contains("pa\\\"ss"));
+            Assert.IsFalse(redacted.Contains(@"pa\""ss"));
+            StringAssert.Contains(redacted, @"""Password"": ""******"", ""Username"": ""root"",", "the whole value, and the field after it kept");
             StringAssert.Contains(redacted, @"""ApiKey"": ""******"" },");
             StringAssert.Contains(redacted, @"""ApiKey"": ""******"" // the key");
-            StringAssert.Contains(redacted, @"""Username"": ""root""");
             StringAssert.Contains(redacted, @"""PasswordMinLength"": 8");
             StringAssert.Contains(redacted, @"""DiscordToken"": """"");
         }

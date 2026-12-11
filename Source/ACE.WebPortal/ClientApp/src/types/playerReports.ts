@@ -89,6 +89,17 @@ export interface PlayerReportChannelOption {
   selected: boolean
 }
 
+/** How one report that ended went, by its number. */
+export interface PlayerReportRun {
+  run: number
+  ok: boolean
+  /** The report it saved (null when it failed). */
+  reportId: number | null
+  /** Why it failed (null when it worked). */
+  error: string | null
+  finishedUtc: string
+}
+
 export interface PlayerReportsStatus {
   settings: PlayerReportSettings
   apiKeySet: boolean
@@ -101,16 +112,16 @@ export interface PlayerReportsStatus {
   runningStep: string | null
   runningSinceUtc: string | null
   runningFor: string | null
+  /** Changes each time the server starts; report numbers start again at 1 then, so a number means a report only with this. */
+  serverInstance: string
   /** Reports started since the server started; each one's number is the count when it started. */
   runsStarted: number
   /** The number of the last report that ended (made or failed). */
   runsFinished: number
   /** Run now's answer only: the number of the report it started. */
   startedRun?: number | null
-  /** How the last report that ended went (null = none since the server started). */
-  lastRunOk: boolean | null
-  /** The report the last run saved (null when it failed). */
-  lastRunReportId: number | null
+  /** How the last few reports that ended went, oldest first. */
+  recentRuns: PlayerReportRun[]
   /** When the daily report can next run, by the scheduler's rules. In the past = due now. */
   nextRunUtc: string | null
   lastDailyUtc: string | null

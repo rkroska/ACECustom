@@ -64,25 +64,33 @@ namespace ACE.Server.Managers
 
         private static readonly Regex ModelName = new(@"^[a-z0-9][a-z0-9.\-]{2,63}$", RegexOptions.CultureInvariant);
 
+        /// <summary>How many ended reports' outcomes the page can still look up by number.</summary>
+        private const int RecentRunsKept = 20;
+
+        /// <summary>This run of the server: report numbers start again at 1 when it restarts, so the page tells them apart by this.</summary>
+        private static readonly string ServerInstance = Guid.NewGuid().ToString("N");
+
         private static DiscordSocketClient _client;
         private static System.Threading.Timer _scheduleTimer;   // held here so the timer isn't garbage collected
         private static readonly SemaphoreSlim _runGate = new(1, 1);
 
-        // the report being made and the last one finished (guarded by _stateLock)
+        // the report being made and the ones that ended (guarded by _stateLock)
         private static readonly object _stateLock = new();
         private static DateTime? _runningSinceUtc;
         private static string _runningFor;
         private static string _runningStep;
         private static long _runsStarted;               // numbers the reports made since the server started (1, 2, 3 ...)
         private static long _runsFinished;              // the number of the last one that ended
-        private static bool? _lastRunOk;
-        private static long? _lastRunReportId;
+        private static readonly List<RunOutcome> _recentRuns = new();   // the last RecentRunsKept that ended, oldest first
         private static string _lastError;
         private static DateTime? _lastErrorUtc;
         private static DailyState _daily;               // the page's view of today's daily report; null = not read yet
 
         /// <summary>Whether the day's daily report is made, the tries at it, and the last daily report (from the database).</summary>
         private sealed record DailyState(DateTime Day, bool Done, int Attempts, DateTime? RetryAfterUtc, DateTime? LastDailyUtc, DateTime ReadUtc);
+
+        /// <summary>How the report numbered <paramref name="Run"/> went.</summary>
+        private sealed record RunOutcome(long Run, bool Ok, long? ReportId, string Error, DateTime FinishedUtc);
 
         private sealed record ReportSettings(bool Enabled, IReadOnlyList<string> Channels, int ConfiguredChannels, int HourUtc, int WindowHours,
             string Model, int MaxChars, int KeepDays);
@@ -260,6 +268,7 @@ namespace ACE.Server.Managers
                 },
                 ApiKeySet = apiKeySet,
                 ApiKeySource = apiKeySource,
+                ServerInstance = ServerInstance,
                 SuggestedModels = SuggestedModels.ToList(),
                 KeepDays = settings.KeepDays,
                 MinChars = MinChars,
@@ -275,8 +284,9 @@ namespace ACE.Server.Managers
                 status.RunningStep = _runningStep;
                 status.RunsStarted = _runsStarted;
                 status.RunsFinished = _runsFinished;
-                status.LastRunOk = _lastRunOk;
-                status.LastRunReportId = _lastRunReportId;
+                status.RecentRuns = _recentRuns
+                    .Select(r => new PlayerReportRunDto { Run = r.Run, Ok = r.Ok, ReportId = r.ReportId, Error = r.Error, FinishedUtc = r.FinishedUtc })
+                    .ToList();
                 status.LastError = _lastError;
                 status.LastErrorUtc = _lastErrorUtc;
             }
@@ -407,8 +417,9 @@ namespace ACE.Server.Managers
             return status;
         }
 
-        /// <summary>Run now: starts a report in the background. The answer carries its number (StartedRun): the page follows it
-        /// until RunsFinished reaches that number, even when it ends before the answer arrives.</summary>
+        /// <summary>Run now: starts a report in the background. The answer carries its number (StartedRun) and ServerInstance: the
+        /// page follows it until RunsFinished reaches that number on the same ServerInstance (even when it ends before the answer
+        /// arrives), then reads how it went from RecentRuns.</summary>
         public static PlayerReportsStatusDto Start(string accountName)
         {
             if (TryGetGuild() == null)
@@ -563,6 +574,8 @@ namespace ACE.Server.Managers
         private static async Task RunHeldAsync(string trigger, string requestedBy, DateTime? dailyDay, long runNumber)
         {
             var stopwatch = Stopwatch.StartNew();
+            long? savedId = null;
+            string failure = null;
             try
             {
                 var report = await MakeReportAsync(trigger, requestedBy).ConfigureAwait(false);
@@ -587,10 +600,9 @@ namespace ACE.Server.Managers
                     return newId;
                 }).ConfigureAwait(false);
 
+                savedId = id;
                 lock (_stateLock)
                 {
-                    _lastRunOk = true;
-                    _lastRunReportId = id;
                     _lastError = null;
                     _lastErrorUtc = null;
                 }
@@ -609,10 +621,9 @@ namespace ACE.Server.Managers
                 else
                     log.Error($"[PlayerReports] The {trigger} report failed", ex);
 
+                failure = message;
                 lock (_stateLock)
                 {
-                    _lastRunOk = false;
-                    _lastRunReportId = null;
                     _lastError = message;
                     _lastErrorUtc = DateTime.UtcNow;
                 }
@@ -631,8 +642,15 @@ namespace ACE.Server.Managers
             }
             finally
             {
+                // the outcome and the count move together: once RunsFinished reaches a number, that run's outcome is listed
                 lock (_stateLock)
+                {
+                    var ok = savedId != null;
+                    _recentRuns.Add(new RunOutcome(runNumber, ok, savedId, ok ? null : failure ?? "The report stopped. Check the server log.", DateTime.UtcNow));
+                    if (_recentRuns.Count > RecentRunsKept)
+                        _recentRuns.RemoveAt(0);
                     _runsFinished = runNumber;
+                }
                 ForgetDailyState();
                 ClearRunning();
                 _runGate.Release();

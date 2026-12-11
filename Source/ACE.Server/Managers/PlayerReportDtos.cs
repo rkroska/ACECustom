@@ -131,6 +131,19 @@ namespace ACE.Server.Managers
         public bool Selected { get; set; }
     }
 
+    /// <summary>How one report that ended went.</summary>
+    public sealed class PlayerReportRunDto
+    {
+        /// <summary>Its number (StartedRun, RunsFinished).</summary>
+        public long Run { get; set; }
+        public bool Ok { get; set; }
+        /// <summary>The report it saved (null when it failed).</summary>
+        public long? ReportId { get; set; }
+        /// <summary>Why it failed (null when it worked).</summary>
+        public string Error { get; set; }
+        public DateTime FinishedUtc { get; set; }
+    }
+
     public sealed class PlayerReportsStatusDto
     {
         public PlayerReportSettingsDto Settings { get; set; }
@@ -147,16 +160,17 @@ namespace ACE.Server.Managers
         public DateTime? RunningSinceUtc { get; set; }
         /// <summary>"the daily report" or the account that pressed Run now.</summary>
         public string RunningFor { get; set; }
+        /// <summary>Changes each time the server starts. Report numbers start again at 1 then, so a number means a report only
+        /// together with this.</summary>
+        public string ServerInstance { get; set; }
         /// <summary>Reports started since the server started; each one's number is the count when it started.</summary>
         public long RunsStarted { get; set; }
         /// <summary>The number of the last report that ended (made or failed).</summary>
         public long RunsFinished { get; set; }
         /// <summary>Run now's answer only: the number of the report it started. It has ended once RunsFinished reaches it.</summary>
         public long? StartedRun { get; set; }
-        /// <summary>How the last report that ended went (null = none yet since the server started).</summary>
-        public bool? LastRunOk { get; set; }
-        /// <summary>The report the last run saved (null when it failed).</summary>
-        public long? LastRunReportId { get; set; }
+        /// <summary>How the last few reports that ended went, oldest first, each by its number.</summary>
+        public List<PlayerReportRunDto> RecentRuns { get; set; } = new();
         /// <summary>When the daily report can next run, by the scheduler's rules (null when it is off). In the past = due now.</summary>
         public DateTime? NextRunUtc { get; set; }
         public DateTime? LastDailyUtc { get; set; }
