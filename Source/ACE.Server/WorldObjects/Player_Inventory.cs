@@ -4263,9 +4263,11 @@ namespace ACE.Server.WorldObjects
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
                 string refusal = null;
                 if (item is Container)
-                    refusal = "The broker takes single items, not packs. Take the items out first.";
-                else if (item.StackSize.HasValue && amount < item.StackSize.Value)
-                    refusal = "The broker takes whole stacks only. Split the stack first, then give the part you want to sell.";
+                    refusal = "I take single items, not packs. Take the items out first.";
+                else
+                    refusal = ACE.Server.Market.MarketService.HandInRefusal(item);
+                if (refusal == null && item.StackSize.HasValue && amount < item.StackSize.Value)
+                    refusal = "I take whole stacks only. Split off the part you want to sell into its own stack, then give me that stack.";
                 if (refusal != null)
                 {
                     Session.Network.EnqueueSend(new GameMessageSystemChat($"{target.Name} tells you, \"{refusal}\"", ChatMessageType.Tell));

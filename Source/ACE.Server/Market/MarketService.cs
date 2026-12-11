@@ -459,7 +459,7 @@ namespace ACE.Server.Market
                 if (id == null)
                 {
                     NotBusy(p.Guid.Full, busyToken);
-                    done(0, $"The broker already holds that item, or you have {ServerConfig.market_max_stash_per_account.Value} items with the broker. Collect some first (/market stash).");
+                    done(0, $"I already hold that item, or I hold {ServerConfig.market_max_stash_per_account.Value} items for you, which is the most I can keep. Take some back first (/market stash, then /market claim <#>).");
                     return;
                 }
                 listingId = id.Value;
@@ -499,7 +499,7 @@ namespace ACE.Server.Market
                         // the database is down: leave the row pending; the sweep reads the container once it is back
                         log.Error($"{Tag} stash {listingId}: could not read back {item.Name} (0x{item.Guid.Full:X8}): {ex.Message}");
                         NotBusy(p.Guid.Full, busyToken);
-                        done(0, "The broker took it, but the market could not record it yet; it shows in /market stash within a few minutes.");
+                        done(0, "I have it, but the market could not record it yet; it shows in /market stash within a few minutes.");
                         return;
                     }
                     if (saved != EscrowGuid) { PutBack(); return; }
@@ -512,11 +512,11 @@ namespace ACE.Server.Market
                                 || MarketDb.GetListing(listingId)?.State is string st
                                    && st != ListingState.PendingEscrow && st != ListingState.Failed && st != ListingState.Frozen;
                         if (open)
-                            done(listingId, $"The broker holds your {item.Name} (#{listingId}). Sell it with /market list {listingId} <price> <py|lum|ec>, or on the web.");
+                            done(listingId, $"I am holding your {MarketText.NoArticle(item.Name)} as #{listingId}. To sell it, type /market list {listingId} <price> <py|lum|ec>, or use the Market page on the website. /market price {listingId} suggests a price.");
                         else
                         {
                             log.Error($"{Tag} stash {listingId}: {item.Name} (0x{item.Guid.Full:X8}) saved into escrow but the row could not be opened");
-                            done(0, "The broker took it, but the market could not record it; staff will check it.");
+                            done(0, "I have it, but the market could not record it; staff will check it.");
                         }
                     }
                     finally { NotBusy(p.Guid.Full, busyToken); }
@@ -555,11 +555,30 @@ namespace ACE.Server.Market
             BuyResult.NotFound => "No such listing.",
             BuyResult.NotActive => "That listing is no longer for sale.",
             BuyResult.Ended => "That listing has ended.",
-            BuyResult.TooSoon => "That listing is brand new. Try again in a minute.",
+            BuyResult.TooSoon => $"That listing is brand new. You can buy it in {TooSoonSeconds(l)} seconds.",
             BuyResult.OwnListing => "You can't buy your own listing.",
             BuyResult.NotEnoughMoney => $"Your market wallet doesn't have {MarketCurrencies.Format(l?.Price ?? 0, l?.Currency ?? MarketCurrency.Pyreals)} free. Deposit with /market deposit.",
             _ => "The market could not do that right now.",
         };
+
+        /// <summary>Seconds until a brand-new listing can be bought (the same rule as MarketDb.Buy), at least 1.</summary>
+        private static int TooSoonSeconds(MarketListing l)
+        {
+            if (l?.ActiveAt == null) return 60;
+            var delay = TimeSpan.FromSeconds(Math.Max(0, ServerConfig.market_new_listing_delay_seconds.Value));
+            var half = TimeSpan.FromTicks(Math.Max(0, (l.EndsAt - l.ActiveAt.Value).Ticks / 2));
+            var wait = (delay < half ? delay : half) - (DateTime.UtcNow - l.ActiveAt.Value);
+            return Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds));
+        }
+
+        /// <summary>A hand-in the broker refuses whatever the amount (currency), so a part stack of coins is told the real
+        /// reason rather than "split the stack". Null when the item may go on to <see cref="Stash"/>.</summary>
+        public static string HandInRefusal(WorldObject item)
+        {
+            if (item == null) return null;
+            if (item.WeenieType == WeenieType.Coin) return "Currency is traded through your market wallet (/market deposit), not handed to me.";
+            return Blocked(item.WeenieClassId, item.GetProperty(PropertyString.Quest));
+        }
 
         public static BuyResult Buy(long listingId, uint buyerAccount, uint buyerChar, string buyerName, long? expectedPrice, out MarketListing listing, System.Net.IPAddress buyerIp = null, MarketCurrency? expectedCurrency = null)
         {
@@ -579,7 +598,7 @@ namespace ACE.Server.Market
                 log.Info($"{Tag} listing {listingId} {listing.Name} sold to {buyerName} for {listing.Price} {listing.Currency} (tax {listing.Tax})");
                 var seller = PlayerManager.GetOnlinePlayer(listing.SellerChar);
                 if (seller != null)
-                    Reply(seller, $"Your {listing.Name} sold for {MarketCurrencies.Format(listing.Price, listing.Currency)}; {MarketCurrencies.Format(listing.Price - (listing.Tax ?? 0), listing.Currency)} is in your market wallet.");
+                    Reply(seller, $"Your {MarketText.NoArticle(listing.Name)} sold for {MarketCurrencies.Format(listing.Price, listing.Currency)}; {MarketCurrencies.Format(listing.Price - (listing.Tax ?? 0), listing.Currency)} is in your market wallet.");
                 var sold = listing;
                 Background("outlier check", () => CheckOutlier(sold, sameIp));
             }

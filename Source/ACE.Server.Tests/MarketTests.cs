@@ -308,5 +308,15 @@ namespace ACE.Server.Tests
             Assert.AreEqual(5m, MarketPricing.Percentile(new List<decimal> { 5 }, 0.9m));
             Assert.AreEqual(0m, MarketPricing.Percentile(new List<decimal>(), 0.5m));
         }
+
+        [TestMethod]
+        public void Text_NoArticle_AndExactAmounts()
+        {
+            Assert.AreEqual("Lump of Coal", MarketText.NoArticle("A Lump of Coal"));
+            Assert.AreEqual("Ancient Relic", MarketText.NoArticle("An Ancient Relic"));
+            Assert.AreEqual("Anvil", MarketText.NoArticle("Anvil"));
+            Assert.AreEqual("A", MarketText.NoArticle("A"));
+            Assert.AreEqual("1,501,000 py", MarketCurrencies.Exact(1_501_000, MarketCurrency.Pyreals));
+        }
     }
 }

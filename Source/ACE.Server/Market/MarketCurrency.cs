@@ -123,5 +123,8 @@ namespace ACE.Server.Market
         }
 
         public static string Format(long n, MarketCurrency c) => $"{Short(n)} {Unit(c)}";
+
+        /// <summary>Every digit with thousands commas, e.g. 1,501,000 py. ASCII only.</summary>
+        public static string Exact(long n, MarketCurrency c) => $"{n.ToString("N0", CultureInfo.InvariantCulture)} {Unit(c)}";
     }
 }

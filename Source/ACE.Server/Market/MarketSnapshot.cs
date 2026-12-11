@@ -143,6 +143,15 @@ namespace ACE.Server.Market
 
     public static class MarketText
     {
+        /// <summary>"A Lump of Coal" -> "Lump of Coal", for lines like "your Lump of Coal sold".</summary>
+        public static string NoArticle(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return name;
+            if (name.Length > 2 && name.StartsWith("A ", StringComparison.Ordinal)) return name[2..];
+            if (name.Length > 3 && name.StartsWith("An ", StringComparison.Ordinal)) return name[3..];
+            return name;
+        }
+
         /// <summary>Plain 7-bit ASCII for anything the client may draw: dashes and quotes mapped, everything else dropped.</summary>
         public static string Ascii(string s, int max)
         {

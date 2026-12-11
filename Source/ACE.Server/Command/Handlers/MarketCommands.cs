@@ -105,8 +105,9 @@ namespace ACE.Server.Command.Handlers
                 foreach (var c in MarketCurrencies.All)
                 {
                     var (free, held) = w.TryGetValue(c, out var v) ? v : (0, 0);
-                    sb.Append($"  {MarketCurrencies.Name(c)}: {MarketCurrencies.Format(free, c)}");
-                    if (held > 0) sb.Append($" (+{MarketCurrencies.Format(held, c)} held)");
+                    // exact digits: a short form like 1.5M would hide a small sale landing in a big wallet
+                    sb.Append($"  {MarketCurrencies.Name(c)}: {MarketCurrencies.Exact(free, c)}");
+                    if (held > 0) sb.Append($" (+{MarketCurrencies.Exact(held, c)} held)");
                     sb.Append('\n');
                 }
                 var claim = MarketDb.Claimable(account).Count(l => l.State == ListingState.Sold && l.BuyerAccount == account);
@@ -118,9 +119,15 @@ namespace ACE.Server.Command.Handlers
         private static bool ReadAmountAndCurrency(Session session, string[] args, out long amount, out MarketCurrency c, string usage)
         {
             amount = 0; c = MarketCurrency.Pyreals;
-            if (args.Length < 2 || !MarketCurrencies.TryParseAmount(args[0], out amount) || !MarketCurrencies.TryParse(args[1], out c))
+            if (args.Length < 2) { Tagged(session, usage); return false; }
+            if (!MarketCurrencies.TryParseAmount(args[0], out amount))
             {
-                Tagged(session, usage);
+                Tagged(session, $"'{MarketText.Ascii(args[0], 20)}' isn't an amount. Use whole numbers or k, m, b, t with a dot for decimals: 250000, 250k, 1.5m, 2b.\n{usage}");
+                return false;
+            }
+            if (!MarketCurrencies.TryParse(args[1], out c))
+            {
+                Tagged(session, $"'{MarketText.Ascii(args[1], 20)}' isn't a currency. Use py (pyreals), lum (luminance) or ec (Enlightened Coins).\n{usage}");
                 return false;
             }
             return true;
