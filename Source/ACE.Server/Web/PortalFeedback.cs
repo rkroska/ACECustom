@@ -215,8 +215,21 @@ namespace ACE.Server.Web
         {
             // Not between a staff save's read and write, which would put the marker back.
             lock (gate)
-                return storage.MarkReplyRead(accountId, id, reply);
+            {
+                if (!storage.MarkReplyRead(accountId, id, reply))
+                    return false;
+                readCounts.AddOrUpdate(accountId, 1, (_, n) => n + 1);
+                return true;
+            }
         }
+
+        /// <summary>
+        /// Goes up each time the account opens a reply. A notice built from an earlier read of the unread replies is
+        /// stale once this has moved, so it is checked again just before the notice is sent.
+        /// </summary>
+        public long ReadCount(uint accountId) => readCounts.TryGetValue(accountId, out var n) ? n : 0;
+
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<uint, long> readCounts = new();
 
         public List<string> UnreadReplyTitles(uint accountId) => storage.UnreadReplyTitles(accountId);
 

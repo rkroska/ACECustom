@@ -197,6 +197,22 @@ namespace ACE.Server.Tests
             Assert.AreEqual(0, feedback.UnreadReplies(1));
         }
 
+        [TestMethod]
+        public void ReadCount_MovesOnlyWhenTheOwnerOpensAReply()
+        {
+            // The login notice compares this before and at send time, so a reply opened meanwhile is not announced.
+            Send(Input());
+            feedback.Respond(1, "Looking", "On it.", "staff", out _);
+            Assert.AreEqual(0, feedback.ReadCount(1));
+
+            feedback.MarkReplyRead(2, 1, "On it.");
+            feedback.MarkReplyRead(1, 1, "Something else.");
+            Assert.AreEqual(0, feedback.ReadCount(1), "a refused mark is not a read");
+            Assert.AreEqual(0, feedback.ReadCount(2));
+
+            Assert.IsTrue(feedback.MarkReplyRead(1, 1, "On it."));
+            Assert.AreEqual(1, feedback.ReadCount(1));
+        }
 
         [TestMethod]
         public void Mine_ListsEveryUnreadReply_EvenBeyondTheNewest()
