@@ -433,5 +433,27 @@ namespace ACE.Server.Tests
             cfg.SkillsStopWeekly = true;
             Assert.AreEqual(TriuneEarning.GemChance2(r) * 0.84, TriuneEarning.SkillChance(cfg, r, 67_200), 1e-9, "'skillstop on': only the band-2 share");
         }
+
+        [TestMethod]
+        public void Aug_Shows_The_Hunting_Rewards_Only_In_The_T11_Lands_Or_With_All()
+        {
+            // owner 2026-12-11: in a T11+ zone, as before, whatever was typed after /aug
+            Assert.IsTrue(TriuneEarning.ShowStatusLines(true, null));
+            Assert.IsTrue(TriuneEarning.ShowStatusLines(true, Array.Empty<string>()));
+            Assert.IsTrue(TriuneEarning.ShowStatusLines(true, new[] { "quiet" }));
+
+            // anywhere else (a town, T10 and below, portal space): left out ...
+            Assert.IsFalse(TriuneEarning.ShowStatusLines(false, null));
+            Assert.IsFalse(TriuneEarning.ShowStatusLines(false, Array.Empty<string>()));
+            Assert.IsFalse(TriuneEarning.ShowStatusLines(false, new[] { "quiet" }));
+            Assert.IsFalse(TriuneEarning.ShowStatusLines(false, new[] { "" }));
+            Assert.IsFalse(TriuneEarning.ShowStatusLines(false, new string[] { null }));
+            Assert.IsFalse(TriuneEarning.ShowStatusLines(false, new[] { "allx" }));
+
+            // ... unless asked for with /aug all, in any case
+            Assert.IsTrue(TriuneEarning.ShowStatusLines(false, new[] { "all" }));
+            Assert.IsTrue(TriuneEarning.ShowStatusLines(false, new[] { "ALL", "extra" }));
+            Assert.IsTrue(TriuneEarning.ShowStatusLines(false, new[] { " All " }));
+        }
     }
 }
