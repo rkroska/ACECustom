@@ -47,7 +47,7 @@ namespace ACE.Server.Controllers
         /// <summary>Per address: new items and bag uses allowed in one minute. Making an item runs the whole loot sweep.</summary>
         private const int SandboxItemsPerMinute = 20;
         private const int SandboxUsesPerMinute = 120;
-        private static readonly ConcurrentDictionary<string, (DateTime Start, int Items, int Uses)> sandboxBudget = new();
+        private static readonly ConcurrentDictionary<string, (DateTime Start, int Items, int Uses, bool Denied)> sandboxBudget = new();
 
         public sealed class SandboxItemRequest
         {
@@ -76,7 +76,7 @@ namespace ACE.Server.Controllers
                 var bags = SandboxBagsAt(t);
                 if (bags.Count == 0 || ZoneControlManager.EvaluateTierDefault(t) == null)
                     continue;
-                tiers.Add(new { tier = t, bags = bags.Select(w => new { wcid = w, name = RoomAssignManager.ItemName(w), what = SandboxBagText(w, t) }) });
+                tiers.Add(new { tier = t, bags = bags.Select(w => new { wcid = w, name = RoomAssignManager.ItemName(w), what = SandboxBagText(w, t), species = GearEssences.KindOf(w) == GearEssences.EssenceKind.Hunt }) });
             }
             var species = Enum.GetValues<CreatureType>()
                 .Where(c => c != CreatureType.Invalid && (int)c > 0 && (int)c < 1000)
@@ -109,7 +109,9 @@ namespace ACE.Server.Controllers
                 if (wo == null)
                     return NotFound(new { error = $"No T{req.Tier} item of that kind could be made right now." });
                 var token = SandboxStore(wo.Biota.Clone(wo.BiotaDatabaseLock));
-                return Ok(SandboxView(token, SandboxLoad(token), req.Tier));
+                var item = SandboxLoad(token);
+                var tier = ZoneStatResolver.TierOf(item);   // the tier the sweep stamped, as a use reads it
+                return Ok(SandboxView(token, item, tier, SandboxBagsAt(tier)));
             }
             catch (Exception ex)
             {
@@ -140,7 +142,8 @@ namespace ACE.Server.Controllers
             try
             {
                 var tier = ZoneStatResolver.TierOf(target);
-                if (!SandboxBagsAt(tier).Contains(req.Bag))
+                var tierBags = SandboxBagsAt(tier);
+                if (!tierBags.Contains(req.Bag))
                     return BadRequest(new { error = "That bag doesn't drop at this tier." });
                 // CreatureType is a uint enum: check the cast value (IsDefined throws on an int)
                 var species = req.Species is > 0 && Enum.IsDefined((CreatureType)req.Species.Value) ? (CreatureType?)req.Species.Value : null;
@@ -151,10 +154,10 @@ namespace ACE.Server.Controllers
                 var (_, prompt) = GearEssences.SandboxCheck(bag, target);
                 var (refusal, result) = GearEssences.SandboxUse(bag, target);
                 if (refusal != null)
-                    return Ok(new { used = false, bag = bag.Name, refusal, item = SandboxView(req.Token, target, tier) });
+                    return Ok(new { used = false, bag = bag.Name, refusal, item = SandboxView(req.Token, target, tier, tierBags) });
 
                 var token = SandboxStore(target.Biota.Clone(target.BiotaDatabaseLock));
-                return Ok(new { used = true, bag = bag.Name, prompt, result, item = SandboxView(token, target, tier) });
+                return Ok(new { used = true, bag = bag.Name, prompt, result, item = SandboxView(token, target, tier, tierBags) });
             }
             catch (Exception ex)
             {
@@ -171,7 +174,8 @@ namespace ACE.Server.Controllers
             var wo = SandboxLoad(token);
             if (wo == null)
                 return NotFound(new { error = "This item has expired. Make a new one." });
-            return Ok(SandboxView(token, wo, ZoneStatResolver.TierOf(wo)));
+            var tier = ZoneStatResolver.TierOf(wo);
+            return Ok(SandboxView(token, wo, tier, SandboxBagsAt(tier)));
         }
 
         // ---- helpers ----------------------------------------------------------------------------------------------------
@@ -179,6 +183,19 @@ namespace ACE.Server.Controllers
         /// <summary>The bags that drop at the tier for any monster rank, in their wcid order: the same weights
         /// GearEssences.TryRollDrop rolls from, and only bags whose item exists in the world database.</summary>
         private static List<uint> SandboxBagsAt(int tier)
+        {
+            // every view and use reads it: keep each tier's list for a minute (live setting changes show within a minute)
+            var now = DateTime.UtcNow;
+            if (sandboxBagsCache.TryGetValue(tier, out var cached) && now - cached.At < TimeSpan.FromMinutes(1))
+                return cached.Bags;
+            var bags = SandboxBagsAtUncached(tier);
+            sandboxBagsCache[tier] = (now, bags);
+            return bags;
+        }
+
+        private static readonly ConcurrentDictionary<int, (DateTime At, List<uint> Bags)> sandboxBagsCache = new();
+
+        private static List<uint> SandboxBagsAtUncached(int tier)
         {
             var set = new SortedSet<uint>();
             foreach (var rank in RankOrder)
@@ -200,11 +217,11 @@ namespace ACE.Server.Controllers
             return p == null || !BagText.TryGetValue(wcid, out var text) ? "" : FillBagText(text, p, tier);
         }
 
-        private static object SandboxView(string token, WorldObject wo, int tier)
+        private static object SandboxView(string token, WorldObject wo, int tier, List<uint> tierBags)
         {
             var facts = GearEssences.SandboxFacts(wo);
             var checks = new List<object>();
-            foreach (var wcid in SandboxBagsAt(tier))
+            foreach (var wcid in tierBags)
             {
                 // a Bag of Vengeance is checked as one remembering a monster type the weapon is not already a Slayer of
                 var species = wo.SlayerCreatureType == CreatureType.Drudge ? CreatureType.Olthoi : CreatureType.Drudge;
@@ -281,20 +298,19 @@ namespace ACE.Server.Controllers
             var ip = HttpContext?.Connection?.RemoteIpAddress ?? IPAddress.Loopback;
             var key = (ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip).ToString();
             var now = DateTime.UtcNow;
-            var ok = true;
-            sandboxBudget.AddOrUpdate(key,
-                _ => (now, items, uses),
+            // the update delegate may run more than once under contention, so the verdict is read from the stored value:
+            // Denied marks a request that did not fit (and spent nothing)
+            var after = sandboxBudget.AddOrUpdate(key,
+                _ => (now, items, uses, false),
                 (_, b) =>
                 {
                     if (now - b.Start > TimeSpan.FromMinutes(1))
-                        b = (now, 0, 0);
+                        b = (now, 0, 0, false);
                     if (b.Items + items > SandboxItemsPerMinute || b.Uses + uses > SandboxUsesPerMinute)
-                    {
-                        ok = false;
-                        return b;
-                    }
-                    return (b.Start, b.Items + items, b.Uses + uses);
+                        return (b.Start, b.Items, b.Uses, true);
+                    return (b.Start, b.Items + items, b.Uses + uses, false);
                 });
+            var ok = !after.Denied;
             if (sandboxBudget.Count > 5000)
                 foreach (var kv in sandboxBudget)
                     if (now - kv.Value.Start > TimeSpan.FromMinutes(2))

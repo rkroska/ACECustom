@@ -7,7 +7,7 @@ import { AlertTriangle, Dices, Lock, RotateCcw, Skull, Undo2 } from 'lucide-reac
 
 type Role = 'key' | 'filler' | 'bane' | 'fixed' | 'built-in'
 
-interface BagInfo { wcid: number; name: string; what: string }
+interface BagInfo { wcid: number; name: string; what: string; species: boolean }
 interface Options {
   tiers: { tier: number; bags: BagInfo[] }[]
   kinds: { kind: string; label: string }[]
@@ -135,6 +135,20 @@ export default function BagSandbox({ tier }: { tier: number }) {
     finally { if (g === generation.current) setBusy(false) }
   }
 
+  // Undo / Start over: keep the first `keep` steps. The earlier state is read again, which also keeps its token alive
+  // on the server; if it has expired there, say so rather than show an item no bag can be used on.
+  const goBack = async (keep: number) => {
+    const back = steps[keep - 1]
+    if (!back) return
+    const g = generation.current
+    setBusy(true); setError(null); setNotice(null); setPicked(null)
+    try {
+      const it = await call<Item>(`/api/t11-guide/bags/item/${encodeURIComponent(back.item.token)}`)
+      if (g === generation.current) setSteps(s => [...s.slice(0, keep - 1), { ...s[keep - 1], item: it }])
+    } catch (e) { if (g === generation.current) setError(e instanceof Error ? e.message : String(e)) }
+    finally { if (g === generation.current) setBusy(false) }
+  }
+
   if (error && !options) {
     return <ErrorLine text={`The sandbox couldn't load (${error}).`} />
   }
@@ -143,7 +157,7 @@ export default function BagSandbox({ tier }: { tier: number }) {
 
   const pickedBag = tierBags.find(b => b.wcid === picked) ?? null
   const pickedCheck = item?.bags.find(b => b.wcid === picked) ?? null
-  const isVengeance = pickedBag?.name === 'Bag of Vengeance'
+  const isVengeance = !!pickedBag?.species   // a Bag of Vengeance: it needs the monster type it remembers
 
   return (
     <div className="space-y-4">
@@ -173,11 +187,11 @@ export default function BagSandbox({ tier }: { tier: number }) {
           <div className="space-y-3">
             <ItemCard item={item} changes={changes} />
             <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={busy || steps.length < 2} onClick={() => { setSteps(s => s.slice(0, -1)); setNotice(null) }}
+              <button type="button" disabled={busy || steps.length < 2} onClick={() => goBack(steps.length - 1)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-bold border border-neutral-700 text-neutral-300 hover:text-white disabled:opacity-40">
                 <Undo2 className="w-4 h-4" /> Undo
               </button>
-              <button type="button" disabled={busy || steps.length < 2} onClick={() => { setSteps(s => s.slice(0, 1)); setNotice(null) }}
+              <button type="button" disabled={busy || steps.length < 2} onClick={() => goBack(1)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-bold border border-neutral-700 text-neutral-300 hover:text-white disabled:opacity-40">
                 <RotateCcw className="w-4 h-4" /> Start over
               </button>
