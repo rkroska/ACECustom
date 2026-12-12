@@ -438,9 +438,14 @@ namespace ACE.Server.Command.Handlers
                                 if (rows.Count == 0) { Out(kind == null ? "[Market] The review log is empty." : $"[Market] No '{MarketText.Ascii(kind, 24)}' entries."); return; }
                                 var sb = new StringBuilder($"[Market] Review log, newest {rows.Count} (kinds: same_ip_blocked, cheap_sale, dear_sale, repeat_pair, cheap_listing):\n");
                                 foreach (var f in rows)
-                                    sb.Append($"  {f.At:MM-dd HH:mm} {f.Kind} #{f.ListingId} {MarketCurrencies.Format(f.Price, f.Currency)} seller acct {f.SellerAccount}" +
-                                        (f.BuyerAccount != 0 ? $", buyer {f.BuyerName} acct {f.BuyerAccount}" : "") + $": {f.Detail}\n");
-                                Out(sb.ToString());
+                                {
+                                    var line = $"  {f.At:MM-dd HH:mm} {f.Kind} #{f.ListingId} {MarketCurrencies.Format(f.Price, f.Currency)} seller acct {f.SellerAccount}" +
+                                        (f.BuyerAccount != 0 ? $", buyer {f.BuyerName} acct {f.BuyerAccount}" : "") + $": {f.Detail}\n";
+                                    // whole rows in chunks under Out's 4000-character cut, so no entry is lost
+                                    if (sb.Length + line.Length > 3500) { Out(sb.ToString()); sb.Clear(); }
+                                    sb.Append(line);
+                                }
+                                if (sb.Length > 0) Out(sb.ToString());
                             }
                             catch (Exception ex) { log.Error($"{MarketService.Tag} @marketadmin flags failed: {ex.Message}"); Out("[Market] Could not read the review log."); }
                         });
