@@ -53,6 +53,14 @@ namespace ACE.Server.Tests
             Assert.IsFalse(ZoneRareExchange.BagConfirmText("Pristine", 0, 2, 0).Contains("pyreals"));
         }
 
+        [TestMethod]
+        public void BagsNeverAddAJinxToARare()
+        {
+            Assert.AreEqual(0.0, GearEssences.RareBaneChance(true, 1.0 / 3));
+            Assert.AreEqual(1.0 / 3, GearEssences.RareBaneChance(false, 1.0 / 3));
+            Assert.IsFalse(GearEssences.RollsBane(0.0, GearEssences.RareBaneChance(true, 1.0), 4), "a rare never rolls a Jinx");
+        }
+
         // -- amounts -------------------------------------------------------------------------------------
 
         [TestMethod]

@@ -625,7 +625,7 @@ namespace ACE.Server.Entity
             if (!IsWeapon(target))
                 return "";
             var tier = ZoneStatResolver.TierOf(target);
-            return BaneNoteText(target, BaneChance(TierDefaultProfile(tier), tier), replacing);
+            return BaneNoteText(target, BaneChanceFor(target, TierDefaultProfile(tier), tier), replacing);
         }
 
         /// <summary>The bane warning for a bane chance. Empty for armour (it has no banes) and when banes are switched off
@@ -1784,6 +1784,13 @@ namespace ACE.Server.Entity
             return null;
         }
 
+        /// <summary>The bane chance for one item: 0 on a rare (no Jinx from a bag), else <see cref="BaneChance"/>.</summary>
+        internal static double BaneChanceFor(WorldObject target, EvaluatedProfile p, int tier)
+            => RareBaneChance(ACE.Server.Managers.ZoneControl.ZoneRare.IsRare(target), BaneChance(p, tier));
+
+        /// <summary>A bag never adds a Jinx to a Pristine or Ascendant rare (Caleb, 2026-12-12). Pure.</summary>
+        internal static double RareBaneChance(bool isRare, double chance) => isRare ? 0.0 : chance;
+
         /// <summary>The chance a bag's add on a weapon is a bane (bag_bane_chance, anchored T11 -> T25): unset or not a real
         /// number = 1 in 3; held to 0..1. 0 switches banes off. As for every anchored stat, bag_bane_chance_t25 does
         /// nothing while bag_bane_chance itself is unset (the help says to set both).</summary>
@@ -1872,7 +1879,7 @@ namespace ACE.Server.Entity
                     pool.Fillers.Add((null, trait, weight));
             }
 
-            pool.BaneChance = BaneChance(p, tier);
+            pool.BaneChance = BaneChanceFor(target, p, tier);
             if (pool.BaneChance <= 0.0)
                 pool.Banes.Clear();
             return pool;
