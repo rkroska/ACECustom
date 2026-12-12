@@ -70,7 +70,8 @@ namespace ACE.Server.Managers.ZoneControl
         public const double BiteOverMaxCeiling = 0.625;
 
         /// <summary>The marker an appraisal line carries when its value is past the band's max (owner 2026-11-26: an over-max value
-        /// should be visible). Placed between the value and the " [min-max]" band on armour lines, at the end on weapon lines.</summary>
+        /// should be visible). Placed between the value and the " [min-max]" band, on armour lines and on weapon card lines alike
+        /// (a weapon card shows its range since 2026-12-11; on Crushing Blow the crit bonus sits between the marker and the range).</summary>
         public const string OverMaxMarker = " (over max)";
 
         /// <summary>The record keys that may hold an over-max grade - the Bag of Madness list (owner 2026-11-26, spec
@@ -414,6 +415,89 @@ namespace ACE.Server.Managers.ZoneControl
                     set.Add(ws.Prop);
             }
             return set;
+        }
+
+        // -- weapon card ranges (owner 2026-12-11) --------------------------------------------------------------------
+
+        /// <summary>
+        /// The range each graded weapon card on <paramref name="wo"/> can roll, in the units its Property Details line shows
+        /// (owner 2026-12-11: T11+ weapons show "a roll range possible for each card"). A range is what grade 0 and grade 1000
+        /// give on the band the card's grade resolves against at the weapon's tier (<see cref="WeaponResolveBand"/>: the tier
+        /// Default, else the ladder), through <see cref="CardValue"/>, so the card's hard clamp holds as it does for every
+        /// resolve. A Bandit Hilt's share sits on both ends of Biting Strike and Crushing Blow, because those lines show the card
+        /// plus the hilt. Crushing Blow is in display space (the "x Crit Dmg" multiplier, the stored value + 1). Keyed by the
+        /// card's property; empty when the item records no weapon card (retail and pre-T11 weapons).
+        /// </summary>
+        public static Dictionary<PropertyFloat, (double Lo, double Hi)> CardDisplayBands(WorldObject wo)
+            => CardDisplayBands(wo, null, statsFetched: false);
+
+        /// <summary><see cref="CardDisplayBands(WorldObject)"/> against <paramref name="stats"/>: the tier Default's Stats when
+        /// <paramref name="statsFetched"/> is true (null = the built-in ladder, as <see cref="WeaponResolveBand"/>), else fetched here
+        /// once, and only when the item records a weapon card.</summary>
+        public static Dictionary<PropertyFloat, (double Lo, double Hi)> CardDisplayBands(WorldObject wo,
+            Dictionary<string, ZoneScaling.StatCurve> stats, bool statsFetched)
+        {
+            var bands = new Dictionary<PropertyFloat, (double Lo, double Hi)>();
+            var records = Read(wo);
+            if (records.Count == 0)
+                return bands;
+            var tier = TierOf(wo);
+            if (tier <= 0) tier = 11;   // as Compute / OverMaxCards
+            var hilt = ZoneLootMutator.HasBanditHilt(wo);
+            foreach (var rec in records)
+            {
+                if (!IsWeaponKey(rec.Key) || !TryGetWeapon(rec.Key, out var ws) || bands.ContainsKey(ws.Prop))
+                    continue;
+                if (!statsFetched)
+                {
+                    stats = ZoneControlManager.GetAnchoredDefaultProfile(tier)?.Stats;
+                    statsFetched = true;
+                }
+                bands[ws.Prop] = CardDisplayBand(ws, tier, hilt, stats, statsFetched: true);
+            }
+            return bands;
+        }
+
+        /// <summary>One card's range at <paramref name="tier"/>, as its line shows it: see
+        /// <see cref="CardDisplayBands(WorldObject)"/>.</summary>
+        public static (double Lo, double Hi) CardDisplayBand(WeaponSpecial ws, int tier, bool banditHilt,
+            Dictionary<string, ZoneScaling.StatCurve> stats = null, bool statsFetched = false)
+        {
+            var (lo, hi) = WeaponResolveBand(ws, tier, stats, statsFetched);
+            var min = CardValue(ws, lo, hi, 0);
+            var max = CardValue(ws, lo, hi, GradeMax);
+            var hiltShare = !banditHilt ? 0.0
+                : ws == SpecBite ? ZoneLootMutator.BanditHiltCritFrequencyBonus
+                : ws == SpecCrush ? ZoneLootMutator.BanditHiltCritMultiplierBonus
+                : 0.0;
+            return (min + hiltShare, max + hiltShare);
+        }
+
+        /// <summary>
+        /// The " [lo-hi]" a graded weapon card's Property Details line ends with (owner 2026-12-11), as an armour line ends with
+        /// " [min-max]". <paramref name="format"/> is the line's own number format, so each end prints exactly as a value at that
+        /// end of the range prints on the line. A unit both ends carry (the "%" of a P0 number) is printed once, after the high
+        /// end ("[38-46%]"); <paramref name="unit"/> follows it for a line whose unit is not part of the number ("[2.11-2.67x]").
+        /// </summary>
+        public static string CardBandText(double lo, double hi, Func<double, string> format, string unit = "")
+        {
+            var loText = format(lo);
+            var hiText = format(hi);
+            var sharedUnit = hiText.Substring(TrailingUnitStart(hiText));
+            // a unit only: a text with no digit at all (never a real band end) is printed as it is
+            if (sharedUnit.Length > 0 && sharedUnit.Length < hiText.Length && TrailingUnitStart(loText) == loText.Length - sharedUnit.Length
+                && loText.EndsWith(sharedUnit, StringComparison.Ordinal))
+                loText = loText.Substring(0, loText.Length - sharedUnit.Length);
+            return $" [{loText}-{hiText}{unit}]";
+        }
+
+        /// <summary>Where a formatted number's trailing unit starts: "46%" -> 2, "46 %" -> 2, "2.67" -> 4 (no unit).</summary>
+        private static int TrailingUnitStart(string text)
+        {
+            var i = text.Length;
+            while (i > 0 && !char.IsDigit(text[i - 1]))
+                i--;
+            return i;
         }
 
         /// <summary>Value -> grade (migration of pre-grade items). Flat band = 1000. Clamped at <see cref="GradeMax"/> on purpose:

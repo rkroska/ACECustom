@@ -21,6 +21,9 @@ import ItemSearch from './components/ItemSearch'
 import StampSearch from './components/StampSearch'
 
 import LoginPage from './components/LoginPage'
+import Dashboard from './components/dashboard/Dashboard'
+import ReportPage from './components/feedback/ReportPage'
+import FeedbackManage from './components/feedback/FeedbackManage'
 
 import CharacterList from './components/CharacterList'
 
@@ -176,7 +179,7 @@ function App() {
 
       <Routes>
 
-        <Route path="/" element={<Navigate to="/characters" replace />} />
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="/mod/:mod/:key" element={<ModPageFrame />} />
 
 
@@ -192,6 +195,16 @@ function App() {
         <Route path="/patch-notes/:slug" element={<PatchNoteDetail />} />
 
 
+
+        <Route path="/dashboard" element={<Dashboard />} />
+
+        <Route path="/feedback" element={<ReportPage />} />
+
+        <Route path="/feedback/manage" element={
+          <ProtectedRoute pageKey="feedback-admin">
+            <FeedbackManage />
+          </ProtectedRoute>
+        } />
 
         <Route path="/characters" element={
 
@@ -543,7 +556,7 @@ function App() {
 
         } />
 
-        <Route path="*" element={<Navigate to="/characters" replace />} />
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
 
       </Routes>
 

@@ -21,7 +21,8 @@ namespace ACE.Server.Managers.ZoneControl
     /// zone's capacity: a one-off boss's Slayer stays rare, and respawns and landblock reloads cannot drift the mix over a
     /// long uptime. The pool is in memory: it starts empty on restart, fills as areas load, and a drop falls back to the
     /// killed species until then. Zone Control reloads leave it alone (the plugin syncs every couple of seconds);
-    /// `/zcslayerpool clear` empties it. Rares and Bags of Vengeance keep the killed species.
+    /// `/zcslayerpool clear` empties it. Rares keep the killed species. A Bag of Vengeance keeps it too unless the zone sets
+    /// bag_vengeance_pool_mode (2026-12-12): 1 picks from the pool by its weights, the killed species counted twice (<see cref="PickForVengeance"/>).
     ///
     /// THE RARE ELEMENT. A Pristine or Ascendant weapon deals the element the monster that dropped it is weakest to. Tou
     /// Tou's monsters take full damage from one element and 25% from the rest, a rare's Slayer is that monster's species,
@@ -167,6 +168,59 @@ namespace ACE.Server.Managers.ZoneControl
 
             var zone = ZoneControlManager.ZoneKeyFor(killed);
             return zone == null ? null : Pick(zone, ThreadSafeRandom.Next(0.0f, 1.0f));
+        }
+
+        /// <summary>How bag_vengeance_pool_mode reads (owner 2026-12-12): off (the killed species) or the zone's Slayer pool.</summary>
+        public enum VengeanceMode { Killed = 0, Pool = 1 }
+
+        /// <summary>The weight the killed species gets in a Vengeance pool draw, times its own count: a slight edge to the
+        /// monster that dropped the bag (owner 2026-12-12).</summary>
+        internal const long KilledSpeciesEdge = 2;
+
+        /// <summary>The mode from the stat value: below 0.5 (or not a number) is off, 0.5 or more is the pool.</summary>
+        internal static VengeanceMode VengeanceModeOf(double value)
+            => !double.IsFinite(value) || value < 0.5 ? VengeanceMode.Killed : VengeanceMode.Pool;
+
+        /// <summary>
+        /// The species for a Bag of Vengeance, or null to keep the killed species: bag_vengeance_pool_mode is off, no zone, or the
+        /// pool is still empty (after a restart). Mode 1 picks from the pool by its weights, as a Slayer drop does, with the
+        /// killed species counted <see cref="KilledSpeciesEdge"/> times.
+        /// </summary>
+        public static CreatureType? PickForVengeance(Creature killed, EvaluatedProfile profile, int tier)
+        {
+            if (profile == null || VengeanceModeOf(profile.GetT(ZoneStat.BagVengeancePoolMode, 0.0, tier)) == VengeanceMode.Killed)
+                return null;
+
+            var zone = ZoneControlManager.ZoneKeyFor(killed);
+            if (zone == null)
+                return null;
+            return PickWithEdge(zone, killed?.CreatureType, ThreadSafeRandom.Next(0.0f, 1.0f));
+        }
+
+        /// <summary>
+        /// A species by the zone's pool weights, with <paramref name="killed"/>'s own count multiplied by
+        /// <see cref="KilledSpeciesEdge"/>. A killed species the pool has not counted gets no edge. <paramref name="roll"/> is 0..1.
+        /// </summary>
+        internal static CreatureType? PickWithEdge(string zone, CreatureType? killed, double roll)
+        {
+            if (!pools.TryGetValue(zone, out var pool))
+                return null;
+
+            var picks = pool.Where(e => e.Value > 0)
+                .Select(e => (Species: e.Key, Weight: killed.HasValue && e.Key == killed.Value ? e.Value * KilledSpeciesEdge : e.Value))
+                .OrderBy(e => (int)e.Species).ToArray();
+            var total = picks.Sum(e => e.Weight);
+            if (total <= 0)
+                return null;
+
+            var target = Math.Clamp(roll, 0.0, 1.0) * total;
+            foreach (var e in picks)
+            {
+                target -= e.Weight;
+                if (target < 0)
+                    return e.Species;
+            }
+            return picks[^1].Species;
         }
 
         /// <summary>The share roll. Draws nothing when the share is 0 or full.</summary>

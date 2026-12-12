@@ -40,7 +40,7 @@ namespace ACE.Server.Managers
     /// ON a ring or bracelet to fill an R1, R2, B1 or B2 slot, but the jewelry was only a stand-in - which ring, whether it
     /// was worn, ring vs bracelet never mattered, yet players took the bounty to live on that ring. Now:
     ///   - the BOUNTY LEDGER (item_bounty_ledger_wcid, its own section below) is the one thing players use: a bounty used on
-    ///     it starts (at once in its own tier or region, or a town; in another tier or region the first use says where its
+    ///     it starts (at once in its own tier or region, or a town; below its tier or in another region (or where the tier dip leaves its kills nothing) the first use says where its
     ///     kills count and a second use confirms); double-clicked, it opens as a book with a page per bounty and its progress;
     ///     appraised, it lists them. Nothing is stored on it, and one is handed over whenever a player with bounties has none;
     ///   - a bounty used on anything else (the player, a ring) shows its terms and how to start it. With ledgers off, or for
@@ -56,12 +56,13 @@ namespace ACE.Server.Managers
     ///     is /bounty abandon (remove), which forfeits it;
     ///   - slot numbers never shift: #2 stays #2 when #1 completes; a new bounty takes the lowest free slot;
     ///   - only the character's OWN kills count (the kill's top damager, a pet's kill for its owner - the bounty rule), and
-    ///     only kills in EXACTLY the bounty's tier; a Species bounty only its creature type. The tier dip applies;
+    ///     only kills in the bounty's tier OR HIGHER (owner 2026-12-07: a T15 bounty still finishes after its player moves up
+    ///     to T16; it used to be exactly its tier); a Species bounty only its creature type. The tier dip applies;
     ///   - completion pays automatically, into the pack; a full pack holds the reward (BountyManager's held rewards);
     ///   - every confirmation is the same thing done again within item_bounty_confirm_seconds - never a popup (custom
     ///     clients may not show popups) and never a code to type. Abandoning: /bounty abandon &lt;#&gt; says what it would forfeit,
     ///     and the same command again does it, only while the same bounty is in the slot, so a typo or an old command alone
-    ///     never forfeits one. Starting one on the ledger is deliberate (two clicks); in another tier or region, and for any
+    ///     never forfeits one. Starting one on the ledger is deliberate (two clicks); below its tier or in another region, and for any
     ///     other start, it takes a second use.
     ///
     /// REGION bounties (owner 2026-11-10): a bounty whose weenie names a region (PropertyString.ItemBountyRegion: "vod"
@@ -168,8 +169,16 @@ namespace ACE.Server.Managers
             var other => other.ToUpperInvariant(),
         };
 
-        /// <summary>Where a bounty's kills count: "Tier 15" / "Valley of Death".</summary>
+        /// <summary>The bounty's place: "Tier 15" / "Valley of Death".</summary>
         internal static string PlaceName(Slot s) => s.IsRegion ? RegionName(s.Region) : $"Tier {s.Tier}";
+
+        /// <summary>Where a bounty's kills count, for players: "Tier 15 or higher" (just "Tier 25" at the top) / "Valley of Death".</summary>
+        internal static string CountsIn(Slot s) => s.IsRegion ? RegionName(s.Region)
+            : s.Tier >= MinTier ? TierOrHigher($"Tier {s.Tier}", s.Tier) : $"Tier {s.Tier}";   // a broken tier-0 slot counts nowhere
+
+        /// <summary>"Tier 15" -> "Tier 15 or higher": a tier bounty's kills count in its tier and every tier above it; the top
+        /// tier has none above, and a tier that isn't known yet (0, "the tier it dropped in") always gets the words.</summary>
+        internal static string TierOrHigher(string place, int tier) => tier >= MaxTier ? place : place + " or higher";
 
         /// <summary>The same, short: "T15" / "VoD".</summary>
         internal static string PlaceShort(Slot s) => s.IsRegion ? RegionShort(s.Region) : $"T{s.Tier}";
@@ -421,7 +430,7 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
-        /// Whether a kill counts toward a slot: a tier bounty, a kill in exactly its tier (<paramref name="killTier"/>, 0 for
+        /// Whether a kill counts toward a slot: a tier bounty, a kill in its tier or any higher one (<paramref name="killTier"/>, 0 for
         /// no T11+ zone); a region bounty, a kill in its region (<paramref name="killRegion"/>, a BountyRegions key or null);
         /// and for a Species bounty, its creature type. The tier dip and who made the kill are checked by the caller.
         /// </summary>
@@ -430,7 +439,7 @@ namespace ACE.Server.Managers
             if (s == null) return false;
             var here = s.IsRegion
                 ? killRegion != null && string.Equals(killRegion, s.Region, StringComparison.OrdinalIgnoreCase)
-                : killTier >= MinTier && killTier == s.Tier;
+                : killTier >= MinTier && s.Tier >= MinTier && killTier >= s.Tier;
             if (!here) return false;
             if (s.Kind == KindSpecies) return creatureType.HasValue && creatureType.Value == s.Target;
             return s.Kind == KindSweep;
@@ -609,7 +618,7 @@ namespace ACE.Server.Managers
         internal static string Describe(Slot t, int? max = null)
         {
             var what = t.Kind == KindSpecies ? t.TargetName : "creatures";
-            var place = PlaceName(t);
+            var place = CountsIn(t);
             var task = KillsHidden(t)
                 ? $"Kill a mystery number of {what} in {place}: the number is revealed when you start the bounty."
                 : $"Kill {t.Kills:N0} {what} in {place}.";
@@ -943,15 +952,15 @@ namespace ACE.Server.Managers
             => s == null ? $"#{key}: empty" : $"#{key}: {ProgressText(s)} in {PlaceShort(s)} -> {RewardText(s)}";
 
         /// <summary>
-        /// "kill 1,000 creatures in Tier 15" / "kill a mystery number of Banderlings in Valley of Death (revealed when it
+        /// "kill 1,000 creatures in Tier 15 or higher" / "kill a mystery number of Banderlings in Valley of Death (revealed when it
         /// starts)": the task of a bounty not started yet, for the line a first double-click shows.
         /// </summary>
         internal static string TaskText(Slot t)
         {
             var what = t.Kind == KindSpecies ? t.TargetName : "creatures";
             return KillsHidden(t)
-                ? $"kill a mystery number of {what} in {PlaceName(t)} (revealed when it starts)"
-                : $"kill {t.Kills:N0} {what} in {PlaceName(t)}";
+                ? $"kill a mystery number of {what} in {CountsIn(t)} (revealed when it starts)"
+                : $"kill {t.Kills:N0} {what} in {CountsIn(t)}";
         }
 
         // ── Starting (Player_Use: a bounty item double-clicked, or used on anything) ──
@@ -976,7 +985,7 @@ namespace ACE.Server.Managers
         ///     the ring start judged it) the first use says where its kills count, and a second use on the ledger within
         ///     item_bounty_confirm_seconds starts it: a click where the ring start asked for a typed /bounty confirm code;
         ///   - on anything else (the player, a ring as before the rework, a book) it shows the bounty and how to start it, and
-        ///     hands the player a ledger if they have none. In another tier or region that preview carries the warning, so
+        ///     hands the player a ledger if they have none. Below its tier or in another region (or where the tier dip leaves nothing) that preview carries the warning, so
         ///     the next use on the ledger starts it without asking again.
         /// TWO USES start it everywhere else: with ledgers off, for a plain double-click (a bounty whose ItemUseable the
         /// client still has from before the ledger), and when no ledger could be handed over (a full pack, its weenie
@@ -1040,7 +1049,7 @@ namespace ACE.Server.Managers
                         return;
                     }
 
-                    // on anything else (themselves, a ring): what it is, and how to start it. In another tier or region the
+                    // on anything else (themselves, a ring): what it is, and how to start it. Below its tier or in another region the
                     // preview's note is the warning, so it arms the bounty: the next use on the ledger starts it.
                     if (ledger != null)
                     {
@@ -1177,9 +1186,11 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
-        /// "Note: you are in Tier 14 - only kills in Tier 15 count for this bounty." when the player stands in a place that
-        /// counts for bounties (a T11+ tier, or a bounty region) other than the bounty's; null there, or anywhere else (a town).
-        /// It only informs: a bounty started in town or another tier counts as soon as the player hunts in its place.
+        /// "Note: you are in Tier 14 - only kills in Tier 15 or higher count for this bounty." when the player stands in a place
+        /// that counts for bounties (a T11+ tier, or a bounty region) where the bounty's kills don't count; null where they do,
+        /// or anywhere else (a town). In a tier where they would count but the tier dip leaves nothing (a bounty well below the
+        /// player's own tier, which CanTake allows since 2026-12-07 because a higher tier still counts), it says so.
+        /// It only informs: a bounty started in town or a lower tier counts as soon as the player hunts in its place.
         /// </summary>
         private static string StandingNote(Player player, Slot terms)
         {
@@ -1189,34 +1200,42 @@ namespace ACE.Server.Managers
                 return null;
             var counts = terms.IsRegion
                 ? standRegion != null && string.Equals(standRegion, terms.Region, StringComparison.OrdinalIgnoreCase)
-                : standRegion == null && standTier == terms.Tier;
-            return counts ? null : $"Note: you are in {here} - only kills in {PlaceName(terms)} count for this bounty.";
+                : standRegion == null && standTier >= terms.Tier;
+            if (!counts)
+                return $"Note: you are in {here} - only kills in {CountsIn(terms)} count for this bounty.";
+            if (!terms.IsRegion && !(TierRewardScale.CreditFor(player, standTier) > 0))
+                return $"Note: you are in {here}, too far below your tier for kills here to count (/tierdip). Kills in a higher tier count for this bounty.";
+            return null;
         }
 
         /// <summary>
-        /// Whether this player could ever progress the bounty: they can hit its tier, and the tier dip leaves credit. A region
-        /// bounty always can (owner 2026-11-10: no gate and no dip below T11 - every kill there counts in full).
+        /// Whether this player could ever progress the bounty: they can hit its tier, and the tier dip leaves credit where they
+        /// would hunt it. Kills in its tier or any higher one count (owner 2026-12-07), so that is the highest enabled tier
+        /// they can fight, never below the bounty's. The dip never cuts a kill at or above the player's own tier, so a bounty
+        /// below their tier is not refused any more - and with the hit gate off they can always hunt in their own tier, so
+        /// the dip refuses nothing then. A region bounty always can (owner 2026-11-10: no gate and no dip below T11 - every
+        /// kill there counts in full).
         /// </summary>
         private static bool CanTake(Player player, Slot terms, out string why)
         {
             why = null;
-            if (terms.IsRegion)
+            if (terms.IsRegion || !ServerConfig.zc_tier_hit_gate_enabled.Value)
                 return true;
 
-            if (ServerConfig.zc_tier_hit_gate_enabled.Value)
+            var canFight = TierHitGate.PlayerTier(player);
+            if (canFight < terms.Tier)
             {
-                var canFight = TierHitGate.PlayerTier(player);
-                if (canFight < terms.Tier)
-                {
-                    why = $"You can't fight Tier {terms.Tier} monsters yet" + (canFight >= MinTier ? $" (you can fight up to Tier {canFight})" : "")
-                        + ". Keep the bounty or trade it.";
-                    return false;
-                }
+                why = $"You can't fight Tier {terms.Tier} monsters yet" + (canFight >= MinTier ? $" (you can fight up to Tier {canFight})" : "")
+                    + ". Keep the bounty or trade it.";
+                return false;
             }
+            var huntTier = Math.Max(terms.Tier, Math.Min(ZoneRare.OwnTier(canFight, ZoneControlManager.EnabledZoneTiers), MaxTier));
 
-            if (!(TierRewardScale.CreditFor(player, terms.Tier) > 0))
+            // credit only grows with the kill's tier, so no credit at huntTier means none anywhere this bounty counts
+            if (!(TierRewardScale.CreditFor(player, huntTier) > 0))
             {
-                why = $"Tier {terms.Tier} kills are too far below your tier to count (/tierdip). Keep the bounty or trade it.";
+                why = (huntTier > terms.Tier ? $"Kills in Tier {terms.Tier} to Tier {huntTier}" : $"Tier {terms.Tier} kills")
+                    + " are too far below your tier to count (/tierdip). Keep the bounty or trade it.";
                 return false;
             }
             return true;
@@ -1277,7 +1296,7 @@ namespace ACE.Server.Managers
             SaveSlots(player, slots);
             player.SavePlayerToDatabase();
 
-            Tell(player, $"Bounty #{key} started: {(revealed ? "the mystery count is " : "")}{terms.Kills:N0} {(terms.Kind == KindSpecies ? terms.TargetName : "kills")} in {PlaceName(terms)} -> {RewardText(terms)}. "
+            Tell(player, $"Bounty #{key} started: {(revealed ? "the mystery count is " : "")}{terms.Kills:N0} {(terms.Kind == KindSpecies ? terms.TargetName : "kills")} in {CountsIn(terms)} -> {RewardText(terms)}. "
                 + $"{slots.Count} of {max} bounties going; {(LedgersOn ? "double-click your Bounty Ledger to see your progress." : "/bounty shows your progress.")}");
             var note = StandingNote(player, terms);
             if (note != null)
@@ -1823,7 +1842,7 @@ namespace ACE.Server.Managers
 
         /// <summary>
         /// The confirmation window in seconds (item_bounty_confirm_seconds, held to 10..600): for typing /bounty abandon again,
-        /// and for the second use that starts a bounty (on the ledger in another tier or region, or without one).
+        /// and for the second use that starts a bounty (on the ledger below its tier or in another region, or without one).
         /// </summary>
         private static int ConfirmSeconds => (int)Math.Clamp(ServerConfig.item_bounty_confirm_seconds.Value, 10, 600);
 
@@ -2427,8 +2446,8 @@ namespace ACE.Server.Managers
             var what = kind == KindSpecies ? (string.IsNullOrWhiteSpace(targetName) ? "creatures of one type" : targetName.Trim()) : "creatures";
             region = (region ?? "").Trim().ToLowerInvariant();
             var place = region.Length > 0 ? RegionName(region)
-                : fixedTier >= MinTier && fixedTier <= MaxTier ? $"Tier {fixedTier}"
-                : "the tier it dropped in";
+                : fixedTier >= MinTier && fixedTier <= MaxTier ? TierOrHigher($"Tier {fixedTier}", fixedTier)
+                : TierOrHigher("the tier it dropped in", 0);
 
             int lo = killsMin > 0 ? killsMin : killsMax, hi = killsMax > 0 ? killsMax : killsMin;
             if (lo > hi) (lo, hi) = (hi, lo);
@@ -2940,7 +2959,7 @@ namespace ACE.Server.Managers
         // player can get rid of it - no drop, trade, give (not even to an NPC that takes anything), sale, container outside
         // the pack, salvage or mana drain, and it stays through death (its weenie is item_bounty_ledger_wcid; 0 = no ledgers):
         //   - a bounty used ON it starts: double-click the bounty, then click the ledger (HandleUse) - at once in its own tier
-        //     or region or a town; standing in another tier or region, after a second use on the ledger;
+        //     or region or a town; standing below its tier or in another region, after a second use on the ledger;
         //   - double-clicked, it opens as a book: a summary page, then one page per bounty with a progress bar - written from
         //     the reader's slots every time it opens, as the Monster-Dex does, never stored on the item (OpenLedger); one chat
         //     line sums it up as well, for a client that draws no book;
@@ -3106,7 +3125,7 @@ namespace ACE.Server.Managers
             var sb = new StringBuilder();
             sb.Append(s.Name).Append('\n').Append(Rule);
             sb.Append("Kill: ").Append(s.Kind == KindSpecies ? s.TargetName : "any creature").Append('\n');
-            sb.Append("Where: ").Append(PlaceName(s)).Append('\n');
+            sb.Append("Where: ").Append(CountsIn(s)).Append('\n');
             sb.Append("Progress: ").Append(ProgressText(s)).Append('\n');
             sb.Append(ProgressBar(s)).Append(' ').Append(Percent(s).ToString(CultureInfo.InvariantCulture)).Append("%\n");
             sb.Append("Reward: ").Append(s.IsMysteryReward ? "a mystery, revealed when it is done" : RewardText(s)).Append('\n');
@@ -3116,8 +3135,8 @@ namespace ACE.Server.Managers
                 sb.Append("Done! Its mystery reward is paid as soon as the admins set it up.\n");
             sb.Append(Rule);
             sb.Append(s.IsRegion
-                ? $"Only your own kills in {PlaceName(s)} count, each one in full.\n"
-                : $"Only your own kills in {PlaceName(s)} count (the tier dip applies).\n");
+                ? $"Only your own kills in {CountsIn(s)} count, each one in full.\n"
+                : $"Only your own kills in {CountsIn(s)} count (the tier dip applies).\n");
             sb.Append($"\nTo abandon it (forfeits it):\n/bounty abandon {key}");
             return sb.ToString();
         }

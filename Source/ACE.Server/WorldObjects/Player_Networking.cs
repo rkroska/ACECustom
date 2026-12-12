@@ -150,6 +150,9 @@ namespace ACE.Server.WorldObjects
             HandleAllegianceOnLogin();
             HandleHouseOnLogin();
 
+            // staff replies to this account's portal bug reports that nobody has opened yet
+            ACE.Server.Web.PortalFeedbackNotices.OnLogin(this);
+
             if (ConfigManager.Config.PatchNotes?.MotdEnabled == true)
             {
                 var patchNotesMotdChain = new ActionChain();

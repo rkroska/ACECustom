@@ -1060,7 +1060,7 @@ namespace ACE.Entity.Enum.Properties
         // terms carry [AssessmentProperty], so a loot rule or plugin can read a bounty without parsing its name; the
         // weenie-only tuning values (57706-57710) do not - a mystery bounty's kill range must never reach appraisal.
 
-        /// <summary>Item bounty: the ONE tier (Zone Control variation, 11-25) whose kills count. Unset on the weenie = the
+        /// <summary>Item bounty: the tier (Zone Control variation, 11-25) whose kills - and every higher tier's - count. Unset on the weenie = the
         /// bounty takes the tier of the kill it drops from (or the one /bounty make gives it). Ignored for a region bounty
         /// (PropertyString.ItemBountyRegion).</summary>
         [AssessmentProperty]

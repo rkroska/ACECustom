@@ -1413,7 +1413,7 @@ const WorldViewer: FC<WorldViewerProps> = ({ wcid: propWcid, paletteOverride: pr
         console.error("Failed to submit curation: ", e);
         if (curationAttempts.current[key] !== attempt) return;
         const reason = e instanceof Error ? e.message : 'unknown error';
-        appendLog('auto', `⚠️ Curation not saved (${reason}). Sign in with world-viewer access to curate.`);
+        appendLog('auto', `⚠️ Curation ${key} not saved (${reason}). Sign in with world-viewer access to curate.`);
         setCurationErrors(prev => ({ ...prev, [key]: `Not saved (${reason}). Sign in with world-viewer access to curate.` }));
       });
   };

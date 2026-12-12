@@ -1,7 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { create } from 'zustand';
 import { NavLink, useLocation } from 'react-router-dom';
-import { User, LogOut, ChevronDown, MessageCircle } from 'lucide-react';
+import { User, LogOut, ChevronDown, MessageCircle, Bug } from 'lucide-react';
 import { useAuthStore } from '../../store/useAuthStore';
 import { getRoleName } from '../../utils/auth';
 import { cn } from '../../utils/cn';
@@ -9,24 +9,31 @@ import { ADMIN_HEADINGS, PLAYER_MENUS, PORTAL_ROUTES, PortalRouteDefinition, bui
 import { SERVER_LINKS } from '../beyond-retail/links';
 import { ModPage, groupByHeading, headingKey, modPageIcon, modPagePath, useModPages } from '../../modPages';
 import logo from '../../assets/logo.svg';
+import { startFeedbackPolling, useNewFeedbackCount, useUnreadReplies } from '../feedback/shared';
 
-const STAFF_OPEN_KEY = 'portal.staffMenuOpen';
+const OPEN_PANELS_KEY = 'portal.menuPanels';
+const STAFF_PANEL = 'staff';
+/** Open until the visitor closes it, so a first visit is not a column of closed headings. */
+const OPEN_AT_FIRST = 'player:' + headingKey(PLAYER_MENUS[0].label);
 
 // Browsers that block site storage throw on access; the menu must still render, it just forgets the choice.
-const readStaffOpen = () => {
-  try { return localStorage.getItem(STAFF_OPEN_KEY) === '1'; } catch { return false; }
-};
-const saveStaffOpen = (open: boolean) => {
-  try { localStorage.setItem(STAFF_OPEN_KEY, open ? '1' : '0'); } catch { /* not saved */ }
+const readPanels = (): Record<string, boolean> => {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(OPEN_PANELS_KEY) ?? '{}');
+    return saved && typeof saved === 'object' ? (saved as Record<string, boolean>) : {};
+  } catch {
+    return {};
+  }
 };
 
 // Shared, because the fixed sidebar and the pop-out menu are separate copies of this component.
-const useStaffMenu = create<{ open: boolean; setOpen: (open: boolean) => void }>(set => ({
-  open: readStaffOpen(),
-  setOpen: open => {
-    saveStaffOpen(open);
-    set({ open });
-  },
+const useMenuPanels = create<{ panels: Record<string, boolean>; setPanel: (id: string, open: boolean) => void }>(set => ({
+  panels: readPanels(),
+  setPanel: (id, open) => set(state => {
+    const panels = { ...state.panels, [id]: open };
+    try { localStorage.setItem(OPEN_PANELS_KEY, JSON.stringify(panels)); } catch { /* not saved */ }
+    return { panels };
+  }),
 }));
 
 const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
@@ -41,9 +48,21 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
 
   const adminRoutes = visibleRoutes.filter(r => !r.menu);
 
-  // Staff Tools is long, so it folds away; it is always open while you are on one of its pages.
-  const staffOpen = useStaffMenu(s => s.open);
-  const toggleStaff = useStaffMenu(s => s.setOpen);
+  // New bug reports waiting for staff, checked again as they move around the portal.
+  const staffReports = canAccessPage('feedback-admin');
+  const { count: newReports, refresh: refreshReports } = useNewFeedbackCount();
+  useEffect(() => {
+    if (staffReports) refreshReports();
+  }, [staffReports, pathname, refreshReports]);
+  const reportBadge = staffReports ? newReports : 0;
+
+  // Staff replies to the player's own reports that they have not opened.
+  const { count: unreadReplies, refresh: refreshReplies } = useUnreadReplies();
+  useEffect(() => {
+    if (user) refreshReplies();
+  }, [user, pathname, refreshReplies]);
+  // Also while the visitor stays on one page.
+  useEffect(startFeedbackPolling, []);
 
   // Pages added by server mods, already placed and ordered by the server (mod's registration, or Menu Layout).
   const { pages: modPages } = useModPages();
@@ -52,11 +71,14 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
     [modPages]
   );
 
+  // The dashboard stands on its own above the panels.
+  const dashboard = visibleRoutes.find(r => r.key === 'dashboard');
+
   // The player menu: the portal's groups, each followed by mod pages under the same heading, then the mods' own headings.
   const playerGroups = [
     ...PLAYER_MENUS.map(menu => ({
       label: menu.label,
-      routes: visibleRoutes.filter(r => r.menu === menu.id),
+      routes: visibleRoutes.filter(r => r.menu === menu.id && r !== dashboard),
       mods: modSections.find(([heading]) => headingKey(heading) === headingKey(menu.label))?.[1] ?? [],
     })),
     ...modSections
@@ -83,9 +105,19 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
     return Array.from(grouped.entries()).sort((a, b) => place(a[0]) - place(b[0]));
   }, [adminRoutes, modPages]);
 
-  const onStaffPage = sections.some(([, { routes, mods }]) =>
-    routes.some(r => pathMatches(pathname, r.path)) || mods.some(p => pathname === modPagePath(p)));
-  const showStaff = staffOpen || onStaffPage;
+  const holdsCurrentPage = (routes: PortalRouteDefinition[], mods: ModPage[]) =>
+    routes.some(r => ownsPath(pathname, r.path)) || mods.some(p => pathname === modPagePath(p));
+
+  // The panel holding the page you are on is always open; the others are as you left them.
+  const { panels, setPanel } = useMenuPanels();
+  const panelState = (id: string, current: boolean) => ({
+    open: current || (panels[id] ?? id === OPEN_AT_FIRST),
+    locked: current,
+    onToggle: (open: boolean) => setPanel(id, open),
+  });
+
+  const onStaffPage = sections.some(([, { routes, mods }]) => holdsCurrentPage(routes, mods));
+  const staff = panelState(STAFF_PANEL, onStaffPage);
 
   return (
     <div className="w-64 h-full bg-neutral-950 border-r border-neutral-800 flex flex-col z-10 shadow-2xl">
@@ -101,39 +133,56 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
         className="flex-1 min-h-0 p-3 overflow-y-auto custom-scrollbar"
         onClick={e => { if ((e.target as HTMLElement).closest('a')) onNavigate?.(); }}
       >
-        {playerGroups.map((group, index) => (
-          <div key={group.label}>
-            <NavSection label={group.label} className={index === 0 ? 'mt-1' : undefined} />
-            <div className="space-y-0.5">
-              {group.routes.map(route => <RouteItem key={route.key} route={route} />)}
-              {group.mods.map(page => <ModPageItem key={`${page.mod}/${page.key}`} page={page} />)}
-            </div>
+        {dashboard && (
+          <div className="pb-3">
+            <RouteItem route={dashboard} />
           </div>
+        )}
+        {playerGroups.map(group => (
+          <NavPanel
+            key={group.label}
+            label={group.label}
+            {...panelState('player:' + headingKey(group.label), holdsCurrentPage(group.routes, group.mods))}
+          >
+            {group.routes.map(route => <RouteItem key={route.key} route={route} />)}
+            {group.mods.map(page => <ModPageItem key={`${page.mod}/${page.key}`} page={page} />)}
+          </NavPanel>
         ))}
 
         {sections.length > 0 && (
           <>
-            <div className="h-px bg-neutral-800 mt-6 mb-2 mx-2" />
+            <div className="h-px bg-neutral-800 my-3 mx-2" />
             <button
               type="button"
-              onClick={() => toggleStaff(!showStaff)}
-              disabled={onStaffPage}
-              aria-expanded={showStaff}
+              onClick={() => staff.onToggle(!staff.open)}
+              disabled={staff.locked}
+              aria-expanded={staff.open}
               className="w-full flex items-center justify-between px-4 py-2.5 rounded-xl text-[13px] font-black text-blue-400 uppercase tracking-[0.1em] hover:bg-neutral-900 disabled:hover:bg-transparent cursor-pointer disabled:cursor-default"
             >
-              Staff Tools
-              <ChevronDown className={cn('w-4 h-4 transition-transform', showStaff && 'rotate-180', onStaffPage && 'opacity-30')} />
+              <span className="flex items-center gap-2">
+                Staff Tools
+                {!staff.open && <CountBadge count={reportBadge} />}
+              </span>
+              <ChevronDown className={cn('w-4 h-4 transition-transform', staff.open && 'rotate-180', staff.locked && 'opacity-30')} />
             </button>
 
-            {showStaff && sections.map(([section, { routes, mods }]) => (
-              <div key={section}>
-                <NavSection label={section} />
-                <div className="space-y-0.5">
-                  {routes.map(route => <RouteItem key={route.key} route={route} />)}
-                  {mods.map(page => <ModPageItem key={`${page.mod}/${page.key}`} page={page} />)}
-                </div>
+            {staff.open && (
+              <div className="pl-2">
+                {sections.map(([section, { routes, mods }]) => (
+                  <NavPanel
+                    key={section}
+                    label={section}
+                    {...panelState('admin:' + headingKey(section), holdsCurrentPage(routes, mods))}
+                    badge={routes.some(r => r.key === 'feedback-admin') ? reportBadge : 0}
+                  >
+                    {routes.map(route => (
+                      <RouteItem key={route.key} route={route} badge={route.key === 'feedback-admin' ? reportBadge : 0} />
+                    ))}
+                    {mods.map(page => <ModPageItem key={`${page.mod}/${page.key}`} page={page} />)}
+                  </NavPanel>
+                ))}
               </div>
-            ))}
+            )}
           </>
         )}
       </nav>
@@ -166,6 +215,23 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
         )}
 
         <div className="space-y-1">
+          {user && (
+            <NavLink
+              to="/feedback"
+              end
+              // The report form fills in the page you came from.
+              state={pathname.startsWith('/feedback') ? undefined : { from: pathname }}
+              onClick={onNavigate}
+              className={({ isActive }) => cn(
+                'w-full flex items-center gap-3 px-4 py-2.5 rounded-xl',
+                isActive ? 'bg-blue-600 text-white' : 'text-neutral-400 hover:bg-neutral-800 hover:text-neutral-200'
+              )}
+            >
+              <Bug className="w-4 h-4" />
+              <span className="text-sm font-medium">Report a bug</span>
+              <span className="ml-auto"><CountBadge count={unreadReplies} label="Unread replies" /></span>
+            </NavLink>
+          )}
           <a
             href={SERVER_LINKS.discordUrl}
             target="_blank"
@@ -201,7 +267,20 @@ const Sidebar: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
 
 const pathMatches = (pathname: string, path: string) => pathname === path || pathname.startsWith(`${path}/`);
 
-const SidebarItem: React.FC<{ to: string; icon: React.ReactNode; label: string }> = ({ to, icon, label }) => {
+/** A nested portal route (e.g. /audit/pyreals under /audit) belongs to itself, not to its parent's panel. */
+const ownsPath = (pathname: string, path: string) =>
+  pathMatches(pathname, path)
+  && !PORTAL_ROUTES.some(r => r.path !== path && r.path.startsWith(`${path}/`) && pathMatches(pathname, r.path));
+
+const CountBadge: React.FC<{ count: number; label?: string }> = ({ count, label = 'New reports' }) =>
+  count > 0 ? (
+    <span className="px-1.5 min-w-[1.25rem] text-center rounded-full bg-amber-500 text-neutral-950 text-[10px] font-black leading-5 tracking-normal">
+      <span className="sr-only">{label}: </span>
+      {count > 99 ? '99+' : count}
+    </span>
+  ) : null;
+
+const SidebarItem: React.FC<{ to: string; icon: React.ReactNode; label: string; badge?: number }> = ({ to, icon, label, badge = 0 }) => {
   const { pathname } = useLocation();
   // A nested portal route (e.g. /audit/pyreals under /audit) owns the highlight; the parent item stays inactive.
   const nestedRouteActive = PORTAL_ROUTES.some(
@@ -224,15 +303,16 @@ const SidebarItem: React.FC<{ to: string; icon: React.ReactNode; label: string }
             {icon}
           </div>
           <span className="text-sm font-medium">{label}</span>
+          {badge > 0 && <span className="ml-auto"><CountBadge count={badge} /></span>}
         </>
       )}
     </NavLink>
   );
 };
 
-const RouteItem: React.FC<{ route: PortalRouteDefinition }> = ({ route }) => {
+const RouteItem: React.FC<{ route: PortalRouteDefinition; badge?: number }> = ({ route, badge }) => {
   const Icon = route.icon;
-  return <SidebarItem to={route.path} icon={Icon ? <Icon className="w-4 h-4" /> : null} label={route.label} />;
+  return <SidebarItem to={route.path} icon={Icon ? <Icon className="w-4 h-4" /> : null} label={route.label} badge={badge} />;
 };
 
 const ModPageItem: React.FC<{ page: ModPage }> = ({ page }) => {
@@ -240,12 +320,27 @@ const ModPageItem: React.FC<{ page: ModPage }> = ({ page }) => {
   return <SidebarItem to={modPagePath(page)} icon={<Icon className="w-4 h-4" />} label={page.title} />;
 };
 
-const NavSection: React.FC<{ label: string; className?: string }> = ({ label, className }) => (
-  <div className={cn("mt-5 mb-1.5 px-4 flex items-center gap-2", className)}>
-    <h3 className="text-[10px] font-bold text-neutral-500 uppercase tracking-[0.2em] whitespace-nowrap">
-      {label}
-    </h3>
-    <div className="h-px bg-neutral-800 flex-1 opacity-30" />
+const NavPanel: React.FC<{
+  label: string;
+  open: boolean;
+  locked: boolean;
+  onToggle: (open: boolean) => void;
+  badge?: number;
+  children: React.ReactNode;
+}> = ({ label, open, locked, onToggle, badge = 0, children }) => (
+  <div>
+    <button
+      type="button"
+      onClick={() => onToggle(!open)}
+      disabled={locked}
+      aria-expanded={open}
+      className="w-full flex items-center justify-between gap-2 px-4 py-2.5 rounded-xl text-[11px] font-bold text-neutral-400 uppercase tracking-[0.15em] text-left hover:bg-neutral-900 hover:text-neutral-200 disabled:hover:bg-transparent disabled:text-white cursor-pointer disabled:cursor-default"
+    >
+      <span className="min-w-0 truncate">{label}</span>
+      {!open && <span className="ml-auto"><CountBadge count={badge} /></span>}
+      <ChevronDown className={cn('w-4 h-4 shrink-0 transition-transform', open && 'rotate-180', locked && 'opacity-30')} />
+    </button>
+    {open && <div className="space-y-0.5 pb-2">{children}</div>}
   </div>
 );
 

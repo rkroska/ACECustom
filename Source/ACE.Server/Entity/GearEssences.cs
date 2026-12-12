@@ -465,11 +465,12 @@ namespace ACE.Server.Entity
         /// The per-kill bag roll (zone drops only; the caller checks the zone gate). 1 in bag_odds,
         /// per rank like special_odds; then the bag_weight_* stats pick which. Unset odds = never.
         /// The four core weights default to 1; every extra defaults to 0 (off until the owner sets it).
-        /// A Bag of Vengeance remembers the killed monster's type. Returns the new bag, or null.
+        /// A Bag of Vengeance remembers the killed monster's type, or with bag_vengeance_pool_mode a species drawn from the
+        /// zone's Slayer pool (<paramref name="tier"/> is the kill's tier for that stat). Returns the new bag, or null.
         /// <paramref name="chanceMult"/> multiplies the 1-in-bag_odds chance: the killer's Fortunate / Unlucky weapon traits
         /// (WeaponTraits.BagDropMultiplier); 1 = the plain roll.
         /// </summary>
-        public static WorldObject TryRollDrop(EvaluatedProfile zoneLoot, string killerName, Creature killed, double chanceMult = 1.0)
+        public static WorldObject TryRollDrop(EvaluatedProfile zoneLoot, string killerName, Creature killed, double chanceMult = 1.0, int tier = 0)
         {
             var denom = ZoneStatResolver.OddsToInt(zoneLoot.Get(ZoneStat.BagOdds, 0.0));   // 0 = unset, below 1 or not finite
             if (!BagRollHits(denom, chanceMult, (lo, hi) => ThreadSafeRandom.Next(lo, hi), () => ThreadSafeRandom.Next(0.0f, 1.0f)))
@@ -491,13 +492,23 @@ namespace ACE.Server.Entity
                 return null;
             }
 
+            var fromPool = false;
             if (wcid == HuntWcid)
             {
-                essence.SetProperty(PropertyInt.GearEssenceHuntCreatureType, (int)species.Value);
-                essence.Name = $"Bag of Vengeance ({SpeciesName(species.Value)})";
+                // owner 2026-12-12: optionally any species in the zone (the Slayer pool), not only the one killed
+                var bagSpecies = species.Value;
+                var pooled = ZoneSlayerPool.PickForVengeance(killed, zoneLoot, tier);
+                if (pooled != null && pooled.Value != CreatureType.Invalid)
+                {
+                    fromPool = pooled.Value != bagSpecies;
+                    bagSpecies = pooled.Value;
+                }
+                essence.SetProperty(PropertyInt.GearEssenceHuntCreatureType, (int)bagSpecies);
+                essence.Name = $"Bag of Vengeance ({SpeciesName(bagSpecies)})";
             }
 
-            log.Info($"[ZONELOOT] SALVAGE BAG: {killerName ?? "(unknown)"} killed {killed?.Name} ({killed?.WeenieClassId}) -> {essence.Name}, odds 1 in {denom}"
+            log.Info($"[ZONELOOT] SALVAGE BAG: {killerName ?? "(unknown)"} killed {killed?.Name} ({killed?.WeenieClassId}) -> {essence.Name}"
+                + (fromPool ? " (zone Slayer pool)" : "") + $", odds 1 in {denom}"
                 + (chanceMult == 1.0 ? "" : FormattableString.Invariant($" x {chanceMult:0.###} (weapon traits)")));
             return essence;
         }

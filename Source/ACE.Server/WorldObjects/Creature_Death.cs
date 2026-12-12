@@ -110,7 +110,7 @@ namespace ACE.Server.WorldObjects
             BountyManager.OnCreatureKilled(this);
 
             // Item bounties (owner 2026-11-10): the top damager's bounties going (slots #1-#4) count a T11+ kill in
-            // exactly their tier, or a kill in their bounty region below T11 (Valley of Death / Thaelaryn Island) - see ItemBounties.
+            // their tier or any higher one, or a kill in their bounty region below T11 (Valley of Death / Thaelaryn Island) - see ItemBounties.
             ItemBounties.OnCreatureKilled(this);
 
             // Tier rewards (owner 2026-10-24): Prestige Coins for the top damager of a T11+ Zone Control kill. Bounties pay none.
@@ -1531,7 +1531,7 @@ namespace ACE.Server.WorldObjects
                     // weapon traits (owner 2026-11-28): the killer's Fortunate / Unlucky multiplier on the 1-in-bag_odds
                     // chance, as read at the kill (Die) - 1 when nobody's weapon changes it
                     WorldObject essence = null;
-                    try { essence = GearEssences.TryRollDrop(zoneLoot, killer?.Name, this, Volatile.Read(ref killerBagChanceMult)); }
+                    try { essence = GearEssences.TryRollDrop(zoneLoot, killer?.Name, this, Volatile.Read(ref killerBagChanceMult), effectiveTreasure.Tier); }
                     catch (Exception ex) { log.Error($"[ZONELOOT] SALVAGE BAG: roll failed for {Name} ({WeenieClassId}): {ex}"); }
                     if (essence != null)
                     {

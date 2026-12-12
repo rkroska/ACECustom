@@ -28,7 +28,9 @@ To add a client, add an entry to `CLIENTS` in `components/how-to-play/content.ts
 | My account | Characters, Leaderboards, Connection History |
 | Guides | T11+ Guide, Pet Guide, Dressing Room, Recipes |
 | Tools | Player Tools, 3D Showroom, Pet Breeding, Active Bonuses |
-| Staff Tools (folds away, staff only) | Monitoring, Content Tools, Server Management |
+| Staff Tools (staff only) | Players, Economy and logs, Events and zones, Content tools, Website, Server |
+
+Every heading is a panel that opens and closes. The panel holding the current page is open, "Start here" starts open, and the portal remembers what you open.
 
 Each visitor sees only the pages they can open. Mod pages still join a group when their heading matches. Discord is in the menu footer. The "Server Status: Online" light was removed because it was always green.
 

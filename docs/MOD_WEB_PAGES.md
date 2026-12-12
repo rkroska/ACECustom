@@ -244,7 +244,7 @@ keep running the old copy of the mod until something replaces them.
 - `section` groups entries under a heading in the player menu. With none, they go under **Community**, between the
   player pages and the admin tools. Lower `order` comes first, then title.
 - A heading holds at most 40 characters: a longer `section` is cut, and control characters become spaces.
-- What a mod registers is only the default. An Admin can move any mod page on **Staff Tools > Server Management >
+- What a mod registers is only the default. An Admin can move any mod page on **Staff Tools > Website >
   Menu Layout**: to the player menu or Staff Tools, under an existing or new heading, in any order. The choice is
   saved on the server (`ace_auth.portal_mod_menu_layout`) and survives restarts and mod reloads; **Reset to mod
   default** removes it. A page nobody moved stays where its mod put it.
@@ -264,7 +264,7 @@ keep running the old copy of the mod until something replaces them.
 ## Player Tools entries
 
 The portal has a **Player Tools** page (`#/tools`, under Tools in the menu) for calculators, planners and
-guides. Some ship with the server, admins add their own on **Staff Tools > Server Management > Manage Player
+guides. Some ship with the server, admins add their own on **Staff Tools > Website > Manage Player
 Tools**, and a mod adds one with `RegisterTool`:
 
 ```csharp

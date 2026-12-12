@@ -18,7 +18,7 @@ The source of truth is [PlayerTools.cs](../Source/ACE.Server/Web/PlayerTools.cs)
 
 ## Managing the tools
 
-**Staff Tools > Server Management > Manage Player Tools** (`#/tools/manage`, or **Manage tools** on the Player Tools
+**Staff Tools > Website > Manage Player Tools** (`#/tools/manage`, or **Manage tools** on the Player Tools
 page). It is open to Admin accounts by default; **Portal Security** can open it to another level.
 
 - **Add a tool**: give it a title and an id. The id is its address (`#/tools/<id>`): lower case letters, digits and

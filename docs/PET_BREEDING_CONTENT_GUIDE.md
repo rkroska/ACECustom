@@ -263,7 +263,7 @@ serum, stocked on Ivo the same way. Rules that matter for pricing:
   time they load. The art is set by `pet_sex_icon_underlay_male` (default 100670255 / 0x06001B2F) and
   `pet_sex_icon_underlay_female` (default 100670253 / 0x06001B2D); both icons must exist in the client
   patch or the square simply will not draw. `pet_sex_icon_underlay_enabled false` turns it off.
-- `@pet-name <name>` requests land on the web portal's **Pet Name Approvals** page (Monitoring
+- `@pet-name <name>` requests land on the web portal's **Pet Name Approvals** page (Staff Tools > Players
   section, portal admins or users granted that page) and, if configured, in the admin Discord
   channel. Approving renames the essence in place; a request whose essence has moved, been renamed or
   destroyed is denied automatically.

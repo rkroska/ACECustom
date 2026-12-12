@@ -258,7 +258,28 @@ namespace ACE.Server.Controllers
             return Ok(list);
         }
 
+        /// <summary>What is still short for one tier. Lower-case names: this is the JSON the pages read.</summary>
+        internal sealed record TierShortfall(int tier, long creature, long item, long life, int enlightenment);
+
+        internal sealed record TierStanding(int HitTier, int RewardTier, int OwnTier, TierShortfall NextHit, TierShortfall NextReward);
+
         private static object CheckCore(long creature, long item, long life, int enlightenment)
+        {
+            var s = Standing(creature, item, life, enlightenment);
+            return new
+            {
+                hitTier = s.HitTier,
+                rewardTier = s.RewardTier,
+                ownTier = s.OwnTier,
+                // What the next tier up still asks (augs for the hit tier, plus Enlightenment for the reward tier).
+                nextHit = s.NextHit,
+                // When Enlightenment holds the reward tier below the hit tier: what the next reward tier asks.
+                nextReward = s.NextReward,
+            };
+        }
+
+        /// <summary>The tiers the game gives these counts, through the same functions the game uses.</summary>
+        internal static TierStanding Standing(long creature, long item, long life, int enlightenment)
         {
             ZoneControlManager.EnsureLoaded();
             var rows = WeaponScalingManager.Current?.Tiers ?? new List<WeaponScalingTier>();
@@ -271,31 +292,21 @@ namespace ACE.Server.Controllers
             var reward = TierHitGate.HighestTier(creature, item, life, rows, enlightenment);
             var own = ZoneRare.OwnTier(reward, ZoneControlManager.EnabledZoneTiers ?? Array.Empty<int>());
 
-            object Short(int tier)
+            TierShortfall Short(int tier)
             {
                 var row = rows.FirstOrDefault(r => r != null && r.Tier == tier);
                 if (row == null)
                     return null;
-                return new
-                {
-                    tier,
-                    creature = Math.Max(0, row.MinWieldCreature - creature),
-                    item = Math.Max(0, row.MinWieldAugs - item),
-                    life = Math.Max(0, row.MinWieldLife - life),
-                    enlightenment = Math.Max(0, TierHitGate.MinEnlightenment(tier) - enlightenment),
-                };
+                return new TierShortfall(tier,
+                    Math.Max(0, row.MinWieldCreature - creature),
+                    Math.Max(0, row.MinWieldAugs - item),
+                    Math.Max(0, row.MinWieldLife - life),
+                    Math.Max(0, TierHitGate.MinEnlightenment(tier) - enlightenment));
             }
 
-            return new
-            {
-                hitTier = hit,
-                rewardTier = reward,
-                ownTier = own,
-                // What the next tier up still asks (augs for the hit tier, plus Enlightenment for the reward tier).
-                nextHit = hit < ZoneRare.MaxTier ? Short(Math.Max(hit, TierHitGate.MinGatedVariation - 1) + 1) : null,
-                // When Enlightenment holds the reward tier below the hit tier: what the next reward tier asks.
-                nextReward = reward < hit ? Short(Math.Max(reward, TierHitGate.MinGatedVariation - 1) + 1) : null,
-            };
+            return new TierStanding(hit, reward, own,
+                hit < ZoneRare.MaxTier ? Short(Math.Max(hit, TierHitGate.MinGatedVariation - 1) + 1) : null,
+                reward < hit ? Short(Math.Max(reward, TierHitGate.MinGatedVariation - 1) + 1) : null);
         }
 
         /// <summary>

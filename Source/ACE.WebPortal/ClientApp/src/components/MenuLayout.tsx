@@ -274,7 +274,7 @@ const PageRow: React.FC<{
         </div>
         {page.area === 'admin' && openToPlayers && (
           <div className="text-xs text-amber-400 mt-1">
-            Moving it here does not hide it: {page.minAccess === null ? 'guests' : 'players'} still see it, under an
+            Moving it here does not hide it: {page.minAccess === null ? 'guests' : 'players'} still see it, under a
             Staff Tools title.
           </div>
         )}

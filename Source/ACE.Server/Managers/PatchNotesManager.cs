@@ -105,7 +105,7 @@ namespace ACE.Server.Managers
         /// </summary>
         public static string BuildPublicUrl(string path)
         {
-            var baseUrl = ConfigManager.Config.PatchNotes?.PublicBaseUrl ?? "http://localhost:5001/";
+            var baseUrl = ConfigManager.Config?.PatchNotes?.PublicBaseUrl ?? "http://localhost:5001/";
             var hashIndex = baseUrl.IndexOf('#');
             if (hashIndex >= 0)
                 baseUrl = baseUrl[..hashIndex];

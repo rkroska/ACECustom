@@ -659,19 +659,22 @@ namespace ACE.Server.Tests
 
         // -- which kills count --
 
-        /// <summary>Exactly the bounty's tier; a Species bounty only its creature type; a Sweep any creature.</summary>
+        /// <summary>The bounty's tier or any higher one (owner 2026-12-07); a Species bounty only its creature type; a Sweep any creature.</summary>
         [TestMethod]
-        public void Matches_ExactTierAndSpecies()
+        public void Matches_TierOrHigherAndSpecies()
         {
             var sweep = Sweep("1", tier: 15);
             Assert.IsTrue(ItemBounties.Matches(sweep, 15, null, 2));
             Assert.IsTrue(ItemBounties.Matches(sweep, 15, null, null));
             Assert.IsFalse(ItemBounties.Matches(sweep, 14, null, 2), "a lower tier never counts");
-            Assert.IsFalse(ItemBounties.Matches(sweep, 16, null, 2), "nor a higher one: exactly the bounty's tier");
+            Assert.IsTrue(ItemBounties.Matches(sweep, 16, null, 2), "a higher tier counts: a T15 bounty still finishes after moving up");
+            Assert.IsTrue(ItemBounties.Matches(sweep, 25, null, 2), "every higher tier");
             Assert.IsFalse(ItemBounties.Matches(sweep, 0, "vod", 2), "a region kill never counts for a tier bounty");
 
             var bander = Species("2", 2, tier: 15);
             Assert.IsTrue(ItemBounties.Matches(bander, 15, null, 2));
+            Assert.IsTrue(ItemBounties.Matches(bander, 18, null, 2), "its creature type in a higher tier");
+            Assert.IsFalse(ItemBounties.Matches(bander, 18, null, 3), "another creature type, even in a higher tier");
             Assert.IsFalse(ItemBounties.Matches(bander, 15, null, 3), "another creature type");
             Assert.IsFalse(ItemBounties.Matches(bander, 15, null, null));
             Assert.IsFalse(ItemBounties.Matches(bander, 14, null, 2));
@@ -706,6 +709,7 @@ namespace ACE.Server.Tests
             Assert.IsFalse(tier0.IsRegion);
             Assert.IsFalse(ItemBounties.Matches(tier0, 0, "vod", 2), "a Valley of Death kill must not count for a tier-0 slot");
             Assert.IsFalse(ItemBounties.Matches(tier0, 0, null, 2), "nor a kill outside every zone");
+            Assert.IsFalse(ItemBounties.Matches(tier0, 15, null, 2), "nor a T11+ kill: 'tier or higher' must not make tier 0 match every tier");
 
             var kind3 = Sweep("1", tier: 15);
             kind3.Kind = 3;
@@ -732,6 +736,13 @@ namespace ACE.Server.Tests
             t10.Region = "t10";
             Assert.AreEqual("T10", ItemBounties.PlaceShort(t10));
             Assert.AreEqual("Thaelaryn Island", ItemBounties.PlaceName(t10));
+
+            // where kills count (owner 2026-12-07: the bounty's tier or higher)
+            Assert.AreEqual("Tier 15 or higher", ItemBounties.CountsIn(tier));
+            Assert.AreEqual("Tier 25", ItemBounties.CountsIn(Sweep("1", tier: 25)), "nothing above the top tier");
+            Assert.AreEqual("Valley of Death", ItemBounties.CountsIn(vod), "a region counts only there");
+            Assert.AreEqual("Tier 0", ItemBounties.CountsIn(Sweep("1", tier: 0)), "a broken tier-0 slot counts nowhere: no 'or higher'");
+            Assert.AreEqual("Kill 300 Banderlings in Tier 25.", ItemBounties.CatalogTask(ItemBounties.KindSpecies, "Banderlings", 0, 300, 0, false, null, 25));
         }
 
         // -- the rolled kill count --
@@ -958,13 +969,13 @@ namespace ACE.Server.Tests
         public void CatalogTask_Words()
         {
             const int sweep = ItemBounties.KindSweep, species = ItemBounties.KindSpecies;
-            Assert.AreEqual("Kill 1,000 creatures in the tier it dropped in.", ItemBounties.CatalogTask(sweep, null, 1000, 0, 0, false, null, 0));
-            Assert.AreEqual("Kill 500-1,500 creatures in the tier it dropped in (each new item rolls its own count).",
+            Assert.AreEqual("Kill 1,000 creatures in the tier it dropped in or higher.", ItemBounties.CatalogTask(sweep, null, 1000, 0, 0, false, null, 0));
+            Assert.AreEqual("Kill 500-1,500 creatures in the tier it dropped in or higher (each new item rolls its own count).",
                 ItemBounties.CatalogTask(sweep, null, 0, 1500, 500, false, "", 0), "a backwards range is swapped");
-            Assert.AreEqual("Kill 300 Banderlings in Tier 15.", ItemBounties.CatalogTask(species, "Banderlings", 0, 300, 0, false, null, 15));
+            Assert.AreEqual("Kill 300 Banderlings in Tier 15 or higher.", ItemBounties.CatalogTask(species, "Banderlings", 0, 300, 0, false, null, 15));
             Assert.AreEqual("Kill a hidden number of creatures in Valley of Death (200-400, revealed when the bounty is started).",
                 ItemBounties.CatalogTask(sweep, null, 0, 200, 400, true, " VoD ", 15), "a region beats the tier");
-            Assert.AreEqual("Kill creatures of one type in the tier it dropped in (no kill count set).",
+            Assert.AreEqual("Kill creatures of one type in the tier it dropped in or higher (no kill count set).",
                 ItemBounties.CatalogTask(species, " ", 0, 0, 0, false, null, 30), "a tier outside 11-25 is not a fixed tier");
             foreach (var text in new[] { ItemBounties.CatalogTask(sweep, null, 5, 0, 0, true, "t10", 0), ItemBounties.CatalogTask(species, "Gear Knight", 1_000_000, 0, 0, false, null, 25) })
                 Assert.IsTrue(text.All(c => c < 128), "plain ASCII: " + text);
@@ -1176,8 +1187,8 @@ namespace ACE.Server.Tests
             InEnUs(() =>
             {
                 var text = ItemBounties.Describe(t);
-                StringAssert.Contains(text, "Kill a mystery number of creatures in Tier 15");
-                StringAssert.Contains(text, "only in Tier 15");
+                StringAssert.Contains(text, "Kill a mystery number of creatures in Tier 15 or higher");
+                StringAssert.Contains(text, "only in Tier 15 or higher");
                 StringAssert.Contains(text, "Reward: a mystery");
                 StringAssert.Contains(text, "To start it, double-click it and then click your Bounty Ledger", "how to start it");
                 StringAssert.Contains(text, "click yourself instead and one is added to your pack", "and how to get a ledger");
@@ -1208,8 +1219,8 @@ namespace ACE.Server.Tests
             Assert.IsFalse(ItemBounties.KillsHidden(sweep));
             InEnUs(() =>
             {
-                StringAssert.StartsWith(ItemBounties.Describe(sweep), "Kill 1,000 creatures in Tier 15.");
-                StringAssert.StartsWith(ItemBounties.Describe(bander), "Kill 1,500 Banderlings in Tier 15.");
+                StringAssert.StartsWith(ItemBounties.Describe(sweep), "Kill 1,000 creatures in Tier 15 or higher.");
+                StringAssert.StartsWith(ItemBounties.Describe(bander), "Kill 1,500 Banderlings in Tier 15 or higher.");
                 StringAssert.DoesNotMatch(ItemBounties.Describe(sweep), new Regex("secret_box"));
             });
         }
@@ -1362,8 +1373,8 @@ namespace ACE.Server.Tests
         {
             InEnUs(() =>
             {
-                Assert.AreEqual("kill 1,000 creatures in Tier 15", ItemBounties.TaskText(Sweep("1")));
-                Assert.AreEqual("kill 300 Banderlings in Tier 15", ItemBounties.TaskText(Species("2", 2)));
+                Assert.AreEqual("kill 1,000 creatures in Tier 15 or higher", ItemBounties.TaskText(Sweep("1")));
+                Assert.AreEqual("kill 300 Banderlings in Tier 15 or higher", ItemBounties.TaskText(Species("2", 2)));
 
                 var hidden = VodMystery("3");
                 hidden.Mystery |= ItemBounties.MysteryKills;
@@ -1559,7 +1570,7 @@ namespace ACE.Server.Tests
                     Assert.IsTrue(kills >= 1000 && kills <= 2000, $"{kills} outside 1,000-2,000");
                     Assert.AreEqual(0, kills.Value % 50, $"{kills} is not a round 50");
                     var desc = item.GetProperty(PropertyString.LongDesc);
-                    StringAssert.StartsWith(desc, $"Kill {kills.Value.ToString("N0", CultureInfo.GetCultureInfo("en-US"))} creatures in Tier 15.");
+                    StringAssert.StartsWith(desc, $"Kill {kills.Value.ToString("N0", CultureInfo.GetCultureInfo("en-US"))} creatures in Tier 15 or higher.");
                     StringAssert.DoesNotMatch(desc, new Regex("secret_box"));
                 }
             });
@@ -1618,7 +1629,7 @@ namespace ACE.Server.Tests
             InEnUs(() =>
             {
                 var text = ItemBounties.DescribeItem(old);
-                StringAssert.StartsWith(text, "Kill 1,000 creatures in Tier 15.");
+                StringAssert.StartsWith(text, "Kill 1,000 creatures in Tier 15 or higher.");
                 StringAssert.Contains(text, "double-click it and then click your Bounty Ledger");
                 Assert.AreEqual(text, ItemBounties.AppraisalText(old, null), "appraisal shows a bounty's own terms, for anyone");
                 StringAssert.DoesNotMatch(text, new Regex(@"\b(ring|bracelet)s?\b", RegexOptions.IgnoreCase));
@@ -2300,17 +2311,17 @@ namespace ACE.Server.Tests
                 var lines = tier.Split('\n');
                 Assert.AreEqual("Tier 15 Bounty: 1,000 Kills", lines[0]);
                 CollectionAssert.Contains(lines, "Kill: any creature");
-                CollectionAssert.Contains(lines, "Where: Tier 15");
+                CollectionAssert.Contains(lines, "Where: Tier 15 or higher");
                 CollectionAssert.Contains(lines, "Progress: 640 of 1,000 kills");
                 CollectionAssert.Contains(lines, "[############--------] 64%");
                 CollectionAssert.Contains(lines, "Reward: a mystery, revealed when it is done");
                 CollectionAssert.Contains(lines, "Started: 2026-11-10");
-                StringAssert.Contains(tier, "Only your own kills in Tier 15 count (the tier dip applies).");
+                StringAssert.Contains(tier, "Only your own kills in Tier 15 or higher count (the tier dip applies).");
                 StringAssert.EndsWith(tier, "/bounty abandon 2");
 
                 var bander = ItemBounties.BountyPage("1", TwoGoing()["1"]);
                 StringAssert.Contains(bander, "Kill: Banderlings\n");
-                StringAssert.Contains(bander, "Where: Tier 16\n");
+                StringAssert.Contains(bander, "Where: Tier 16 or higher\n");
                 StringAssert.EndsWith(bander, "/bounty abandon 1");
 
                 var vod = ItemBounties.BountyPage("3", VodMystery("3"));
