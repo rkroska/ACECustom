@@ -3914,6 +3914,13 @@ namespace ACE.Server.WorldObjects
                 return false;
             }
 
+            // a stack never merges into itself: consuming the whole source would destroy the stack it is being added to
+            if (ReferenceEquals(sourceStack, targetStack) || sourceStack.Guid == targetStack.Guid)
+            {
+                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, previousSourceStackCheck.Guid.Full));
+                return false;
+            }
+
             if (targetStack == null || targetStack.MaxStackSize < targetStack.StackSize + amount)
             {
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, previousSourceStackCheck.Guid.Full));

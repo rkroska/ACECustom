@@ -131,6 +131,17 @@ namespace ACE.Server.Tests
             StringAssert.Contains(Src(Path.Combine("WorldObjects", "Player_Death.cs")), "GearEssences.CopyVengeanceSpecies(stack, dropItem)");
             StringAssert.Contains(Src(Path.Combine("WorldObjects", "Player_House.cs")), "GearEssences.CopyVengeanceSpecies(item, newItem)");
             StringAssert.Contains(Src(Path.Combine("WorldObjects", "Container.cs")), "GearEssences.VengeanceStacksMatch(sourceItem, destinationItem)");
+
+            // the pack-room check counts a give of several bags as stacks of 100, even while the world database says 1
+            var receive = Src(Path.Combine("Entity", "ItemsToReceive.cs"));
+            StringAssert.Contains(receive, "var vengeanceStack = GearEssences.StacksAsVengeance(item);");
+            StringAssert.Contains(receive, "vengeanceStack ? Math.Max(GearEssences.VengeanceMaxStack, item.GetMaxStackSize())");
+
+            // a stack never merges into itself, before the merge can consume the source
+            var merge = inventory.IndexOf("private bool DoHandleActionStackableMerge", System.StringComparison.Ordinal);
+            var self = inventory.IndexOf("ReferenceEquals(sourceStack, targetStack) || sourceStack.Guid == targetStack.Guid", merge, System.StringComparison.Ordinal);
+            var consume = inventory.IndexOf("// The merge will consume the entire source stack", merge, System.StringComparison.Ordinal);
+            Assert.IsTrue(merge > 0 && self > merge && consume > self, "the self-merge guard comes before the destructive merge");
         }
 
         private static int Count(string text, string what)
