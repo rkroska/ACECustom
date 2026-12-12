@@ -304,7 +304,10 @@ namespace ACE.Server.Controllers
         private static string SandboxStore(ACE.Entity.Models.Biota biota)
         {
             var now = DateTime.UtcNow;
+            string token;
+            // the capacity check, any eviction and the insertion are one critical section, so the cap holds between stores too
             lock (sandboxStateLock)
+            {
             if (sandboxStates.Count >= SandboxMaxStates)
             {
                 foreach (var kv in sandboxStates)
@@ -317,8 +320,9 @@ namespace ACE.Server.Controllers
                         if (sandboxStates.TryGetValue(key, out var st) && st.UsedAt == stamp)
                             sandboxStates.TryRemove(key, out _);
             }
-            var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
+            token = Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
             sandboxStates[token] = new SandboxState { Biota = biota, UsedAt = now };
+            }
             return token;
         }
 

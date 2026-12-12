@@ -126,9 +126,10 @@ export default function BagSandbox({ tier: tierProp }: { tier?: number }) {
   // Escape closes the bag popup
   useEffect(() => {
     if (picked == null) return
+    const opener = document.activeElement as HTMLElement | null
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setPicked(null) }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => { window.removeEventListener('keydown', onKey); opener?.focus?.() }   // focus goes back to the tile that opened it
   }, [picked])
 
   const loadMine = async () => {
@@ -353,6 +354,15 @@ export default function BagSandbox({ tier: tierProp }: { tier?: number }) {
       {item && pickedBag && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70" onClick={() => setPicked(null)} role="presentation">
           <div role="dialog" aria-modal="true" aria-label={pickedBag.name} onClick={e => e.stopPropagation()}
+            onKeyDown={e => {
+              // keep Tab inside the dialog
+              if (e.key !== 'Tab') return
+              const f = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), [href], input:not(:disabled)'))
+              if (f.length === 0) return
+              const first = f[0], lastEl = f[f.length - 1]
+              if (e.shiftKey && document.activeElement === first) { e.preventDefault(); lastEl.focus() }
+              else if (!e.shiftKey && document.activeElement === lastEl) { e.preventDefault(); first.focus() }
+            }}
             className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-violet-500/50 bg-neutral-950 p-4 space-y-3 text-[13px]">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2 font-black text-white text-[15px]"><Icon src={pickedBag.icon} size={40} />{pickedBag.name}</div>

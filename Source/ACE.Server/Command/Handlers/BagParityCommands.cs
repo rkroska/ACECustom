@@ -54,7 +54,7 @@ namespace ACE.Server.Command.Handlers
                     var kind = arg.ToLowerInvariant();
                     if (!GearEssences.SandboxKinds.Any(k => k.Kind == kind))
                     {
-                        Msg($"bagparity: unknown item kind \"{arg}\". Kinds: {string.Join(" ", GearEssences.SandboxKinds.Select(k => k.Kind))}.");
+                        Msg($"bagparity: unknown item kind. Kinds: {string.Join(" ", GearEssences.SandboxKinds.Select(k => k.Kind))}.");
                         return;
                     }
                     kinds.Add(kind);
