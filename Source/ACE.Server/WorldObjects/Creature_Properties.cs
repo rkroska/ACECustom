@@ -256,11 +256,15 @@ namespace ACE.Server.WorldObjects
         /// <summary>Zone Control: a governed monster's zone profile can REPLACE a creature-level multiplier
         /// (resists / armor-vs-type). Returns the fallback when unprofiled — players and exempt mobs always
         /// resolve null, so this is a no-op for them. Tiered Colosseum arena monsters keep their own retail
-        /// values while tiered_dungeon_retail_resists is on.</summary>
-        private double ZoneStatOr(string statKey, double fallback)
+        /// values while tiered_dungeon_retail_resists is on: read from the weenie itself, because a zone can also
+        /// stamp the property onto the monster at spawn (prop <zone> float ResistFire ...).</summary>
+        private double ZoneStatOr(string statKey, PropertyFloat property, double fallback)
         {
             if (ACE.Server.Managers.TieredDungeons.TieredDungeonRegistry.UsesRetailResists(this))
-                return fallback;
+            {
+                var weenie = ACE.Database.DatabaseManager.World.GetCachedWeenie(WeenieClassId);
+                return weenie?.PropertiesFloat != null && weenie.PropertiesFloat.TryGetValue(property, out var retail) ? retail : 1.0;
+            }
             var zp = ACE.Server.Managers.ZoneControl.ZoneControlManager.ResolveForCreature(this as Creature);
             return zp != null && zp.Has(statKey) ? zp.Get(statKey) : fallback;
         }
@@ -270,21 +274,21 @@ namespace ACE.Server.WorldObjects
             switch (damageType)
             {
                 case DamageType.Slash:
-                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ArmorVsSlash, GetProperty(PropertyFloat.ArmorModVsSlash) ?? 1.0f);
+                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ArmorVsSlash, PropertyFloat.ArmorModVsSlash, GetProperty(PropertyFloat.ArmorModVsSlash) ?? 1.0f);
                 case DamageType.Pierce:
-                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ArmorVsPierce, GetProperty(PropertyFloat.ArmorModVsPierce) ?? 1.0f);
+                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ArmorVsPierce, PropertyFloat.ArmorModVsPierce, GetProperty(PropertyFloat.ArmorModVsPierce) ?? 1.0f);
                 case DamageType.Bludgeon:
-                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ArmorVsBludgeon, GetProperty(PropertyFloat.ArmorModVsBludgeon) ?? 1.0f);
+                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ArmorVsBludgeon, PropertyFloat.ArmorModVsBludgeon, GetProperty(PropertyFloat.ArmorModVsBludgeon) ?? 1.0f);
                 case DamageType.Fire:
-                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ArmorVsFire, GetProperty(PropertyFloat.ArmorModVsFire) ?? 1.0f);
+                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ArmorVsFire, PropertyFloat.ArmorModVsFire, GetProperty(PropertyFloat.ArmorModVsFire) ?? 1.0f);
                 case DamageType.Cold:
-                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ArmorVsCold, GetProperty(PropertyFloat.ArmorModVsCold) ?? 1.0f);
+                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ArmorVsCold, PropertyFloat.ArmorModVsCold, GetProperty(PropertyFloat.ArmorModVsCold) ?? 1.0f);
                 case DamageType.Acid:
-                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ArmorVsAcid, GetProperty(PropertyFloat.ArmorModVsAcid) ?? 1.0f);
+                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ArmorVsAcid, PropertyFloat.ArmorModVsAcid, GetProperty(PropertyFloat.ArmorModVsAcid) ?? 1.0f);
                 case DamageType.Electric:
-                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ArmorVsElectric, GetProperty(PropertyFloat.ArmorModVsElectric) ?? 1.0f);
+                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ArmorVsElectric, PropertyFloat.ArmorModVsElectric, GetProperty(PropertyFloat.ArmorModVsElectric) ?? 1.0f);
                 case DamageType.Nether:
-                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ArmorVsNether, GetProperty(PropertyFloat.ArmorModVsNether) ?? 1.0f);
+                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ArmorVsNether, PropertyFloat.ArmorModVsNether, GetProperty(PropertyFloat.ArmorModVsNether) ?? 1.0f);
                 default:
                     return 1.0f;
             }
@@ -296,21 +300,21 @@ namespace ACE.Server.WorldObjects
             switch (damageType)
             {
                 case DamageType.Slash:
-                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ResistSlash, ResistSlash ?? 1.0);
+                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ResistSlash, PropertyFloat.ResistSlash, ResistSlash ?? 1.0);
                 case DamageType.Pierce:
-                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ResistPierce, ResistPierce ?? 1.0);
+                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ResistPierce, PropertyFloat.ResistPierce, ResistPierce ?? 1.0);
                 case DamageType.Bludgeon:
-                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ResistBludgeon, ResistBludgeon ?? 1.0);
+                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ResistBludgeon, PropertyFloat.ResistBludgeon, ResistBludgeon ?? 1.0);
                 case DamageType.Fire:
-                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ResistFire, ResistFire ?? 1.0);
+                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ResistFire, PropertyFloat.ResistFire, ResistFire ?? 1.0);
                 case DamageType.Cold:
-                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ResistCold, ResistCold ?? 1.0);
+                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ResistCold, PropertyFloat.ResistCold, ResistCold ?? 1.0);
                 case DamageType.Acid:
-                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ResistAcid, ResistAcid ?? 1.0);
+                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ResistAcid, PropertyFloat.ResistAcid, ResistAcid ?? 1.0);
                 case DamageType.Electric:
-                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ResistElectric, ResistElectric ?? 1.0);
+                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ResistElectric, PropertyFloat.ResistElectric, ResistElectric ?? 1.0);
                 case DamageType.Nether:
-                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ResistNether, ResistNether ?? 1.0);
+                    return ZoneStatOr(ACE.Server.Managers.ZoneScaling.ZoneStat.ResistNether, PropertyFloat.ResistNether, ResistNether ?? 1.0);
                 default:
                     return 1.0;
             }

@@ -198,9 +198,10 @@ namespace ACE.Server.Managers.TieredDungeons
         // Read when a player takes the room's exit portal, so the carry rule sees a higher-tier helper who never walked
         // through it. An arena landblock holds one group's run at a time, and every run starts by clearing the first room,
         // so the latest first-room clear of an arena marks where its current run began: clears from before it belong to an
-        // earlier party and are ignored, clears after it count for everyone in this run (also a member who died and missed
-        // the fight).
-        private sealed record ClearedRoom(double Time, int TopTier);
+        // earlier party and are ignored. A clear's top tier counts for a player who took part in any clear of this arena
+        // run (fought, healed or stood in the room), so a member who died and missed one fight still counts, while a player
+        // who only walks through another party's open exits keeps their own tier.
+        private sealed record ClearedRoom(double Time, int TopTier, HashSet<uint> Party);
         private static readonly Dictionary<(ushort Landblock, int Variation, int Room), ClearedRoom> cleared = new();
 
         // The arena run each player's run belongs to: the arena and the time of the first-room clear they went through.
@@ -236,13 +237,17 @@ namespace ACE.Server.Managers.TieredDungeons
                 .Where(p => p?.Location != null && Math.Abs(p.Location.PositionY - source.Location.PositionY) <= RoomHalfDepth)
                 .ToList();
 
+            // the party of this clear: everyone who fought or healed here, and everyone standing in the room when it cleared
+            var party = new HashSet<uint>(inRoom.Select(p => p.Guid.Full));
+            if (tally != null)
+                party.UnionWith(tally.Tags.Keys);
             // a higher-tier player who stood in the room counts for the carry rule even with no damage or heals
             var top = Math.Max(tally?.TopTier ?? 0, inRoom.Select(TieredDungeonRegistry.PlayerTier).DefaultIfEmpty(0).Max());
             lock (tallyLock)
             {
                 foreach (var k in cleared.Where(kv => now - kv.Value.Time > RunWindowSeconds).Select(kv => kv.Key).ToList())
                     cleared.Remove(k);
-                cleared[(lb, variation, room)] = new ClearedRoom(now, top);
+                cleared[(lb, variation, room)] = new ClearedRoom(now, top, party);
             }
 
             // balance data: one line per cleared room, with what each player in the room did there
@@ -280,13 +285,17 @@ namespace ACE.Server.Managers.TieredDungeons
                 var lb = pos.LandblockId.Landblock;
                 var variation = pos.Variation.Value;
                 ClearedRoom arenaStart, roomClear;
+                var tookPart = false;
                 lock (tallyLock)
                 {
                     cleared.TryGetValue((lb, variation, dungeon.FirstRoom), out arenaStart);
                     cleared.TryGetValue((lb, variation, room), out roomClear);
+                    if (arenaStart != null && now - arenaStart.Time > RunWindowSeconds)
+                        arenaStart = null;
+                    // took part in a clear of this arena's current run
+                    tookPart = arenaStart != null && cleared.Any(kv => kv.Key.Landblock == lb && kv.Key.Variation == variation
+                        && kv.Value.Time >= arenaStart.Time && kv.Value.Party.Contains(player.Guid.Full));
                 }
-                if (arenaStart != null && now - arenaStart.Time > RunWindowSeconds)
-                    arenaStart = null;
 
                 var run = quests.GetQuest(QuestManager.GetQuestName(RunQuest));
                 var inRun = run != null && now - run.LastTimeCompleted <= RunWindowSeconds;
@@ -321,12 +330,13 @@ namespace ACE.Server.Managers.TieredDungeons
                     return;   // no run (an old run ran out): the first room's exit starts one
 
                 // the highest tier of this player, of the run so far, and of everyone who fought in the room during this
-                // arena's current run (a clear from before the latest first-room clear was another party's)
+                // arena's current run, when this player took part in that run (a clear from before the latest first-room
+                // clear was another party's)
                 var playerTier = TieredDungeonRegistry.PlayerTier(player);
                 var top = playerTier;
                 if (inRun)
                     top = Math.Max(top, quests.GetCurrentSolves(TieredDungeonRegistry.TopTierQuest));
-                if (roomClear != null && now - roomClear.Time <= RunWindowSeconds && arenaStart != null && roomClear.Time >= arenaStart.Time)
+                if (roomClear != null && now - roomClear.Time <= RunWindowSeconds && tookPart && roomClear.Time >= arenaStart.Time)
                     top = Math.Max(top, roomClear.TopTier);
 
                 bits |= 1 << (room - 1);
