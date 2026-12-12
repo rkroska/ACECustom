@@ -778,6 +778,9 @@ namespace ACE.Server.Market
         /// <summary>Seconds the "take it all back" popup stays up.</summary>
         private const int GiveBackPopupSeconds = 60;
 
+        /// <summary>Characters whose broker give-back lookup is still running.</summary>
+        private static readonly ConcurrentDictionary<uint, byte> giveBackLookups = new();
+
         /// <summary>The items the broker would give back to this account: bought and waiting, plus its own stash
         /// (taken off sale, expired, or handed in and never sold). Pure, for tests.</summary>
         internal static List<MarketListing> GiveBackItems(IEnumerable<MarketListing> claimable, uint account) =>
@@ -808,11 +811,15 @@ namespace ACE.Server.Market
                 p.Session?.Network.EnqueueSend(new Network.GameMessages.Messages.GameMessageSystemChat($"{brokerName} tells you, \"{MarketText.Ascii(msg, 400)}\"", ChatMessageType.Tell))));
             if (!ExitsEnabled) { Say("The market is paused, so I can't hand anything back right now."); return; }
             var account = AccountOf(p);
+            // one lookup at a time per character, so clicking her over and over can't pile up database reads
+            var charId = p.Guid.Full;
+            if (!giveBackLookups.TryAdd(charId, 0)) return;
             Task.Run(() =>
             {
                 List<MarketListing> items;
                 try { items = GiveBackItems(MarketDb.Claimable(account), account); }
                 catch (Exception ex) { log.Error($"{Tag} broker give-back read failed: {ex.Message}"); Say("I can't check my books right now. Try again in a moment."); return; }
+                finally { giveBackLookups.TryRemove(charId, out _); }
                 if (items.Count == 0) return; // nothing waiting: the greeting is enough
                 var question = GiveBackQuestion(items, account);
                 var ids = items.Select(l => l.Id).ToList();
