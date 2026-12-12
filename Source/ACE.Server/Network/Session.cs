@@ -314,6 +314,11 @@ namespace ACE.Server.Network
             if (Player.CharacterChangesDetected)
                 Player.SaveCharacterToDatabase(true);
 
+            // A delayed PK logout is already queued: asking again only resends the "Beginning delayed player killer logoff" chat
+            // and re-runs the logout start hooks. A forced logoff still goes through.
+            if (Player.PKLogout && !forceImmediate)
+                return;
+
             if (logOffRequestTime == DateTime.MinValue)
             {
                 var result = Player.LogOut(false, forceImmediate);
