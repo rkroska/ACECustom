@@ -196,9 +196,11 @@ namespace ACE.Server.Managers.TieredDungeons
 
         // Rooms cleared in the last run window, with the highest tier among everyone who fought in them and who was there.
         // Read when a player takes the room's exit portal, so the carry rule sees a higher-tier helper who never walked
-        // through it. Only applied to a player who was part of that clear: the copy is shared, and another party's earlier
-        // clear of the same room must not lower this player's pay.
-        private sealed record ClearedRoom(double Time, int TopTier, HashSet<uint> Party);
+        // through it. An arena landblock holds one group's run at a time, and every run starts by clearing the first room,
+        // so the latest first-room clear of an arena marks where its current run began: clears from before it belong to an
+        // earlier party and are ignored, clears after it count for everyone in this run (also a member who died and missed
+        // the fight).
+        private sealed record ClearedRoom(double Time, int TopTier);
         private static readonly Dictionary<(ushort Landblock, int Variation, int Room), ClearedRoom> cleared = new();
 
         /// <summary>
@@ -228,17 +230,13 @@ namespace ACE.Server.Managers.TieredDungeons
                 .Where(p => p?.Location != null && Math.Abs(p.Location.PositionY - source.Location.PositionY) <= RoomHalfDepth)
                 .ToList();
 
-            // the party of this clear: everyone who fought or healed here, and everyone standing in the room when it cleared
-            var party = new HashSet<uint>(inRoom.Select(p => p.Guid.Full));
-            if (tally != null)
-                party.UnionWith(tally.Tags.Keys);
             // a higher-tier player who stood in the room counts for the carry rule even with no damage or heals
             var top = Math.Max(tally?.TopTier ?? 0, inRoom.Select(TieredDungeonRegistry.PlayerTier).DefaultIfEmpty(0).Max());
             lock (tallyLock)
             {
                 foreach (var k in cleared.Where(kv => now - kv.Value.Time > RunWindowSeconds).Select(kv => kv.Key).ToList())
                     cleared.Remove(k);
-                cleared[(lb, variation, room)] = new ClearedRoom(now, top, party);
+                cleared[(lb, variation, room)] = new ClearedRoom(now, top);
             }
 
             // balance data: one line per cleared room, with what each player in the room did there
@@ -273,11 +271,27 @@ namespace ACE.Server.Managers.TieredDungeons
 
                 var quests = player.QuestManager;
                 var now = (uint)Time.GetUnixTime();
+                var lb = pos.LandblockId.Landblock;
+                var variation = pos.Variation.Value;
+                ClearedRoom arenaStart, roomClear;
+                lock (tallyLock)
+                {
+                    cleared.TryGetValue((lb, variation, dungeon.FirstRoom), out arenaStart);
+                    cleared.TryGetValue((lb, variation, room), out roomClear);
+                }
+                if (arenaStart != null && now - arenaStart.Time > RunWindowSeconds)
+                    arenaStart = null;
+
                 var run = quests.GetQuest(QuestManager.GetQuestName(RunQuest));
                 var inRun = run != null && now - run.LastTimeCompleted <= RunWindowSeconds;
 
                 // A run starts at the first room's exit and lasts the run window. Taking the first exit again inside the
                 // window (back in after a death) keeps the run, so walking back through the open portals loses nothing.
+                // But when the first room was cleared again after this player's run began, this exit belongs to a new
+                // arena run (a new group, or another arena): start over, so an old run's credits and helper tier stay out.
+                if (inRun && room == dungeon.FirstRoom && arenaStart != null && (uint)arenaStart.Time > run.LastTimeCompleted)
+                    inRun = false;
+
                 var bits = 0;
                 if (inRun)
                     bits = quests.GetCurrentSolves(TieredDungeonRegistry.RoomCreditQuest);
@@ -289,15 +303,14 @@ namespace ACE.Server.Managers.TieredDungeons
                 else
                     return;   // no run (an old run ran out): the first room's exit starts one
 
-                // the highest tier of this player, of the run so far, and of everyone who fought in the room (when this
-                // player was part of that clear)
+                // the highest tier of this player, of the run so far, and of everyone who fought in the room during this
+                // arena's current run (a clear from before the latest first-room clear was another party's)
                 var playerTier = TieredDungeonRegistry.PlayerTier(player);
                 var top = playerTier;
                 if (inRun)
                     top = Math.Max(top, quests.GetCurrentSolves(TieredDungeonRegistry.TopTierQuest));
-                lock (tallyLock)
-                    if (cleared.TryGetValue((pos.LandblockId.Landblock, pos.Variation.Value, room), out var c) && now - c.Time <= RunWindowSeconds && c.Party.Contains(player.Guid.Full))
-                        top = Math.Max(top, c.TopTier);
+                if (roomClear != null && now - roomClear.Time <= RunWindowSeconds && arenaStart != null && roomClear.Time >= arenaStart.Time)
+                    top = Math.Max(top, roomClear.TopTier);
 
                 bits |= 1 << (room - 1);
                 quests.SetQuestCompletions(TieredDungeonRegistry.RoomCreditQuest, bits);
