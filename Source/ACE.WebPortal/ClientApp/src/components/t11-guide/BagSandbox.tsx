@@ -46,7 +46,7 @@ interface MineList { items: MineItem[]; total: number; truncated: boolean }
 interface UseResult { used: boolean; bag: string; refusal?: string; prompt?: string; result?: string; item: Item }
 
 /** One step of the history: the item after it, and what happened. */
-interface Step { item: Item; bag?: string; result?: string }
+interface Step { item: Item; bag?: string; wcid?: number; result?: string }
 
 const ROLE: Record<Role, { label: string; cls: string; tip: string }> = {
   key: { label: 'Key', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/40', tip: 'Only a drop or its own bag puts it on, and the common bags never take it off. Reroll bags can still change its value.' },
@@ -166,7 +166,7 @@ export default function BagSandbox({ tier: tierProp }: { tier?: number }) {
       const r = await call<UseResult>('/api/t11-guide/bags/use', { token: item.token, bag: wcid, species: species ?? undefined })
       if (g !== generation.current) return
       if (r.used) {
-        setSteps(s => [...s, { item: r.item, bag: r.bag, result: r.result }])
+        setSteps(s => [...s, { item: r.item, bag: r.bag, wcid, result: r.result }])
         setPicked(null)
       } else {
         setNotice({ bag: r.bag, refusal: r.refusal ?? 'The bag would not work.' })
@@ -201,6 +201,7 @@ export default function BagSandbox({ tier: tierProp }: { tier?: number }) {
 
   const before = steps.length > 1 ? steps[steps.length - 2].item : null
   const last = steps.length > 1 ? steps[steps.length - 1] : null
+  const usedWcid = last?.wcid ?? null   // the bag behind the result shown; Undo steps back to the one before, Start over clears it
   const cmp = before && item ? diff(before, item) : null
   const afterIds = item ? new Set(item.properties.map(p => `${p.key ?? p.text}`)) : new Set<string>()
   const gone = new Set((before?.properties ?? []).map(p => `${p.key ?? p.text}`).filter(k => !afterIds.has(k)))
@@ -258,7 +259,7 @@ export default function BagSandbox({ tier: tierProp }: { tier?: number }) {
             <div className="flex gap-1.5">
               {(['mine', 'roll'] as const).map(k => (
                 <button key={k} type="button" aria-pressed={chooser === k} onClick={() => setPicker(chooser === k ? null : k)}
-                  className={`px-3 py-1 rounded-lg text-[12px] font-bold border ${chooser === k ? 'bg-violet-500/20 border-violet-500/50 text-white' : 'border-neutral-700 text-neutral-400 hover:text-neutral-200'}`}>
+                  className={`px-4 py-1.5 rounded-lg text-[13px] font-black border ${chooser === k ? 'bg-violet-500/30 border-violet-500/70 text-white' : 'bg-amber-500/15 border-amber-500/50 text-amber-200 hover:bg-amber-500/25'}`}>
                   {k === 'mine' ? 'My items' : 'Roll a sample'}
                 </button>
               ))}
@@ -272,10 +273,24 @@ export default function BagSandbox({ tier: tierProp }: { tier?: number }) {
         {chooser === 'roll' && rollControls}
         {item && changes
           ? <ItemCard item={item} changes={none} />
-          : !chooser && <p className="text-[13px] text-neutral-500">Choose an item to start.</p>}
+          : <div className="rounded-xl border border-dashed border-amber-500/50 bg-amber-500/5 px-4 py-6 text-center text-[14px] font-bold text-amber-200">
+              {page ? 'Start here: pick My items or Roll a sample.' : 'Start here: pick a kind of item and press Get an item.'}
+            </div>}
       </section>
 
       {/* 2. BAGS */}
+      {!item && (
+        <section className="space-y-2 opacity-40" aria-disabled="true">
+          <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">2. Bag</h3>
+          <p className="text-[13px] text-neutral-500">Pick an item first.</p>
+        </section>
+      )}
+      {!item && (
+        <section className="space-y-2 opacity-40" aria-disabled="true">
+          <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">3. Result</h3>
+          <p className="text-[13px] text-neutral-500">Pick an item first.</p>
+        </section>
+      )}
       {item && (
         <section className="space-y-2">
           <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">2. Bag</h3>
@@ -285,9 +300,10 @@ export default function BagSandbox({ tier: tierProp }: { tier?: number }) {
               return (
                 <button key={b.wcid} type="button" title={blocked ? `${b.name} (won't work on this item)` : b.name}
                   onClick={() => { setPicked(b.wcid); setNotice(null) }}
-                  className={`w-[84px] flex flex-col items-center gap-1 px-1.5 py-2 rounded-xl border text-center transition-colors border-neutral-800 bg-neutral-950/40 hover:border-violet-500/60 ${blocked ? 'opacity-45' : ''}`}>
+                  className={`w-[84px] flex flex-col items-center gap-1 px-1.5 py-2 rounded-xl border text-center transition-colors ${usedWcid === b.wcid ? 'border-emerald-400 bg-emerald-500/15 ring-2 ring-emerald-400/60' : 'border-neutral-800 bg-neutral-950/40 hover:border-violet-500/60'} ${blocked ? 'opacity-45' : ''}`}>
                   <Icon src={b.icon} size={40} />
                   <span className="text-[11px] leading-tight font-bold text-neutral-200 line-clamp-2">{b.name.replace(/^Bag of /, '')}</span>
+                  {usedWcid === b.wcid && <span className="text-[10px] font-black uppercase text-emerald-300">Used</span>}
                 </button>
               )
             })}
