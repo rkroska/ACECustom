@@ -206,7 +206,7 @@ namespace ACE.Server.Managers.TieredDungeons
 
         // The arena run each player's run belongs to: the arena and the time of the first-room clear they went through.
         // Taking a first-room exit of a different arena run starts the player over. Held in memory only: after a restart
-        // nothing is known, and the player's run carries on (the cleared rooms are forgotten too).
+        // a first-room clear newer than the player's run start still starts them over.
         private sealed record RunArena(ushort Landblock, int Variation, double Start, double Seen);
         private static readonly Dictionary<uint, RunArena> runArenas = new();
 
@@ -312,7 +312,9 @@ namespace ACE.Server.Managers.TieredDungeons
                         foreach (var k in runArenas.Where(kv => now - kv.Value.Seen > RunWindowSeconds).Select(kv => kv.Key).ToList())
                             runArenas.Remove(k);
                         if (inRun && runArenas.TryGetValue(player.Guid.Full, out var mine)
-                            && (mine.Landblock != here.Landblock || mine.Variation != here.Variation || mine.Start != here.Start))
+                            ? mine.Landblock != here.Landblock || mine.Variation != here.Variation || mine.Start != here.Start
+                            // nothing remembered (a restart): a first-room clear after the run began is a new arena run
+                            : inRun && arenaStart != null && (uint)arenaStart.Time > run.LastTimeCompleted)
                             inRun = false;
                         runArenas[player.Guid.Full] = here;
                     }
