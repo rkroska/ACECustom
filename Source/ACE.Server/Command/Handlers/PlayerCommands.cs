@@ -2146,16 +2146,14 @@ namespace ACE.Server.Command.Handlers
                 return;
             }
 
-            var item = CommandHandlerHelper.GetSelectedOwnedItem(session);
+            // the first recent selection that can be renamed, else the one weapon or caster in hand (plugins appraising pack
+            // items in the background must not make the command check a bounty or gem instead of the weapon)
+            var item = CommandHandlerHelper.GetSelectedRenamableItem(session, out var firstOwned);
             if (item == null)
             {
-                Reply("Select the weapon or caster you want to rename. It must be in your pack or wielded.");
-                return;
-            }
-
-            if (!ItemRename.IsRenamable(item))
-            {
-                Reply("Only weapons and casters can be renamed (not arrows, bolts or thrown stacks).");
+                Reply(firstOwned == null
+                    ? "Select the weapon or caster you want to rename. It must be in your pack or wielded."
+                    : "Only weapons and casters can be renamed (not arrows, bolts or thrown stacks).");
                 return;
             }
 
