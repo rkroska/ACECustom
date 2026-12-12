@@ -194,9 +194,11 @@ namespace ACE.Server.Managers.TieredDungeons
             }
         }
 
-        // Rooms cleared in the last run window, with the highest tier among everyone who fought in them. Read when a player
-        // takes the room's exit portal, so the carry rule sees a higher-tier helper who never walked through it.
-        private sealed record ClearedRoom(double Time, int TopTier);
+        // Rooms cleared in the last run window, with the highest tier among everyone who fought in them and who was there.
+        // Read when a player takes the room's exit portal, so the carry rule sees a higher-tier helper who never walked
+        // through it. Only applied to a player who was part of that clear: the copy is shared, and another party's earlier
+        // clear of the same room must not lower this player's pay.
+        private sealed record ClearedRoom(double Time, int TopTier, HashSet<uint> Party);
         private static readonly Dictionary<(ushort Landblock, int Variation, int Room), ClearedRoom> cleared = new();
 
         /// <summary>
@@ -222,16 +224,23 @@ namespace ACE.Server.Managers.TieredDungeons
             var variation = source.Location.Variation.Value;
             var tally = TakeTally(lb, variation, room, dungeon.FirstRoom);
             var now = Time.GetUnixTime();
+            var inRoom = landblock.players
+                .Where(p => p?.Location != null && Math.Abs(p.Location.PositionY - source.Location.PositionY) <= RoomHalfDepth)
+                .ToList();
+
+            // the party of this clear: everyone who fought or healed here, and everyone standing in the room when it cleared
+            var party = new HashSet<uint>(inRoom.Select(p => p.Guid.Full));
+            if (tally != null)
+                party.UnionWith(tally.Tags.Keys);
             lock (tallyLock)
             {
                 foreach (var k in cleared.Where(kv => now - kv.Value.Time > RunWindowSeconds).Select(kv => kv.Key).ToList())
                     cleared.Remove(k);
-                cleared[(lb, variation, room)] = new ClearedRoom(now, tally?.TopTier ?? 0);
+                cleared[(lb, variation, room)] = new ClearedRoom(now, tally?.TopTier ?? 0, party);
             }
 
             // balance data: one line per cleared room, with what each player in the room did there
-            var present = landblock.players
-                .Where(p => p?.Location != null && Math.Abs(p.Location.PositionY - source.Location.PositionY) <= RoomHalfDepth)
+            var present = inRoom
                 .Select(p => $"{p.Name} (T{TieredDungeonRegistry.PlayerTier(p)}, {tally?.Tags.GetValueOrDefault(p.Guid.Full) ?? 0} tags)")
                 .ToList();
             log.Info($"[TIERED] {dungeon.Name} T{TieredDungeonRegistry.ScopeTier} room {room} cleared in 0x{lb:X4}: {tally?.Kills ?? 0} monsters, in the room: {(present.Count == 0 ? "nobody" : string.Join(", ", present))}, top tier {tally?.TopTier ?? 0}");
@@ -278,13 +287,14 @@ namespace ACE.Server.Managers.TieredDungeons
                 else
                     return;   // no run (an old run ran out): the first room's exit starts one
 
-                // the highest tier of this player, of the run so far, and of everyone who fought in the room
+                // the highest tier of this player, of the run so far, and of everyone who fought in the room (when this
+                // player was part of that clear)
                 var playerTier = TieredDungeonRegistry.PlayerTier(player);
                 var top = playerTier;
                 if (inRun)
                     top = Math.Max(top, quests.GetCurrentSolves(TieredDungeonRegistry.TopTierQuest));
                 lock (tallyLock)
-                    if (cleared.TryGetValue((pos.LandblockId.Landblock, pos.Variation.Value, room), out var c) && now - c.Time <= RunWindowSeconds)
+                    if (cleared.TryGetValue((pos.LandblockId.Landblock, pos.Variation.Value, room), out var c) && now - c.Time <= RunWindowSeconds && c.Party.Contains(player.Guid.Full))
                         top = Math.Max(top, c.TopTier);
 
                 bits |= 1 << (room - 1);

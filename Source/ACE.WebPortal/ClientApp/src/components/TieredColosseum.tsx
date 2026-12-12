@@ -26,7 +26,6 @@ const DAMAGE = 'tiered_dungeon_damage_mult'
 const DAMAGE_RAMP = 'tiered_dungeon_room_damage_ramp'
 const HEALTH_RAMP = 'tiered_dungeon_room_health_ramp'
 const RETAIL_RESISTS = 'tiered_dungeon_retail_resists'
-const SHARE = 'tiered_dungeon_min_room_tag_share'
 const REWARD = 'tiered_dungeon_reward_wcid'
 const PAY_TABLE = 'tiered_dungeon_pay_table'
 const PERCENTS = 'tiered_dungeon_pay_percents'
@@ -36,15 +35,6 @@ const REFILL = 'tiered_dungeon_reward_refill_hours'
 const QB_STIPEND = '867530128'
 const PRESTIGE_COINS = '0'
 
-// The server keeps the credit share as 0-1; the page shows it as a percent.
-// trims floating point noise only: rounding to fixed decimals would turn a tiny share into 0
-const tidy = (n: number) => String(Number(n.toPrecision(12)))
-const toForm = (key: string, value: string) => key === SHARE && value !== '' ? tidy(Number(value) * 100) : value
-const toServer = (key: string, text: string) => {
-  if (key !== SHARE) return text
-  const n = Number(text)
-  return text.trim() === '' || !Number.isFinite(n) ? '' : tidy(n / 100)
-}
 
 // the server's tier range; it also clamps, so a huge typed range cannot hang the page
 const MIN_TIER = 11
@@ -156,8 +146,8 @@ export default function TieredColosseum() {
   useEffect(() => { load() }, [load])
 
   const stored = (key: string) => data?.settings.find(s => s.key === key)
-  const saved = (key: string) => toForm(key, stored(key)?.value ?? '')
-  const fallback = (key: string) => toForm(key, stored(key)?.defaultValue ?? '')
+  const saved = (key: string) => stored(key)?.value ?? ''
+  const fallback = (key: string) => stored(key)?.defaultValue ?? ''
   const value = (key: string) => edits[key] ?? saved(key)
   const same = (key: string, a: string, b: string) => canonical(key, a) === canonical(key, b)
 
@@ -188,7 +178,7 @@ export default function TieredColosseum() {
     }
     setBusy(true)
     try {
-      const changes = Object.fromEntries(Object.entries(edits).map(([key, text]) => [key, toServer(key, text)]))
+      const changes = { ...edits }
       setData(await api.post<Settings>('/api/tiered-colosseum/settings', { changes }))
       setEdits({})
       setToast({ message: 'Saved. Changes are live.', variant: 'success' })
