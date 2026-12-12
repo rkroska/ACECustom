@@ -380,9 +380,9 @@ function Result({ steps }: { steps: Step[] }) {
 
 /** A game icon from the portal's icon endpoint; hidden if it fails to load. */
 function Icon({ src, size }: { src: string | null; size: number }) {
-  const [ok, setOk] = useState(true)
-  if (!src || !ok) return null
-  return <img src={src} alt="" width={size} height={size} className="shrink-0 rounded" style={{ width: size, height: size, imageRendering: 'pixelated' }} onError={() => setOk(false)} />
+  const [failed, setFailed] = useState<string | null>(null)   // the URL that failed, so a new icon gets its own try
+  if (!src || failed === src) return null
+  return <img src={src} alt="" width={size} height={size} className="shrink-0 rounded" style={{ width: size, height: size, imageRendering: 'pixelated' }} onError={() => setFailed(src)} />
 }
 
 function Legend() {
