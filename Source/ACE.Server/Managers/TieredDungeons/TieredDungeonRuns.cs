@@ -232,18 +232,20 @@ namespace ACE.Server.Managers.TieredDungeons
             var party = new HashSet<uint>(inRoom.Select(p => p.Guid.Full));
             if (tally != null)
                 party.UnionWith(tally.Tags.Keys);
+            // a higher-tier player who stood in the room counts for the carry rule even with no damage or heals
+            var top = Math.Max(tally?.TopTier ?? 0, inRoom.Select(TieredDungeonRegistry.PlayerTier).DefaultIfEmpty(0).Max());
             lock (tallyLock)
             {
                 foreach (var k in cleared.Where(kv => now - kv.Value.Time > RunWindowSeconds).Select(kv => kv.Key).ToList())
                     cleared.Remove(k);
-                cleared[(lb, variation, room)] = new ClearedRoom(now, tally?.TopTier ?? 0, party);
+                cleared[(lb, variation, room)] = new ClearedRoom(now, top, party);
             }
 
             // balance data: one line per cleared room, with what each player in the room did there
             var present = inRoom
                 .Select(p => $"{p.Name} (T{TieredDungeonRegistry.PlayerTier(p)}, {tally?.Tags.GetValueOrDefault(p.Guid.Full) ?? 0} tags)")
                 .ToList();
-            log.Info($"[TIERED] {dungeon.Name} T{TieredDungeonRegistry.ScopeTier} room {room} cleared in 0x{lb:X4}: {tally?.Kills ?? 0} monsters, in the room: {(present.Count == 0 ? "nobody" : string.Join(", ", present))}, top tier {tally?.TopTier ?? 0}");
+            log.Info($"[TIERED] {dungeon.Name} T{TieredDungeonRegistry.ScopeTier} room {room} cleared in 0x{lb:X4}: {tally?.Kills ?? 0} monsters, in the room: {(present.Count == 0 ? "nobody" : string.Join(", ", present))}, top tier {top}");
         }
 
         /// <summary>
