@@ -806,5 +806,23 @@ namespace ACE.Server.Tests
             Assert.IsTrue(loadedOn.CasterSmoothSteps);
             Assert.IsFalse(loadedOn.LauncherSmoothSteps, "the lanes switch independently");
         }
+
+        [TestMethod]
+        public void Reset_RestoresBothSmoothStepSwitches()
+        {
+            // `/weaponscaling reset` copies the defaults field by field: the smooth-step switches must be among them, or a
+            // reset would leave a lane smoothing with every other setting back at launch defaults
+            var dir = new System.IO.DirectoryInfo(System.AppContext.BaseDirectory);
+            while (dir != null && !System.IO.Directory.Exists(System.IO.Path.Combine(dir.FullName, "Source", "ACE.Server")))
+                dir = dir.Parent;
+            Assert.IsNotNull(dir, "repository root");
+            var src = System.IO.File.ReadAllText(System.IO.Path.Combine(dir.FullName, "Source", "ACE.Server", "Command", "Handlers", "WeaponScalingCommands.cs"));
+            var reset = src.IndexOf("case \"reset\":", System.StringComparison.Ordinal);
+            var end = src.IndexOf("case \"reload\":", reset, System.StringComparison.Ordinal);
+            Assert.IsTrue(reset > 0 && end > reset);
+            var body = src.Substring(reset, end - reset);
+            StringAssert.Contains(body, "cfg.CasterSmoothSteps = d.CasterSmoothSteps;");
+            StringAssert.Contains(body, "cfg.LauncherSmoothSteps = d.LauncherSmoothSteps;");
+        }
     }
 }

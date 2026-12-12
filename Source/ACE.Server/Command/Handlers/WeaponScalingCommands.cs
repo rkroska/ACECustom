@@ -572,6 +572,8 @@ namespace ACE.Server.Command.Handlers
                         cfg.KcMax = d.KcMax;
                         cfg.TightenStrength = d.TightenStrength;
                         cfg.GradeWeights = d.GradeWeights;
+                        cfg.CasterSmoothSteps = d.CasterSmoothSteps;
+                        cfg.LauncherSmoothSteps = d.LauncherSmoothSteps;
                     });
                     Msg("Weapon Scaling config reset to locked launch defaults (system Disabled).");
                     return;
