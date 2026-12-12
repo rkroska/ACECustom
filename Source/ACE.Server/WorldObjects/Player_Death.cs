@@ -575,6 +575,8 @@ namespace ACE.Server.WorldObjects
                         ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, dropItem);
                         // an item bounty keeps its terms when one drops off its stack (stacks since 2026-12-04)
                         ItemBounties.CopyTerms(stack, dropItem);
+                        // a Bag of Vengeance keeps its species when split (stacks since 2026-12-12): the weenie names none
+                        ACE.Server.Entity.GearEssences.CopyVengeanceSpecies(stack, dropItem);
                         dropItem.SetStackSize(1);
 
                         //Console.WriteLine("Dropping " + deathItem.WorldObject.Name + " (stack)");

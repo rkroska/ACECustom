@@ -355,9 +355,28 @@ namespace ACE.Server.Managers.ZoneControl
                 "one random property is locked so that other bags will not change it. On a weapon it never locks a Jinx.", false, "",
                 BagRelated));
             e.Add(BagWeightEntry(ZoneStat.BagWeightVengeance, "Bag of Vengeance",
-                "a weapon's Slayer becomes the type of monster that dropped the bag. It is the only bag that gives a weapon a Slayer.", false,
+                "a weapon's Slayer becomes the type of monster that dropped the bag (or, with bag_vengeance_pool_mode, a species picked from the zone's Slayer pool). It is the only bag that gives a weapon a Slayer.", false,
                 " The bag can only be rolled when the killed monster has a known creature type; on a kill where it does not, this weight counts as 0 for that roll.",
                 BagRelated));
+            e.Add(new ZoneStatHelpEntry
+            {
+                Key = ZoneStat.BagVengeancePoolMode,
+                Summary = "Which species a Bag of Vengeance names: the monster that dropped it (0), or one from the zone's Slayer pool (1).",
+                Details = "0 or unset: the bag names the monster that dropped it, as before. "
+                    + "1: the bag names a species from the zone's Slayer pool, weighted by how many of each the zone can hold at once - the same "
+                    + "weighting slayer_pool_share uses for Slayer weapon drops - with a slight edge to the monster that was killed: its weight counts twice. "
+                    + "It does not change how often bags drop or which bag is picked.",
+                Shape = "A mode: 0 off, 1 the pool. Below 0.5 is off, 0.5 or more is the pool.",
+                WhenUnset = "Off: every Bag of Vengeance names the species that was killed.",
+                Raise = "To 1: bags name species from across the zone, common ones most, the killed one a little more often.",
+                Lower = "Back to 0: every bag names the killed species again.",
+                Range = "0 or 1.",
+                Timing = ZoneStatTiming.Loot,
+                Caution = "Separate from slayer_pool_share, which only covers Slayer weapon drops. Both use the same pool: it is kept in memory only, "
+                    + "starts empty after a restart and fills as monsters spawn, and a bag keeps the killed species until the zone has something in its pool. "
+                    + "/zcslayerpool shows the pool and /zcslayerpool clear empties it.",
+                Related = new[] { ZoneStat.BagWeightVengeance, ZoneStat.SlayerPoolShare, ZoneStat.BagOdds },
+            });
             e.Add(BagWeightEntry(ZoneStat.BagWeightMadness, "Bag of Madness",
                 "30% nothing changes, 30% one random property is set past its maximum (by 10% to 25% of its range), 30% every property "
                 + "moves up to 15% of its range up or down from where it is (and may pass its maximum), 10% one random property is "

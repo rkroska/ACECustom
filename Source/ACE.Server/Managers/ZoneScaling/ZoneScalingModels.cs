@@ -649,6 +649,12 @@ namespace ACE.Server.Managers.ZoneScaling
         // use it. Deliberately not weapon_*_chance: that shape makes a stat a weapon card (BuildWeaponCardChances).
         public const string SlayerPoolShare = "slayer_pool_share";
 
+        // Bag of Vengeance from the zone Slayer pool (2026-12-12): which species a Bag of Vengeance names. A MODE, not a chance:
+        // unset / 0 = the killed species, as before; 1 = a species from the zone's Slayer pool (ZoneSlayerPool) weighted by how
+        // many of each the zone can hold (the slayer_pool_share weighting), the killed species counted twice.
+        // Read per kill tier (GetT), like slayer_pool_share.
+        public const string BagVengeancePoolMode = "bag_vengeance_pool_mode";
+
         // PRESTIGE COIN KILL CAP (falloff 2026-11-01; steps 2026-11-17): per zone / tier re-tunes of zc_kill_cap_start and
         // zc_kill_cap_reduction. Read where the KILL happens: the governing zone's Default row (its own stats over the tier Default),
         // per stat; unset = the server setting. The coin hour is one count per character across every zone (TierRewardScale.FalloffKill).
@@ -875,6 +881,8 @@ namespace ACE.Server.Managers.ZoneScaling
             BagTraitScholarXp, BagTraitFortunateBags, BagTraitImpoverishedXp, BagTraitUnluckyBags,
             BagTraitFeebleDamage, BagTraitVulnerableDamage,
             BagBaneChanceT25,
+            // Bag of Vengeance from the zone Slayer pool (2026-12-12) - APPEND-ONLY, name-matched wire
+            BagVengeancePoolMode,
         };
 
         /// <summary>
