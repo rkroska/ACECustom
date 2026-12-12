@@ -310,7 +310,7 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void BrokerGiveBack_OffersBoughtAndOwnStash_AndAsksInAscii()
+        public void BrokerShop_ShowsBoughtAndOwnStashOnly()
         {
             const uint me = 7, other = 9;
             MarketListing L(long id, string state, uint seller, uint? buyer, string name, int stack = 1) =>
@@ -329,18 +329,6 @@ namespace ACE.Server.Tests
             var give = MarketService.GiveBackItems(rows, me);
             CollectionAssert.AreEqual(new long[] { 1, 3, 4, 5 }, give.Select(l => l.Id).ToArray());
 
-            var q = MarketService.GiveBackQuestion(give, me);
-            StringAssert.Contains(q, "1 item you bought");
-            StringAssert.Contains(q, "3 items from your stash");
-            StringAssert.Contains(q, "#1 Bought Sword");
-            Assert.IsFalse(q.Contains('\r'));
-            Assert.IsTrue(q.All(c => c == '\n' || (c >= 32 && c < 127)), "popup text must be plain ASCII");
-
-            var many = Enumerable.Range(1, 14).Select(i => L(i, ListingState.Stashed, me, null, "Coal", 5)).ToList();
-            var q2 = MarketService.GiveBackQuestion(many, me);
-            StringAssert.Contains(q2, "#1 5 Coal");
-            StringAssert.Contains(q2, "...and 4 more");
-            Assert.IsFalse(q2.Contains("#11 "));
         }
 
         [TestMethod]

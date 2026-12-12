@@ -17,7 +17,7 @@
 DELETE FROM `weenie` WHERE `class_Id` = 78781900 AND `class_Name` = 'npc-market-broker';
 
 INSERT INTO `weenie` (`class_Id`, `class_Name`, `type`, `last_Modified`)
-VALUES (78781900, 'npc-market-broker', 10, '2026-12-10 12:00:00') /* Creature */;
+VALUES (78781900, 'npc-market-broker', 12, '2026-12-10 12:00:00') /* Vendor: her window shows each player's own items */;
 
 INSERT INTO `weenie_properties_int` (`object_Id`, `type`, `value`)
 VALUES (78781900, 1, 16)
@@ -31,7 +31,10 @@ VALUES (78781900, 1, 16)
      , (78781900, 93, 2098200)
      , (78781900, 133, 4)
      , (78781900, 134, 16)
-     , (78781900, 146, 133);
+     , (78781900, 146, 133)
+     , (78781900, 74, 0) /* MerchandiseItemTypes: buys nothing */
+     , (78781900, 75, 0) /* MerchandiseMinValue */
+     , (78781900, 76, 0) /* MerchandiseMaxValue */;
 
 INSERT INTO `weenie_properties_bool` (`object_Id`, `type`, `value`)
 VALUES (78781900, 1, True)
@@ -39,7 +42,8 @@ VALUES (78781900, 1, True)
      , (78781900, 13, False)
      , (78781900, 19, False)
      , (78781900, 41, True)
-     , (78781900, 56400, True) /* MarketBroker */;
+     , (78781900, 56400, True) /* MarketBroker */
+     , (78781900, 39, False) /* DealMagicalItems */;
 
 INSERT INTO `weenie_properties_float` (`object_Id`, `type`, `value`)
 VALUES (78781900, 1, 5)
@@ -69,7 +73,9 @@ VALUES (78781900, 1, 5)
      , (78781900, 74, 1)
      , (78781900, 75, 1)
      , (78781900, 104, 10)
-     , (78781900, 125, 1);
+     , (78781900, 125, 1)
+     , (78781900, 37, 0) /* BuyPrice */
+     , (78781900, 38, 1) /* SellPrice */;
 
 INSERT INTO `weenie_properties_string` (`object_Id`, `type`, `value`)
 VALUES (78781900, 1, 'Market Broker Tamsin')
@@ -123,7 +129,7 @@ SET @parent_id = LAST_INSERT_ID();
 
 INSERT INTO `weenie_properties_emote_action` (`emote_Id`, `order`, `type`, `delay`, `extent`, `motion`, `message`, `test_String`, `min`, `max`, `min_64`, `max_64`, `min_Dbl`, `max_Dbl`, `stat`, `display`, `amount`, `amount_64`, `hero_X_P_64`, `percent`, `spell_Id`, `wealth_Rating`, `treasure_Class`, `treasure_Type`, `p_Script`, `sound`, `destination_Type`, `weenie_Class_Id`, `stack_Size`, `palette`, `shade`, `try_To_Bond`, `obj_Cell_Id`, `origin_X`, `origin_Y`, `origin_Z`, `angles_W`, `angles_X`, `angles_Y`, `angles_Z`)
 VALUES 
-(@parent_id, 0, 12 /* TurnToTarget */, 0, 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)     , (@parent_id, 1, 10 /* Tell */, 0, 1, NULL, 'Hand me anything you want to sell - a whole item or a whole stack - and I will keep it in your market stash. Nothing has to stay on your character.', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)     , (@parent_id, 2, 10 /* Tell */, 1, 1, NULL, 'Then name your price with /market list <#> <price> <py|lum|ec>, or on the website''s Market page. /market stash shows what I hold for you.', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)     , (@parent_id, 3, 10 /* Tell */, 1, 1, NULL, 'Changed your mind? /market unlist <#> takes it off sale. Talk to me any time and I will offer back everything I hold for you, including what you bought. When it sells, the money goes to your market wallet (/market wallet); /market withdraw moves it to your bank.', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+(@parent_id, 0, 12 /* TurnToTarget */, 0, 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)     , (@parent_id, 1, 10 /* Tell */, 0, 1, NULL, 'Hand me anything you want to sell - a whole item or a whole stack - and I will keep it in your market stash.', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)     , (@parent_id, 2, 10 /* Tell */, 1, 1, NULL, 'Name your price with /market list <#> <price> <py|lum|ec>, or on the website.''s Market page. /market stash shows what I hold for you.', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)     , (@parent_id, 3, 10 /* Tell */, 1, 1, NULL, 'My window shows everything I hold for you, including what you bought. Buy an item there to take it back - it costs nothing. When something sells, the money goes to your market wallet (/market wallet).', NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
 
 -- Placement: Marketplace (landblock 0x016C), in the entry room beside the Infinite Leaftide Buffer (0x7016C000), same
 -- facing. Instance guid 0x7016C0B0 was free in the local ILT copy on 2026-12-10. Narrow delete: this guid only.

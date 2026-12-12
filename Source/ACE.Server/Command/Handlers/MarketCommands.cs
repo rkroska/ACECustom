@@ -42,7 +42,7 @@ namespace ACE.Server.Command.Handlers
             "  /market buy <#>                        - shows the price and how to confirm\n" +
             "  /market claim all                      - collect everything you bought\n" +
             "  /market claim <#>                      - collect one bought item, or take a stash item back\n" +
-            "Or just talk to the broker (Tamsin, in the Marketplace): she offers back everything she holds for you.\n" +
+            "Or use the broker (Tamsin, in the Marketplace): her window lists everything she holds for you; buy an item to take it back, free.\n" +
             "Amounts: 250000, 250k, 1.5m, 2b (a dot for decimals, no commas). New listings can be bought after a short wait.\n" +
             "The broker refuses packs, part stacks, coins, attuned, quest, timed or partly used items.";
 

@@ -74,10 +74,13 @@ claiming/returning: only the sweep reopens it (the item flag can't prove no save
 failed (it may have landed), the item stays in the pack and the listing stays claiming/returning for the sweep and
 staff. Sweep: claiming/returning -> item container == escrow ? back to sold/stashed (only once nobody on the account
 is online) : claimed/returned; no item row at all -> frozen for staff.
-Broker give-back (Caleb, 2026-12-12): using the broker NPC (Creature.ActOnUse, PropertyBool.MarketBroker) offers, in
-one Yes/No popup, everything Claimable for the account (bought and waiting, plus its own stash: unlisted, expired or
-never listed). Yes claims them one at a time through the same Claim path as /market claim (MarketService.ClaimEach);
-a full pack stops the run. No command needed; /market claim all stays as the fallback.
+Broker shop (Caleb, 2026-12-12): the broker NPC is a Vendor (weenie type 12, buys nothing). Use opens her window with
+only the viewer's items: GiveBackItems(Claimable) = bought and waiting, plus the account's own stash (unlisted,
+expired or never listed), first 100, only rows whose container is escrow. They are display copies made from the
+escrow biotas (same guid, Value 0, never saved or placed), kept per character in MarketService.shopViews (pruned
+after 30 min) so appraisal works. Buying one runs ShopBuy -> ClaimEach -> Claim, which re-checks the listing and
+the escrow row as /market claim does; the window refreshes afterwards. Her sell window refuses everything (hand-ins
+stay drag-onto-her). /market claim all stays as the fallback.
 
 ## Same-IP block + review log (Caleb, 2026-12-11)
 

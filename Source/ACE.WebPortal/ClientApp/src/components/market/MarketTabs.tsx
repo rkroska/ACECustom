@@ -228,7 +228,7 @@ export function Mine({ closed }: { closed: boolean }) {
                 {rows.map(l => (
                   <tr key={l.id} className="border-t border-neutral-900">
                     <td className="py-1.5 pr-2"><ItemIcon item={l} size={28} /></td>
-                    <td className={tdCls}><Link to={`/market/listing/${l.id}`} className="hover:text-blue-300"><ItemName name={l.name} stack={l.stackSize} /></Link></td>
+                    <td className={tdCls}><Link to={`/market/listing/${l.id}`} className="hover:text-blue-300"><ItemName name={l.name} stack={l.stackSize} /></Link>{l.tier != null && <span className="text-neutral-500 text-xs ml-2">T{l.tier}</span>}</td>
                     <td className={`${tdCls} text-right`}>{state === 'stashed' ? <span className="text-neutral-500 text-xs">#{l.id}</span> : <Price value={l.price} cur={l.currency} />}</td>
                     <td className={tdCls}>{state === 'active' ? `ends in ${endsIn(l.endsAt)}` : state === 'stashed' ? '' : fmtDate(l.soldAt ?? l.endsAt)}</td>
                     <td className={`${tdCls} text-right`}>

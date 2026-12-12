@@ -773,79 +773,143 @@ namespace ACE.Server.Market
         }
 
         // ---------------------------------------------------------------------------------------------------------
-        // the broker hands things back (no command needed)
+        // the broker's shop (Caleb, 2026-12-12): her vendor window lists only the viewing account's items (bought and
+        // waiting, plus its own stash) at no cost, and "buying" one claims it through Claim. The shown items are
+        // display copies made from the escrow rows: never saved, never placed in the world, kept per character.
 
-        /// <summary>Seconds the "take it all back" popup stays up.</summary>
-        private const int GiveBackPopupSeconds = 60;
+        /// <summary>Most items one shop window shows.</summary>
+        public const int ShopMaxItems = 100;
 
-        /// <summary>Characters whose broker give-back lookup is still running.</summary>
-        private static readonly ConcurrentDictionary<uint, byte> giveBackLookups = new();
+        private sealed class ShopView
+        {
+            public uint Broker;
+            public DateTime At;
+            public Dictionary<uint, (WorldObject Item, long Listing)> Items;
+        }
 
-        /// <summary>The items the broker would give back to this account: bought and waiting, plus its own stash
+        /// <summary>The shop each character last opened (character guid -> view).</summary>
+        private static readonly ConcurrentDictionary<uint, ShopView> shopViews = new();
+
+        /// <summary>Characters whose shop lookup is still running.</summary>
+        private static readonly ConcurrentDictionary<uint, byte> shopLookups = new();
+
+        /// <summary>The items the broker gives back to this account: bought and waiting, plus its own stash
         /// (taken off sale, expired, or handed in and never sold). Pure, for tests.</summary>
         internal static List<MarketListing> GiveBackItems(IEnumerable<MarketListing> claimable, uint account) =>
             claimable.Where(l => (l.State == ListingState.Sold && l.BuyerAccount == account)
                 || (ListingState.ReturnsToSeller(l.State) && l.SellerAccount == account)).ToList();
 
-        /// <summary>The popup text: what will come back, at most <paramref name="maxNames"/> names. Plain ASCII. Pure, for tests.</summary>
-        internal static string GiveBackQuestion(List<MarketListing> items, uint account, int maxNames = 10)
-        {
-            var bought = items.Count(l => l.State == ListingState.Sold && l.BuyerAccount == account);
-            var own = items.Count - bought;
-            var what = new List<string>();
-            if (bought > 0) what.Add($"{bought} item{(bought == 1 ? "" : "s")} you bought");
-            if (own > 0) what.Add($"{own} item{(own == 1 ? "" : "s")} from your stash (taken off sale, expired, or never listed)");
-            var names = items.Take(maxNames).Select(l => "#" + l.Id + " " + MarketText.Ascii(l.StackSize > 1 ? $"{l.StackSize} {l.Name}" : l.Name, 60)).ToList();
-            if (items.Count > maxNames) names.Add($"...and {items.Count - maxNames} more");
-            return MarketText.Ascii($"Take back everything I hold for you?\n\n{string.Join(" and ", what)}:\n{string.Join("\n", names)}\n\n" +
-                "They go into your pack. Anything you still want to sell, hand me again later.", 1000);
-        }
-
-        /// <summary>A player used the broker: offer, in one Yes/No popup, everything waiting for the account. On Yes the items
-        /// are claimed one at a time (the same path as /market claim), each reported in chat. Called on the player's thread.</summary>
-        public static void BrokerUse(Player p, WorldObject broker)
-        {
-            if (p?.Session == null || broker == null || !Ready) return;
-            var brokerName = broker.Name;
-            void Say(string msg) => p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
+        private static void BrokerTell(Player p, string brokerName, string msg) =>
+            p?.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
                 p.Session?.Network.EnqueueSend(new Network.GameMessages.Messages.GameMessageSystemChat($"{brokerName} tells you, \"{MarketText.Ascii(msg, 400)}\"", ChatMessageType.Tell))));
-            if (!ExitsEnabled) { Say("The market is paused, so I can't hand anything back right now."); return; }
+
+        /// <summary>A player used the broker: read what she holds for the account off the game thread, then open her shop
+        /// window with display copies of those items. Called on the player's thread.</summary>
+        public static void OpenShop(Player p, Vendor broker)
+        {
+            if (p?.Session == null || broker == null) return;
+            var brokerName = broker.Name;
+            if (!Ready) { BrokerTell(p, brokerName, "The market is not available right now."); return; }
+            if (!ExitsEnabled) { BrokerTell(p, brokerName, "The market is paused, so I can't hand anything back right now."); return; }
             var account = AccountOf(p);
             // one lookup at a time per character, so clicking her over and over can't pile up database reads
             var charId = p.Guid.Full;
-            if (!giveBackLookups.TryAdd(charId, 0)) return;
+            if (!shopLookups.TryAdd(charId, 0)) return;
             Task.Run(() =>
             {
-                List<MarketListing> items;
-                try { items = GiveBackItems(MarketDb.Claimable(account), account); }
-                catch (Exception ex) { log.Error($"{Tag} broker give-back read failed: {ex.Message}"); Say("I can't check my books right now. Try again in a moment."); return; }
-                finally { giveBackLookups.TryRemove(charId, out _); }
-                if (items.Count == 0) return; // nothing waiting: the greeting is enough
-                var question = GiveBackQuestion(items, account);
-                var ids = items.Select(l => l.Id).ToList();
+                var rows = new List<(MarketListing Listing, ACE.Database.Models.Shard.Biota Biota)>();
+                int more;
+                try
+                {
+                    var items = GiveBackItems(MarketDb.Claimable(account), account);
+                    more = Math.Max(0, items.Count - ShopMaxItems);
+                    foreach (var l in items.Take(ShopMaxItems))
+                    {
+                        var b = DatabaseManager.Shard.BaseDatabase.GetBiota(l.ItemGuid, true);
+                        // only what is really in escrow: anything else is mid-claim or for staff
+                        var c = b?.BiotaPropertiesIID?.FirstOrDefault(x => x.Type == (ushort)PropertyInstanceId.Container)?.Value;
+                        if (b != null && c == EscrowGuid) rows.Add((l, b));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"{Tag} broker shop read failed: {ex.Message}");
+                    BrokerTell(p, brokerName, "I can't check my books right now. Try again in a moment.");
+                    return;
+                }
+                finally { shopLookups.TryRemove(charId, out _); }
+
                 p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
                 {
-                    var sent = p.ConfirmationManager.EnqueueSend(new Entity.Confirmation_Custom(p.Guid, (yes, timedOut) =>
+                    if (p.Session == null || broker.IsDestroyed) return;
+                    var view = new Dictionary<uint, (WorldObject Item, long Listing)>();
+                    foreach (var (l, b) in rows)
                     {
-                        if (!yes || timedOut) { Say("I'll keep them for you. Ask me again any time, or use /market claim all."); return; }
-                        ClaimEach(p, new Queue<long>(ids), Say, "Make room in your pack and ask me again.");
-                    }), question, GiveBackPopupSeconds);
-                    if (!sent) Say("Answer the question already in front of you first, then ask me again.");
+                        WorldObject wo;
+                        try { wo = WorldObjectFactory.CreateWorldObject(b); }
+                        catch (Exception ex) { log.Error($"{Tag} broker shop: could not show listing {l.Id}: {ex.Message}"); continue; }
+                        if (wo == null) continue;
+                        wo.Value = 0; // shown free: taking your own item back costs nothing (display copy only, never saved)
+                        view[wo.Guid.Full] = (wo, l.Id);
+                    }
+                    shopViews[charId] = new ShopView { Broker = broker.Guid.Full, At = DateTime.UtcNow, Items = view };
+                    broker.ApproachMarketShop(p, view.Values.Select(v => v.Item).ToList());
+                    if (view.Count == 0) BrokerTell(p, brokerName, "I hold nothing for you right now. Hand me an item to sell it.");
+                    else if (more > 0) BrokerTell(p, brokerName, $"I hold {more} more for you than fit in my window. Take some back, then talk to me again.");
                 }));
             });
         }
 
-        /// <summary>Claims one at a time: the next starts when the previous one reports back. A full pack stops the run
-        /// (every later one would fail the same way) and <paramref name="whenFull"/> says what to do next.</summary>
-        public static void ClaimEach(Player p, Queue<long> ids, Action<string> report, string whenFull)
+        /// <summary>The display copy behind a guid in this character's open shop, for appraisal. Player thread.</summary>
+        public static bool TryGetShopItem(Player p, Vendor broker, uint itemGuid, out WorldObject item)
         {
-            if (ids.Count == 0) return;
+            item = null;
+            if (p == null || broker == null || !shopViews.TryGetValue(p.Guid.Full, out var view) || view.Broker != broker.Guid.Full) return false;
+            if (!view.Items.TryGetValue(itemGuid, out var entry)) return false;
+            item = entry.Item;
+            return true;
+        }
+
+        /// <summary>"Buy" in the broker's shop: each chosen item is claimed through <see cref="Claim"/> (which re-checks the
+        /// listing and the escrow row), one at a time, then the window is refreshed. Player thread.</summary>
+        public static void ShopBuy(Player p, Vendor broker, IEnumerable<uint> itemGuids)
+        {
+            if (p == null || broker == null) return;
+            var brokerName = broker.Name;
+            if (!shopViews.TryGetValue(p.Guid.Full, out var view) || view.Broker != broker.Guid.Full)
+            {
+                BrokerTell(p, brokerName, "Talk to me again to see what I hold for you.");
+                return;
+            }
+            var ids = new List<long>();
+            foreach (var g in itemGuids.Distinct())
+                if (view.Items.Remove(g, out var entry)) ids.Add(entry.Listing);
+            if (ids.Count == 0) { BrokerTell(p, brokerName, "That is no longer in my window. Talk to me again to see what I hold for you."); return; }
+            ClaimEach(p, new Queue<long>(ids), msg => BrokerTell(p, brokerName, msg), "Make room in your pack and talk to me again.",
+                () => { if (p.LastOpenedContainerId == broker.Guid && !broker.IsDestroyed) OpenShop(p, broker); });
+        }
+
+        /// <summary>Drops shop views nobody has looked at for a while (they hold display copies). From Tick.</summary>
+        private static void PruneShopViews()
+        {
+            var cutoff = DateTime.UtcNow - TimeSpan.FromMinutes(30);
+            foreach (var kv in shopViews)
+                if (kv.Value.At < cutoff) shopViews.TryRemove(kv.Key, out _);
+        }
+
+        /// <summary>Claims one at a time: the next starts when the previous one reports back. A full pack stops the run
+        /// (every later one would fail the same way) and <paramref name="whenFull"/> says what to do next.
+        /// <paramref name="finished"/> runs once the run ends either way.</summary>
+        public static void ClaimEach(Player p, Queue<long> ids, Action<string> report, string whenFull, Action finished = null)
+        {
+            if (ids.Count == 0) { finished?.Invoke(); return; }
             var id = ids.Dequeue();
             p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () => Claim(p, id, msg =>
             {
                 report(msg);
-                if (ids.Count > 0 && !msg.StartsWith("Your pack is full")) ClaimEach(p, ids, report, whenFull);
-                else if (ids.Count > 0) report($"{ids.Count} more waiting. {whenFull}");
+                if (ids.Count > 0 && !msg.StartsWith("Your pack is full")) { ClaimEach(p, ids, report, whenFull, finished); return; }
+                if (ids.Count > 0) report($"{ids.Count} more waiting. {whenFull}");
+                if (finished != null) p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, finished));
             })));
         }
 
@@ -1169,6 +1233,7 @@ namespace ACE.Server.Market
             try
             {
                 MarketThrottle.Prune();
+                PruneShopViews();
                 MarketDb.ExpireDue();
                 foreach (var op in MarketDb.PendingOps(DateTime.UtcNow.AddMinutes(-2)))
                     ResolveOp(op, startup: false);
