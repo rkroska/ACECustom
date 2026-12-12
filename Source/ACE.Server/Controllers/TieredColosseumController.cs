@@ -129,7 +129,6 @@ namespace ACE.Server.Web.Controllers
             "tiered_dungeon_damage_mult" => Of(ServerConfig.tiered_dungeon_damage_mult),
             "tiered_dungeon_room_damage_ramp" => Of(ServerConfig.tiered_dungeon_room_damage_ramp),
             "tiered_dungeon_room_health_ramp" => Of(ServerConfig.tiered_dungeon_room_health_ramp),
-            "tiered_dungeon_min_room_tag_share" => Of(ServerConfig.tiered_dungeon_min_room_tag_share),
             "tiered_dungeon_reward_wcid" => Of(ServerConfig.tiered_dungeon_reward_wcid),
             "tiered_dungeon_pay_table" => Of(ServerConfig.tiered_dungeon_pay_table),
             "tiered_dungeon_pay_percents" => Of(ServerConfig.tiered_dungeon_pay_percents),

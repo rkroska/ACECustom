@@ -46,6 +46,12 @@ namespace ACE.Server.Managers.TieredDungeons
         /// <summary>The first room of a tier run (the Advanced entrance).</summary>
         public int FirstRoom;
 
+        /// <summary>Exit portal wcid -> the room it leaves. Using it credits that room, as in retail (owner 2026-12-12).</summary>
+        public Dictionary<uint, int> ExitPortalRooms = new();
+
+        /// <summary>The room an exit portal leaves, or 0 when the wcid is not one of this dungeon's exit portals.</summary>
+        public int ExitPortalRoom(uint wcid) => ExitPortalRooms.TryGetValue(wcid, out var room) ? room : 0;
+
         public bool Contains(ushort landblock) => landblock == Lobby || Arenas.Contains(landblock);
     }
 
@@ -101,6 +107,12 @@ namespace ACE.Server.Managers.TieredDungeons
             };
             foreach (ushort lb in new ushort[] { 0x00B0, 0x00B1, 0x00B2, 0x00B3, 0x00B4 })
                 d.Arenas.Add(lb);
+
+            // Retail exit portals: "Arena 2" (34517) leaves room 1 ... "Arena 18" (34533) leaves room 17, each stamping
+            // ColoR<N>Completed; "Return to the Hall of Champions" (34534) leaves room 18 and stamps ColoR18Completed.
+            for (var room = 1; room <= 17; room++)
+                d.ExitPortalRooms[34516u + (uint)room] = room;
+            d.ExitPortalRooms[34534] = 18;
 
             // The tier lobby holds only what a run needs. NOT kept: mini-boss portals, statues, locked doors, vault,
             // coin collector, retail champions, seasonal arenas and their generators, the room-1 teleporter (34727).

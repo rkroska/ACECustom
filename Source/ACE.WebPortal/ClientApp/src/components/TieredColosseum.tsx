@@ -185,14 +185,6 @@ export default function TieredColosseum() {
       setToast({ message: 'Fill in every percent box, or remove the empty tier.', variant: 'error' })
       return
     }
-    // the server's own message would talk about 0-1, not percent
-    if (SHARE in edits) {
-      const percent = toServer(SHARE, edits[SHARE])
-      if (percent === '' || Number(percent) < 0 || Number(percent) > 1) {
-        setToast({ message: 'The percent needed for room credit must be from 0 to 100.', variant: 'error' })
-        return
-      }
-    }
     setBusy(true)
     try {
       const changes = Object.fromEntries(Object.entries(edits).map(([key, text]) => [key, toServer(key, text)]))
@@ -251,7 +243,6 @@ export default function TieredColosseum() {
   const damage = Number(value(DAMAGE))
   const damageRamp = Number(value(DAMAGE_RAMP))
   const healthRamp = Number(value(HEALTH_RAMP))
-  const share = Number(value(SHARE))
 
   const reward = value(REWARD)
   const rewardChoice = reward === QB_STIPEND || reward === PRESTIGE_COINS ? reward : 'other'
@@ -358,16 +349,6 @@ export default function TieredColosseum() {
             {...rowState(HEALTH_RAMP)}
           >
             {number(HEALTH_RAMP, 'Health growth')}
-          </Row>
-          <Row
-            title="How much a player must help to get credit for a room"
-            help="Percent of the room's kills a player must have had a part in: damaging a monster (their pet counts), or healing another player. Stops people standing around for rewards."
-            example={share > 0 && share <= 100
-              ? `Example: in a room with 20 monsters, a player needs to help with ${Math.ceil(20 * share / 100 - 1e-9)}.`
-              : value(SHARE) === '0' ? 'Result: just being in the room is enough.' : undefined}
-            {...rowState(SHARE, `${fallback(SHARE)} percent`)}
-          >
-            {number(SHARE, 'Percent of kills needed')} <span className="text-xs text-neutral-500">percent</span>
           </Row>
         </Group>
 
