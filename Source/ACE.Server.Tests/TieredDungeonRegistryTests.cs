@@ -716,6 +716,25 @@ namespace ACE.Server.Tests
             Assert.AreEqual(40, TieredDungeonRegistry.RequiredTags(40, 3));
         }
 
+        // ------------------------------------------------------------------ ExitPortalRoom (retail gate credit)
+
+        [TestMethod]
+        public void ExitPortalRoom_RetailExitPortals_MapToTheRoomTheyLeave()
+        {
+            Assert.AreEqual(1, Colo.ExitPortalRoom(34517), "Arena 2 leaves room 1");
+            Assert.AreEqual(6, Colo.ExitPortalRoom(34522), "Arena 7 leaves room 6 (stamps ColoR6Completed)");
+            Assert.AreEqual(17, Colo.ExitPortalRoom(34533), "Arena 18 leaves room 17");
+            Assert.AreEqual(18, Colo.ExitPortalRoom(34534), "Return to the Hall of Champions leaves room 18");
+        }
+
+        [TestMethod]
+        public void ExitPortalRoom_OtherWcids_AreNotExits()
+        {
+            Assert.AreEqual(0, Colo.ExitPortalRoom(34516));
+            Assert.AreEqual(0, Colo.ExitPortalRoom(34535));
+            Assert.AreEqual(0, Colo.ExitPortalRoom(34728), "the lobby's Advanced arena teleporter is an entrance");
+        }
+
         // ------------------------------------------------------------------ IsStaleTally (abandoned runs)
 
         [TestMethod]

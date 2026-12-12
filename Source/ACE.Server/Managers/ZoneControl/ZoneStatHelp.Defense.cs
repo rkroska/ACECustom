@@ -196,7 +196,7 @@ namespace ACE.Server.Managers.ZoneControl
                 Range = "Any number from 0. 1 means no change. Values above 1 make the monster vulnerable.",
                 Timing = ZoneStatTiming.Live,
                 Caution = "Several other things stack in the same step (player protections, vulns, rend, the monster's own weakness setting), "
-                    + "so this is one factor among them. Damage-over-time ticks from players do not read this stat.",
+                    + "so this is one factor among them. Damage-over-time ticks from players do not read this stat. In the Tiered Colosseum arena rooms the monster keeps its own retail value instead, while tiered_dungeon_retail_resists is on.",
                 Related = new[] { ZoneStat.ResistNether, ZoneStat.ArmorVsSlash, ZoneStat.DamageResistRating, ZoneStat.MonsterDamageTakenMult },
             });
 
@@ -214,7 +214,7 @@ namespace ACE.Server.Managers.ZoneControl
                 Range = "Any number from 0. 1 means no change. Values above 1 make the monster vulnerable.",
                 Timing = ZoneStatTiming.Live,
                 Caution = "Direct nether hits and void spells use it, but the ticks of a player's void damage-over-time spells do not read this stat. "
-                    + "Several other things stack in the same step (player protections, vulns, rend, the monster's own weakness setting).",
+                    + "Several other things stack in the same step (player protections, vulns, rend, the monster's own weakness setting). In the Tiered Colosseum arena rooms the monster keeps its own retail value instead, while tiered_dungeon_retail_resists is on.",
                 Related = new[] { ZoneStat.ResistSlash, ZoneStat.ArmorVsNether, ZoneStat.VoidDamageTakenMult, ZoneStat.DotArmor },
             });
 
@@ -233,7 +233,7 @@ namespace ACE.Server.Managers.ZoneControl
                 Range = "Any number. 1 means no change.",
                 Timing = ZoneStatTiming.Live,
                 Caution = "It only scales the monster's base armor. Armor enchantments and worn armor are added after it, unscaled. "
-                    + "Spells skip armor, so it does not change spell damage.",
+                    + "Spells skip armor, so it does not change spell damage. In the Tiered Colosseum arena rooms the monster keeps its own retail value instead, while tiered_dungeon_retail_resists is on.",
                 Related = new[] { ZoneStat.ArmorLevel, ZoneStat.ResistSlash, ZoneStat.SpellArmor },
             });
 

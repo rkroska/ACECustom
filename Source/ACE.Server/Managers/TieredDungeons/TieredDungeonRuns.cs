@@ -15,9 +15,10 @@ namespace ACE.Server.Managers.TieredDungeons
     /// <summary>
     /// Room credit and pay for a tiered dungeon run (owner 2026-10-09).
     ///
-    /// Retail credits a room when a player walks through its exit portal, and those portals stay open - a late joiner
-    /// could walk the whole arena in minutes and claim full pay. A tier copy credits the players STANDING IN the room
-    /// when its last wave passes, and pays from those credits.
+    /// Credit works as in retail (owner 2026-12-12): a room is credited to the player who walks through its exit portal.
+    /// The earlier rule (credit the players standing in the room when its last wave passed, and only those who had damaged
+    /// a quarter of its monsters) lost rooms for players who had fought through them but died or were walking back at the
+    /// moment it cleared. Room clears are still tallied, for the carry rule's top tier and the balance log.
     ///
     /// Everything here runs inside the tier scope of the acting object (a room coordinator, the tier Arbitrator), so the
     /// credit flags are tier-tagged like every other flag. Only the account's reward charges are shared across tiers.
@@ -62,16 +63,10 @@ namespace ACE.Server.Managers.TieredDungeons
 
         // ------------------------------------------------------------------ who fought in a room (owner 2026-11-11)
         //
-        // Standing in a room when it clears is not enough: an idle character in the corner would be paid in full. Every
-        // kill in a tier copy room records which players (or their pets) damaged it; when the room clears, only players who
-        // damaged at least tiered_dungeon_min_room_tag_share of its monsters are credited. Counting monsters rather than
-        // damage keeps a weak player who fights in a strong group eligible (same-tier damage spreads about 37:1).
-        // Healing counts the same way (review 2026-11-11): each heal that restores health to ANOTHER player standing in
-        // the room is one tag, so a pure healer can qualify while an idle character still cannot.
-        //
-        // The tally also keeps the highest tier among everyone who contributed - damaged a monster or healed - so the
-        // carry rule sees a higher-tier helper even when that helper is not credited (stays under the share, or leaves
-        // before the room clears).
+        // Every kill in a tier copy room records which players (or their pets) damaged it, and each heal that restores
+        // health to ANOTHER player standing in the room counts for the healer. Since 2026-12-12 this no longer decides
+        // credit (the exit portal does); it keeps the highest tier among everyone who contributed, so the carry rule sees
+        // a higher-tier helper even when that helper never walks through the room's exit, and it feeds the balance log.
 
         private sealed class RoomTally
         {
@@ -199,13 +194,29 @@ namespace ACE.Server.Managers.TieredDungeons
             }
         }
 
+        // Rooms cleared in the last run window, with the highest tier among everyone who fought in them and who was there.
+        // Read when a player takes the room's exit portal, so the carry rule sees a higher-tier helper who never walked
+        // through it. An arena landblock holds one group's run at a time, and every run starts by clearing the first room,
+        // so the latest first-room clear of an arena marks where its current run began: clears from before it belong to an
+        // earlier party and are ignored, clears after it count for everyone in this run (also a member who died and missed
+        // the fight).
+        private sealed record ClearedRoom(double Time, int TopTier);
+        private static readonly Dictionary<(ushort Landblock, int Variation, int Room), ClearedRoom> cleared = new();
+
+        // The arena run each player's run belongs to: the arena and the time of the first-room clear they went through.
+        // Taking a first-room exit of a different arena run starts the player over. Held in memory only: after a restart
+        // nothing is known, and the player's run carries on (the cleared rooms are forgotten too).
+        private sealed record RunArena(ushort Landblock, int Variation, double Start, double Seen);
+        private static readonly Dictionary<uint, RunArena> runArenas = new();
+
         /// <summary>
         /// Called for every LocalSignal an object sends. Does nothing unless the sender is inside a tier copy and the
-        /// signal is that dungeon's room-cleared signal.
+        /// signal is that dungeon's room-cleared signal. Credits nobody (the exit portal does, see OnExitPortal): it closes
+        /// the room's tally, keeps its top tier for the players who take the exit, and writes the balance line.
         /// </summary>
         public static void OnLocalSignal(WorldObject source, string signal)
         {
-            if (TieredDungeonRegistry.ScopeTier < TieredDungeonRegistry.MinTier || source?.Location == null || string.IsNullOrEmpty(signal))
+            if (TieredDungeonRegistry.ScopeTier < TieredDungeonRegistry.MinTier || source?.Location?.Variation == null || string.IsNullOrEmpty(signal))
                 return;
 
             var dungeon = TieredDungeonRegistry.FindCopyAt(source.Location.LandblockId.Landblock, source.Location.Variation);
@@ -214,73 +225,122 @@ namespace ACE.Server.Managers.TieredDungeons
 
             var room = TieredDungeonRegistry.RoomAt(dungeon, source.Location.PositionY);
             var landblock = source.CurrentLandblock;
-            if (room == 0 || landblock == null || !ContentReady())
+            if (room == 0 || landblock == null)
                 return;
 
-            var present = landblock.players
+            var lb = source.Location.LandblockId.Landblock;
+            var variation = source.Location.Variation.Value;
+            var tally = TakeTally(lb, variation, room, dungeon.FirstRoom);
+            var now = Time.GetUnixTime();
+            var inRoom = landblock.players
                 .Where(p => p?.Location != null && Math.Abs(p.Location.PositionY - source.Location.PositionY) <= RoomHalfDepth)
                 .ToList();
 
-            // only players who fought in the room (see RoomTally)
-            var tally = TakeTally(source.Location.LandblockId.Landblock, source.Location.Variation.Value, room, dungeon.FirstRoom);
-            var share = ServerConfig.tiered_dungeon_min_room_tag_share.Value;
-            if (share > 0 && (tally == null || tally.Kills == 0))
+            // a higher-tier player who stood in the room counts for the carry rule even with no damage or heals
+            var top = Math.Max(tally?.TopTier ?? 0, inRoom.Select(TieredDungeonRegistry.PlayerTier).DefaultIfEmpty(0).Max());
+            lock (tallyLock)
             {
-                // Fail CLOSED: with no record of who fought, nobody is credited. Crediting by presence here would hand an
-                // idle character full pay whenever the tally goes missing, and the guard would switch itself off quietly.
-                if (present.Count > 0)
-                    log.Error($"[TIERED] {dungeon.Name} T{TieredDungeonRegistry.ScopeTier} room {room} in 0x{source.Location.LandblockId.Landblock:X4} cleared with no kills recorded - nobody credited: {string.Join(", ", present.Select(p => p.Name))}");
-                return;
+                foreach (var k in cleared.Where(kv => now - kv.Value.Time > RunWindowSeconds).Select(kv => kv.Key).ToList())
+                    cleared.Remove(k);
+                cleared[(lb, variation, room)] = new ClearedRoom(now, top);
             }
-            if (share > 0)
+
+            // balance data: one line per cleared room, with what each player in the room did there
+            var present = inRoom
+                .Select(p => $"{p.Name} (T{TieredDungeonRegistry.PlayerTier(p)}, {tally?.Tags.GetValueOrDefault(p.Guid.Full) ?? 0} tags)")
+                .ToList();
+            log.Info($"[TIERED] {dungeon.Name} T{TieredDungeonRegistry.ScopeTier} room {room} cleared in 0x{lb:X4}: {tally?.Kills ?? 0} monsters, in the room: {(present.Count == 0 ? "nobody" : string.Join(", ", present))}, top tier {top}");
+        }
+
+        /// <summary>
+        /// Called when a player takes a portal (Portal.ActOnUse, before the teleport). Credits the room when the portal is
+        /// one of a tier copy's exit portals, as in retail (owner 2026-12-12). Does nothing anywhere else.
+        /// </summary>
+        public static void OnExitPortal(WorldObject portal, Player player)
+        {
+            try
             {
-                var need = TieredDungeonRegistry.RequiredTags(tally.Kills, share);
-                var idle = present.Where(p => tally.Tags.GetValueOrDefault(p.Guid.Full) < need).ToList();
-                if (idle.Count > 0)
+                var pos = portal?.Location;
+                if (player == null || pos?.Variation == null)
+                    return;
+                var dungeon = TieredDungeonRegistry.FindCopyAt(pos.LandblockId.Landblock, pos.Variation);
+                if (dungeon == null || !dungeon.Arenas.Contains(pos.LandblockId.Landblock))
+                    return;
+                var room = dungeon.ExitPortalRoom(portal.WeenieClassId);
+                if (room < dungeon.FirstRoom || room > dungeon.RoomCount)
+                    return;
+
+                // the credit flags are tier-tagged like every other flag: run inside the portal's tier scope
+                using var tierScope = TieredDungeonRegistry.EnterScope(portal);
+                if (!ContentReady())
+                    return;
+
+                var quests = player.QuestManager;
+                var now = (uint)Time.GetUnixTime();
+                var lb = pos.LandblockId.Landblock;
+                var variation = pos.Variation.Value;
+                ClearedRoom arenaStart, roomClear;
+                lock (tallyLock)
                 {
-                    log.Info($"[TIERED] {dungeon.Name} T{TieredDungeonRegistry.ScopeTier} room {room}: not credited (damaged under {need} of {tally.Kills}): {string.Join(", ", idle.Select(p => $"{p.Name} {tally.Tags.GetValueOrDefault(p.Guid.Full)}"))}");
-                    present = present.Except(idle).ToList();
+                    cleared.TryGetValue((lb, variation, dungeon.FirstRoom), out arenaStart);
+                    cleared.TryGetValue((lb, variation, room), out roomClear);
                 }
-            }
-            var now = (uint)Time.GetUnixTime();
-            var runName = QuestManager.GetQuestName(RunQuest);   // tier-tagged by the scope
+                if (arenaStart != null && now - arenaStart.Time > RunWindowSeconds)
+                    arenaStart = null;
 
-            // the highest tier among everyone who CONTRIBUTED to this room (credited or not - a carry who stays under the
-            // share or leaves before the clear still counts), the players credited now, and whatever each already carries
-            var top = tally?.TopTier ?? 0;
-            foreach (var p in present)
-            {
-                var run = p.QuestManager.GetQuest(runName);
-                var inRun = room != dungeon.FirstRoom && run != null && now - run.LastTimeCompleted <= RunWindowSeconds;
-                top = Math.Max(top, TieredDungeonRegistry.PlayerTier(p));
-                if (inRun)
-                    top = Math.Max(top, p.QuestManager.GetCurrentSolves(TieredDungeonRegistry.TopTierQuest));
-            }
+                var run = quests.GetQuest(QuestManager.GetQuestName(RunQuest));
+                var inRun = run != null && now - run.LastTimeCompleted <= RunWindowSeconds;
 
-            foreach (var p in present)
-            {
-                var run = p.QuestManager.GetQuest(runName);
-                var bits = 0;
-
-                // The first room starts a new run. A credit for a later room joins the run only while that run is still
-                // inside its window, so credits left over from an older run never combine with this one.
+                // A run starts at the first room's exit and lasts the run window. Taking the first exit again inside the
+                // window (back in after a death) keeps the run, so walking back through the open portals loses nothing.
+                // But when this first-room exit belongs to a different arena run than the player's (a new group cleared the
+                // first room again, or another arena), start over, so an old run's credits and helper tier stay out.
                 if (room == dungeon.FirstRoom)
                 {
-                    p.QuestManager.Erase(RunQuest);
-                    p.QuestManager.Stamp(RunQuest);
+                    var here = new RunArena(lb, variation, arenaStart?.Time ?? 0, now);
+                    lock (tallyLock)
+                    {
+                        foreach (var k in runArenas.Where(kv => now - kv.Value.Seen > RunWindowSeconds).Select(kv => kv.Key).ToList())
+                            runArenas.Remove(k);
+                        if (inRun && runArenas.TryGetValue(player.Guid.Full, out var mine)
+                            && (mine.Landblock != here.Landblock || mine.Variation != here.Variation || mine.Start != here.Start))
+                            inRun = false;
+                        runArenas[player.Guid.Full] = here;
+                    }
                 }
-                else if (run != null && now - run.LastTimeCompleted <= RunWindowSeconds)
-                    bits = p.QuestManager.GetCurrentSolves(TieredDungeonRegistry.RoomCreditQuest);
+
+                var bits = 0;
+                if (inRun)
+                    bits = quests.GetCurrentSolves(TieredDungeonRegistry.RoomCreditQuest);
+                else if (room == dungeon.FirstRoom)
+                {
+                    quests.Erase(RunQuest);
+                    quests.Stamp(RunQuest);
+                }
+                else
+                    return;   // no run (an old run ran out): the first room's exit starts one
+
+                // the highest tier of this player, of the run so far, and of everyone who fought in the room during this
+                // arena's current run (a clear from before the latest first-room clear was another party's)
+                var playerTier = TieredDungeonRegistry.PlayerTier(player);
+                var top = playerTier;
+                if (inRun)
+                    top = Math.Max(top, quests.GetCurrentSolves(TieredDungeonRegistry.TopTierQuest));
+                if (roomClear != null && now - roomClear.Time <= RunWindowSeconds && arenaStart != null && roomClear.Time >= arenaStart.Time)
+                    top = Math.Max(top, roomClear.TopTier);
 
                 bits |= 1 << (room - 1);
-                p.QuestManager.SetQuestCompletions(TieredDungeonRegistry.RoomCreditQuest, bits);
-                p.QuestManager.SetQuestCompletions(TieredDungeonRegistry.TopTierQuest, top);
-                KeepBestClaim(p, dungeon, TieredDungeonRegistry.FurthestRoom(bits, dungeon.FirstRoom, dungeon.RoomCount), top);
-            }
+                quests.SetQuestCompletions(TieredDungeonRegistry.RoomCreditQuest, bits);
+                quests.SetQuestCompletions(TieredDungeonRegistry.TopTierQuest, top);
+                var furthest = TieredDungeonRegistry.FurthestRoom(bits, dungeon.FirstRoom, dungeon.RoomCount);
+                KeepBestClaim(player, dungeon, furthest, top);
 
-            // balance data: one line per cleared room
-            var credited = present.Count == 0 ? "nobody" : string.Join(", ", present.Select(p => $"{p.Name} (T{TieredDungeonRegistry.PlayerTier(p)})"));
-            log.Info($"[TIERED] {dungeon.Name} T{TieredDungeonRegistry.ScopeTier} room {room} cleared in 0x{source.Location.LandblockId.Landblock:X4}: {tally?.Kills ?? 0} monsters, credited {credited}, top tier {top}");
+                log.Info($"[TIERED] {dungeon.Name} T{TieredDungeonRegistry.ScopeTier} room {room} exit: {player.Name} (T{playerTier}) credited, furthest room {furthest}, top tier {top}");
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[TIERED] OnExitPortal: {ex}");
+            }
         }
 
         /// <summary>
