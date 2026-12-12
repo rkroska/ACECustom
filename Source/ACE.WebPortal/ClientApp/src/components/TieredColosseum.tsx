@@ -25,6 +25,7 @@ const TIERS = 'tiered_dungeon_tiers'
 const DAMAGE = 'tiered_dungeon_damage_mult'
 const DAMAGE_RAMP = 'tiered_dungeon_room_damage_ramp'
 const HEALTH_RAMP = 'tiered_dungeon_room_health_ramp'
+const RETAIL_RESISTS = 'tiered_dungeon_retail_resists'
 const SHARE = 'tiered_dungeon_min_room_tag_share'
 const REWARD = 'tiered_dungeon_reward_wcid'
 const PAY_TABLE = 'tiered_dungeon_pay_table'
@@ -243,6 +244,7 @@ export default function TieredColosseum() {
   const damage = Number(value(DAMAGE))
   const damageRamp = Number(value(DAMAGE_RAMP))
   const healthRamp = Number(value(HEALTH_RAMP))
+  const retailResists = value(RETAIL_RESISTS) === 'true'
 
   const reward = value(REWARD)
   const rewardChoice = reward === QB_STIPEND || reward === PRESTIGE_COINS ? reward : 'other'
@@ -349,6 +351,15 @@ export default function TieredColosseum() {
             {...rowState(HEALTH_RAMP)}
           >
             {number(HEALTH_RAMP, 'Health growth')}
+          </Row>
+          <Row
+            title="Monsters keep their retail resists"
+            help="On: each arena monster resists and is weak to damage types as in the original Colosseum. Off: the zone's flat T11+ resists apply, so every damage type does the same. Applies at once."
+            {...rowState(RETAIL_RESISTS, fallback(RETAIL_RESISTS) === 'true' ? 'On' : 'Off')}
+          >
+            <button type="button" aria-pressed={retailResists} disabled={locked} className={chip(retailResists)} onClick={() => set(RETAIL_RESISTS, String(!retailResists))}>
+              {retailResists ? 'On' : 'Off'}
+            </button>
           </Row>
         </Group>
 

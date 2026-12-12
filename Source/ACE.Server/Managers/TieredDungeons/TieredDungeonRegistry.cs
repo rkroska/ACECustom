@@ -618,6 +618,11 @@ namespace ACE.Server.Managers.TieredDungeons
             return room;
         }
 
+        /// <summary>True when this monster fights in a tier copy's arena room and tiered_dungeon_retail_resists is on: it then
+        /// keeps its weenie's own resists and armor-vs-type instead of the zone's (owner 2026-12-12, retail Colosseum).</summary>
+        public static bool UsesRetailResists(Creature creature)
+            => ServerConfig.tiered_dungeon_retail_resists.Value && RoomOf(creature) > 0;
+
         /// <summary>The health multiplier for this monster's room (tiered_dungeon_room_health_ramp), x1 outside a tier copy.</summary>
         public static double RoomHealthMult(Creature creature) => RoomMult(creature, ServerConfig.tiered_dungeon_room_health_ramp.Value);
 

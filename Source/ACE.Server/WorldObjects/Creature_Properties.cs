@@ -255,9 +255,12 @@ namespace ACE.Server.WorldObjects
 
         /// <summary>Zone Control: a governed monster's zone profile can REPLACE a creature-level multiplier
         /// (resists / armor-vs-type). Returns the fallback when unprofiled — players and exempt mobs always
-        /// resolve null, so this is a no-op for them.</summary>
+        /// resolve null, so this is a no-op for them. Tiered Colosseum arena monsters keep their own retail
+        /// values while tiered_dungeon_retail_resists is on.</summary>
         private double ZoneStatOr(string statKey, double fallback)
         {
+            if (ACE.Server.Managers.TieredDungeons.TieredDungeonRegistry.UsesRetailResists(this))
+                return fallback;
             var zp = ACE.Server.Managers.ZoneControl.ZoneControlManager.ResolveForCreature(this as Creature);
             return zp != null && zp.Has(statKey) ? zp.Get(statKey) : fallback;
         }
