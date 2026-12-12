@@ -123,6 +123,14 @@ export default function BagSandbox({ tier: tierProp }: { tier?: number }) {
     setSteps([]); setPicked(null); setNotice(null); setBusy(false)
   }, [tierProp])
 
+  // Escape closes the bag popup
+  useEffect(() => {
+    if (picked == null) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setPicked(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [picked])
+
   const loadMine = async () => {
     setMineError(null)
     try { setMine(await call<MineList>('/api/t11-guide/bags/mine')) }
@@ -332,7 +340,7 @@ export default function BagSandbox({ tier: tierProp }: { tier?: number }) {
             className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-violet-500/50 bg-neutral-950 p-4 space-y-3 text-[13px]">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2 font-black text-white text-[15px]"><Icon src={pickedBag.icon} size={40} />{pickedBag.name}</div>
-              <button type="button" onClick={() => setPicked(null)} aria-label="Close" className="p-1 rounded-lg text-neutral-400 hover:text-white"><X className="w-5 h-5" /></button>
+              <button type="button" autoFocus onClick={() => setPicked(null)} aria-label="Close" className="p-1 rounded-lg text-neutral-400 hover:text-white"><X className="w-5 h-5" /></button>
             </div>
             {pickedBag.what && <p className="text-neutral-300">{pickedBag.what}</p>}
             {isVengeance && (
