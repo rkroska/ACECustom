@@ -381,6 +381,7 @@ export default function BagSandbox({ tier: tierProp }: { tier?: number }) {
                 {pickedCheck.prompt}
               </div>
             ) : null}
+            {error && <ErrorLine text={error} />}
             {notice && notice.bag === pickedBag.name && (
               <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-200">{notice.refusal}</div>
             )}

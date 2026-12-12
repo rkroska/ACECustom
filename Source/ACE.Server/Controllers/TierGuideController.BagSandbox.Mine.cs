@@ -29,23 +29,25 @@ namespace ACE.Server.Controllers
     {
         private const int SandboxMineMaxItems = 300;
         private static readonly TimeSpan SandboxMineCooldown = TimeSpan.FromSeconds(2);
-        private static readonly ConcurrentDictionary<uint, DateTime> sandboxMineLastRun = new();
+        // the list and the copy have their own cooldowns: a copy right after the list loads must not be refused
+        private static readonly ConcurrentDictionary<uint, DateTime> sandboxMineListRun = new();
+        private static readonly ConcurrentDictionary<uint, DateTime> sandboxMineCopyRun = new();
 
         private sealed record MineItem(uint CharacterGuid, string CharacterName, uint Guid, string Name, string Icon, int Tier, string Where);
 
         /// <summary>One list or copy per account per cooldown window: each offline character is a database load.</summary>
-        private static bool SandboxMineAdmit(uint accountId)
+        private static bool SandboxMineAdmit(uint accountId, ConcurrentDictionary<uint, DateTime> lastRun)
         {
             while (true)
             {
                 var now = DateTime.UtcNow;
-                if (sandboxMineLastRun.TryAdd(accountId, now))
+                if (lastRun.TryAdd(accountId, now))
                     return true;
-                if (!sandboxMineLastRun.TryGetValue(accountId, out var last))
+                if (!lastRun.TryGetValue(accountId, out var last))
                     continue;
                 if (now - last < SandboxMineCooldown)
                     return false;
-                if (sandboxMineLastRun.TryUpdate(accountId, now, last))
+                if (lastRun.TryUpdate(accountId, now, last))
                     return true;
             }
         }
@@ -59,7 +61,7 @@ namespace ACE.Server.Controllers
         {
             var accountId = CurrentAccountId;
             if (accountId == null) return Unauthorized();
-            if (!SandboxMineAdmit(accountId.Value))
+            if (!SandboxMineAdmit(accountId.Value, sandboxMineListRun))
                 return StatusCode(429, new { error = "Wait a moment before reloading your items." });
 
             try
@@ -145,7 +147,7 @@ namespace ACE.Server.Controllers
             if (accountId == null) return Unauthorized();
             if (req == null || req.Character == 0 || req.Item == 0)
                 return BadRequest(new { error = "Pick one of your items." });
-            if (!SandboxMineAdmit(accountId.Value))
+            if (!SandboxMineAdmit(accountId.Value, sandboxMineCopyRun))
                 return StatusCode(429, new { error = "Wait a moment before copying another item." });
             if (!SandboxSpend(items: 1, uses: 0))
                 return StatusCode(429, new { error = "That's a lot of items in a minute. Wait a moment and try again." });
