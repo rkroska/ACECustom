@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Dices, Info, Lock, RefreshCw, RotateCcw, Skull, Undo2 } from 'lucide-react'
+import { AlertTriangle, Dices, Info, Lock, RefreshCw, RotateCcw, Skull, Undo2, X } from 'lucide-react'
 
 // "Try it": the Salvage Bag sandbox. The server rolls a real T11+ item and runs the game's own bag code on it
 // (/api/t11-guide/bags, TierGuideController.BagSandbox.cs), so every check, roll and message here is what the game does.
@@ -105,6 +105,7 @@ export default function BagSandbox({ tier: tierProp }: { tier?: number }) {
   const [species, setSpecies] = useState<number | null>(null)
   const [notice, setNotice] = useState<{ bag: string; refusal: string } | null>(null)
   const [info, setInfo] = useState(false)
+  const [picker, setPicker] = useState<'mine' | 'roll' | null>(null)
 
   useEffect(() => {
     call<Options>('/api/t11-guide/bags').then(setOptions).catch(e => setError(e instanceof Error ? e.message : String(e)))
@@ -190,8 +191,39 @@ export default function BagSandbox({ tier: tierProp }: { tier?: number }) {
   const pickedCheck = item?.bags.find(b => b.wcid === picked) ?? null
   const isVengeance = !!pickedBag?.species   // a Bag of Vengeance: it needs the monster type it remembers
 
+  const before = steps.length > 1 ? steps[steps.length - 2].item : null
+  const last = steps.length > 1 ? steps[steps.length - 1] : null
+  const cmp = before && item ? diff(before, item) : null
+  const afterIds = item ? new Set(item.properties.map(p => `${p.key ?? p.text}`)) : new Set<string>()
+  const gone = new Set((before?.properties ?? []).map(p => `${p.key ?? p.text}`).filter(k => !afterIds.has(k)))
+  const was = new Map((before?.properties ?? []).map(p => [`${p.key ?? p.text}`, p.text]))
+  const none = { added: new Set<string>(), changed: new Set<string>(), removed: [] as Prop[] }
+  const chooser = !page ? 'roll' : picker ?? (item ? null : (mine && mine.items.length > 0 ? 'mine' : 'roll'))
+
+  const rollControls = (
+    <div className="flex flex-wrap items-center gap-2">
+      {page && (
+        <select value={tier} onChange={e => setRollTier(Number(e.target.value))} aria-label="Tier of the sample item"
+          className="bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1.5 text-[13px] font-bold text-neutral-200">
+          {options.tiers.map(t => <option key={t.tier} value={t.tier}>T{t.tier}</option>)}
+        </select>
+      )}
+      {options.kinds.map(k => (
+        <button key={k.kind} type="button" onClick={() => setKind(k.kind)}
+          className={`px-3 py-1.5 rounded-lg text-[13px] font-bold border transition-colors ${kind === k.kind
+            ? 'bg-violet-500/20 border-violet-500/50 text-white' : 'border-neutral-800 text-neutral-400 hover:text-neutral-200'}`}>
+          {k.label}
+        </button>
+      ))}
+      <button type="button" onClick={() => { setPicker(null); void roll() }} disabled={busy}
+        className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-black bg-amber-500/20 border border-amber-500/50 text-amber-200 hover:bg-amber-500/30 disabled:opacity-50">
+        <Dices className="w-4 h-4" /> {item ? 'New item' : 'Get an item'}
+      </button>
+    </div>
+  )
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div className="flex items-start justify-between gap-3">
         <p className="text-[14px] text-neutral-300">Pick an item, pick a bag, see what it does. Nothing here touches your characters.</p>
         <button type="button" onClick={() => setInfo(v => !v)} aria-expanded={info} aria-label="How this works"
@@ -208,113 +240,133 @@ export default function BagSandbox({ tier: tierProp }: { tier?: number }) {
         </div>
       )}
 
-      {page && (
-        <MinePicker mine={mine} error={mineError} filter={mineFilter} setFilter={setMineFilter} busy={busy}
-          onPick={pickMine} onReload={loadMine} />
-      )}
-
-      {page && <div className="text-[12px] font-bold uppercase tracking-wider text-neutral-500">{mine && mine.items.length > 0 ? 'Or roll a sample item' : 'Roll a sample item'}</div>}
-      <div className="flex flex-wrap items-center gap-2">
-        {page && (
-          <select value={tier} onChange={e => setRollTier(Number(e.target.value))} aria-label="Tier of the sample item"
-            className="bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1.5 text-[13px] font-bold text-neutral-200">
-            {options.tiers.map(t => <option key={t.tier} value={t.tier}>T{t.tier}</option>)}
-          </select>
-        )}
-        {options.kinds.map(k => (
-          <button key={k.kind} type="button" onClick={() => setKind(k.kind)}
-            className={`px-3 py-1.5 rounded-lg text-[13px] font-bold border transition-colors ${kind === k.kind
-              ? 'bg-violet-500/20 border-violet-500/50 text-white' : 'border-neutral-800 text-neutral-400 hover:text-neutral-200'}`}>
-            {k.label}
-          </button>
-        ))}
-        <button type="button" onClick={roll} disabled={busy}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-black bg-amber-500/20 border border-amber-500/50 text-amber-200 hover:bg-amber-500/30 disabled:opacity-50">
-          <Dices className="w-4 h-4" /> {item ? 'New item' : 'Get an item'}
-        </button>
-      </div>
-
       {error && <ErrorLine text={error} />}
 
-      {item && changes && (
-        <div className="grid gap-4 lg:grid-cols-2">
-          <div className="space-y-3">
-            <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">1. The item</h3>
-            <ItemCard item={item} changes={changes} />
-            <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={busy || steps.length < 2} onClick={() => goBack(steps.length - 1)}
+      {/* 1. ITEM */}
+      <section className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">1. Item</h3>
+          {page && (
+            <div className="flex gap-1.5">
+              {(['mine', 'roll'] as const).map(k => (
+                <button key={k} type="button" aria-pressed={chooser === k} onClick={() => setPicker(chooser === k ? null : k)}
+                  className={`px-3 py-1 rounded-lg text-[12px] font-bold border ${chooser === k ? 'bg-violet-500/20 border-violet-500/50 text-white' : 'border-neutral-700 text-neutral-400 hover:text-neutral-200'}`}>
+                  {k === 'mine' ? 'My items' : 'Roll a sample'}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        {chooser === 'mine' && (
+          <MinePicker mine={mine} error={mineError} filter={mineFilter} setFilter={setMineFilter} busy={busy}
+            onPick={m => { setPicker(null); void pickMine(m) }} onReload={loadMine} />
+        )}
+        {chooser === 'roll' && rollControls}
+        {item && changes
+          ? <ItemCard item={item} changes={none} />
+          : !chooser && <p className="text-[13px] text-neutral-500">Choose an item to start.</p>}
+      </section>
+
+      {/* 2. BAGS */}
+      {item && (
+        <section className="space-y-2">
+          <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">2. Bag</h3>
+          <div className="flex flex-wrap gap-2">
+            {tierBags.map(b => {
+              const blocked = !!item.bags.find(c => c.wcid === b.wcid)?.refusal
+              return (
+                <button key={b.wcid} type="button" title={blocked ? `${b.name} (won't work on this item)` : b.name}
+                  onClick={() => { setPicked(b.wcid); setNotice(null) }}
+                  className={`w-[84px] flex flex-col items-center gap-1 px-1.5 py-2 rounded-xl border text-center transition-colors border-neutral-800 bg-neutral-950/40 hover:border-violet-500/60 ${blocked ? 'opacity-45' : ''}`}>
+                  <Icon src={b.icon} size={40} />
+                  <span className="text-[11px] leading-tight font-bold text-neutral-200 line-clamp-2">{b.name.replace(/^Bag of /, '')}</span>
+                </button>
+              )
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* 3. RESULT */}
+      {item && last && before && cmp && (
+        <section className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">3. Result</h3>
+            <div className="flex gap-2">
+              <button type="button" disabled={busy} onClick={() => goBack(steps.length - 1)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-bold border border-neutral-700 text-neutral-300 hover:text-white disabled:opacity-40">
                 <Undo2 className="w-4 h-4" /> Undo
               </button>
-              <button type="button" disabled={busy || steps.length < 2} onClick={() => goBack(1)}
+              <button type="button" disabled={busy} onClick={() => goBack(1)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-bold border border-neutral-700 text-neutral-300 hover:text-white disabled:opacity-40">
                 <RotateCcw className="w-4 h-4" /> Start over
               </button>
             </div>
-            <Result steps={steps} />
           </div>
-
-          <div className="space-y-3">
-            <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">2. Add a bag</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {tierBags.map(b => {
-                const check = item.bags.find(c => c.wcid === b.wcid)
-                const blocked = !!check?.refusal
-                return (
-                  <button key={b.wcid} type="button" onClick={() => { setPicked(b.wcid); setNotice(null) }}
-                    className={`text-left px-3 py-2 rounded-xl border transition-colors ${picked === b.wcid
-                      ? 'border-violet-500/70 bg-violet-500/15' : 'border-neutral-800 bg-neutral-950/40 hover:border-neutral-600'} ${blocked ? 'opacity-55' : ''}`}>
-                    <div className="flex items-center gap-2">
-                      <Icon src={b.icon} size={32} />
-                      <div className="min-w-0">
-                        <div className="text-[13px] font-bold text-white">{b.name}</div>
-                        <div className="text-[11px] text-neutral-500">{blocked ? "Won't work on this item" : 'Can be used'}</div>
-                      </div>
-                    </div>
-                  </button>
-                )
-              })}
+          <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[13px] text-neutral-100">{last.result ?? last.bag}</div>
+          <div className="grid gap-3 md:grid-cols-2">
+            <div className="space-y-1">
+              <div className="text-[11px] font-black uppercase tracking-wider text-neutral-500">Before</div>
+              <ItemCard item={before} changes={{ added: new Set(), changed: cmp.changed, removed: [] }} gone={gone} />
             </div>
+            <div className="space-y-1">
+              <div className="text-[11px] font-black uppercase tracking-wider text-emerald-300">After</div>
+              <ItemCard item={item} changes={{ added: cmp.added, changed: cmp.changed, removed: [] }} was={was} />
+            </div>
+          </div>
+          {steps.length > 2 && (
+            <details className="text-[12px] text-neutral-400">
+              <summary className="cursor-pointer">All uses so far ({steps.length - 1})</summary>
+              <ol className="mt-1 space-y-1">
+                {steps.slice(1).map((s, i) => <li key={i}><b>{i + 1}.</b> {s.result ?? s.bag}</li>)}
+              </ol>
+            </details>
+          )}
+        </section>
+      )}
 
-            {pickedBag && (
-              <div className="rounded-xl border border-violet-500/40 bg-neutral-950/60 p-3 space-y-2 text-[13px]">
-                <div className="flex items-center gap-2 font-black text-white"><Icon src={pickedBag.icon} size={32} />{pickedBag.name}</div>
-                {pickedBag.what && <p className="text-neutral-300">{pickedBag.what}</p>}
-                {isVengeance && (
-                  <label className="block text-neutral-400">
-                    The monster type that dropped it:{' '}
-                    <select value={species ?? ''} disabled={busy} onChange={e => { setSpecies(e.target.value ? Number(e.target.value) : null); setNotice(null) }}
-                      className="mt-1 w-full sm:w-auto bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1 text-neutral-200">
-                      <option value="">Choose one</option>
-                      {options.species.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                    </select>
-                  </label>
-                )}
-                {pickedCheck?.refusal ? (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-200">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-rose-300/80">In game you'd see</div>
-                    {pickedCheck.refusal}
-                    <div className="mt-1 text-[12px] text-rose-200/70">The bag is not used up when it refuses.</div>
-                  </div>
-                ) : pickedCheck?.prompt && !isVengeance ? (
-                  <div className="rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-neutral-200 whitespace-pre-line">
-                    <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">The game asks</div>
-                    {pickedCheck.prompt}
-                  </div>
-                ) : null}
-                {notice && notice.bag === pickedBag.name && (
-                  <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-200">{notice.refusal}</div>
-                )}
-                <button type="button" disabled={busy || !!pickedCheck?.refusal || (isVengeance && species == null)} onClick={() => use(pickedBag.wcid)}
-                  className="w-full sm:w-auto px-4 py-2 rounded-lg font-black bg-violet-500/30 border border-violet-500/60 text-white hover:bg-violet-500/40 disabled:opacity-40">
-                  {busy ? 'Using...' : isVengeance && species == null ? 'Choose a monster type first' : 'Use the bag'}
-                </button>
-              </div>
+      {/* bag detail popup */}
+      {item && pickedBag && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70" onClick={() => setPicked(null)} role="presentation">
+          <div role="dialog" aria-modal="true" aria-label={pickedBag.name} onClick={e => e.stopPropagation()}
+            className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-violet-500/50 bg-neutral-950 p-4 space-y-3 text-[13px]">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2 font-black text-white text-[15px]"><Icon src={pickedBag.icon} size={40} />{pickedBag.name}</div>
+              <button type="button" onClick={() => setPicked(null)} aria-label="Close" className="p-1 rounded-lg text-neutral-400 hover:text-white"><X className="w-5 h-5" /></button>
+            </div>
+            {pickedBag.what && <p className="text-neutral-300">{pickedBag.what}</p>}
+            {isVengeance && (
+              <label className="block text-neutral-400">
+                The monster type that dropped it:{' '}
+                <select value={species ?? ''} disabled={busy} onChange={e => { setSpecies(e.target.value ? Number(e.target.value) : null); setNotice(null) }}
+                  className="mt-1 w-full bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1 text-neutral-200">
+                  <option value="">Choose one</option>
+                  {options.species.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                </select>
+              </label>
             )}
+            {pickedCheck?.refusal ? (
+              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-200">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-rose-300/80">In game you'd see</div>
+                {pickedCheck.refusal}
+                <div className="mt-1 text-[12px] text-rose-200/70">The bag is not used up when it refuses.</div>
+              </div>
+            ) : pickedCheck?.prompt && !isVengeance ? (
+              <div className="rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-neutral-200 whitespace-pre-line">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-neutral-500">The game asks</div>
+                {pickedCheck.prompt}
+              </div>
+            ) : null}
+            {notice && notice.bag === pickedBag.name && (
+              <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-rose-200">{notice.refusal}</div>
+            )}
+            <button type="button" disabled={busy || !!pickedCheck?.refusal || (isVengeance && species == null)} onClick={() => use(pickedBag.wcid)}
+              className="w-full px-4 py-2.5 rounded-lg font-black bg-violet-500/30 border border-violet-500/60 text-white hover:bg-violet-500/40 disabled:opacity-40">
+              {busy ? 'Using...' : isVengeance && species == null ? 'Choose a monster type first' : 'Use this bag'}
+            </button>
           </div>
         </div>
       )}
-
     </div>
   )
 }
@@ -369,7 +421,8 @@ function ErrorLine({ text }: { text: string }) {
   )
 }
 
-function ItemCard({ item, changes }: { item: Item; changes: ReturnType<typeof diff> }) {
+/** `gone`: lines the next state no longer has (Before side). `was`: each line's earlier text, shown under a changed line (After side). */
+function ItemCard({ item, changes, gone, was }: { item: Item; changes: ReturnType<typeof diff>; gone?: Set<string>; was?: Map<string, string> }) {
   const id = (p: Prop) => `${p.key ?? p.text}`
   const full = item.cap != null && item.count >= item.cap
   return (
@@ -390,7 +443,7 @@ function ItemCard({ item, changes }: { item: Item; changes: ReturnType<typeof di
       <ul className="space-y-1">
         {item.properties.map(p => {
           const k = id(p)
-          const mark = changes.added.has(k) ? 'ring-1 ring-emerald-500/60 bg-emerald-500/10' : changes.changed.has(k) ? 'ring-1 ring-amber-500/60 bg-amber-500/10' : ''
+          const mark = gone?.has(k) ? 'ring-1 ring-rose-500/60 bg-rose-500/10' : changes.added.has(k) ? 'ring-1 ring-emerald-500/60 bg-emerald-500/10' : changes.changed.has(k) ? 'ring-1 ring-amber-500/60 bg-amber-500/10' : ''
           return (
             <li key={k} className={`flex items-start gap-2 rounded-lg px-2 py-1 ${mark}`}>
               <RoleBadge role={p.role} />
@@ -400,7 +453,9 @@ function ItemCard({ item, changes }: { item: Item; changes: ReturnType<typeof di
                   {p.text}
                   {changes.added.has(k) && <span className="ml-1.5 text-[11px] font-bold text-emerald-300">new</span>}
                   {changes.changed.has(k) && <span className="ml-1.5 text-[11px] font-bold text-amber-300">changed</span>}
+                  {gone?.has(k) && <span className="ml-1.5 text-[11px] font-bold text-rose-300">removed</span>}
                 </div>
+                {was && changes.changed.has(k) && was.get(k) && <div className="text-[11px] text-neutral-500 line-through break-words">{was.get(k)}</div>}
                 {p.grade != null && <GradeBar grade={p.grade} valueOver={p.overMax} />}
               </div>
             </li>
@@ -436,27 +491,6 @@ function GradeBar({ grade, valueOver }: { grade: number; valueOver: boolean }) {
         <div className={`h-full ${over ? 'bg-fuchsia-400' : 'bg-sky-400/80'}`} style={{ width: `${w}%` }} />
       </div>
       <span className={`text-[10px] ${over ? 'text-fuchsia-300 font-bold' : 'text-neutral-500'}`}>{over ? 'over max' : held ? 'at its limit' : grade >= 667 ? 'high roll' : grade >= 334 ? 'mid roll' : 'low roll'}</span>
-    </div>
-  )
-}
-
-/** The last result up front, earlier uses small beneath it. */
-function Result({ steps }: { steps: Step[] }) {
-  if (steps.length < 2) return <p className="text-[12px] text-neutral-500">Pick a bag to see the result here.</p>
-  const used = steps.slice(1)
-  const last = used[used.length - 1]
-  return (
-    <div className="space-y-1.5">
-      <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">3. Result</h3>
-      <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[13px] text-neutral-100">{last.result ?? last.bag}</div>
-      {used.length > 1 && (
-        <details className="text-[12px] text-neutral-400">
-          <summary className="cursor-pointer">Earlier uses ({used.length - 1})</summary>
-          <ol className="mt-1 space-y-1">
-            {used.slice(0, -1).map((s, i) => <li key={i}><b>{i + 1}.</b> {s.result ?? s.bag}</li>)}
-          </ol>
-        </details>
-      )}
     </div>
   )
 }
