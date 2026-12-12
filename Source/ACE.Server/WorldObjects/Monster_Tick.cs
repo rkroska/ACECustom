@@ -403,6 +403,7 @@ namespace ACE.Server.WorldObjects
                     if (AttackReady())
                     {
                         combatPetAction = "MissileAttack";
+                        circleWatchStart = 0;   // a bow attack is not idle time: back to melee, the circling watch starts again
                         Attack();
                     }
                     else

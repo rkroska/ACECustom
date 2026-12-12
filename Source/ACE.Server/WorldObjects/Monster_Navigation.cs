@@ -649,13 +649,22 @@ namespace ACE.Server.WorldObjects
         /// <summary>When the monster came within CircleWatchRange without attacking since (0 = not watching).</summary>
         private double circleWatchStart;
         private double circleNextLog;
+
+        /// <summary>The target the watch is timing, and when the watch last ran: a new target, or a gap (the fight ended, or
+        /// the monster spent the time on missile or magic attacks), starts the watch again. circleNextLog is kept.</summary>
+        private uint circleWatchTarget;
+        private double circleWatchSeen;
+
+        /// <summary>A gap between two watch calls longer than this starts the watch again (monster ticks are 0.3 s apart).</summary>
+        private const double CircleWatchGapSeconds = 3.0;
         private int circleRunOrders, circleHalts;
 
         /// <summary>
         /// Logs a melee monster that stays within CircleWatchRange of its target for CircleWatchSeconds without attacking
         /// (monster_circling_log): one line, at most once a minute per monster, with the movement state needed to tell
-        /// circling, a stuck decision and a client / server position mismatch apart. An attack or the target moving off
-        /// starts the watch again. Logging only: it changes nothing about the monster. Called from Monster_Tick.
+        /// circling, a stuck decision and a client / server position mismatch apart. An attack (melee or missile), the
+        /// target moving off, a new target or a gap in the watch (the fight ended) starts the watch again. Logging only: it
+        /// changes nothing about the monster. Called from Monster_Tick.
         /// </summary>
         private void WatchForCircling(float targetDist)
         {
@@ -666,6 +675,12 @@ namespace ACE.Server.WorldObjects
             }
 
             var now = Timers.RunningTime;
+            var target = AttackTarget?.Guid.Full ?? 0;
+            if (target != circleWatchTarget || now - circleWatchSeen > CircleWatchGapSeconds)
+                circleWatchStart = 0;
+            circleWatchTarget = target;
+            circleWatchSeen = now;
+
             if (circleWatchStart == 0)
             {
                 circleWatchStart = now;
