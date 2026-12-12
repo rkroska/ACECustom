@@ -203,6 +203,12 @@ namespace ACE.Server.Managers.TieredDungeons
         private sealed record ClearedRoom(double Time, int TopTier);
         private static readonly Dictionary<(ushort Landblock, int Variation, int Room), ClearedRoom> cleared = new();
 
+        // The arena run each player's run belongs to: the arena and the time of the first-room clear they went through.
+        // Taking a first-room exit of a different arena run starts the player over. Held in memory only: after a restart
+        // nothing is known, and the player's run carries on (the cleared rooms are forgotten too).
+        private sealed record RunArena(ushort Landblock, int Variation, double Start, double Seen);
+        private static readonly Dictionary<uint, RunArena> runArenas = new();
+
         /// <summary>
         /// Called for every LocalSignal an object sends. Does nothing unless the sender is inside a tier copy and the
         /// signal is that dungeon's room-cleared signal. Credits nobody (the exit portal does, see OnExitPortal): it closes
@@ -287,10 +293,21 @@ namespace ACE.Server.Managers.TieredDungeons
 
                 // A run starts at the first room's exit and lasts the run window. Taking the first exit again inside the
                 // window (back in after a death) keeps the run, so walking back through the open portals loses nothing.
-                // But when the first room was cleared again after this player's run began, this exit belongs to a new
-                // arena run (a new group, or another arena): start over, so an old run's credits and helper tier stay out.
-                if (inRun && room == dungeon.FirstRoom && arenaStart != null && (uint)arenaStart.Time > run.LastTimeCompleted)
-                    inRun = false;
+                // But when this first-room exit belongs to a different arena run than the player's (a new group cleared the
+                // first room again, or another arena), start over, so an old run's credits and helper tier stay out.
+                if (room == dungeon.FirstRoom)
+                {
+                    var here = new RunArena(lb, variation, arenaStart?.Time ?? 0, now);
+                    lock (tallyLock)
+                    {
+                        foreach (var k in runArenas.Where(kv => now - kv.Value.Seen > RunWindowSeconds).Select(kv => kv.Key).ToList())
+                            runArenas.Remove(k);
+                        if (inRun && runArenas.TryGetValue(player.Guid.Full, out var mine)
+                            && (mine.Landblock != here.Landblock || mine.Variation != here.Variation || mine.Start != here.Start))
+                            inRun = false;
+                        runArenas[player.Guid.Full] = here;
+                    }
+                }
 
                 var bits = 0;
                 if (inRun)
