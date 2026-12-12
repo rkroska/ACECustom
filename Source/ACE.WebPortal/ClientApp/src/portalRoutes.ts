@@ -74,6 +74,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'dressing-room', path: '/dressing-room', label: 'Dressing Room', section: 'Player', icon: Shirt, menu: 'guides' },
   { key: 'recipes', path: '/recipes', label: 'Recipes', section: 'Player', icon: FlaskConical, menu: 'guides' },
   { key: 'active-bonuses', path: '/active-bonuses', label: 'Active Bonuses', section: 'Player', icon: Sparkles, menu: 'tools' },
+  { key: 'market', path: '/market', label: 'Market', section: 'Player', icon: Landmark, menu: 'tools' },
   { key: 'patch-notes', path: '/patch-notes', label: 'Patch Notes', section: 'Player', icon: FileText, menu: 'start' },
   { key: 'map', path: '/map', label: '3D Showroom', section: 'Player', icon: Globe, placeholder: false, menu: 'tools' },
   { key: 'pet-breeding', path: '/pet-breeding', label: 'Pet Breeding', section: 'Player', icon: Heart, menu: 'tools' },

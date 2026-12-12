@@ -55,6 +55,7 @@ import MenuLayout from './components/MenuLayout'
 
 import AuditLog from './components/AuditLog'
 import PyrealLedger from './components/PyrealLedger'
+import Market from './components/market/Market'
 import Economy from './components/Economy'
 import KillRates from './components/KillRates'
 import DiscordRoles from './components/DiscordRoles'
@@ -153,7 +154,7 @@ function App() {
             <div className="w-full h-full bg-neutral-950"><WorldViewer /></div>
           } />
           <Route path="/pet-breeding" element={<PetBreedingCalculator />} />
-          <Route path="/pets/:section?" element={<PetGuide />} />
+        <Route path="/pets/:section?" element={<PetGuide />} />
           <Route path="/tools" element={<PlayerTools />} />
           <Route path="/tools/:id" element={<PlayerToolView />} />
           <Route path="/dressing-room" element={<DressingRoomGuide />} />
@@ -194,6 +195,18 @@ function App() {
         <Route path="/patch-notes/:slug" element={<PatchNoteDetail />} />
 
 
+
+        <Route path="/market" element={
+          <ProtectedRoute pageKey="market">
+            <Market />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/market/listing/:id" element={
+          <ProtectedRoute pageKey="market">
+            <Market />
+          </ProtectedRoute>
+        } />
 
         <Route path="/dashboard" element={<Dashboard />} />
 

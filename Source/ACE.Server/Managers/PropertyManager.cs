@@ -1512,6 +1512,31 @@ namespace ACE.Server.Managers
 
         /// <summary>Pyreals charged when an @item-name request is made, refunded if it is denied.</summary>
         public static ConfigProperty<long> item_rename_fee { get; private set; } = new(12_500_000L, "Item rename: pyreals charged when an @item-name request is made (banked pyreals first, then pyreal coins in the pack), refunded to the bank if staff deny it. 12,500,000 = 50 MMD notes. 0 = free. Use /modifylong item_rename_fee.");
+
+        // -- Player market (2026-12-08) -------------------------------------------------------------
+        /// <summary>Master switch for the player market: listing, buying, deposits and claims. Off by default.</summary>
+        public static ConfigProperty<bool> market_enabled { get; private set; } = new(false, "Player market: if TRUE, players can list and buy with /market and on the portal, and deposit, withdraw and claim in game. FALSE stops new listings, buys and deposits; withdrawals and claims follow market_withdraw_enabled. Use /modifybool market_enabled.");
+
+        /// <summary>Lets money and items leave the market (withdraw, claim) while market_enabled is off, so a pause never traps anything.</summary>
+        public static ConfigProperty<bool> market_withdraw_enabled { get; private set; } = new(true, "Player market: if TRUE, players can withdraw from their market wallet and claim items even while market_enabled is FALSE. Set FALSE to pause withdrawals and claims only; for a full freeze set both switches FALSE (as @marketadmin freeze and the books check do). Use /modifybool market_withdraw_enabled.");
+
+        /// <summary>Sales tax as a fraction of the sale price, taken from the seller's proceeds in the sale's currency.</summary>
+        public static ConfigProperty<double> market_tax_rate { get; private set; } = new(0.0, "Player market: sales tax as a fraction of the price (0 = none, 0.01 = 1%), taken from the seller's proceeds in the sale's currency. Rounded down; at least 1 when the rate is above 0. Use /modifydouble market_tax_rate.");
+
+        /// <summary>The most active listings one account may have at once.</summary>
+        public static ConfigProperty<long> market_max_listings_per_account { get; private set; } = new(25, "Player market: the most items one account may have for sale at once. Use /modifylong market_max_listings_per_account.");
+
+        /// <summary>The most items one account may keep with the Market Broker (stashed, for sale or waiting to be collected).</summary>
+        public static ConfigProperty<long> market_max_stash_per_account { get; private set; } = new(100, "Player market: the most items one account may keep with the Market Broker (stashed, for sale or waiting to be collected). Use /modifylong market_max_stash_per_account.");
+
+        /// <summary>The lowest character level that may give items to the Market Broker (a hand-in rule).</summary>
+        public static ConfigProperty<long> market_min_level { get; private set; } = new(50, "Player market: the lowest character level that may give items to the Market Broker. It is a hand-in rule: items already with the broker can be listed at any level. Use /modifylong market_min_level.");
+
+        /// <summary>The longest a listing may run, in days.</summary>
+        public static ConfigProperty<long> market_max_listing_days { get; private set; } = new(14, "Player market: the longest a listing may run, in days. Use /modifylong market_max_listing_days.");
+
+        /// <summary>Seconds a brand-new buyout listing waits before anyone can buy it.</summary>
+        public static ConfigProperty<long> market_new_listing_delay_seconds { get; private set; } = new(60, "Player market: seconds after posting before a listing can be bought, so nobody can snipe a mispriced listing the instant it appears. Never more than half a listing's run. Use /modifylong market_new_listing_delay_seconds.");
     }
 
     public static class PropertyManager

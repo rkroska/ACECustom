@@ -40,6 +40,14 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
+            // Player market: "buying" from the broker takes your own item back (MarketService.ShopBuy), at no cost
+            if (vendor.GetProperty(PropertyBool.MarketBroker) == true)
+            {
+                ACE.Server.Market.MarketService.ShopBuy(this, vendor, items.Select(i => i.ObjectGuid));
+                SendUseDoneEvent();
+                return;
+            }
+
             // if this succeeds, it automatically calls player.FinalizeBuyTransaction()
             vendor.BuyItems_ValidateTransaction(items, this);
 
@@ -142,6 +150,14 @@ namespace ACE.Server.WorldObjects
             if (vendor == null)
             {
                 SendUseDoneEvent(WeenieError.NoObject);
+                return;
+            }
+
+            // Player market: the broker takes items handed to her (dragged onto her), never through the sell window
+            if (vendor.GetProperty(PropertyBool.MarketBroker) == true)
+            {
+                Session.Network.EnqueueSend(new GameMessageSystemChat($"{vendor.Name} tells you, \"I don't buy items. To sell something on the market, hand it to me: drag it onto me.\"", ChatMessageType.Tell));
+                SendUseDoneEvent();
                 return;
             }
 
