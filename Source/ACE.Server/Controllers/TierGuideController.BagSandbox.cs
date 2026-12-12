@@ -7,6 +7,8 @@ using System.Security.Cryptography;
 
 using ACE.Database;
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
+using ACE.Entity.Models;
 using ACE.Server.Entity;
 using ACE.Server.Factories;
 using ACE.Server.Managers;
@@ -79,7 +81,7 @@ namespace ACE.Server.Controllers
                 var bags = SandboxBagsAt(t);
                 if (bags.Count == 0 || ZoneControlManager.EvaluateTierDefault(t) == null)
                     continue;
-                tiers.Add(new { tier = t, bags = bags.Select(w => new { wcid = w, name = RoomAssignManager.ItemName(w), what = SandboxBagText(w, t), species = GearEssences.KindOf(w) == GearEssences.EssenceKind.Hunt }).ToList() });
+                tiers.Add(new { tier = t, bags = bags.Select(w => new { wcid = w, name = RoomAssignManager.ItemName(w), what = SandboxBagText(w, t), icon = SandboxBagIcon(w), species = GearEssences.KindOf(w) == GearEssences.EssenceKind.Hunt }).ToList() });
             }
             var species = Enum.GetValues<CreatureType>()
                 .Where(IsSandboxSpecies)
@@ -228,6 +230,25 @@ namespace ACE.Server.Controllers
             return set.ToList();
         }
 
+        /// <summary>The portal's icon endpoint composes underlay, overlay and effects the way the client does.</summary>
+        private static string SandboxIconUrl(uint? icon, uint? underlay, uint? overlay, int uiEffects)
+        {
+            if (!icon.HasValue || icon.Value == 0)
+                return null;
+            var query = new List<string>();
+            if (underlay.HasValue && underlay.Value != 0) query.Add($"underlay={underlay.Value}");
+            if (overlay.HasValue && overlay.Value != 0) query.Add($"overlay={overlay.Value}");
+            if (uiEffects != 0) query.Add($"uiEffects={uiEffects}");
+            return $"/api/icon/{icon.Value}" + (query.Count > 0 ? "?" + string.Join("&", query) : "");
+        }
+
+        private static string SandboxBagIcon(uint wcid)
+        {
+            var w = DatabaseManager.World.GetCachedWeenie(wcid);
+            return w == null ? null : SandboxIconUrl(w.GetProperty(PropertyDataId.Icon), w.GetProperty(PropertyDataId.IconUnderlay),
+                w.GetProperty(PropertyDataId.IconOverlay), w.GetProperty(PropertyInt.UiEffects) ?? 0);
+        }
+
         /// <summary>The guide's own one-line description of the bag, with its live numbers (the same text as the bag table).</summary>
         private static string SandboxBagText(uint wcid, int tier)
         {
@@ -253,6 +274,7 @@ namespace ACE.Server.Controllers
             {
                 token,
                 name = wo.Name,
+                icon = SandboxIconUrl(wo.IconId, wo.IconUnderlayId, wo.IconOverlayId, wo.UiEffects.HasValue ? (int)wo.UiEffects.Value : 0),
                 tier = facts.Tier,
                 weapon = facts.Weapon,
                 count = facts.Count,

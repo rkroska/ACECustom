@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Dices, Lock, RotateCcw, Skull, Undo2 } from 'lucide-react'
+import { AlertTriangle, Dices, Info, Lock, RotateCcw, Skull, Undo2 } from 'lucide-react'
 
 // "Try it": the Salvage Bag sandbox. The server rolls a real T11+ item and runs the game's own bag code on it
 // (/api/t11-guide/bags, TierGuideController.BagSandbox.cs), so every check, roll and message here is what the game does.
@@ -7,7 +7,7 @@ import { AlertTriangle, Dices, Lock, RotateCcw, Skull, Undo2 } from 'lucide-reac
 
 type Role = 'key' | 'filler' | 'bane' | 'fixed' | 'built-in'
 
-interface BagInfo { wcid: number; name: string; what: string; species: boolean }
+interface BagInfo { wcid: number; name: string; what: string; icon: string | null; species: boolean }
 interface Options {
   tiers: { tier: number; bags: BagInfo[] }[]
   kinds: { kind: string; label: string }[]
@@ -28,6 +28,7 @@ interface BagCheck { wcid: number; refusal: string | null; prompt: string | null
 interface Item {
   token: string
   name: string
+  icon: string | null
   tier: number
   weapon: boolean
   count: number
@@ -93,6 +94,7 @@ export default function BagSandbox({ tier }: { tier: number }) {
   const [picked, setPicked] = useState<number | null>(null)
   const [species, setSpecies] = useState<number | null>(null)
   const [notice, setNotice] = useState<{ bag: string; refusal: string } | null>(null)
+  const [info, setInfo] = useState(false)
 
   useEffect(() => {
     call<Options>('/api/t11-guide/bags').then(setOptions).catch(e => setError(e instanceof Error ? e.message : String(e)))
@@ -162,14 +164,20 @@ export default function BagSandbox({ tier }: { tier: number }) {
 
   return (
     <div className="space-y-4">
-      <p className="text-[14px] text-neutral-300 leading-relaxed">
-        Roll a T{tier} item and use bags on it, one at a time, to see what each one does. The item is made by the same code as a real drop
-        and every bag runs the game's own rules and rolls, so what happens here is what can happen in game. Nothing here touches your characters.
-      </p>
-      <p className="text-[13px] text-neutral-400 leading-relaxed">
-        Note: the item you roll here uses the tier's default drop settings. A zone with its own settings can roll a slightly different starting item. Monster-specific cards such as Slayer don't roll on the starting item here; a Bag of Vengeance can add one.
-        Bags don't care which zone an item came from; they only look at the item's tier and properties.
-      </p>
+      <div className="flex items-start justify-between gap-3">
+        <p className="text-[14px] text-neutral-300">Pick an item, pick a bag, see what it does. Nothing here touches your characters.</p>
+        <button type="button" onClick={() => setInfo(v => !v)} aria-expanded={info} aria-label="How this works"
+          className={`shrink-0 p-1.5 rounded-lg border ${info ? 'border-violet-500/60 text-violet-300' : 'border-neutral-700 text-neutral-400 hover:text-neutral-200'}`}>
+          <Info className="w-4 h-4" />
+        </button>
+      </div>
+      {info && (
+        <div className="rounded-xl border border-neutral-800 bg-neutral-950/40 p-3 space-y-2 text-[12px] text-neutral-400 leading-relaxed">
+          <p>The item is made by the same code as a real T{tier} drop, and every bag runs the game's own rules and rolls, so what happens here can happen in game.</p>
+          <p>The item uses the tier's default drop settings, so a zone with its own settings can roll a slightly different one. Monster cards such as Slayer don't roll here; a Bag of Vengeance can add one. Bags never look at the zone, only the item's tier and properties.</p>
+          <Legend />
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         {options.kinds.map(k => (
@@ -181,7 +189,7 @@ export default function BagSandbox({ tier }: { tier: number }) {
         ))}
         <button type="button" onClick={roll} disabled={busy}
           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[13px] font-black bg-amber-500/20 border border-amber-500/50 text-amber-200 hover:bg-amber-500/30 disabled:opacity-50">
-          <Dices className="w-4 h-4" /> {item ? 'New item' : 'Roll an item'}
+          <Dices className="w-4 h-4" /> {item ? 'New item' : 'Get an item'}
         </button>
       </div>
 
@@ -190,6 +198,7 @@ export default function BagSandbox({ tier }: { tier: number }) {
       {item && changes && (
         <div className="grid gap-4 lg:grid-cols-2">
           <div className="space-y-3">
+            <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">1. The item</h3>
             <ItemCard item={item} changes={changes} />
             <div className="flex flex-wrap gap-2">
               <button type="button" disabled={busy || steps.length < 2} onClick={() => goBack(steps.length - 1)}
@@ -201,11 +210,11 @@ export default function BagSandbox({ tier }: { tier: number }) {
                 <RotateCcw className="w-4 h-4" /> Start over
               </button>
             </div>
-            <History steps={steps} />
+            <Result steps={steps} />
           </div>
 
           <div className="space-y-3">
-            <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">Pick a bag</h3>
+            <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">2. Add a bag</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {tierBags.map(b => {
                 const check = item.bags.find(c => c.wcid === b.wcid)
@@ -214,8 +223,13 @@ export default function BagSandbox({ tier }: { tier: number }) {
                   <button key={b.wcid} type="button" onClick={() => { setPicked(b.wcid); setNotice(null) }}
                     className={`text-left px-3 py-2 rounded-xl border transition-colors ${picked === b.wcid
                       ? 'border-violet-500/70 bg-violet-500/15' : 'border-neutral-800 bg-neutral-950/40 hover:border-neutral-600'} ${blocked ? 'opacity-55' : ''}`}>
-                    <div className="text-[13px] font-bold text-white">{b.name}</div>
-                    <div className="text-[11px] text-neutral-500">{blocked ? "Won't work on this item" : 'Can be used'}</div>
+                    <div className="flex items-center gap-2">
+                      <Icon src={b.icon} size={32} />
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-bold text-white">{b.name}</div>
+                        <div className="text-[11px] text-neutral-500">{blocked ? "Won't work on this item" : 'Can be used'}</div>
+                      </div>
+                    </div>
                   </button>
                 )
               })}
@@ -223,7 +237,7 @@ export default function BagSandbox({ tier }: { tier: number }) {
 
             {pickedBag && (
               <div className="rounded-xl border border-violet-500/40 bg-neutral-950/60 p-3 space-y-2 text-[13px]">
-                <div className="font-black text-white">{pickedBag.name}</div>
+                <div className="flex items-center gap-2 font-black text-white"><Icon src={pickedBag.icon} size={32} />{pickedBag.name}</div>
                 {pickedBag.what && <p className="text-neutral-300">{pickedBag.what}</p>}
                 {isVengeance && (
                   <label className="block text-neutral-400">
@@ -260,7 +274,6 @@ export default function BagSandbox({ tier }: { tier: number }) {
         </div>
       )}
 
-      <Legend />
     </div>
   )
 }
@@ -279,7 +292,7 @@ function ItemCard({ item, changes }: { item: Item; changes: ReturnType<typeof di
   return (
     <div className={`rounded-xl border p-3 space-y-2 ${item.tainted ? 'border-rose-500/50 bg-rose-950/20' : 'border-neutral-700 bg-neutral-950/60'}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <div className="font-black text-white text-[15px]">{item.name}</div>
+        <div className="flex items-center gap-2 font-black text-white text-[15px]"><Icon src={item.icon} size={40} />{item.name}</div>
         <div className="text-[12px] text-neutral-400">T{item.tier}</div>
       </div>
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-neutral-400">
@@ -344,18 +357,32 @@ function GradeBar({ grade, valueOver }: { grade: number; valueOver: boolean }) {
   )
 }
 
-function History({ steps }: { steps: Step[] }) {
-  if (steps.length < 2) return <p className="text-[12px] text-neutral-500">Pick a bag to start. Each use is listed here.</p>
+/** The last result up front, earlier uses small beneath it. */
+function Result({ steps }: { steps: Step[] }) {
+  if (steps.length < 2) return <p className="text-[12px] text-neutral-500">Pick a bag to see the result here.</p>
+  const used = steps.slice(1)
+  const last = used[used.length - 1]
   return (
-    <ol className="space-y-1.5 text-[12px]">
-      {steps.slice(1).map((s, i) => (
-        <li key={i} className="rounded-lg border border-neutral-800 bg-neutral-950/40 px-3 py-1.5">
-          <span className="font-bold text-neutral-400">{i + 1}. </span>
-          <span className="text-neutral-200">{s.result ?? s.bag}</span>
-        </li>
-      ))}
-    </ol>
+    <div className="space-y-1.5">
+      <h3 className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">3. Result</h3>
+      <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-[13px] text-neutral-100">{last.result ?? last.bag}</div>
+      {used.length > 1 && (
+        <details className="text-[12px] text-neutral-400">
+          <summary className="cursor-pointer">Earlier uses ({used.length - 1})</summary>
+          <ol className="mt-1 space-y-1">
+            {used.slice(0, -1).map((s, i) => <li key={i}><b>{i + 1}.</b> {s.result ?? s.bag}</li>)}
+          </ol>
+        </details>
+      )}
+    </div>
   )
+}
+
+/** A game icon from the portal's icon endpoint; hidden if it fails to load. */
+function Icon({ src, size }: { src: string | null; size: number }) {
+  const [ok, setOk] = useState(true)
+  if (!src || !ok) return null
+  return <img src={src} alt="" width={size} height={size} className="shrink-0 rounded" style={{ width: size, height: size, imageRendering: 'pixelated' }} onError={() => setOk(false)} />
 }
 
 function Legend() {
