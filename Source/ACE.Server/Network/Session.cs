@@ -283,11 +283,14 @@ namespace ACE.Server.Network
         /// <summary>True once any character entered the world in this session; never cleared (back at character select included).</summary>
         public bool EnteredWorld { get; private set; }
 
+        private readonly LogoutRecordGuard logoutRecord = new LogoutRecordGuard();
+
         public void SetPlayer(Player player)
         {
             Player = player;
             if (player != null)
             {
+                logoutRecord.Reset();
                 LastCharacterName = player.Name;
                 EnteredWorld = true;
             }
@@ -301,8 +304,10 @@ namespace ACE.Server.Network
         {
             if (Player == null) return;
 
-            // Log character logout to char_tracker table
-            CharacterTracker.LogCharacterLogout(Player);
+            // Log character logout to char_tracker table, once per login: this method is reached again on every
+            // tick while the logout is pending (session drop, portal-stuck kick), and each call queued a DB write.
+            if (logoutRecord.TryClaim())
+                CharacterTracker.LogCharacterLogout(Player);
 
             // Character database objects are not cached. Each session gets a new character entity and dbContext from ShardDatabase.
             // To ensure the latest version of the character is saved before any new logins pull these records again, we queue a save here if necessary, at the instant logoff is requested.
