@@ -367,6 +367,10 @@ namespace ACE.Server.WorldObjects
             // Dressing Room: an attendant offers to lock in what the player is wearing as their look.
             if (worldObject is Player dressingRoomPlayer && GetProperty(PropertyBool.DressingRoomAttendant) == true)
                 DressingRoom.HandleUse(dressingRoomPlayer, this);
+
+            // Player market: the broker offers back everything she holds for the account (bought, or the player's own stash).
+            if (worldObject is Player marketPlayer && GetProperty(PropertyBool.MarketBroker) == true)
+                ACE.Server.Market.MarketService.BrokerUse(marketPlayer, this);
         }
 
         public override void OnCollideObject(WorldObject target)

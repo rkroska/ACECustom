@@ -42,6 +42,7 @@ namespace ACE.Server.Command.Handlers
             "  /market buy <#>                        - shows the price and how to confirm\n" +
             "  /market claim all                      - collect everything you bought\n" +
             "  /market claim <#>                      - collect one bought item, or take a stash item back\n" +
+            "Or just talk to the broker (Tamsin, in the Marketplace): she offers back everything she holds for you.\n" +
             "Amounts: 250000, 250k, 1.5m, 2b (a dot for decimals, no commas). New listings can be bought after a short wait.\n" +
             "The broker refuses packs, part stacks, coins, attuned, quest, timed or partly used items.";
 
@@ -331,22 +332,8 @@ namespace ACE.Server.Command.Handlers
                     .Where(l => only == null ? l.State == ListingState.Sold && l.BuyerAccount == account : l.Id == only)
                     .Select(l => l.Id).ToList();
                 if (ids.Count == 0) { Tagged(session, only == null ? "No bought items are waiting for you." : "Nothing to collect on that number."); return; }
-                ClaimNext(session, p, new Queue<long>(ids));
+                MarketService.ClaimEach(p, new Queue<long>(ids), msg => Tagged(session, msg), "Make room and /market claim all again.");
             });
-        }
-
-        /// <summary>Claims one at a time: the next starts when the previous one reports back.</summary>
-        private static void ClaimNext(Session session, Player p, Queue<long> ids)
-        {
-            if (ids.Count == 0) return;
-            var id = ids.Dequeue();
-            OnPlayer(p, () => MarketService.Claim(p, id, msg =>
-            {
-                Tagged(session, msg);
-                // a full pack fails every later one the same way
-                if (ids.Count > 0 && !msg.StartsWith("Your pack is full")) ClaimNext(session, p, ids);
-                else if (ids.Count > 0) Tagged(session, $"{ids.Count} more waiting. Make room and /market claim all again.");
-            }));
         }
 
         private static void Cancel(Session session, Player p, string[] args)

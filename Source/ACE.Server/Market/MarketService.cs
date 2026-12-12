@@ -678,7 +678,7 @@ namespace ACE.Server.Market
                 if (sold == 0 && waiting == 0) return;
                 var parts = new List<string>();
                 if (sold > 0) parts.Add($"{sold} of your item{(sold == 1 ? "" : "s")} sold while you were away (/market wallet shows which, and the money)");
-                if (waiting > 0) parts.Add($"{waiting} bought item{(waiting == 1 ? "" : "s")} waiting for you (/market claim all)");
+                if (waiting > 0) parts.Add($"{waiting} bought item{(waiting == 1 ? "" : "s")} waiting for you (talk to the market broker, or /market claim all)");
                 Reply(p, string.Join("; ", parts) + ".");
             });
         }
@@ -770,6 +770,76 @@ namespace ACE.Server.Market
             foreach (var p in PlayerManager.GetAllOnline())
                 if (AccountOf(p) == accountId) Add(p.Session?.EndPoint?.Address);
             return set;
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
+        // the broker hands things back (no command needed)
+
+        /// <summary>Seconds the "take it all back" popup stays up.</summary>
+        private const int GiveBackPopupSeconds = 60;
+
+        /// <summary>The items the broker would give back to this account: bought and waiting, plus its own stash
+        /// (taken off sale, expired, or handed in and never sold). Pure, for tests.</summary>
+        internal static List<MarketListing> GiveBackItems(IEnumerable<MarketListing> claimable, uint account) =>
+            claimable.Where(l => (l.State == ListingState.Sold && l.BuyerAccount == account)
+                || (ListingState.ReturnsToSeller(l.State) && l.SellerAccount == account)).ToList();
+
+        /// <summary>The popup text: what will come back, at most <paramref name="maxNames"/> names. Plain ASCII. Pure, for tests.</summary>
+        internal static string GiveBackQuestion(List<MarketListing> items, uint account, int maxNames = 10)
+        {
+            var bought = items.Count(l => l.State == ListingState.Sold && l.BuyerAccount == account);
+            var own = items.Count - bought;
+            var what = new List<string>();
+            if (bought > 0) what.Add($"{bought} item{(bought == 1 ? "" : "s")} you bought");
+            if (own > 0) what.Add($"{own} item{(own == 1 ? "" : "s")} from your stash (taken off sale, expired, or never listed)");
+            var names = items.Take(maxNames).Select(l => "#" + l.Id + " " + MarketText.Ascii(l.StackSize > 1 ? $"{l.StackSize} {l.Name}" : l.Name, 60)).ToList();
+            if (items.Count > maxNames) names.Add($"...and {items.Count - maxNames} more");
+            return MarketText.Ascii($"Take back everything I hold for you?\n\n{string.Join(" and ", what)}:\n{string.Join("\n", names)}\n\n" +
+                "They go into your pack. Anything you still want to sell, hand me again later.", 1000);
+        }
+
+        /// <summary>A player used the broker: offer, in one Yes/No popup, everything waiting for the account. On Yes the items
+        /// are claimed one at a time (the same path as /market claim), each reported in chat. Called on the player's thread.</summary>
+        public static void BrokerUse(Player p, WorldObject broker)
+        {
+            if (p?.Session == null || broker == null || !Ready) return;
+            var brokerName = broker.Name;
+            void Say(string msg) => p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
+                p.Session?.Network.EnqueueSend(new Network.GameMessages.Messages.GameMessageSystemChat($"{brokerName} tells you, \"{MarketText.Ascii(msg, 400)}\"", ChatMessageType.Tell))));
+            if (!ExitsEnabled) { Say("The market is paused, so I can't hand anything back right now."); return; }
+            var account = AccountOf(p);
+            Task.Run(() =>
+            {
+                List<MarketListing> items;
+                try { items = GiveBackItems(MarketDb.Claimable(account), account); }
+                catch (Exception ex) { log.Error($"{Tag} broker give-back read failed: {ex.Message}"); Say("I can't check my books right now. Try again in a moment."); return; }
+                if (items.Count == 0) return; // nothing waiting: the greeting is enough
+                var question = GiveBackQuestion(items, account);
+                var ids = items.Select(l => l.Id).ToList();
+                p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
+                {
+                    var sent = p.ConfirmationManager.EnqueueSend(new Entity.Confirmation_Custom(p.Guid, (yes, timedOut) =>
+                    {
+                        if (!yes || timedOut) { Say("I'll keep them for you. Ask me again any time, or use /market claim all."); return; }
+                        ClaimEach(p, new Queue<long>(ids), Say, "Make room in your pack and ask me again.");
+                    }), question, GiveBackPopupSeconds);
+                    if (!sent) Say("Answer the question already in front of you first, then ask me again.");
+                }));
+            });
+        }
+
+        /// <summary>Claims one at a time: the next starts when the previous one reports back. A full pack stops the run
+        /// (every later one would fail the same way) and <paramref name="whenFull"/> says what to do next.</summary>
+        public static void ClaimEach(Player p, Queue<long> ids, Action<string> report, string whenFull)
+        {
+            if (ids.Count == 0) return;
+            var id = ids.Dequeue();
+            p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () => Claim(p, id, msg =>
+            {
+                report(msg);
+                if (ids.Count > 0 && !msg.StartsWith("Your pack is full")) ClaimEach(p, ids, report, whenFull);
+                else if (ids.Count > 0) report($"{ids.Count} more waiting. {whenFull}");
+            })));
         }
 
         // ---------------------------------------------------------------------------------------------------------
