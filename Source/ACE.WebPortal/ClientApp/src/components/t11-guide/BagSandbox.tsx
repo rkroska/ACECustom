@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Dices, Info, Lock, RotateCcw, Skull, Undo2 } from 'lucide-react'
+import { AlertTriangle, Dices, Info, Lock, RefreshCw, RotateCcw, Skull, Undo2 } from 'lucide-react'
 
 // "Try it": the Salvage Bag sandbox. The server rolls a real T11+ item and runs the game's own bag code on it
 // (/api/t11-guide/bags, TierGuideController.BagSandbox.cs), so every check, roll and message here is what the game does.
@@ -41,6 +41,8 @@ interface Item {
   properties: Prop[]
   bags: BagCheck[]
 }
+interface MineItem { characterGuid: number; characterName: string; guid: number; name: string; icon: string | null; tier: number; where: string }
+interface MineList { items: MineItem[]; total: number; truncated: boolean }
 interface UseResult { used: boolean; bag: string; refusal?: string; prompt?: string; result?: string; item: Item }
 
 /** One step of the history: the item after it, and what happened. */
@@ -85,7 +87,15 @@ function diff(before: Item | undefined, after: Item) {
   return { added, changed, removed }
 }
 
-export default function BagSandbox({ tier }: { tier: number }) {
+/** With a tier (the T11+ guide's tab): rolls items at that tier. Without one (the Bag Tester player page, signed in):
+ *  the player's own items come first and a rolled sample item at a tier of their choice is the fallback. */
+export default function BagSandbox({ tier: tierProp }: { tier?: number }) {
+  const page = tierProp === undefined
+  const [rollTier, setRollTier] = useState<number | null>(null)
+  const [mine, setMine] = useState<MineList | null>(null)
+  const [mineError, setMineError] = useState<string | null>(null)
+  const [mineFilter, setMineFilter] = useState('')
+
   const [options, setOptions] = useState<Options | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [kind, setKind] = useState('melee')
@@ -100,8 +110,9 @@ export default function BagSandbox({ tier }: { tier: number }) {
     call<Options>('/api/t11-guide/bags').then(setOptions).catch(e => setError(e instanceof Error ? e.message : String(e)))
   }, [])
 
-  const tierBags = options?.tiers.find(t => t.tier === tier)?.bags ?? []
+  const tier = tierProp ?? rollTier ?? options?.tiers[0]?.tier ?? 11
   const item = steps.length > 0 ? steps[steps.length - 1].item : null
+  const tierBags = options?.tiers.find(t => t.tier === (page && item ? item.tier : tier))?.bags ?? []
   const changes = useMemo(() => item ? diff(steps[steps.length - 2]?.item, item) : null, [steps, item])
 
   // a new tier: the old item belongs to the old tier, and a roll or use still in flight is for the old tier too
@@ -109,7 +120,24 @@ export default function BagSandbox({ tier }: { tier: number }) {
   useEffect(() => {
     generation.current++
     setSteps([]); setPicked(null); setNotice(null); setBusy(false)
-  }, [tier])
+  }, [tierProp])
+
+  const loadMine = async () => {
+    setMineError(null)
+    try { setMine(await call<MineList>('/api/t11-guide/bags/mine')) }
+    catch (e) { setMine(null); setMineError(e instanceof Error ? e.message : String(e)) }
+  }
+  useEffect(() => { if (page) void loadMine() }, [page])
+
+  const pickMine = async (m: MineItem) => {
+    const g = generation.current
+    setBusy(true); setError(null); setNotice(null); setPicked(null)
+    try {
+      const it = await call<Item>('/api/t11-guide/bags/mine', { character: m.characterGuid, item: m.guid })
+      if (g === generation.current) setSteps([{ item: it }])
+    } catch (e) { if (g === generation.current) setError(e instanceof Error ? e.message : String(e)) }
+    finally { if (g === generation.current) setBusy(false) }
+  }
 
   const roll = async () => {
     const g = generation.current
@@ -156,7 +184,7 @@ export default function BagSandbox({ tier }: { tier: number }) {
     return <ErrorLine text={`The sandbox couldn't load (${error}).`} />
   }
   if (!options) return <div className="text-sm text-neutral-500">Loading the sandbox...</div>
-  if (tierBags.length === 0) return <p className="text-sm text-neutral-400">No salvage bags drop in T{tier} right now, so there is nothing to try here.</p>
+  if (!page && tierBags.length === 0) return <p className="text-sm text-neutral-400">No salvage bags drop in T{tier} right now, so there is nothing to try here.</p>
 
   const pickedBag = tierBags.find(b => b.wcid === picked) ?? null
   const pickedCheck = item?.bags.find(b => b.wcid === picked) ?? null
@@ -173,13 +201,26 @@ export default function BagSandbox({ tier }: { tier: number }) {
       </div>
       {info && (
         <div className="rounded-xl border border-neutral-800 bg-neutral-950/40 p-3 space-y-2 text-[12px] text-neutral-400 leading-relaxed">
-          <p>The item is made by the same code as a real T{tier} drop, and every bag runs the game's own rules and rolls, so what happens here can happen in game.</p>
-          <p>The item uses the tier's default drop settings, so a zone with its own settings can roll a slightly different one. Monster cards such as Slayer don't roll here; a Bag of Vengeance can add one. Bags never look at the zone, only the item's tier and properties.</p>
+          <p>{page ? 'A rolled item is made' : `The item is made`} by the same code as a real {page ? 'T11+' : `T${tierProp}`} drop, and every bag runs the game's own rules and rolls, so what happens here can happen in game.</p>
+          {page && <p>An item of yours is copied into a throwaway sandbox: the real one is never changed, and nothing you try here is saved.</p>}
+          <p>A rolled item uses the tier's default drop settings, so a zone with its own settings can roll a slightly different one. Monster cards such as Slayer don't roll here; a Bag of Vengeance can add one. Bags never look at the zone, only the item's tier and properties.</p>
           <Legend />
         </div>
       )}
 
+      {page && (
+        <MinePicker mine={mine} error={mineError} filter={mineFilter} setFilter={setMineFilter} busy={busy}
+          onPick={pickMine} onReload={loadMine} />
+      )}
+
+      {page && <div className="text-[12px] font-bold uppercase tracking-wider text-neutral-500">{mine && mine.items.length > 0 ? 'Or roll a sample item' : 'Roll a sample item'}</div>}
       <div className="flex flex-wrap items-center gap-2">
+        {page && (
+          <select value={tier} onChange={e => setRollTier(Number(e.target.value))} aria-label="Tier of the sample item"
+            className="bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1.5 text-[13px] font-bold text-neutral-200">
+            {options.tiers.map(t => <option key={t.tier} value={t.tier}>T{t.tier}</option>)}
+          </select>
+        )}
         {options.kinds.map(k => (
           <button key={k.kind} type="button" onClick={() => setKind(k.kind)}
             className={`px-3 py-1.5 rounded-lg text-[13px] font-bold border transition-colors ${kind === k.kind
@@ -274,6 +315,48 @@ export default function BagSandbox({ tier }: { tier: number }) {
         </div>
       )}
 
+    </div>
+  )
+}
+
+/** The signed-in player's own T11+ items (packs and equipped), filterable by name or character. */
+function MinePicker({ mine, error, filter, setFilter, busy, onPick, onReload }: {
+  mine: MineList | null; error: string | null; filter: string; setFilter: (v: string) => void; busy: boolean
+  onPick: (m: MineItem) => void; onReload: () => void
+}) {
+  const q = filter.trim().toLowerCase()
+  const shown = (mine?.items ?? []).filter(i => !q || i.name.toLowerCase().includes(q) || i.characterName.toLowerCase().includes(q))
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-[12px] font-bold uppercase tracking-wider text-neutral-400">Pick one of your items</div>
+        <button type="button" onClick={onReload} aria-label="Reload my items" className="p-1.5 rounded-lg border border-neutral-700 text-neutral-400 hover:text-neutral-200">
+          <RefreshCw className="w-3.5 h-3.5" />
+        </button>
+      </div>
+      {error && <ErrorLine text={error} />}
+      {!error && !mine && <div className="text-[13px] text-neutral-500">Loading your items...</div>}
+      {mine && mine.items.length === 0 && <p className="text-[13px] text-neutral-400">No T11+ items on your characters yet. Roll a sample item below.</p>}
+      {mine && mine.items.length > 0 && (
+        <>
+          <input value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filter by item or character"
+            className="w-full sm:w-72 bg-neutral-900 border border-neutral-700 rounded-lg px-3 py-1.5 text-[13px] text-neutral-200" />
+          <div className="max-h-64 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2 pr-1">
+            {shown.map(m => (
+              <button key={`${m.characterGuid}-${m.guid}`} type="button" disabled={busy} onClick={() => onPick(m)}
+                className="flex items-center gap-2 text-left px-3 py-2 rounded-xl border border-neutral-800 bg-neutral-950/40 hover:border-neutral-600 disabled:opacity-50">
+                <Icon src={m.icon} size={32} />
+                <div className="min-w-0">
+                  <div className="text-[13px] font-bold text-white truncate">{m.name}</div>
+                  <div className="text-[11px] text-neutral-500 truncate">T{m.tier} - {m.characterName} - {m.where}</div>
+                </div>
+              </button>
+            ))}
+            {shown.length === 0 && <p className="text-[13px] text-neutral-500">Nothing matches.</p>}
+          </div>
+          {mine.truncated && <p className="text-[11px] text-neutral-500">Showing the first {mine.items.length} of {mine.total} (highest tier first).</p>}
+        </>
+      )}
     </div>
   )
 }

@@ -14,6 +14,7 @@ namespace ACE.Server.Managers
         public const string Characters = "characters";
         public const string Leaderboards = "leaderboards";
         public const string ConnectionHistory = "connection-history";
+        public const string BagTester = "bag-tester";
         public const string Players = "players";
         public const string Map = "map";
         public const string CombatCalculator = "combat-calculator";
@@ -135,6 +136,7 @@ namespace ACE.Server.Managers
             new(PortalPages.Characters, "Characters", "/characters", "Player", DefaultPublicPageMinLevel),
             new(PortalPages.Leaderboards, "Leaderboards", "/leaderboards", "Player", DefaultPublicPageMinLevel),
             new(PortalPages.ConnectionHistory, "Connection History", "/connection-history", "Player", DefaultPublicPageMinLevel),
+            new(PortalPages.BagTester, "Salvage Bag Tester", "/bag-tester", "Player", DefaultPublicPageMinLevel),
             new(PortalPages.PatchNotes, "Patch Notes", "/patch-notes", "Player", DefaultPublicPageMinLevel),
             new(PortalPages.Players, "Player List", "/players", "Monitoring", DefaultRestrictedPageMinLevel),
             new(PortalPages.AuditLog, "Audit Log", "/audit", "Monitoring", DefaultRestrictedPageMinLevel),

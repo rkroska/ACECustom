@@ -23,7 +23,7 @@ export const canAccessPage = (userLevel: number | null, pageAccess: Record<strin
   if (pageKey === 'menu-layout') return userLevel === 5;
   if (pageAccess && pageKey in pageAccess) return pageAccess[pageKey];
   // Fallback when server has not sent pageAccess (older build)
-  if (pageKey === 'characters' || pageKey === 'leaderboards') return true;
+  if (pageKey === 'characters' || pageKey === 'leaderboards' || pageKey === 'bag-tester') return true;
   if (pageKey === 'patch-notes-admin') return userLevel >= DEFAULT_RESTRICTED_PAGE_MIN_LEVEL;
   return userLevel >= DEFAULT_RESTRICTED_PAGE_MIN_LEVEL;
 };

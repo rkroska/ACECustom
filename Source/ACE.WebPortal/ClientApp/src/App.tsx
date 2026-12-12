@@ -28,6 +28,7 @@ import CharacterDetail from './components/CharacterDetail'
 
 import Leaderboards from './components/Leaderboards'
 import ConnectionHistory from './components/ConnectionHistory'
+import BagTester from './components/bag-tester/BagTester'
 
 import { useAuthStore } from './store/useAuthStore'
 
@@ -229,6 +230,12 @@ function App() {
         <Route path="/connection-history" element={
           <ProtectedRoute pageKey="connection-history">
             <ConnectionHistory />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/bag-tester" element={
+          <ProtectedRoute pageKey="bag-tester">
+            <BagTester />
           </ProtectedRoute>
         } />
 

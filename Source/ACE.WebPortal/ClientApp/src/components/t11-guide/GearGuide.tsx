@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { AlertTriangle, Gem, Package, ScrollText, Shield, Sparkles, Swords } from 'lucide-react'
 import { num, pct } from '../pet-guide/format'
 import BagSandbox from './BagSandbox'
@@ -250,6 +251,7 @@ function SalvageTabs({ data, tier }: { data: GearData; tier: number }) {
           </button>
         ))}
       </div>
+      <p className="text-[13px] text-neutral-400">Signed in? Try bags on your own items in the <Link to="/bag-tester" className="font-semibold text-blue-400 hover:text-blue-300 underline underline-offset-2">Salvage Bag Tester</Link>.</p>
       {view === 'drops' ? <Salvage data={data} tier={tier} /> : <BagSandbox tier={tier} />}
     </div>
   )
