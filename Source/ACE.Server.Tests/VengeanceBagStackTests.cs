@@ -1,0 +1,153 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+
+using ACE.Entity;
+using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
+using ACE.Entity.Models;
+using ACE.Server.Entity;
+using ACE.Server.Factories;
+using ACE.Server.WorldObjects;
+
+namespace ACE.Server.Tests
+{
+    /// <summary>Bags of Vengeance stack like the other salvage bags, one species per stack (owner 2026-12-12).</summary>
+    [TestClass]
+    public class VengeanceBagStackTests
+    {
+        private static uint nextGuid = 0xF0005A00;
+
+        private const string OldUseText = "Use on a tier 11 or higher Zone weapon in your pack to make it a Slayer of the kind of monster that "
+            + "dropped this bag. A weapon that already has a Slayer keeps its strength; a new Slayer needs a free property slot.";
+
+        /// <summary>The Bag of Vengeance weenie as live had it before 2026-12-12: a CraftTool, stacks of 1, the old text.</summary>
+        private static Weenie OldWeenie() => new Weenie
+        {
+            WeenieClassId = GearEssences.HuntWcid, ClassName = "ace78780317-vengeancebag", WeenieType = WeenieType.CraftTool,
+            PropertiesInt = new Dictionary<PropertyInt, int> { [PropertyInt.MaxStackSize] = 1, [PropertyInt.StackSize] = 1 },
+            PropertiesString = new Dictionary<PropertyString, string> { [PropertyString.Name] = "Bag of Vengeance", [PropertyString.Use] = OldUseText },
+        };
+
+        private static WorldObject Bag(CreatureType species)
+        {
+            var bag = WorldObjectFactory.CreateWorldObject(OldWeenie(), new ObjectGuid(nextGuid++));
+            bag.SetProperty(PropertyInt.GearEssenceHuntCreatureType, (int)species);
+            bag.Name = $"Bag of Vengeance ({GearEssences.SpeciesName(species)})";
+            return bag;
+        }
+
+        [TestMethod]
+        public void NewAndLoadedBags_AreStacksOf100_WithTheNewText()
+        {
+            Assert.AreEqual(100, GearEssences.VengeanceMaxStack, "the same as every other salvage bag");
+
+            var bag = WorldObjectFactory.CreateWorldObject(OldWeenie(), new ObjectGuid(nextGuid++));
+            Assert.IsInstanceOfType<CraftTool>(bag);
+            Assert.AreEqual((ushort)100, bag.MaxStackSize);
+            Assert.AreEqual(1, bag.StackSize);
+            Assert.AreEqual(GearEssences.VengeanceUseText, bag.GetProperty(PropertyString.Use));
+
+            // a bag saved before this, its limit of 1 and the old text saved with it
+            var saved = ACE.Entity.Adapter.WeenieConverter.ConvertToBiota(OldWeenie(), nextGuid++);
+            var loaded = WorldObjectFactory.CreateWorldObject(saved);
+            Assert.IsInstanceOfType<CraftTool>(loaded);
+            Assert.AreEqual((ushort)100, loaded.MaxStackSize);
+            Assert.AreEqual(GearEssences.VengeanceUseText, loaded.GetProperty(PropertyString.Use));
+
+            // another weenie of the same type is made as before
+            var other = OldWeenie();
+            other.WeenieClassId = GearEssences.HuntWcid + 1;
+            Assert.IsFalse(GearEssences.StacksAsVengeance(other));
+        }
+
+        [TestMethod]
+        public void UseText_IsPlainAscii_AndSaysTheBagOverwrites()
+        {
+            Assert.IsTrue(GearEssences.VengeanceUseText.All(c => c >= 32 && c < 127), "the client shows it");
+            StringAssert.Contains(GearEssences.VengeanceUseText, "imprinted on this bag");
+            StringAssert.Contains(GearEssences.VengeanceUseText, "will be overwritten with the slayer on this bag");
+        }
+
+        [TestMethod]
+        public void Bags_OnlyStackWithTheSameSpecies()
+        {
+            Assert.IsTrue(GearEssences.VengeanceStacksMatch(Bag(CreatureType.Banderling), Bag(CreatureType.Banderling)));
+            Assert.IsFalse(GearEssences.VengeanceStacksMatch(Bag(CreatureType.Banderling), Bag(CreatureType.Olthoi)), "another species");
+
+            var renamed = Bag(CreatureType.Banderling);
+            renamed.Name = "Bag of Vengeance (Something Else)";
+            Assert.IsFalse(GearEssences.VengeanceStacksMatch(Bag(CreatureType.Banderling), renamed), "a stack shows one name");
+
+            var plain = new GenericObject(new Weenie { WeenieClassId = 99985300, ClassName = "plain", WeenieType = WeenieType.Generic,
+                PropertiesInt = new Dictionary<PropertyInt, int>(),
+                PropertiesString = new Dictionary<PropertyString, string> { [PropertyString.Name] = "Plain" } }, new ObjectGuid(nextGuid++));
+            Assert.IsTrue(GearEssences.VengeanceStacksMatch(plain, plain), "not a bag: not this rule's business");
+            Assert.IsFalse(GearEssences.VengeanceStacksMatch(Bag(CreatureType.Banderling), plain));
+            Assert.IsFalse(GearEssences.VengeanceStacksMatch(null, Bag(CreatureType.Banderling)), "nothing joins a missing stack");
+        }
+
+        [TestMethod]
+        public void Split_KeepsTheSpecies()
+        {
+            var stack = Bag(CreatureType.Banderling);
+            var split = WorldObjectFactory.CreateWorldObject(OldWeenie(), new ObjectGuid(nextGuid++));   // made from the weenie, as a split is
+            Assert.IsNull(split.GetProperty(PropertyInt.GearEssenceHuntCreatureType));
+
+            GearEssences.CopyVengeanceSpecies(stack, split);
+            Assert.AreEqual((int)CreatureType.Banderling, split.GetProperty(PropertyInt.GearEssenceHuntCreatureType));
+            Assert.AreEqual(stack.Name, split.Name);
+            Assert.IsTrue(GearEssences.VengeanceStacksMatch(stack, split), "it can go back on the stack");
+        }
+
+        [TestMethod]
+        public void LootedBag_GoesToACarriedStackOfTheSameSpecies()
+        {
+            var olthoi = Bag(CreatureType.Olthoi);
+            var full = Bag(CreatureType.Banderling);
+            full.SetStackSize(100);
+            var banderlings = Bag(CreatureType.Banderling);
+            banderlings.SetStackSize(5);
+            var carried = new List<WorldObject> { olthoi, full, banderlings };
+
+            Assert.AreSame(banderlings, GearEssences.PickVengeanceStackFor(carried, Bag(CreatureType.Banderling), 1, null), "skips the other species and the full stack");
+            Assert.IsNull(GearEssences.PickVengeanceStackFor(carried, Bag(CreatureType.Banderling), 1, s => s == banderlings), "not one offered in a trade");
+            Assert.IsNull(GearEssences.PickVengeanceStackFor(carried, Bag(CreatureType.Mosswart), 1, null), "no stack of that species: a stack of its own");
+            Assert.IsNull(GearEssences.PickVengeanceStackFor(carried, Bag(CreatureType.Banderling), 0, null));
+        }
+
+        [TestMethod]
+        public void EveryStackPath_KnowsTheRule()
+        {
+            var root = FindRoot();
+            string Src(string rel) => File.ReadAllText(Path.Combine(root, "Source", "ACE.Server", rel));
+
+            var inventory = Src(Path.Combine("WorldObjects", "Player_Inventory.cs"));
+            Assert.AreEqual(Count(inventory, "ItemBounties.CopyTerms("), Count(inventory, "GearEssences.CopyVengeanceSpecies("), "every split copies the species");
+            StringAssert.Contains(inventory, "GearEssences.FindVengeanceStackFor(this, sourceStack, amount)");
+            StringAssert.Contains(inventory, "weenieClassId == ACE.Server.Entity.GearEssences.HuntWcid");
+            StringAssert.Contains(Src(Path.Combine("WorldObjects", "Player_Death.cs")), "GearEssences.CopyVengeanceSpecies(stack, dropItem)");
+            StringAssert.Contains(Src(Path.Combine("WorldObjects", "Player_House.cs")), "GearEssences.CopyVengeanceSpecies(item, newItem)");
+            StringAssert.Contains(Src(Path.Combine("WorldObjects", "Container.cs")), "GearEssences.VengeanceStacksMatch(sourceItem, destinationItem)");
+        }
+
+        private static int Count(string text, string what)
+        {
+            var n = 0;
+            for (var i = text.IndexOf(what, System.StringComparison.Ordinal); i >= 0; i = text.IndexOf(what, i + what.Length, System.StringComparison.Ordinal))
+                n++;
+            return n;
+        }
+
+        private static string FindRoot()
+        {
+            var dir = new DirectoryInfo(System.AppContext.BaseDirectory);
+            while (dir != null && !Directory.Exists(Path.Combine(dir.FullName, "Source", "ACE.Server")))
+                dir = dir.Parent;
+            Assert.IsNotNull(dir, "repository root");
+            return dir.FullName;
+        }
+    }
+}

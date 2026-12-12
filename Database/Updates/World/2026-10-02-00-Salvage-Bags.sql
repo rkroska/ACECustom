@@ -10,7 +10,8 @@
    Code: Source/ACE.Server/Entity/GearEssences.cs (dispatched from CraftTool.cs). See docs/SALVAGE_BAGS.md.
    Drops: zone kills only, one roll per kill; zone stats bag_odds and bag_weight_* (unset odds = no drops; the extras'
    weights default to 0, so they never drop until set). 78780320-78780322 and 78780325-78780329 are free.
-   Stackable (Bag of Vengeance is not: each one carries its own monster type) and tradeable.
+   Stackable and tradeable. Bag of Vengeance too since 2026-12-12: one monster type per stack (GearEssences.Vengeance), and
+   the server raises the limit and sets its use text on bags already out there, so re-running this is optional for it.
    ICONS: the retail Salvage Bag (0x0600102C), a retail material picture as overlay (50) and a green S badge as underlay (52),
    which shows in the bag's see-through top-left corner, so they do not read as real salvage. The client gets exactly
    these three icon layers (icon, overlay, underlay) - PropertyDataId 51 is never sent. Setup = the retail salvage bag model.
@@ -337,7 +338,7 @@ INSERT INTO weenie_properties_int (object_Id, type, value)
 VALUES (78780317,   1,     128)  /* ItemType - Misc */
      , (78780317,   5,       5)  /* EncumbranceVal */
      , (78780317,   8,       5)  /* Mass */
-     , (78780317,  11,       1)  /* MaxStackSize */
+     , (78780317,  11,     100)  /* MaxStackSize */
      , (78780317,  12,       1)  /* StackSize */
      , (78780317,  13,       5)  /* StackUnitEncumbrance */
      , (78780317,  14,       5)  /* StackUnitMass */
@@ -358,7 +359,7 @@ VALUES (78780317,  1,   33554817) /* Setup - salvage bag (0x02000181) */
 DELETE FROM weenie_properties_string WHERE object_Id = 78780317;
 INSERT INTO weenie_properties_string (object_Id, type, value)
 VALUES (78780317,  1, 'Bag of Vengeance')
-     , (78780317, 14, 'Use on a tier 11 or higher Zone weapon in your pack to make it a Slayer of the kind of monster that dropped this bag. A weapon that already has a Slayer keeps its strength; a new Slayer needs a free property slot.')
+     , (78780317, 14, 'Use on a tier 11 or higher zone weapon in your pack to make it a slayer of the kind of monster that is imprinted on this bag. A weapon that already has a slayer will be overwritten with the slayer on this bag.')
      , (78780317, 15, 'A bag of grave dirt that holds a grudge.')
      , (78780317, 16, 'A bag of grave dirt that holds a grudge.');
 
