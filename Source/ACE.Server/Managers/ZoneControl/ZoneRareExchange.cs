@@ -382,6 +382,16 @@ namespace ACE.Server.Managers.ZoneControl
                 return;
             }
 
+            // the Filings are made and checked against room and burden BEFORE the rare is touched
+            var filingsItem = MakeStack(FilingsWcid, filings);
+            if (filingsItem == null || !player.CanAddToInventory(filingsItem))
+            {
+                filingsItem?.Destroy();
+                RefundFee(player, fee, "RareBreakdown");
+                Say(player, npc, "Nothing was done: you cannot carry the Filings. Make room first.");
+                return;
+            }
+
             // the rare goes first (durable before done): a stop between the two steps then costs the player, never duplicates
             var name = item.NameWithMaterial;
             var guid = item.Guid.Full;
@@ -394,8 +404,9 @@ namespace ACE.Server.Managers.ZoneControl
                 return;
             }
 
-            if (!GiveStack(player, FilingsWcid, filings))
+            if (!player.TryCreateInInventoryWithNetworking(filingsItem))
             {
+                filingsItem.Destroy();
                 log.Error($"[RareExchange] {player.Name} (0x{player.Guid.Full:X8}): destroyed {name} (0x{guid:X8}) but could not give {filings} Filings - OWED BY HAND. Record was: {record}");
                 Say(player, npc, "Something went wrong. Please tell an admin.");
                 return;
@@ -414,6 +425,8 @@ namespace ACE.Server.Managers.ZoneControl
             var perIngot = ServerConfig.rare_filings_per_ingot.Value;
             var have = player.GetNumInventoryItemsOfWCID(FilingsWcid);
             var ingots = IngotsFrom(have, perIngot);
+            if (perIngot > 0)
+                ingots = (int)Math.Min(ingots, 1000 / perIngot);   // the Filings used stay within one stack, so they can always be given back
             if (ingots < 1)
             {
                 Say(player, npc, perIngot > 0 ? $"An Ingot takes {perIngot} Sunforged Filings. You have {have}." : "I can't smelt today.");
@@ -580,6 +593,14 @@ namespace ACE.Server.Managers.ZoneControl
                 return;
             }
 
+            if (!player.CanAddToInventory(wo))
+            {
+                wo.Destroy();
+                RefundFee(player, fee, "RareCommission");
+                Say(player, npc, "Nothing was done: you cannot carry it. Make room first.");
+                return;
+            }
+
             // the commission goes first (durable before done): a stop after this costs the player, never duplicates
             if (!player.TryConsumeFromInventoryWithNetworking(commission, 1))
             {
@@ -589,6 +610,9 @@ namespace ACE.Server.Managers.ZoneControl
                 Say(player, npc, "Something went wrong. Please tell an admin.");
                 return;
             }
+
+            if (!commission.IsDestroyed)
+                commission.SaveBiotaToDatabase();   // a stack that is left keeps its new count
 
             if (!player.TryCreateInInventoryWithNetworking(wo))
             {
@@ -652,6 +676,25 @@ namespace ACE.Server.Managers.ZoneControl
                 ForgeService.Unlock(player.Guid.Full);
                 Say(player, npc, "Answer the popup you already have open first.");
             }
+        }
+
+        /// <summary>One new stack of <paramref name="count"/> of <paramref name="wcid"/>, not placed. Null when it cannot be made.</summary>
+        private static WorldObject MakeStack(uint wcid, int count)
+        {
+            var wo = WorldObjectFactory.CreateNewWorldObject(wcid);
+            if (wo == null)
+            {
+                log.Error($"[RareExchange] weenie {wcid} is missing from the world database - import the rare exchange SQL");
+                return null;
+            }
+            if (count > (wo.MaxStackSize ?? 1))
+            {
+                wo.Destroy();
+                log.Error($"[RareExchange] {count} of {wcid} is more than one stack");
+                return null;
+            }
+            wo.SetStackSize(count);
+            return wo;
         }
 
         /// <summary>Creates one stack of <paramref name="count"/> of <paramref name="wcid"/> in the player's pack. False (and
