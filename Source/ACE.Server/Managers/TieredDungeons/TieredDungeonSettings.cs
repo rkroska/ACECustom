@@ -25,7 +25,7 @@ namespace ACE.Server.Managers.TieredDungeons
             new("tiered_dungeon_damage_mult", "Monster damage multiplier", Kind.Double, 0.1, 10),
             new("tiered_dungeon_room_damage_ramp", "Damage ramp to the last room", Kind.Double, 0.1, 10),
             new("tiered_dungeon_room_health_ramp", "Health ramp to the last room", Kind.Double, 0.1, 10),
-            new("tiered_dungeon_min_room_tag_share", "Share of kills needed for room credit", Kind.Double, 0, 1),
+            new("tiered_dungeon_retail_resists", "Monsters keep their retail resists", Kind.Bool),
             new("tiered_dungeon_reward_wcid", "Reward item (wcid, 0 = Prestige Coins)", Kind.Long, 0, uint.MaxValue),
             new("tiered_dungeon_pay_table", "Reward count by furthest room", Kind.PayTable),
             new("tiered_dungeon_pay_percents", "Percent paid by tiers above the copy", Kind.Percents),
