@@ -7,7 +7,7 @@ import PageHeader from '../common/PageHeader'
 import TabButton from '../common/TabButton'
 import Modal from '../common/Modal'
 import { CURRENCIES, ITEM_TYPES, endsIn, errText, fmtDate, fmtNum, fmtShort, parseAmount, prettyKey } from './marketUtil'
-import type { Listing, MarketSnapshot, MarketStatus, Suggestion, WalletInfo } from './marketUtil'
+import type { Listing, MarketCharacter, MarketSnapshot, MarketStatus, Suggestion, WalletInfo } from './marketUtil'
 import { ItemIcon, ItemName, Notice, Price, btnCls, cardCls, ghostCls, inputCls, tdCls, thCls, useMinuteTick } from './marketUi'
 import type { Msg } from './marketUi'
 import { Mine, Sell, Sold } from './MarketTabs'
@@ -213,6 +213,9 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
   const [busy, setBusy] = useState(false)
   const [wallet, setWallet] = useState<WalletInfo | null>(null)
   const [walletErr, setWalletErr] = useState<string | null>(null)
+  // characters on the account that are logged in: the website can only pay from an online character's bank
+  const [online, setOnline] = useState<MarketCharacter[] | null>(null)
+  const [payer, setPayer] = useState<number>(0)
 
   const load = useCallback(() => {
     api.get<{ listing: Listing; price: Suggestion | null }>(`/api/market/listing/${id}`)
@@ -230,13 +233,25 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
     setWalletErr(null)
     setWallet(null)
     api.get<WalletInfo>('/api/market/wallet').then(setWallet).catch(e => setWalletErr(errText(e, 'Could not load your balance.')))
+    setOnline(null)
+    api.get<MarketCharacter[]>('/api/market/characters')
+      .then(cs => {
+        const on = (cs ?? []).filter(c => c.online)
+        setOnline(on)
+        setPayer(p => (on.some(c => c.id === p) ? p : on[0]?.id ?? 0))
+      })
+      .catch(() => setOnline([]))
   }
 
   const buy = async () => {
     if (!l) return
     setBusy(true)
     try {
-      const r = await api.post<{ message: string }>('/api/market/buy', { listingId: l.id, expectedPrice: l.price, expectedCurrency: l.currency })
+      const fromBank = free != null && free < l.price && payer !== 0
+      const r = await api.post<{ message: string }>('/api/market/buy', {
+        listingId: l.id, expectedPrice: l.price, expectedCurrency: l.currency,
+        ...(fromBank ? { charId: payer, payFromBank: true } : {}),
+      })
       setMsg({ kind: 'ok', text: r?.message ?? 'Bought.' })
     } catch (e) {
       setMsg({ kind: 'bad', text: errText(e, 'The purchase failed.') })
@@ -323,10 +338,23 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
               {walletErr ? <Notice kind="bad">{walletErr}</Notice> : (
                 <p className="text-neutral-400">Your free balance: {free == null ? '...' : <Price value={free} cur={l.currency} />}</p>
               )}
-              {free != null && free < l.price && <Notice kind="warn">You do not have enough. Deposit in game with /market deposit.</Notice>}
+              {free != null && free < l.price && (
+                online == null ? <p className="text-neutral-400">Checking which of your characters are logged in...</p>
+                : online.length > 0 ? (
+                  <div className="space-y-1">
+                    <label className="block text-neutral-400">
+                      Your wallet is short by <Price value={l.price - Math.max(0, free)} cur={l.currency} />. Pay that from the bank of
+                      <select className={`${inputCls} mt-1 w-full`} value={payer} onChange={e => setPayer(Number(e.target.value))}>
+                        {online.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                      </select>
+                    </label>
+                    <p className="text-xs text-neutral-500">That character must stay logged in until the buy finishes. It also hears the result in game.</p>
+                  </div>
+                ) : <Notice kind="warn">Not enough in your market wallet. Log in a character and its bank can pay, or move money here with /market deposit.</Notice>
+              )}
               <div className="flex gap-2 justify-end pt-2">
                 <button className={ghostCls} onClick={() => setConfirm(false)}>Not now</button>
-                <button className={btnCls} disabled={busy || !enabled} onClick={buy}>Buy it</button>
+                <button className={btnCls} disabled={busy || !enabled || (free != null && l.price > free && !online?.length)} onClick={buy}>{busy ? 'Buying...' : 'Buy it'}</button>
               </div>
             </div>
           </Modal>

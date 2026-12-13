@@ -438,7 +438,8 @@ namespace ACE.Server.Market
 
         /// <summary>An in-game buy the wallet can't cover: take <paramref name="shortfall"/> from the bank (Deposit), then buy.
         /// If the buy fails after that, the same amount goes back to the bank (Withdraw). Player thread.</summary>
-        public static void BuyWithBank(Player p, long listingId, long price, MarketCurrency c, long shortfall, System.Net.IPAddress ip, Action<string> say)
+        public static void BuyWithBank(Player p, long listingId, long price, MarketCurrency c, long shortfall, System.Net.IPAddress ip, Action<string> say,
+            Action<bool, string> finished = null)
         {
             var account = AccountOf(p);
             var charId = p.Guid.Full;
@@ -446,16 +447,50 @@ namespace ACE.Server.Market
             string depositSaid = null;
             Deposit(p, c, shortfall, m => depositSaid = m, landed =>
             {
-                if (!landed) { say($"Paying from your bank didn't work: {depositSaid}"); return; }
+                if (!landed)
+                {
+                    var no = $"Paying from your bank didn't work: {depositSaid}";
+                    say(no);
+                    finished?.Invoke(false, no);
+                    return;
+                }
                 Background("buy from bank", () =>
                 {
                     var r = Buy(listingId, account, charId, name, price, out var listing, ip, c);
-                    if (r == BuyResult.Ok) { say($"{BuyMessage(r, listing)} {MarketCurrencies.Format(shortfall, c)} of it came from your bank."); return; }
-                    say(BuyMessage(r, listing));
+                    if (r == BuyResult.Ok)
+                    {
+                        var ok = $"{BuyMessage(r, listing)} {MarketCurrencies.Format(shortfall, c)} of it came from your bank.";
+                        say(ok);
+                        finished?.Invoke(true, ok);
+                        return;
+                    }
+                    var failed = BuyMessage(r, listing);
+                    say(failed);
+                    finished?.Invoke(false, $"{failed} The {MarketCurrencies.Format(shortfall, c)} taken from your bank goes back to it.");
                     p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
                         Withdraw(p, c, shortfall, m => say($"Returning the {MarketCurrencies.Format(shortfall, c)} taken from your bank: {m}"))));
                 });
             });
+        }
+
+        /// <summary>A website buy the wallet can't cover, paid from the bank of <paramref name="p"/> (an online character on the
+        /// buyer's account) through <see cref="BuyWithBank"/>. The character also hears every step in game. Completes with the
+        /// outcome, or with null if it hasn't finished within <paramref name="wait"/> (it still finishes in game).</summary>
+        public static Task<(bool Ok, string Message)?> BuyWithBankFromWeb(Player p, long listingId, long price, MarketCurrency c, long shortfall,
+            System.Net.IPAddress ip, TimeSpan wait)
+        {
+            var done = new TaskCompletionSource<(bool Ok, string Message)?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
+            {
+                try { BuyWithBank(p, listingId, price, c, shortfall, ip, m => Reply(p, m), (ok, m) => done.TrySetResult((ok, m))); }
+                catch (Exception ex)
+                {
+                    log.Error($"{Tag} web buy from bank for {p.Name} failed: {ex.Message}");
+                    done.TrySetResult((false, "The market could not do that right now."));
+                }
+            }));
+            return Task.WhenAny(done.Task, Task.Delay(wait)).ContinueWith(t => done.Task.IsCompleted ? done.Task.Result : null,
+                TaskContinuationOptions.ExecuteSynchronously);
         }
 
         // ---------------------------------------------------------------------------------------------------------

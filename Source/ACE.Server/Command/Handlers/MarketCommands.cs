@@ -31,7 +31,7 @@ namespace ACE.Server.Command.Handlers
             "whichever character of yours is online). Buying in game pays from your bank. Currencies: py, lum, ec.\n" +
             "The market wallet is only needed to buy on the website: /market deposit fills it from your bank.\n" +
             "  /market wallet                         - your market wallet and your recent sales\n" +
-            "  /market deposit <amount> <py|lum|ec>   - move from your bank into the wallet (for website buys)\n" +
+            "  /market deposit <amount> <py|lum|ec>   - move from your bank into the wallet (for website buys while offline)\n" +
             "  /market withdraw <amount> <py|lum|ec>  - move from the wallet to your bank\n" +
             "  /market stash                          - what the broker holds for you (numbers to use below)\n" +
             "  /market price <#> [py|lum|ec]          - suggested price for a stash item (or the item you appraised)\n" +

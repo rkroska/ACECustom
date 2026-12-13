@@ -289,10 +289,13 @@ namespace ACE.Server.Web.Controllers
             public string ExpectedCurrency { get; set; }
             /// <summary>Optional: the character to record as the buyer (any character on the account can claim).</summary>
             public uint CharId { get; set; }
+            /// <summary>Pay what the wallet lacks from the bank of <see cref="CharId"/>, which must be online (Caleb, 2026-12-13).
+            /// The server owns an online character's bank, so the buy runs in game; an offline bank is never touched.</summary>
+            public bool PayFromBank { get; set; }
         }
 
         [HttpPost("buy")]
-        public IActionResult Buy([FromBody] BuyBody body)
+        public async Task<IActionResult> Buy([FromBody] BuyBody body)
         {
             if (!MarketService.Enabled) return Closed();
             var me = CurrentAccountId;
@@ -315,7 +318,23 @@ namespace ACE.Server.Web.Controllers
             MarketListing listing;
             try { r = MarketService.Buy(body.ListingId, me.Value, charId, MarketText.Ascii(name, 64), body.ExpectedPrice, out listing, HttpContext.Connection.RemoteIpAddress, expectedCurrency); }
             catch (Exception ex) { return ReadFailed("buy", ex); }
-            var message = r == BuyResult.Failed && listing != null && (listing.Price != body.ExpectedPrice || listing.Currency != expectedCurrency)
+            var priceChanged = listing != null && (listing.Price != body.ExpectedPrice || listing.Currency != expectedCurrency);
+            if (r == BuyResult.NotEnoughMoney && body.PayFromBank && listing != null && !priceChanged)
+            {
+                var p = PlayerManager.GetOnlinePlayer(charId);
+                if (p == null || MarketService.AccountOf(p) != me.Value)
+                    return BadRequest(new { message = $"{name} isn't logged in, so their bank can't pay. Log them in, or deposit into your market wallet with /market deposit.", result = r.ToString() });
+                long free;
+                try { free = MarketDb.GetWallet(me.Value).TryGetValue(listing.Currency, out var v) ? v.Free : 0; }
+                catch (Exception ex) { return ReadFailed("buy", ex); }
+                var shortfall = listing.Price - Math.Max(0, free);
+                var done = await MarketService.BuyWithBankFromWeb(p, listing.Id, listing.Price, listing.Currency, shortfall,
+                    HttpContext.Connection.RemoteIpAddress, TimeSpan.FromSeconds(20));
+                if (done == null)
+                    return Accepted(new { message = $"Still paying from {name}'s bank. {name} hears the result in game; check My listings and your wallet in a minute." });
+                return done.Value.Ok ? Ok(new { message = done.Value.Message }) : BadRequest(new { message = done.Value.Message, result = "BankFailed" });
+            }
+            var message = r == BuyResult.Failed && priceChanged
                 ? "The price changed. Check the listing again."
                 : MarketService.BuyMessage(r, listing);
             return r == BuyResult.Ok ? Ok(new { message }) : BadRequest(new { message, result = r.ToString() });

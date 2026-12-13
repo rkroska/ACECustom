@@ -94,6 +94,12 @@ still goes through Deposit / Withdraw ops (saved, stamped, swept). Hand-ins also
 augmentation gems; currencies other than py/lum/ec say they can't be sold. The sell tab always releases the client's
 sell lock (InventoryServerSaveFailed) so a refused sale can't leave "You can only move one item at a time".
 
+Website buys from the bank (Caleb, 2026-12-13, option B): the buy box lists the account's online characters; when the
+wallet is short, POST /api/market/buy with payFromBank and charId runs BuyWithBank on that character's action queue
+(BuyWithBankFromWeb) and waits up to 20 s for the outcome (202 if it is still running). An offline character's bank is
+never touched, because the server owns a bank only while the character is loaded; with nobody online the website
+falls back to the wallet and /market deposit.
+
 ## Same-IP block + review log (Caleb, 2026-12-11)
 
 Ruling: no same-IP buying and selling between players; keep price logging for admins; flag very cheap or otherwise
