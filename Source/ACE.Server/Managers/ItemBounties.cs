@@ -1132,8 +1132,39 @@ namespace ACE.Server.Managers
         private static void Preview(Player player, WorldObject item, Slot terms, string note)
         {
             Tell(player, $"{item.Name} - {TaskText(terms)} -> {RewardText(terms)}. Only your own kills there count.");
+            var discount = DiscountNote(player, terms);
+            if (discount != null)
+                Tell(player, discount);
             if (note != null)
                 Tell(player, note);
+        }
+
+        /// <summary>
+        /// What the Bounty Discount Charm would do to this bounty if it were started now (Commit takes it off then), or that
+        /// the charm is switched off while it has levels; null when it has nothing to say.
+        /// </summary>
+        private static string DiscountNote(Player player, Slot terms)
+        {
+            var bp = player.BountyDiscountBasisPoints(out var level);
+            if (bp > 0)
+            {
+                var pct = CharmSettingsManager.BountyDiscountBlock.PercentText(bp);
+                if (KillsHidden(terms))
+                    return $"Your Bounty Discount Charm (level {level}) takes {pct} off the mystery count when it is rolled.";
+                var after = CharmSettingsManager.BountyDiscountBlock.DiscountedKills(terms.Kills, bp);
+                return after < terms.Kills
+                    ? $"Your Bounty Discount Charm (level {level}) takes {pct} off: started now, it asks for {after:N0} {(terms.Kind == KindSpecies ? terms.TargetName : "kills")} instead of {terms.Kills:N0}."
+                    : null;
+            }
+
+            // levels put in but the charm switched off: say so before the bounty starts at its full count
+            var block = CharmSettingsManager.BountyDiscount;
+            if (!block.Enabled || player.HasBountyDiscountCharm)
+                return null;
+            var own = player.GetCharmLevel(CharmAbilityRegistry.BountyDiscountAbilityId);
+            return own > 0
+                ? $"Your Bounty Discount Charm is switched off. Switch it on before you start this bounty to take {CharmSettingsManager.BountyDiscountBlock.PercentText(block.DiscountBasisPointsAt(own))} off its kills."
+                : null;
         }
 
         /// <summary>
@@ -1283,6 +1314,14 @@ namespace ACE.Server.Managers
                 terms.Kills = RollKills(lo, hi, NextUnit());
             }
 
+            // the Bounty Discount Charm (2026-12-13): fewer kills, worked out once, here - the one place a bounty starts - after
+            // any mystery roll, from the charm's level now (anywhere: no tier rule, no zone cap). The slot keeps only the count
+            // asked for, so the ledger, /bounty and the kill credit all go by it; the reward is unchanged.
+            var fullKills = terms.Kills;
+            var discountBp = player.BountyDiscountBasisPoints(out var discountLevel);
+            terms.Kills = CharmSettingsManager.BountyDiscountBlock.DiscountedKills(fullKills, discountBp);
+            var discounted = terms.Kills < fullKills;
+
             if (!player.TryConsumeFromInventoryWithNetworking(item, 1))
             {
                 Tell(player, $"The {item.Name} could not be used. Nothing was started.");
@@ -1297,11 +1336,12 @@ namespace ACE.Server.Managers
             player.SavePlayerToDatabase();
 
             Tell(player, $"Bounty #{key} started: {(revealed ? "the mystery count is " : "")}{terms.Kills:N0} {(terms.Kind == KindSpecies ? terms.TargetName : "kills")} in {CountsIn(terms)} -> {RewardText(terms)}. "
+                + (discounted ? $"Your Bounty Discount Charm took {CharmSettingsManager.BountyDiscountBlock.PercentText(discountBp)} off ({fullKills:N0} -> {terms.Kills:N0}). " : "")
                 + $"{slots.Count} of {max} bounties going; {(LedgersOn ? "double-click your Bounty Ledger to see your progress." : "/bounty shows your progress.")}");
             var note = StandingNote(player, terms);
             if (note != null)
                 Tell(player, note);
-            log.Info($"[ItemBounty] start {player.Name} #{key} {PlaceShort(terms)} kind={terms.Kind} target={terms.Target} kills={terms.Kills}{(revealed ? " (mystery count)" : "")} "
+            log.Info($"[ItemBounty] start {player.Name} #{key} {PlaceShort(terms)} kind={terms.Kind} target={terms.Target} kills={terms.Kills}{(revealed ? " (mystery count)" : "")}{(discounted ? $" (bounty discount level {discountLevel}, {discountBp} bp, full {fullKills})" : "")} "
                 + (terms.IsMysteryReward ? $"reward=mystery(table {terms.RewardTableName})" : $"reward={terms.RewardWcid}x{terms.RewardAmount}") + $" \"{terms.Name}\"");
         }
 

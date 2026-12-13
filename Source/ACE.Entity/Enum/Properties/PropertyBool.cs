@@ -437,6 +437,9 @@ namespace ACE.Entity.Enum.Properties
         /// <summary>On a player (owner 2026-10-21): the Shield Arc charm is active - the shield guards a wider arc against
         /// monster attacks. Server-only.</summary>
         HasShieldArcCharm = 51208,
+        /// <summary>On a player (owner 2026-12-13): the Bounty Discount Charm is active - every item bounty started while it
+        /// is on asks for fewer kills, by the charm's level (CharmSettingsManager.BountyDiscount). Server-only.</summary>
+        HasBountyDiscountCharm = 51209,
         /// <summary>Zone Control: the Pandemic charm never spreads a DoT ONTO this creature (a cast on it still lands).
         /// The zone stat immune_pandemic does the same per zone / tier / rank / wcid. Server-only.</summary>
         ZcImmunePandemic = 51205,

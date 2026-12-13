@@ -54,6 +54,11 @@ namespace ACE.Server.WorldObjects
         public const int ShieldArcAbilityId        = 35;
         /// <summary>Universal Quiver (2026-11-11): an empty ammo slot fires the matching prismatic ammo for any bow, crossbow or atlatl.</summary>
         public const int UniversalQuiverAbilityId  = 36;
+        /// <summary>Bounty Discount Charm (2026-12-13): every item bounty started while it is on asks for fewer kills - level
+        /// 0-100, a small cut at first that ramps up to half the kills at level 100, levelled with Charm Infusion Gems
+        /// (CharmSettingsManager.BountyDiscount). Not a combat charm: no T11+ rule and no zone cap, its level counts in full
+        /// everywhere.</summary>
+        public const int BountyDiscountAbilityId   = 37;
 
         private static readonly Dictionary<int, AbilityEntry> Registry = new()
         {
@@ -78,6 +83,7 @@ namespace ACE.Server.WorldObjects
             { ArmorBreakerAbilityId,    new AbilityEntry(p => p.HasArmorBreakerCharm,   (p, v) => p.HasArmorBreakerCharm   = v, "Armor Breaker")        },
             { ShieldArcAbilityId,       new AbilityEntry(p => p.HasShieldArcCharm,      (p, v) => p.HasShieldArcCharm      = v, "Shield Arc")           },
             { UniversalQuiverAbilityId, new AbilityEntry(p => p.HasUniversalQuiverCharm, (p, v) => p.HasUniversalQuiverCharm = v, "Universal Quiver")     },
+            { BountyDiscountAbilityId,  new AbilityEntry(p => p.HasBountyDiscountCharm,  (p, v) => p.HasBountyDiscountCharm  = v, "Bounty Discount")      },
         };
 
         /// <summary>The charm level (1-100) the player's active charm of this ability has, 0 when it is not active.</summary>
@@ -174,6 +180,8 @@ namespace ACE.Server.WorldObjects
             { 777700040, ShieldArcAbilityId },
             // Universal Quiver Charm (docs/WCID_ALLOCATION_7878.md)
             { 78780032, UniversalQuiverAbilityId },
+            // Bounty Discount Charm (docs/WCID_ALLOCATION_7878.md)
+            { 78780033, BountyDiscountAbilityId },
         };
 
         /// <summary>

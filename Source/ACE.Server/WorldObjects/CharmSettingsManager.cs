@@ -85,6 +85,7 @@ namespace ACE.Server.WorldObjects
             sb.Append(EssenceRefill.Dump());
             sb.Append(UniversalSummoning.Dump());
             sb.Append(Fork.Dump());
+            sb.Append(BountyDiscount.Dump());
             foreach (var leveled in LeveledBlocks.Values) sb.Append(leveled.Dump());
             return sb.ToString();
         }
@@ -113,6 +114,7 @@ namespace ACE.Server.WorldObjects
                 "essencerefill"      => EssenceRefill,
                 "universalsummoning" => UniversalSummoning,
                 "fork"               => Fork,
+                BountyDiscountBlock.CharmName => BountyDiscount,
                 _                    => Leveled(charmName)
             };
 
@@ -161,6 +163,7 @@ namespace ACE.Server.WorldObjects
             EssenceRefill.Reset();      PersistBlock("essencerefill",      EssenceRefill);
             UniversalSummoning.Reset(); PersistBlock("universalsummoning", UniversalSummoning);
             Fork.Reset();               PersistBlock("fork",               Fork);
+            BountyDiscount.Reset();     PersistBlock(BountyDiscountBlock.CharmName, BountyDiscount);
             foreach (var leveled in LeveledBlocks.Values) { leveled.Reset(); PersistBlock(leveled.Name, leveled); }
         }
 
@@ -187,6 +190,7 @@ namespace ACE.Server.WorldObjects
                 case "essencerefill":      EssenceRefill.Reset();      PersistBlock("essencerefill",      EssenceRefill);      return true;
                 case "universalsummoning": UniversalSummoning.Reset(); PersistBlock("universalsummoning", UniversalSummoning); return true;
                 case "fork":               Fork.Reset();               PersistBlock("fork",               Fork);               return true;
+                case BountyDiscountBlock.CharmName: BountyDiscount.Reset(); PersistBlock(BountyDiscountBlock.CharmName, BountyDiscount); return true;
                 default:
                     var leveled = Leveled(charmName);
                     if (leveled == null) return false;
@@ -214,6 +218,7 @@ namespace ACE.Server.WorldObjects
                 "essencerefill"      => EssenceRefill.Dump(),
                 "universalsummoning" => UniversalSummoning.Dump(),
                 "fork"               => Fork.Dump(),
+                BountyDiscountBlock.CharmName => BountyDiscount.Dump(),
                 _                    => Leveled(charmName)?.Dump()
             };
         }
@@ -237,6 +242,7 @@ namespace ACE.Server.WorldObjects
                 "essencerefill"      => EssenceRefill.Help(),
                 "universalsummoning" => UniversalSummoning.Help(),
                 "fork"               => Fork.Help(),
+                BountyDiscountBlock.CharmName => BountyDiscount.Help(),
                 _                    => Leveled(charmName)?.Help()
             };
         }
@@ -402,6 +408,7 @@ CREATE TABLE IF NOT EXISTS `charm_settings` (
             "essencerefill"      => EssenceRefill,
             "universalsummoning" => UniversalSummoning,
             "fork"               => Fork,
+                BountyDiscountBlock.CharmName => BountyDiscount,
             _                    => Leveled(charmName)
         };
 

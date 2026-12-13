@@ -65,10 +65,34 @@ namespace ACE.Server.WorldObjects
                 new CharmSettingDef(key, CharmSettingKind.Float, false, min, max, def, double.NaN, help);
         }
 
+        /// <summary>A charm whose level comes from the Prestige Coins its owner has put in with Charm Infusion Gems
+        /// (Player_CharmLevels.cs): the levelled combat charms (level 1-100) and the Bounty Discount Charm (level 0 up, 2026-12-13).</summary>
+        public interface ICoinLevels
+        {
+            /// <summary>"Armor Breaker", "Bounty Discount".</summary>
+            string DisplayName { get; }
+            /// <summary>The level no coins put in give: 1 for a combat charm, 0 for the Bounty Discount Charm.</summary>
+            int FirstLevel { get; }
+            /// <summary>The highest level players can reach now.</summary>
+            int TopLevel { get; }
+            /// <summary>Whole Prestige Coins needed in all to reach a level (0 for the first level).</summary>
+            long CoinsToReach(int level);
+            /// <summary>Coins that reach the top level - a charm never takes more.</summary>
+            long MaxCoins { get; }
+            /// <summary>The whole level a number of coins put in reaches.</summary>
+            int LevelFromCoins(long coins);
+            /// <summary>What the charm does for its owner at a level, in plain words (plain ASCII).</summary>
+            string PlayerText(int level);
+        }
+
         /// <summary>The settings of one levelled charm. Reads are lock-free (combat threads); writes come from /charm.</summary>
-        public sealed class LeveledCharmBlock : ICharmBlock
+        public sealed class LeveledCharmBlock : ICharmBlock, ICoinLevels
         {
             public const int MaxLevel = 100;
+
+            string ICoinLevels.DisplayName => DisplayName;
+            int ICoinLevels.FirstLevel => 1;
+            int ICoinLevels.TopLevel => MaxLevel;
             private const string Suffix100 = "_100";
 
             public readonly string Name;
@@ -822,6 +846,7 @@ namespace ACE.Server.WorldObjects
             yield return ("artisans", "Artisan's", Artisans);
             yield return ("essencerefill", "Summon Essence Refill", EssenceRefill);
             yield return ("universalsummoning", "Universal Summoning", UniversalSummoning);
+            yield return (BountyDiscountBlock.CharmName, "Bounty Discount", BountyDiscount);
         }
     }
 }

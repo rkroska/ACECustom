@@ -97,6 +97,10 @@ namespace ACE.Server.Command.Handlers
 
             ["shieldarc"]             = "shieldarc",
             ["shield arc"]            = "shieldarc",
+
+            ["bountydiscount"]        = "bountydiscount",
+            ["bounty discount"]       = "bountydiscount",
+            ["bounty discount charm"] = "bountydiscount",
         };
 
         // Brief descriptions shown by /charms and /charm (no args)
@@ -107,6 +111,7 @@ namespace ACE.Server.Command.Handlers
             "  - artisans           - Provides Crafting and Tinkering bonuses.\n" +
             "  - asheronsfavor      - Grants Health% and Natural Armor bonuses.\n" +
             "  - autorebuff         - Automatically re-applies expiring beneficial buffs.\n" +
+            "  - bountydiscount     - (level 0-100) Item bounties you start ask for fewer kills.\n" +
             "  - chain              - (level 1-100) War arcs, bolts and streaks jump from monster to monster.\n" +
             "  - essencerefill      - Pay pyreals to automatically refill empty summoning essence charges.\n" +
             "  - explosivearrow     - Arrows detonate on hit, dealing AOE blast damage to nearby enemies.\n" +
@@ -122,7 +127,7 @@ namespace ACE.Server.Command.Handlers
             "  - shrapnel           - Tectonic (Bludgeon Ring) spells now cast Rocky Shrapnel.\n" +
             "  - universalsummoning - Bypasses summoning mastery skill checks (can use all pet types).\n" +
             "\nUse /charm <name> to see current settings and all adjustable keys.\n" +
-            "Use /charm level <name> <1-100> to set the level of a levelled charm you carry.\n" +
+            "Use /charm level <name> <level> to set the level of a levelled charm you carry.\n" +
             "Use /charm curve <name> to see the coin price of every level, and /charm coins <name> [set <N>] [player] to see or set the coins put in.";
 
 
@@ -143,7 +148,7 @@ namespace ACE.Server.Command.Handlers
             "  /charm <name>                    - show current settings + all adjustable keys\n" +
             "  /charm <name> <key> <value>      - set a value (e.g. /charm manabarrier ratio 0.5)\n" +
             "  /charm <name> true|false|on|off  - enable or disable a charm\n" +
-            "  /charm level <name> <1-100>      - set the level of the levelled charm you carry (test tool)\n" +
+            "  /charm level <name> <level>      - set the level of the levelled charm you carry (test tool)\n" +
             "  /charm curve <name>              - the Prestige Coin price of every level of a levelled charm\n" +
             "  /charm coins <name> [set <N>] [player] - coins put into a levelled charm (yours, or an online player's)\n" +
             "  /charm sync [help]               - every charm's settings as plugin wire lines\n" +
@@ -249,7 +254,10 @@ namespace ACE.Server.Command.Handlers
 
                 // a new price curve re-levels everyone from the coins they have put in: the online players now, on their
                 // own threads; the others at their next login (Player.SyncLevelledCharms)
-                if (CharmSettingsManager.LeveledAbilityId(charmName) != 0 && CharmSettingsManager.LeveledCharmBlock.IsCurveKey(key))
+                var curveChanged = charmName == CharmSettingsManager.BountyDiscountBlock.CharmName
+                    ? CharmSettingsManager.BountyDiscountBlock.IsCurveKey(key)
+                    : CharmSettingsManager.LeveledAbilityId(charmName) != 0 && CharmSettingsManager.LeveledCharmBlock.IsCurveKey(key);
+                if (curveChanged)
                 {
                     foreach (var online in PlayerManager.GetAllOnline())
                     {
@@ -325,20 +333,21 @@ namespace ACE.Server.Command.Handlers
         {
             var player = session?.Player;
             if (player == null) { Reply(session, "/charm level needs a character in the world."); return; }
-            if (parameters.Length < 2) { Reply(session, "Usage: /charm level <name> <1-100>"); return; }
+            if (parameters.Length < 2) { Reply(session, "Usage: /charm level <name> <level>"); return; }
 
             var charmName = ResolveCharmName(parameters, 0, out int consumed);
-            var abilityId = charmName != null ? CharmSettingsManager.LeveledAbilityId(charmName) : 0;
-            if (abilityId == 0) { Reply(session, "Not a levelled charm. Levelled charms: " + string.Join(", ", CharmSettingsManager.LeveledBlocks.Keys) + "."); return; }
-            if (consumed >= parameters.Length || !int.TryParse(parameters[consumed], out var level) || level < 1 || level > CharmSettingsManager.LeveledCharmBlock.MaxLevel)
-            { Reply(session, $"The level must be a whole number from 1 to {CharmSettingsManager.LeveledCharmBlock.MaxLevel}."); return; }
+            var abilityId = charmName != null ? CharmSettingsManager.CoinLevelsAbilityId(charmName) : 0;
+            var block = abilityId != 0 ? CharmSettingsManager.CoinLevelsFor(abilityId) : null;
+            if (block == null) { Reply(session, "Not a levelled charm. Levelled charms: " + LevelledCharmNames + "."); return; }
+            if (consumed >= parameters.Length || !int.TryParse(parameters[consumed], out var level) || level < block.FirstLevel || level > block.TopLevel)
+            { Reply(session, $"The level must be a whole number from {block.FirstLevel} to {block.TopLevel}."); return; }
 
             var item = FindCarriedCharm(player, abilityId);
             if (item == null) { Reply(session, $"You carry no {GetCharmDisplayName(charmName)} charm."); return; }
 
             player.SetCharmLevel(abilityId, level);
             Reply(session, $"{item.Name} is now level {level}" + (item.IsCharmActivated ? " (active - in use at once)." : " (switched off)."));
-            Reply(session, CharmSettingsManager.DescribeAtLevel(charmName, level));
+            Reply(session, CharmSettingsManager.LeveledAbilityId(charmName) != 0 ? CharmSettingsManager.DescribeAtLevel(charmName, level) : block.PlayerText(level));
             SendMyLevels(session);
         }
 
@@ -347,8 +356,10 @@ namespace ACE.Server.Command.Handlers
         private static void HandleCharmCurve(Session session, string[] parameters)
         {
             var charmName = parameters.Length > 0 ? ResolveCharmName(parameters, 0, out _) : null;
+            // the Bounty Discount Charm: every level to 20, then every 10th to 100 - the levels above its cap as a projection
+            if (charmName == CharmSettingsManager.BountyDiscountBlock.CharmName) { Reply(session, CharmSettingsManager.BountyDiscount.CurveText()); return; }
             var block = charmName != null && CharmSettingsManager.LeveledBlocks.TryGetValue(charmName, out var b) ? b : null;
-            if (block == null) { Reply(session, "Usage: /charm curve <name>. Levelled charms: " + string.Join(", ", CharmSettingsManager.LeveledBlocks.Keys) + "."); return; }
+            if (block == null) { Reply(session, "Usage: /charm curve <name>. Levelled charms: " + LevelledCharmNames + "."); return; }
 
             var sb = new System.Text.StringBuilder();
             sb.Append($"[{block.DisplayName}] coin price curve: coinbase {block.CoinBase:0.##}, coingrowth {block.CoinGrowth:0.####}\n");
@@ -366,9 +377,9 @@ namespace ACE.Server.Command.Handlers
             const string usage = "Usage: /charm coins <name> [set <N>] [player name]";
             var consumed = 0;
             var charmName = parameters.Length > 0 ? ResolveCharmName(parameters, 0, out consumed) : null;
-            var abilityId = charmName != null ? CharmSettingsManager.LeveledAbilityId(charmName) : 0;
-            var block = abilityId != 0 ? CharmSettingsManager.LeveledBlockFor(abilityId) : null;
-            if (block == null) { Reply(session, usage + ". Levelled charms: " + string.Join(", ", CharmSettingsManager.LeveledBlocks.Keys) + "."); return; }
+            var abilityId = charmName != null ? CharmSettingsManager.CoinLevelsAbilityId(charmName) : 0;
+            var block = abilityId != 0 ? CharmSettingsManager.CoinLevelsFor(abilityId) : null;
+            if (block == null) { Reply(session, usage + ". Levelled charms: " + LevelledCharmNames + "."); return; }
 
             var rest = parameters.Skip(consumed).ToList();
             long? set = null;
@@ -399,6 +410,10 @@ namespace ACE.Server.Command.Handlers
 
             Reply(session, $"{target.Name}: {Player.CharmProgressText(block, target.GetCharmCoins(abilityId))}");
         }
+
+        /// <summary>The coin-levelled charms' /charm names: the levelled combat charms and bountydiscount.</summary>
+        private static string LevelledCharmNames =>
+            string.Join(", ", CharmSettingsManager.LeveledBlocks.Keys.Append(CharmSettingsManager.BountyDiscountBlock.CharmName));
 
         private static void Reply(Session session, string msg)
         {
@@ -443,6 +458,7 @@ namespace ACE.Server.Command.Handlers
                 "improvedcleave"     => "Improved Cleave",
                 "armorbreaker"       => "Armor Breaker",
                 "shieldarc"          => "Shield Arc",
+                "bountydiscount"     => "Bounty Discount",
                 _                    => charmName
             };
         }
