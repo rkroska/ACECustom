@@ -186,7 +186,9 @@ namespace ACE.Server.Entity
         /// </summary>
         private static readonly TimeSpan databaseSaveInterval = TimeSpan.FromMinutes(5);
 
-        private DateTime lastDatabaseSave = DateTime.MinValue;
+        // A random phase in the 5 minute cycle, not "save on the first tick": landblocks that load together (a restart, a busy
+        // area) would otherwise all save in the same tick every 5 minutes and starve the thread pool. Unload still saves (SaveDB).
+        private DateTime lastDatabaseSave = DateTime.UtcNow - TimeSpan.FromSeconds(Random.Shared.NextDouble() * databaseSaveInterval.TotalSeconds);
 
         /// <summary>
         /// Landblocks which have been inactive for this many seconds will be dormant
@@ -2338,7 +2340,8 @@ namespace ACE.Server.Entity
                         });
                         clearFlagsAction.EnqueueChain();
                     },
-                    $"SaveDB:Landblock:{this.Id.Raw}{(this.VariationId.HasValue ? $":v{this.VariationId.Value}" : string.Empty)}"
+                    $"SaveDB:Landblock:{this.Id.Raw}{(this.VariationId.HasValue ? $":v{this.VariationId.Value}" : string.Empty)}",
+                    ACE.Common.ConfigManager.Config.Server.Threading.SaveParallelOptions
                 );
             }
         }
