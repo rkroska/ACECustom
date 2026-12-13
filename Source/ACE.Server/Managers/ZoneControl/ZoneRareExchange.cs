@@ -610,6 +610,9 @@ namespace ACE.Server.Managers.ZoneControl
                 return;
             }
 
+            // written before anything changes, so a stop mid-way still leaves a record to settle by hand
+            log.Info($"[RareExchange] COMMISSION START {player.Name} (0x{player.Guid.Full:X8}): {commissionName} (0x{commission.Guid.Full:X8}) -> {wo.NameWithMaterial} (0x{wo.Guid.Full:X8}), fee {fee}");
+
             // the commission goes first (durable before done): a stop after this costs the player, never duplicates
             if (!player.TryConsumeFromInventoryWithNetworking(commission, 1))
             {
