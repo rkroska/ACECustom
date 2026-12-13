@@ -487,9 +487,11 @@ namespace ACE.Server.Command.Handlers
 
         /// <summary>
         /// /aug (and /augs, and the old /triune): every augmentation count - one number per school (owner 2026-11-22: luminance
-        /// bought, kills and gems all sit on it) - then this week's hunting rewards (TriuneEarning.StatusLines).
+        /// bought, kills and gems all sit on it) - then this week's hunting rewards (TriuneEarning.StatusLines), only while the
+        /// player stands in the T11+ lands or with "/aug all" (owner 2026-12-11), then the gem lines.
         /// </summary>
-        [CommandHandler("aug", AccessLevel.Player, CommandHandlerFlag.None, "Shows your augmentations and this week's hunting rewards", "")]
+        [CommandHandler("aug", AccessLevel.Player, CommandHandlerFlag.None,
+            "Shows your augmentations, and this week's hunting rewards while you are in the T11+ lands (all: anywhere)", "[all]")]
         public static void HandleAugmentReport(Session session, params string[] parameters)
         {
             var player = session?.Player;
@@ -512,9 +514,15 @@ namespace ACE.Server.Command.Handlers
             Say($"Specialization: {player.LuminanceAugmentSpecializeCount ?? 0:N0}");
             Say($"Summon: {player.LuminanceAugmentSummonCount ?? 0:N0}");
 
-            // one message per line: the client is not relied on to break a line inside one message
-            foreach (var line in ACE.Server.Managers.ZoneControl.TriuneEarning.StatusLines(player))
-                Say(line);
+            // one message per line: the client is not relied on to break a line inside one message. The hunting-rewards block
+            // only where kills earn it - a T11+ zone - or when asked for with "/aug all" (owner 2026-12-11: outside the T11+
+            // lands it was noise in every /aug, the timed ones the client mods send included)
+            if (ACE.Server.Managers.ZoneControl.TriuneEarning.ShowStatusLines(
+                    ACE.Server.Managers.ZoneControl.ZoneControlManager.InEndgameZone(player), parameters))
+            {
+                foreach (var line in ACE.Server.Managers.ZoneControl.TriuneEarning.StatusLines(player))
+                    Say(line);
+            }
 
             // earned augmentation gems carried (owner 2026-12-04): /usegems uses them all
             var gemsLine = ACE.Server.Managers.ZoneControl.AugGems.CarriedLine(player);
@@ -530,7 +538,8 @@ namespace ACE.Server.Command.Handlers
                 Say(payLine);
         }
 
-        [CommandHandler("augs", AccessLevel.Player, CommandHandlerFlag.None, "Shows your augmentations and this week's hunting rewards", "")]
+        [CommandHandler("augs", AccessLevel.Player, CommandHandlerFlag.None,
+            "Shows your augmentations, and this week's hunting rewards while you are in the T11+ lands (all: anywhere)", "[all]")]
         public static void HandleAugmentReportAlias(Session session, params string[] parameters) => HandleAugmentReport(session, parameters);
 
         //custom commands
@@ -2146,16 +2155,14 @@ namespace ACE.Server.Command.Handlers
                 return;
             }
 
-            var item = CommandHandlerHelper.GetSelectedOwnedItem(session);
+            // the first recent selection that can be renamed, else the one weapon or caster in hand (plugins appraising pack
+            // items in the background must not make the command check a bounty or gem instead of the weapon)
+            var item = CommandHandlerHelper.GetSelectedRenamableItem(session, out var firstOwned);
             if (item == null)
             {
-                Reply("Select the weapon or caster you want to rename. It must be in your pack or wielded.");
-                return;
-            }
-
-            if (!ItemRename.IsRenamable(item))
-            {
-                Reply("Only weapons and casters can be renamed (not arrows, bolts or thrown stacks).");
+                Reply(firstOwned == null
+                    ? "Select the weapon or caster you want to rename. It must be in your pack or wielded."
+                    : "Only weapons and casters can be renamed (not arrows, bolts or thrown stacks).");
                 return;
             }
 

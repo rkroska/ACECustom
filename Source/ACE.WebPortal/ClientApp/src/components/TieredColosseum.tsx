@@ -25,7 +25,7 @@ const TIERS = 'tiered_dungeon_tiers'
 const DAMAGE = 'tiered_dungeon_damage_mult'
 const DAMAGE_RAMP = 'tiered_dungeon_room_damage_ramp'
 const HEALTH_RAMP = 'tiered_dungeon_room_health_ramp'
-const SHARE = 'tiered_dungeon_min_room_tag_share'
+const RETAIL_RESISTS = 'tiered_dungeon_retail_resists'
 const REWARD = 'tiered_dungeon_reward_wcid'
 const PAY_TABLE = 'tiered_dungeon_pay_table'
 const PERCENTS = 'tiered_dungeon_pay_percents'
@@ -35,15 +35,6 @@ const REFILL = 'tiered_dungeon_reward_refill_hours'
 const QB_STIPEND = '867530128'
 const PRESTIGE_COINS = '0'
 
-// The server keeps the credit share as 0-1; the page shows it as a percent.
-// trims floating point noise only: rounding to fixed decimals would turn a tiny share into 0
-const tidy = (n: number) => String(Number(n.toPrecision(12)))
-const toForm = (key: string, value: string) => key === SHARE && value !== '' ? tidy(Number(value) * 100) : value
-const toServer = (key: string, text: string) => {
-  if (key !== SHARE) return text
-  const n = Number(text)
-  return text.trim() === '' || !Number.isFinite(n) ? '' : tidy(n / 100)
-}
 
 // the server's tier range; it also clamps, so a huge typed range cannot hang the page
 const MIN_TIER = 11
@@ -155,8 +146,8 @@ export default function TieredColosseum() {
   useEffect(() => { load() }, [load])
 
   const stored = (key: string) => data?.settings.find(s => s.key === key)
-  const saved = (key: string) => toForm(key, stored(key)?.value ?? '')
-  const fallback = (key: string) => toForm(key, stored(key)?.defaultValue ?? '')
+  const saved = (key: string) => stored(key)?.value ?? ''
+  const fallback = (key: string) => stored(key)?.defaultValue ?? ''
   const value = (key: string) => edits[key] ?? saved(key)
   const same = (key: string, a: string, b: string) => canonical(key, a) === canonical(key, b)
 
@@ -185,17 +176,9 @@ export default function TieredColosseum() {
       setToast({ message: 'Fill in every percent box, or remove the empty tier.', variant: 'error' })
       return
     }
-    // the server's own message would talk about 0-1, not percent
-    if (SHARE in edits) {
-      const percent = toServer(SHARE, edits[SHARE])
-      if (percent === '' || Number(percent) < 0 || Number(percent) > 1) {
-        setToast({ message: 'The percent needed for room credit must be from 0 to 100.', variant: 'error' })
-        return
-      }
-    }
     setBusy(true)
     try {
-      const changes = Object.fromEntries(Object.entries(edits).map(([key, text]) => [key, toServer(key, text)]))
+      const changes = { ...edits }
       setData(await api.post<Settings>('/api/tiered-colosseum/settings', { changes }))
       setEdits({})
       setToast({ message: 'Saved. Changes are live.', variant: 'success' })
@@ -251,7 +234,7 @@ export default function TieredColosseum() {
   const damage = Number(value(DAMAGE))
   const damageRamp = Number(value(DAMAGE_RAMP))
   const healthRamp = Number(value(HEALTH_RAMP))
-  const share = Number(value(SHARE))
+  const retailResists = value(RETAIL_RESISTS) === 'true'
 
   const reward = value(REWARD)
   const rewardChoice = reward === QB_STIPEND || reward === PRESTIGE_COINS ? reward : 'other'
@@ -360,14 +343,13 @@ export default function TieredColosseum() {
             {number(HEALTH_RAMP, 'Health growth')}
           </Row>
           <Row
-            title="How much a player must help to get credit for a room"
-            help="Percent of the room's kills a player must have had a part in: damaging a monster (their pet counts), or healing another player. Stops people standing around for rewards."
-            example={share > 0 && share <= 100
-              ? `Example: in a room with 20 monsters, a player needs to help with ${Math.ceil(20 * share / 100 - 1e-9)}.`
-              : value(SHARE) === '0' ? 'Result: just being in the room is enough.' : undefined}
-            {...rowState(SHARE, `${fallback(SHARE)} percent`)}
+            title="Monsters keep their retail resists"
+            help="On: each arena monster resists and is weak to damage types as in the original Colosseum. Off: the zone's flat T11+ resists apply, so every damage type does the same. Applies at once."
+            {...rowState(RETAIL_RESISTS, fallback(RETAIL_RESISTS) === 'true' ? 'On' : 'Off')}
           >
-            {number(SHARE, 'Percent of kills needed')} <span className="text-xs text-neutral-500">percent</span>
+            <button type="button" aria-pressed={retailResists} disabled={locked} className={chip(retailResists)} onClick={() => set(RETAIL_RESISTS, String(!retailResists))}>
+              {retailResists ? 'On' : 'Off'}
+            </button>
           </Row>
         </Group>
 

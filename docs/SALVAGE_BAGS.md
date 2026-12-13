@@ -264,9 +264,11 @@ never reads as real salvage. The client receives exactly three icon layers (icon
     cannot go further), and Biting Strike has its own over-max ceiling of 0.625 crit chance (the T25 default band's value
     at grade 1250, so it only bites under a wide authored pin; with a Bandit Hilt's +0.25 it stays under the imbue-era 0.88).
     A band whose max is already above 0.625 keeps its max: the ceiling only limits the part past max.
-  - **Appraisal:** an over-max armour line reads `Damage Rating +80 (over max) [14-69]`; an over-max weapon card ends
-    with ` (over max)` in Property Details. The loot properties send the real grade (up to 1250) and value; Gear Grade
-    counts an over-max line as 1000.
+  - **Appraisal:** an over-max armour line reads `Damage Rating +80 (over max) [14-69]`, and an over-max weapon card
+    reads the same way in Property Details, `- Olthoi Slayer: 4.38x Damage (over max) [3-4.1x]`: since 2026-12-11 every
+    graded weapon card ends with the range it rolls at the weapon's tier (`ZoneStatResolver.CardDisplayBands`), with
+    Crushing Blow's crit bonus between the marker and the range. The loot properties send the real grade (up to 1250)
+    and value; Gear Grade counts an over-max line as 1000.
   - **What honours an over-max grade** (`ZoneStatResolver` OVER-MAX notes): the record (`Read` / `Format`, Madness keys
     only), `ValueFor` / `ValueForD` / `CardValue`, and so `Compute`: equip re-resolve (`ApplyIfStale`), ladder re-stamp,
     appraisal, loot properties and the bag chat lines. **Nothing else produces one:** drops (`RollGrade`), `AddLine`,
@@ -308,6 +310,10 @@ never reads as real salvage. The client receives exactly three icon layers (icon
   Wrath otherwise).
 - **Vengeance** is the only bag that gives a Slayer. On a weapon that is already a Slayer (card or base weapon) it
   changes only its type and keeps its strength.
+  Bags of Vengeance stack to 100 like the other bags (2026-12-12), one species per stack: two bags only merge when they
+  name the same monster, a split keeps the species, and the ones already in packs (saved as stacks of 1) become stacks when
+  they load. Their use text comes from the code (`GearEssences.VengeanceUseText`), so the old text on bags already out
+  there is replaced too.
   On a weapon with no Slayer it adds a Slayer card - only while the tier's Slayer card is switched on with a chance above
   0, and only under the limit.
 - A **confirmation popup** comes first. Any refusal leaves the bag in the pack. After use the player gets one chat
@@ -327,12 +333,15 @@ One roll per kill, the same gate as the slot special (Zone Control on, a zone co
 | `bag_weight_sundering` | weight of the Bag of Sundering | 0 (never drops) |
 | `bag_bane_chance` | chance a bag's add on a WEAPON is a bane (tier Default of the item, read on use; `bag_bane_chance_t25` anchors T25, the tiers between follow the straight line) | 1 in 3 |
 | `bag_filler_weight_scholar` / `_fortunate` / `_chronicler` | pick weight of each bag-only filler, next to the cards' loot chances | 0.18 |
+| `bag_vengeance_pool_mode` | which species a Bag of Vengeance names: 0 the killed one, 1 a species from the zone Slayer pool by the zone's spawn weights (as `slayer_pool_share` picks), the killed species counted twice | 0 (always the killed species) |
 
 A weapon the kill's top damager wields scales the 1-in-N chance: Fortunate raises it, Unlucky lowers it
 (`bag_trait_fortunate_bags`, `bag_trait_unlucky_bags`; a pet's kill counts for its owner; read at the kill). The log line
 then ends ` x 1.1 (weapon traits)`.
 
-Vengeance only drops from monsters with a creature type, and remembers it. To stop a core bag dropping, set its
+Vengeance only drops from monsters with a creature type, and remembers it - or, with `bag_vengeance_pool_mode`, a species
+picked from the zone's Slayer pool, weighted by how many of each the zone can hold, the killed species counted twice (the log
+line then says `(zone Slayer pool)` when that is another species). To stop a core bag dropping, set its
 weight to 0; clearing the stat brings back the default of 1. Examples:
 
 ```

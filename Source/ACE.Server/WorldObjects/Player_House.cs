@@ -403,6 +403,8 @@ namespace ACE.Server.WorldObjects
             ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(item, newItem);
             // an item bounty keeps its terms when split (stacks since 2026-12-04)
             ItemBounties.CopyTerms(item, newItem);
+            // a Bag of Vengeance keeps its species when split (stacks since 2026-12-12): the weenie names none
+            ACE.Server.Entity.GearEssences.CopyVengeanceSpecies(item, newItem);
             newItem.SetStackSize(amount);
 
             // verify it can be added to slumlord's inventory

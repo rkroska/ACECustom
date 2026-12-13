@@ -34,6 +34,10 @@ namespace ACE.Server.Factories
             if (ItemBounties.StacksAsBounty(weenie))
                 return ItemBounties.NewStack(weenie, guid);
 
+            // Bags of Vengeance stack like the other salvage bags (owner 2026-12-12), one species per stack (GearEssences.Vengeance)
+            if (ACE.Server.Entity.GearEssences.StacksAsVengeance(weenie))
+                return ACE.Server.Entity.GearEssences.NewVengeanceBag(weenie, guid);
+
             var objWeenieType = weenie.WeenieType;
 
             switch (objWeenieType)
@@ -159,6 +163,10 @@ namespace ACE.Server.Factories
             // as itself, its saved limit of 1 raised (ItemBounties.StacksAsBounty / NewStack)
             if (ItemBounties.StacksAsBounty(biota))
                 return ItemBounties.NewStack(biota);
+
+            // the Bags of Vengeance already out there were saved as stacks of 1 with the old use text: both are replaced
+            if (ACE.Server.Entity.GearEssences.StacksAsVengeance(biota))
+                return ACE.Server.Entity.GearEssences.NewVengeanceBag(biota);
 
             switch (biota.WeenieType)
             {
