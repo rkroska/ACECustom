@@ -2095,9 +2095,10 @@ namespace ACE.Server.Entity
             string result;
             try
             {
-                result = Execute(target, plan);
+                // counted before the change: a part-way failure that keeps some of it still used the bag up
                 if (isRare)
-                    target.SetProperty(PropertyInt.ZcRareBagUses, (target.GetProperty(PropertyInt.ZcRareBagUses) ?? 0) + 1);
+                    target.SetProperty(PropertyInt.ZcRareBagUses, rareUsesBefore + 1);
+                result = Execute(target, plan);
                 if (plan.Kind != EssenceKind.Edge)   // the appraisal's Tainted line reads Worked on an emptied piece
                     target.SetProperty(PropertyBool.GearEssenceWorked, true);
                 target.ChangesDetected = true;
