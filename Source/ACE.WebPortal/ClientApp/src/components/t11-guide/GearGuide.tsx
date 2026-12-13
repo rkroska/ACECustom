@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { AlertTriangle, Gem, Package, ScrollText, Shield, Sparkles, Swords } from 'lucide-react'
 import { num, pct } from '../pet-guide/format'
+import BagSandbox from './BagSandbox'
 import { useGearGuide, type ArmorLine, type Bounty, type CardUnit, type GearData, type Seller, type WeaponCard } from './gearApi'
 
 // "What can drop, charms and bounties" - the gear half of the T11+ guide. One tier picker drives every tab, so a player picks
@@ -96,7 +98,7 @@ export default function GearGuide({ firstTier }: { firstTier: number }) {
           </div>
           {tab === 'weapons' && <Weapons data={data} tier={tier} />}
           {tab === 'armor' && <Armor data={data} tier={tier} />}
-          {tab === 'salvage' && <Salvage data={data} tier={tier} />}
+          {tab === 'salvage' && <SalvageTabs data={data} tier={tier} />}
           {tab === 'charms' && <Charms data={data} tier={tier} />}
           {tab === 'bounties' && <Bounties data={data} tier={tier} />}
         </div>
@@ -235,6 +237,25 @@ function Armor({ data, tier }: { data: GearData; tier: number }) {
 }
 
 // ---- salvage bags -----------------------------------------------------------------------------
+
+/** The salvage tab: how bags drop and what each does, or the sandbox to try them on an item. */
+function SalvageTabs({ data, tier }: { data: GearData; tier: number }) {
+  const [view, setView] = useState<'drops' | 'try'>('drops')
+  return (
+    <div className="space-y-4">
+      <div className="inline-flex rounded-lg border border-neutral-800 p-0.5">
+        {([['drops', 'How they drop'], ['try', 'Try a bag on an item']] as const).map(([k, label]) => (
+          <button key={k} type="button" aria-pressed={view === k} onClick={() => setView(k)}
+            className={`px-3 py-1 rounded-md text-[13px] font-bold transition-colors ${view === k ? 'bg-amber-500/20 text-amber-200' : 'text-neutral-400 hover:text-neutral-200'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      <p className="text-[13px] text-neutral-400">Signed in? Try bags on your own items in the <Link to="/bag-tester" className="font-semibold text-blue-400 hover:text-blue-300 underline underline-offset-2">Salvage Bag Tester</Link>.</p>
+      {view === 'drops' ? <Salvage data={data} tier={tier} /> : <BagSandbox tier={tier} />}
+    </div>
+  )
+}
 
 function Salvage({ data, tier }: { data: GearData; tier: number }) {
   const all = data.salvage.tiers

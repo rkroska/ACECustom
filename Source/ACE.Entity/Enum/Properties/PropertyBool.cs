@@ -437,6 +437,9 @@ namespace ACE.Entity.Enum.Properties
         /// <summary>On a player (owner 2026-10-21): the Shield Arc charm is active - the shield guards a wider arc against
         /// monster attacks. Server-only.</summary>
         HasShieldArcCharm = 51208,
+        /// <summary>On a player (owner 2026-12-13): the Bounty Hunters Charm is active - every item bounty started while it
+        /// is on asks for fewer kills, by the charm's level (CharmSettingsManager.BountyHunters). Server-only.</summary>
+        HasBountyHuntersCharm = 51209,
         /// <summary>Zone Control: the Pandemic charm never spreads a DoT ONTO this creature (a cast on it still lands).
         /// The zone stat immune_pandemic does the same per zone / tier / rank / wcid. Server-only.</summary>
         ZcImmunePandemic = 51205,
@@ -492,6 +495,11 @@ namespace ACE.Entity.Enum.Properties
         /// in a Yes/No popup and destroyed on Yes (ParagonCollectorService.HandleGive). 56100, free in EVERY Property enum.
         /// Server-only - not an assessment property.</summary>
         ParagonCollector = 56100,
+
+        /// <summary>T11+ RARES, exchange (owner 2026-12-11): on an NPC, makes it the Sunforger. A rare handed to it is offered
+        /// for break-down into Sunforged Filings, Filings are smelted into Sunforged Ingots, and a commission is redeemed for a
+        /// new rare (ZoneRareExchange.HandleGive). 51102, free in the bool enum. Server-only.</summary>
+        RareSunforger = 51102,
 
         /// <summary>Bank lock (2026-11-20): on a CHARACTER, staff locked the bank (/banklock). No banked currency changes - nothing
         /// in, nothing out, by any path - and the bank reads as empty to the game until /bankunlock (BankLock.cs). 56300, free

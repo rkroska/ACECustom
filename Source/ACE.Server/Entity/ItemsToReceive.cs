@@ -137,6 +137,11 @@ namespace ACE.Server.Entity
             // not one each. One with a Unique carry limit keeps its weenie's stack size, as counted below
             var bountyStack = ItemBounties.StacksToMax(item);
 
+            // Bags of Vengeance stack to 100 (2026-12-12) whatever limit the world database still holds for the weenie
+            // (GearEssences.MakeVengeanceStackable): count them the same way. A reward still never tops up a carried stack of
+            // them (Player.GetCarriedStacksWithRoom), so only the new stacks are counted here
+            var vengeanceStack = GearEssences.StacksAsVengeance(item);
+
             if (!item.IsStackable() && !bountyStack)
             {
                 requiredEncumbrance = amount * item.GetProperty(PropertyInt.EncumbranceVal) ?? 0;
@@ -145,7 +150,9 @@ namespace ACE.Server.Entity
 
             var itemStackUnitEncumbrance = item.GetStackUnitEncumbrance();   // a Generic bounty: its EncumbranceVal, one bounty's
 
-            var itemMaxStackSize = bountyStack ? Math.Max(ItemBounties.MaxStack, item.GetMaxStackSize()) : item.GetMaxStackSize();
+            var itemMaxStackSize = bountyStack ? Math.Max(ItemBounties.MaxStack, item.GetMaxStackSize())
+                : vengeanceStack ? Math.Max(GearEssences.VengeanceMaxStack, item.GetMaxStackSize())
+                : item.GetMaxStackSize();
 
             requiredEncumbrance = amount * itemStackUnitEncumbrance;
 

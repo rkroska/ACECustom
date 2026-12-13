@@ -35,7 +35,9 @@ import {
   MessageCircle,
   Wrench,
   FlaskConical,
-  Bug
+  Dices,
+  Bug,
+  ListChecks,
 } from 'lucide-react'
 import { headingKey } from './modPages'
 
@@ -73,6 +75,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'player-tools', path: '/tools', label: 'Player Tools', section: 'Player', icon: Wrench, menu: 'tools' },
   { key: 'dressing-room', path: '/dressing-room', label: 'Dressing Room', section: 'Player', icon: Shirt, menu: 'guides' },
   { key: 'recipes', path: '/recipes', label: 'Recipes', section: 'Player', icon: FlaskConical, menu: 'guides' },
+  { key: 'bag-tester', path: '/bag-tester', label: 'Salvage Bag Tester', section: 'Player', icon: Dices, menu: 'tools' },
   { key: 'active-bonuses', path: '/active-bonuses', label: 'Active Bonuses', section: 'Player', icon: Sparkles, menu: 'tools' },
   { key: 'market', path: '/market', label: 'Market', section: 'Player', icon: Landmark, menu: 'tools' },
   { key: 'patch-notes', path: '/patch-notes', label: 'Patch Notes', section: 'Player', icon: FileText, menu: 'start' },
@@ -82,6 +85,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'corpse-finder', path: '/corpse-finder', label: 'Corpse Finder', section: 'Players', icon: Skull },
   { key: 'pet-naming', path: '/pet-names', label: 'Name Approvals', section: 'Players', icon: Tag },
   { key: 'feedback-admin', path: '/feedback/manage', label: 'Bug Reports', section: 'Players', icon: Bug },
+  { key: 'player-reports', path: '/player-reports', label: 'Player Reports', section: 'Players', icon: ListChecks },
   { key: 'portal-security', path: '/portal-security', label: 'Portal Security', section: 'Players', icon: Shield },
   { key: 'discord-roles', path: '/discord-roles', label: 'Discord Roles', section: 'Players', icon: MessageCircle },
   { key: 'audit-log', path: '/audit', label: 'Audit Log', section: 'Economy and logs', icon: ClipboardList },

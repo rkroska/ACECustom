@@ -75,7 +75,7 @@ namespace ACE.Server.Entity
     ///
     /// Bags drop only inside Zone Control zones: see Creature_Death (bag_odds).
     /// </summary>
-    public static class GearEssences
+    public static partial class GearEssences
     {
         private static readonly ILog log = LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
 
@@ -465,11 +465,12 @@ namespace ACE.Server.Entity
         /// The per-kill bag roll (zone drops only; the caller checks the zone gate). 1 in bag_odds,
         /// per rank like special_odds; then the bag_weight_* stats pick which. Unset odds = never.
         /// The four core weights default to 1; every extra defaults to 0 (off until the owner sets it).
-        /// A Bag of Vengeance remembers the killed monster's type. Returns the new bag, or null.
+        /// A Bag of Vengeance remembers the killed monster's type, or with bag_vengeance_pool_mode a species drawn from the
+        /// zone's Slayer pool (<paramref name="tier"/> is the kill's tier for that stat). Returns the new bag, or null.
         /// <paramref name="chanceMult"/> multiplies the 1-in-bag_odds chance: the killer's Fortunate / Unlucky weapon traits
         /// (WeaponTraits.BagDropMultiplier); 1 = the plain roll.
         /// </summary>
-        public static WorldObject TryRollDrop(EvaluatedProfile zoneLoot, string killerName, Creature killed, double chanceMult = 1.0)
+        public static WorldObject TryRollDrop(EvaluatedProfile zoneLoot, string killerName, Creature killed, double chanceMult = 1.0, int tier = 0)
         {
             var denom = ZoneStatResolver.OddsToInt(zoneLoot.Get(ZoneStat.BagOdds, 0.0));   // 0 = unset, below 1 or not finite
             if (!BagRollHits(denom, chanceMult, (lo, hi) => ThreadSafeRandom.Next(lo, hi), () => ThreadSafeRandom.Next(0.0f, 1.0f)))
@@ -491,13 +492,23 @@ namespace ACE.Server.Entity
                 return null;
             }
 
+            var fromPool = false;
             if (wcid == HuntWcid)
             {
-                essence.SetProperty(PropertyInt.GearEssenceHuntCreatureType, (int)species.Value);
-                essence.Name = $"Bag of Vengeance ({SpeciesName(species.Value)})";
+                // owner 2026-12-12: optionally any species in the zone (the Slayer pool), not only the one killed
+                var bagSpecies = species.Value;
+                var pooled = ZoneSlayerPool.PickForVengeance(killed, zoneLoot, tier);
+                if (pooled != null && pooled.Value != CreatureType.Invalid)
+                {
+                    fromPool = pooled.Value != bagSpecies;
+                    bagSpecies = pooled.Value;
+                }
+                essence.SetProperty(PropertyInt.GearEssenceHuntCreatureType, (int)bagSpecies);
+                essence.Name = $"Bag of Vengeance ({SpeciesName(bagSpecies)})";
             }
 
-            log.Info($"[ZONELOOT] SALVAGE BAG: {killerName ?? "(unknown)"} killed {killed?.Name} ({killed?.WeenieClassId}) -> {essence.Name}, odds 1 in {denom}"
+            log.Info($"[ZONELOOT] SALVAGE BAG: {killerName ?? "(unknown)"} killed {killed?.Name} ({killed?.WeenieClassId}) -> {essence.Name}"
+                + (fromPool ? " (zone Slayer pool)" : "") + $", odds 1 in {denom}"
                 + (chanceMult == 1.0 ? "" : FormattableString.Invariant($" x {chanceMult:0.###} (weapon traits)")));
             return essence;
         }
@@ -601,7 +612,7 @@ namespace ACE.Server.Entity
                 EssenceKind.Reforging => ReplaceConfirmText(EssenceKind.Reforging, target),
                 _ => throw new ArgumentOutOfRangeException(nameof(essence), essence.WeenieClassId, "no confirm text"),
             };
-            return $"Use the {essence.Name} on your {target.Name}?\n\n{what}";
+            return $"Use the {essence.Name} on your {target.Name}?\n\n{what}{ZoneRareExchange.BagConfirmNote(target)}";
         }
 
         /// <summary>What a removing bag leaves alone, said in its prompt: the key properties (a weapon's Rending, Slayer and
@@ -625,7 +636,7 @@ namespace ACE.Server.Entity
             if (!IsWeapon(target))
                 return "";
             var tier = ZoneStatResolver.TierOf(target);
-            return BaneNoteText(target, BaneChance(TierDefaultProfile(tier), tier), replacing);
+            return BaneNoteText(target, BaneChanceFor(target, TierDefaultProfile(tier), tier), replacing);
         }
 
         /// <summary>The bane warning for a bane chance. Empty for armour (it has no banes) and when banes are switched off
@@ -711,16 +722,28 @@ namespace ACE.Server.Entity
             if (player.IsTrading)
                 return "You can't use a bag while you are trading.";
 
+            return VerifyItem(essence, target, player);
+        }
+
+        /// <summary>The checks of <see cref="Verify"/> that read only the bag and the item, not where they are: what the
+        /// portal's bag sandbox (GearEssences.Sandbox.cs) runs on its in-memory copies. Null = OK.</summary>
+        private static string VerifyItem(WorldObject essence, WorldObject target, Player player = null)
+        {
             if (IsTainted(target))
                 return $"Your {target.Name} is Tainted. Bags no longer work on it.";
 
-            // T11+ RARES (owner 2026-10-08): a rare takes no bag of any kind - every roll on it is already at the
-            // maximum, and a bag could only break that. Here, before the kind is even read, so every bag kind is covered
-            // (Edge returns early just below), and before the popup, so nothing is consumed.
-            if (ZoneRare.IsRare(target))
-                return ZoneRare.BagRefusalText(target.Name, ZoneRare.TierOfRare(target));
-
             var kind = KindOf(essence.WeenieClassId);
+
+            // T11+ RARES (owner 2026-12-11, was "no bag at all" since 2026-10-08): a rare takes up to rare_bag_max_uses bags,
+            // and only the ones that swap properties - every new property lands at its maximum (BuildPlan), so a bag can fix
+            // a weak line but never lower a roll. Checked before Edge's early return and before the popup, so a refused bag
+            // is never consumed; the fee is checked here too and taken in Apply.
+            if (ZoneRare.IsRare(target))
+            {
+                var rareRefusal = ZoneRareExchange.BagRefusal(player, target, kind);
+                if (rareRefusal != null)
+                    return rareRefusal;
+            }
 
             if (kind == EssenceKind.Edge)
             {
@@ -905,6 +928,17 @@ namespace ACE.Server.Entity
         // -- planning (all randomness happens here, before anything is consumed) ------------------
 
         private static Plan BuildPlan(WorldObject essence, WorldObject target, out string refusal)
+        {
+            var plan = BuildPlanFor(essence, target, out refusal);
+            // T11+ RARES (owner 2026-12-11): on a rare every property a bag adds lands at its maximum
+            if (plan != null && ZoneRare.IsRare(target))
+                foreach (var op in plan.Ops)
+                    if (op.Action == OpAction.Add || op.Action == OpAction.Regrade)
+                        op.Grade = ZoneStatResolver.GradeMax;
+            return plan;
+        }
+
+        private static Plan BuildPlanFor(WorldObject essence, WorldObject target, out string refusal)
         {
             refusal = null;
             var kind = KindOf(essence.WeenieClassId);
@@ -1768,6 +1802,13 @@ namespace ACE.Server.Entity
             return null;
         }
 
+        /// <summary>The bane chance for one item: 0 on a rare (no Jinx from a bag), else <see cref="BaneChance"/>.</summary>
+        internal static double BaneChanceFor(WorldObject target, EvaluatedProfile p, int tier)
+            => RareBaneChance(ACE.Server.Managers.ZoneControl.ZoneRare.IsRare(target), BaneChance(p, tier));
+
+        /// <summary>A bag never adds a Jinx to a Pristine or Ascendant rare (Caleb, 2026-12-12). Pure.</summary>
+        internal static double RareBaneChance(bool isRare, double chance) => isRare ? 0.0 : chance;
+
         /// <summary>The chance a bag's add on a weapon is a bane (bag_bane_chance, anchored T11 -> T25): unset or not a real
         /// number = 1 in 3; held to 0..1. 0 switches banes off. As for every anchored stat, bag_bane_chance_t25 does
         /// nothing while bag_bane_chance itself is unset (the help says to set both).</summary>
@@ -1856,7 +1897,7 @@ namespace ACE.Server.Entity
                     pool.Fillers.Add((null, trait, weight));
             }
 
-            pool.BaneChance = BaneChance(p, tier);
+            pool.BaneChance = BaneChanceFor(target, p, tier);
             if (pool.BaneChance <= 0.0)
                 pool.Banes.Clear();
             return pool;
@@ -2026,9 +2067,21 @@ namespace ACE.Server.Entity
             var essenceWcid = essence.WeenieClassId;
             var huntSpecies = essence.GetProperty(PropertyInt.GearEssenceHuntCreatureType);
 
+            // T11+ RARES (owner 2026-12-11): the bag fee on a rare is taken first - it is the step that can fail - and handed
+            // back if the bag then cannot be used or the item comes through unchanged
+            var isRare = ZoneRare.IsRare(target);
+            var rareUsesBefore = target.GetProperty(PropertyInt.ZcRareBagUses) ?? 0;
+            var rareFee = isRare ? ZoneRareExchange.BagFee : 0;
+            if (rareFee > 0 && !ForgeService.ChargeFee(player, rareFee, "RareBag"))
+            {
+                player.SendTransientError($"Using a bag on a rare costs {rareFee:N0} pyreals, and you don't have enough between your bank and your pack.");
+                return;
+            }
+
             // transaction-first: the essence is gone before the item changes
             if (!player.TryConsumeFromInventoryWithNetworking(essence, 1))
             {
+                ZoneRareExchange.RefundFee(player, rareFee, "RareBag");
                 player.SendTransientError($"Could not use the {essenceName}.");
                 return;
             }
@@ -2036,12 +2089,17 @@ namespace ACE.Server.Entity
             // bring the used essence back next to the changed item
             if (!essence.IsDestroyed)
                 essence.SaveBiotaToDatabase();
+            if (rareFee > 0)
+                player.SavePlayerToDatabase();   // the fee leaves the bank with the used bag
 
             var before = Fingerprint(target);
 
             string result;
             try
             {
+                // counted before the change: a part-way failure that keeps some of it still used the bag up
+                if (isRare)
+                    target.SetProperty(PropertyInt.ZcRareBagUses, rareUsesBefore + 1);
                 result = Execute(target, plan);
                 if (plan.Kind != EssenceKind.Edge)   // the appraisal's Tainted line reads Worked on an emptied piece
                     target.SetProperty(PropertyBool.GearEssenceWorked, true);
@@ -2054,7 +2112,11 @@ namespace ACE.Server.Entity
                 // that landed would hand out the effect AND a new essence. Either way the item's state is saved and resent,
                 // so client, memory and DB agree, and the log carries enough to review it.
                 var untouched = Fingerprint(target) == before;
+                if (untouched && isRare)
+                    target.SetProperty(PropertyInt.ZcRareBagUses, rareUsesBefore);   // a refunded bag gives its use back
                 var refunded = untouched && Refund(player, essenceWcid, huntSpecies, essenceName);
+                if (untouched)
+                    ZoneRareExchange.RefundFee(player, rareFee, "RareBag");
                 log.Error($"[SALVAGE BAG] {player.Name} used {essenceName} ({essenceWcid}) on {target.Name} (0x{target.Guid}) and it failed after the bag was consumed - {(untouched ? (refunded ? "item unchanged, essence refunded" : "item unchanged, REFUND FAILED") : "item changed part-way, NOT refunded")}. Record now: {target.GetProperty(PropertyString.ZcModifiers)}. {ex}");
                 try
                 {
@@ -2087,6 +2149,11 @@ namespace ACE.Server.Entity
             var state = Fingerprint(target);
             var kind = KindOf(essence.WeenieClassId);
             var tier = ZoneStatResolver.TierOf(target);
+            return PromptStateBase(essence, target, state, kind, tier) + (ZoneRare.IsRare(target) ? "|rarefee " + ZoneRareExchange.BagFee : "");
+        }
+
+        private static string PromptStateBase(WorldObject essence, WorldObject target, string state, EssenceKind kind, int tier)
+        {
             // Madness and Tempering show their odds in the prompt; an admin change to them under an open prompt must not apply
             // odds the player never saw (CodeRabbit 2026-11-26). The rolls themselves stay fresh at "Yes".
             if (kind == EssenceKind.Chaos)

@@ -3749,6 +3749,13 @@ namespace ACE.Server.WorldObjects
             set { if (!value) RemoveProperty(PropertyBool.HasShieldArcCharm); else SetProperty(PropertyBool.HasShieldArcCharm, value); }
         }
 
+        /// <summary>True while the Bounty Hunters Charm is activated - every item bounty started asks for fewer kills.</summary>
+        public bool HasBountyHuntersCharm
+        {
+            get => GetProperty(PropertyBool.HasBountyHuntersCharm) ?? false;
+            set { if (!value) RemoveProperty(PropertyBool.HasBountyHuntersCharm); else SetProperty(PropertyBool.HasBountyHuntersCharm, value); }
+        }
+
         /// <summary>Show [Overkill] suffix on kill and death messages. Default ON.</summary>
         public bool ShowOverkill
         {

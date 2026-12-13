@@ -459,7 +459,7 @@ function Guide({ data }: { data: TierGuideData }) {
             <Question q="Which commands help?" topic="cmd" teaser="/tierdip, /aug, /bounty and the leaderboards.">
               <ul className="space-y-1.5">
                 <li><Cmd>/tierdip</Cmd> your tiers, your pay where you stand, and your coin hour.</li>
-                <li><Cmd>/aug</Cmd> your aug counts and this week's hunting progress.</li>
+                <li><Cmd>/aug</Cmd> your aug counts, and this week's hunting progress while you are in a T11+ zone (<Cmd>/aug all</Cmd> shows it anywhere).</li>
                 {data.augs.gemsAsLoot && <li><Cmd>/usegems</Cmd> use all your aug gems at once.</li>}
                 <li><Cmd>/bounty</Cmd> your bounties and slots.</li>
                 <li><Cmd>/top pcoins</Cmd> and <Cmd>/top augs</Cmd> leaderboards.</li>

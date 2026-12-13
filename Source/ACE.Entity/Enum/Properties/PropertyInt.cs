@@ -1004,6 +1004,20 @@ namespace ACE.Entity.Enum.Properties
         [AssessmentProperty]
         ZcRareGateTier = 51101,
 
+        /// <summary>T11+ RARES, bags on rares (owner 2026-12-11): how many salvage bags have been used on this rare. A rare
+        /// takes at most rare_bag_max_uses (default 2), and only the bags that swap properties (GearEssences). Absent = none.</summary>
+        // [AssessmentProperty]: sent in appraisal so a loot rule can see how many bag uses a rare has left
+        [AssessmentProperty]
+        ZcRareBagUses = 51102,
+
+        /// <summary>T11+ RARES, exchange (owner 2026-12-11): on a commission item, the slot it makes (ZoneRareExchange.CommissionSlot).
+        /// Set by the world SQL, never on gear. Server-only.</summary>
+        ZcRareCommissionSlot = 51103,
+
+        /// <summary>T11+ RARES, exchange: on a commission item, the rare it makes, as (int)ZoneRareTier (1 Pristine, 2 Ascendant).
+        /// Deliberately not ZcRare, so a commission is never read as a rare itself. Server-only.</summary>
+        ZcRareCommissionTier = 51104,
+
         // Blacksmithing properties live at 52000+ in every property type (renumbered 2026-10-05: the first numbers,
         // taken next to the newest ones in use, collided with properties added on master the same week).
         /// <summary>Blacksmithing dye (2026-09-28 prototype): a full 0x04 DAT palette id painted over a weapon

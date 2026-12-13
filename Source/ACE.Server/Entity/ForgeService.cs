@@ -247,13 +247,19 @@ namespace ACE.Server.Entity
                 : null;
 
         /// <summary>Takes <paramref name="fee"/> from the bank first, then from pyreal coins in the pack. All or nothing.</summary>
-        private static bool Charge(Player player, long fee)
+        private static bool Charge(Player player, long fee) => ChargeFee(player, fee, "Forge");
+
+        /// <summary>
+        /// Takes <paramref name="fee"/> from the bank first, then from pyreal coins in the pack. All or nothing. Shared by the
+        /// smithy and the rare exchange (ZoneRareExchange); <paramref name="ledgerKey"/> names the fee in the pyreal ledger.
+        /// </summary>
+        public static bool ChargeFee(Player player, long fee, string ledgerKey)
         {
             if (fee <= 0)
                 return true;
 
-            // pyreal ledger: forge, honing, dye and unbind fees
-            using var ledgerScope = PyrealLedger.Begin(PyrealLedger.SrcFee, "Forge", "Forge", player);
+            // pyreal ledger: forge, honing, dye and unbind fees; rare exchange and rare bag fees
+            using var ledgerScope = PyrealLedger.Begin(PyrealLedger.SrcFee, ledgerKey, ledgerKey, player);
 
             var bank = player.BankedPyreals ?? 0;
             var pack = PackPyreals(player);
