@@ -814,9 +814,11 @@ namespace ACE.Server.Market
             var account = AccountOf(p);
             // one lookup at a time per character, so clicking her over and over can't pile up database reads
             var charId = p.Guid.Full;
-            // what the player had open when they asked: if that changes before the read returns (they opened a chest,
-            // another vendor or a corpse), the answer is stale and must not replace that window
+            // what the player had open and how many uses they had made when they asked: if either changes before the read
+            // returns (they used a chest - even the same one again - another vendor or a corpse), the answer is stale and
+            // must not replace that window
             var openedBefore = p.LastOpenedContainerId;
+            var useBefore = p.UseGeneration;
             if (!shopLookups.TryAdd(charId, 0)) return;
             Task.Run(() =>
             {
@@ -844,7 +846,7 @@ namespace ACE.Server.Market
 
                 p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
                 {
-                    if (p.Session == null || broker.IsDestroyed || p.LastOpenedContainerId != openedBefore) return;
+                    if (p.Session == null || broker.IsDestroyed || p.LastOpenedContainerId != openedBefore || p.UseGeneration != useBefore) return;
                     var view = new Dictionary<uint, (WorldObject Item, long Listing)>();
                     foreach (var (l, b) in rows)
                     {
