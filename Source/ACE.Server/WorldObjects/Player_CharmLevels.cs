@@ -21,14 +21,14 @@ namespace ACE.Server.WorldObjects
     /// charm past level 100, checks everything again on Yes, uses up one gem and adds its coins. One gem type works for
     /// every charm; its PropertyInt.CharmInfusionCoins is what one gem puts in. No refunds - coins put in stay put in.
     ///
-    /// The Bounty Discount Charm (2026-12-13) keeps its coins the same way (PropertyInt64 51206) and takes the same gems,
-    /// on its own curve: level 0 at no coins, up to its live maxlevel (CharmSettingsManager.BountyDiscount). Both kinds are
+    /// The Bounty Hunters Charm (2026-12-13) keeps its coins the same way (PropertyInt64 51206) and takes the same gems,
+    /// on its own curve: level 0 at no coins, up to its live maxlevel (CharmSettingsManager.BountyHunters). Both kinds are
     /// a CharmSettingsManager.ICoinLevels, so everything below works for either.
     /// </summary>
     partial class Player
     {
         /// <summary>The player property that holds the coins put into a coin-levelled charm (a levelled combat charm, or the
-        /// Bounty Discount Charm); null for any other ability.</summary>
+        /// Bounty Hunters Charm); null for any other ability.</summary>
         public static PropertyInt64? CharmCoinsProperty(int abilityId) => abilityId switch
         {
             CharmAbilityRegistry.SplitArrowAbilityId => PropertyInt64.SplitArrowCharmCoins,
@@ -37,7 +37,7 @@ namespace ACE.Server.WorldObjects
             CharmAbilityRegistry.ImprovedCleaveAbilityId => PropertyInt64.ImprovedCleaveCharmCoins,
             CharmAbilityRegistry.ArmorBreakerAbilityId => PropertyInt64.ArmorBreakerCharmCoins,
             CharmAbilityRegistry.ShieldArcAbilityId => PropertyInt64.ShieldArcCharmCoins,
-            CharmAbilityRegistry.BountyDiscountAbilityId => PropertyInt64.BountyDiscountCharmCoins,
+            CharmAbilityRegistry.BountyHuntersAbilityId => PropertyInt64.BountyHuntersCharmCoins,
             _ => null,
         };
 
@@ -49,7 +49,7 @@ namespace ACE.Server.WorldObjects
         }
 
         /// <summary>The player's whole level of a coin-levelled charm, from the coins put in (1-100 for a combat charm, 0 up for
-        /// the Bounty Discount Charm); 0 when the ability is not a coin-levelled charm's.</summary>
+        /// the Bounty Hunters Charm); 0 when the ability is not a coin-levelled charm's.</summary>
         public int GetCharmLevel(int abilityId)
         {
             var block = CharmSettingsManager.CoinLevelsFor(abilityId);
@@ -114,11 +114,11 @@ namespace ACE.Server.WorldObjects
                 var abilityId = CharmSettingsManager.LeveledAbilityId(block.Name);
                 ApplyCharmLevel(abilityId, block.LevelFromCoins(GetCharmCoins(abilityId)));
             }
-            // the Bounty Discount Charm is levelled by coins too (2026-12-13). With no coins in it there is nothing to show
+            // the Bounty Hunters Charm is levelled by coins too (2026-12-13). With no coins in it there is nothing to show
             // (level 0, as the item starts), so the many logins without it skip a pass over the whole pack.
-            var discountCoins = GetCharmCoins(CharmAbilityRegistry.BountyDiscountAbilityId);
+            var discountCoins = GetCharmCoins(CharmAbilityRegistry.BountyHuntersAbilityId);
             if (discountCoins > 0)
-                ApplyCharmLevel(CharmAbilityRegistry.BountyDiscountAbilityId, CharmSettingsManager.BountyDiscount.LevelFromCoins(discountCoins));
+                ApplyCharmLevel(CharmAbilityRegistry.BountyHuntersAbilityId, CharmSettingsManager.BountyHunters.LevelFromCoins(discountCoins));
         }
 
         private static void MirrorCharmLevel(WorldObject item, int level)
@@ -160,7 +160,7 @@ namespace ACE.Server.WorldObjects
             }
             if (block == null)
             {
-                TellCharm("Use a Charm Infusion Gem on a levelled charm: Split Arrow, Chain, Pandemic, Improved Cleave, Armor Breaker, Shield Arc or Bounty Discount.");
+                TellCharm("Use a Charm Infusion Gem on a levelled charm: Split Arrow, Chain, Pandemic, Improved Cleave, Armor Breaker, Shield Arc or Bounty Hunters.");
                 SendUseDoneEvent();
                 return;
             }
@@ -266,14 +266,14 @@ namespace ACE.Server.WorldObjects
             return $"{block.DisplayName} Charm - {CharmLevelText(block, coins)} - {coins:N0} coins put in{(next == null ? "" : " - " + next)}";
         }
 
-        /// <summary>The Bounty Discount Charm's cut for an item bounty started now, in basis points (100 = 1 pct), and the
+        /// <summary>The Bounty Hunters Charm's cut for an item bounty started now, in basis points (100 = 1 pct), and the
         /// level it comes from: the player's level when the charm is switched on and enabled on the server, else 0. Its level
         /// counts in full anywhere - no tier rule, no zone cap (owner 2026-12-13).</summary>
-        public int BountyDiscountBasisPoints(out int level)
+        public int BountyHuntersDiscountBasisPoints(out int level)
         {
             level = 0;
-            if (!HasBountyDiscountCharm) return 0;
-            return CharmSettingsManager.BountyDiscount.DiscountFor(GetCharmCoins(CharmAbilityRegistry.BountyDiscountAbilityId), out level);
+            if (!HasBountyHuntersCharm) return 0;
+            return CharmSettingsManager.BountyHunters.DiscountFor(GetCharmCoins(CharmAbilityRegistry.BountyHuntersAbilityId), out level);
         }
 
         /// <summary>True when the item is in this player's own pack or worn (not on the ground, not someone else's).</summary>

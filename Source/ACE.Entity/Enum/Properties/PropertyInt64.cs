@@ -254,8 +254,8 @@ namespace ACE.Entity.Enum.Properties
         ArmorBreakerCharmCoins   = 51204,
         /// <summary>Prestige Coins put into the Shield Arc charm (shield, 2026-10-21).</summary>
         ShieldArcCharmCoins      = 51205,
-        /// <summary>Prestige Coins put into the Bounty Discount Charm (2026-12-13; 0 / unset = level 0, no discount).</summary>
-        BountyDiscountCharmCoins = 51206,
+        /// <summary>Prestige Coins put into the Bounty Hunters Charm (2026-12-13; 0 / unset = level 0, no discount).</summary>
+        BountyHuntersCharmCoins = 51206,
 
         /// <summary>Blacksmithing: Unix time (seconds) until which PropertyInt.ForgeDyePreview is the colour drawn.</summary>
         ForgeDyePreviewUntil    = 52000,

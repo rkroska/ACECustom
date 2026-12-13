@@ -685,7 +685,7 @@ namespace ACE.Server.Network.Structure
                     // a levelled charm shows its owner's level, worked out from the Prestige Coins they have put in
                     // (2026-10-24). Charms are bonded + attuned, so the one appraising a charm is the one carrying it.
                     var charmBlock = CharmSettingsManager.LeveledBlockFor(charmAbilityId);
-                    // the Bounty Discount Charm (2026-12-13) is levelled by coins too, from level 0 - but it is not a combat
+                    // the Bounty Hunters Charm (2026-12-13) is levelled by coins too, from level 0 - but it is not a combat
                     // charm, so the T11+ and zone cap lines below stay with charmBlock (the levelled combat charms)
                     var coinBlock = CharmSettingsManager.CoinLevelsFor(charmAbilityId);
                     var charmCoins = coinBlock != null && examiner != null ? examiner.GetCharmCoins(charmAbilityId) : -1;

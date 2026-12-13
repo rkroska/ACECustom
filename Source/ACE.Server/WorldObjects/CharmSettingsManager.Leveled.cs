@@ -66,12 +66,12 @@ namespace ACE.Server.WorldObjects
         }
 
         /// <summary>A charm whose level comes from the Prestige Coins its owner has put in with Charm Infusion Gems
-        /// (Player_CharmLevels.cs): the levelled combat charms (level 1-100) and the Bounty Discount Charm (level 0 up, 2026-12-13).</summary>
+        /// (Player_CharmLevels.cs): the levelled combat charms (level 1-100) and the Bounty Hunters Charm (level 0 up, 2026-12-13).</summary>
         public interface ICoinLevels
         {
-            /// <summary>"Armor Breaker", "Bounty Discount".</summary>
+            /// <summary>"Armor Breaker", "Bounty Hunters".</summary>
             string DisplayName { get; }
-            /// <summary>The level no coins put in give: 1 for a combat charm, 0 for the Bounty Discount Charm.</summary>
+            /// <summary>The level no coins put in give: 1 for a combat charm, 0 for the Bounty Hunters Charm.</summary>
             int FirstLevel { get; }
             /// <summary>The highest level players can reach now.</summary>
             int TopLevel { get; }
@@ -846,7 +846,7 @@ namespace ACE.Server.WorldObjects
             yield return ("artisans", "Artisan's", Artisans);
             yield return ("essencerefill", "Summon Essence Refill", EssenceRefill);
             yield return ("universalsummoning", "Universal Summoning", UniversalSummoning);
-            yield return (BountyDiscountBlock.CharmName, "Bounty Discount", BountyDiscount);
+            yield return (BountyHuntersBlock.CharmName, "Bounty Hunters", BountyHunters);
         }
     }
 }

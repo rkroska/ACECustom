@@ -6,10 +6,10 @@ using System.Text;
 namespace ACE.Server.WorldObjects
 {
     /// <summary>
-    /// The Bounty Discount Charm (owner 2026-12-13, from a colleague's proposal). While it is switched on, every item bounty
+    /// The Bounty Hunters Charm (owner 2026-12-13, from a colleague's proposal). While it is switched on, every item bounty
     /// the player starts asks for fewer kills, worked out once when the bounty starts (ItemBounties.Commit); the reward
     /// stays the same. Its level lives on the PLAYER as the Prestige Coins put in with Charm Infusion Gems (PropertyInt64
-    /// BountyDiscountCharmCoins, Player_CharmLevels.cs), as the levelled combat charms do - but it starts at level 0 (no
+    /// BountyHuntersCharmCoins, Player_CharmLevels.cs), as the levelled combat charms do - but it starts at level 0 (no
     /// coins, no discount), and it is not a combat charm: no T11+ rule, no zone cap, its level counts in full everywhere.
     ///
     /// Levels 0-100 (owner: "a 4% price per growth", "remove the level 20 cap", the reward "weighted towards the upper end,
@@ -21,29 +21,29 @@ namespace ACE.Server.WorldObjects
     ///   added (1.04, the price growth, so every coin buys the same cut: level 1 takes 0.04 pct, level 20 1.2, level 50 6.2,
     ///   level 90 33.5). Never more than 90 pct, and a bounty always asks for at least 1 kill.
     /// - "maxlevel" (100) can hold everyone lower while the curves stay as they are.
-    /// All live: /charm bountydiscount &lt;key&gt; &lt;value&gt; (kept in charm_settings). A price change re-levels everyone from
+    /// All live: /charm bountyhunters &lt;key&gt; &lt;value&gt; (kept in charm_settings). A price change re-levels everyone from
     /// the coins they have put in; coins are never refunded.
     /// </summary>
     public static partial class CharmSettingsManager
     {
-        public static BountyDiscountBlock BountyDiscount { get; } = new();
+        public static BountyHuntersBlock BountyHunters { get; } = new();
 
-        /// <summary>The coin-levelled charm (a levelled combat charm, or the Bounty Discount Charm) that grants this ability;
+        /// <summary>The coin-levelled charm (a levelled combat charm, or the Bounty Hunters Charm) that grants this ability;
         /// null for any other ability.</summary>
         public static ICoinLevels CoinLevelsFor(int abilityId) =>
-            abilityId == CharmAbilityRegistry.BountyDiscountAbilityId ? (ICoinLevels)BountyDiscount : LeveledBlockFor(abilityId);
+            abilityId == CharmAbilityRegistry.BountyHuntersAbilityId ? (ICoinLevels)BountyHunters : LeveledBlockFor(abilityId);
 
         /// <summary>The ability id a coin-levelled charm's /charm name stands for (a levelled combat charm, or
-        /// bountydiscount); 0 when the name is not one.</summary>
+        /// bountyhunters); 0 when the name is not one.</summary>
         public static int CoinLevelsAbilityId(string charmName) =>
-            charmName == BountyDiscountBlock.CharmName ? CharmAbilityRegistry.BountyDiscountAbilityId : LeveledAbilityId(charmName);
+            charmName == BountyHuntersBlock.CharmName ? CharmAbilityRegistry.BountyHuntersAbilityId : LeveledAbilityId(charmName);
 
-        /// <summary>The Bounty Discount Charm's settings and curves. Reads are lock-free (a bounty start, an appraisal): every
+        /// <summary>The Bounty Hunters Charm's settings and curves. Reads are lock-free (a bounty start, an appraisal): every
         /// change builds a new <see cref="Values"/> and swaps it in whole.</summary>
-        public sealed class BountyDiscountBlock : ICharmBlock, ICoinLevels
+        public sealed class BountyHuntersBlock : ICharmBlock, ICoinLevels
         {
             /// <summary>Its /charm name and charm_settings rows.</summary>
-            public const string CharmName = "bountydiscount";
+            public const string CharmName = "bountyhunters";
             /// <summary>The level "coins20" reaches: the price curve is anchored there.</summary>
             public const int PriceAnchorLevel = 20;
             /// <summary>The highest level: both curves run to it, "percent100" is its cut, and maxlevel is at most this.</summary>
@@ -153,7 +153,7 @@ namespace ACE.Server.WorldObjects
 
             // -- the live charm --------------------------------------------------------------------------------------------
 
-            public string DisplayName => "Bounty Discount";
+            public string DisplayName => "Bounty Hunters";
             public bool Enabled => v.Enabled;
             public int FirstLevel => 0;
             public int TopLevel => v.MaxLevel;
@@ -216,7 +216,7 @@ namespace ACE.Server.WorldObjects
                 return $"Every item bounty you start while it is on asks for {PercentText(bp)} fewer kills, rounded down (a 5,000 kill bounty asks for {N(DiscountedKills(5000, bp))}). The reward stays the same.";
             }
 
-            /// <summary>/charm curve bountydiscount: the price, total and cut of level 1 and every 5th level to 100 - the levels
+            /// <summary>/charm curve bountyhunters: the price, total and cut of level 1 and every 5th level to 100 - the levels
             /// above maxlevel marked.</summary>
             public string CurveText()
             {
@@ -338,7 +338,7 @@ namespace ACE.Server.WorldObjects
             }
 
             public string Help() =>
-                "[Bounty Discount] Adjustable Settings\n" +
+                "[Bounty Hunters] Adjustable Settings\n" +
                 "  - enabled     on / off (off = no bounty is discounted; coins still go in)\n" +
                 $"  - maxlevel    1-{CurveTop}: the highest level players can reach ({DefaultMaxLevel} = all of it)\n" +
                 $"  - coins20     {N(MinCoins20)}-{N(MaxCoins20)}: Prestige Coins that reach level {PriceAnchorLevel} in all\n" +
@@ -346,13 +346,13 @@ namespace ACE.Server.WorldObjects
                 $"  - percent100  0-{MaxDiscountPercent}: pct fewer kills at level {CurveTop}\n" +
                 $"  - ramp        1-{D(MaxGrowth)}: each level adds this much more cut than the one before (= coingrowth: every coin buys the same cut)\n" +
                 "\n[Examples]\n" +
-                "  - /charm curve bountydiscount   (the price and cut of every 5th level)\n" +
-                "  - /charm bountydiscount ramp 1.02   (a quicker start, the same cut at level 100)";
+                "  - /charm curve bountyhunters   (the price and cut of every 5th level)\n" +
+                "  - /charm bountyhunters ramp 1.02   (a quicker start, the same cut at level 100)";
 
             public string Dump()
             {
                 var s = v;
-                return "[Bounty Discount] Current Settings\n" +
+                return "[Bounty Hunters] Current Settings\n" +
                     $"  - Enabled: {B(s.Enabled)}\n" +
                     $"  - Max level: {s.MaxLevel}\n" +
                     $"  - Coins to level {PriceAnchorLevel}: {N(s.Coins20)}\n" +

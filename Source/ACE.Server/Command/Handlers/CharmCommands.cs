@@ -98,9 +98,12 @@ namespace ACE.Server.Command.Handlers
             ["shieldarc"]             = "shieldarc",
             ["shield arc"]            = "shieldarc",
 
-            ["bountydiscount"]        = "bountydiscount",
-            ["bounty discount"]       = "bountydiscount",
-            ["bounty discount charm"] = "bountydiscount",
+            ["bountyhunters"]         = "bountyhunters",
+            ["bounty hunters"]        = "bountyhunters",
+            ["bounty hunters charm"]  = "bountyhunters",
+            ["bountyhunter"]          = "bountyhunters",
+            ["bounty hunter"]         = "bountyhunters",
+            ["bounty hunter charm"]   = "bountyhunters",
         };
 
         // Brief descriptions shown by /charms and /charm (no args)
@@ -111,7 +114,7 @@ namespace ACE.Server.Command.Handlers
             "  - artisans           - Provides Crafting and Tinkering bonuses.\n" +
             "  - asheronsfavor      - Grants Health% and Natural Armor bonuses.\n" +
             "  - autorebuff         - Automatically re-applies expiring beneficial buffs.\n" +
-            "  - bountydiscount     - (level 0-100) Item bounties you start ask for fewer kills.\n" +
+            "  - bountyhunters      - (level 0-100) Item bounties you start ask for fewer kills.\n" +
             "  - chain              - (level 1-100) War arcs, bolts and streaks jump from monster to monster.\n" +
             "  - essencerefill      - Pay pyreals to automatically refill empty summoning essence charges.\n" +
             "  - explosivearrow     - Arrows detonate on hit, dealing AOE blast damage to nearby enemies.\n" +
@@ -254,8 +257,8 @@ namespace ACE.Server.Command.Handlers
 
                 // a new price curve re-levels everyone from the coins they have put in: the online players now, on their
                 // own threads; the others at their next login (Player.SyncLevelledCharms)
-                var curveChanged = charmName == CharmSettingsManager.BountyDiscountBlock.CharmName
-                    ? CharmSettingsManager.BountyDiscountBlock.IsCurveKey(key)
+                var curveChanged = charmName == CharmSettingsManager.BountyHuntersBlock.CharmName
+                    ? CharmSettingsManager.BountyHuntersBlock.IsCurveKey(key)
                     : CharmSettingsManager.LeveledAbilityId(charmName) != 0 && CharmSettingsManager.LeveledCharmBlock.IsCurveKey(key);
                 if (curveChanged)
                 {
@@ -356,8 +359,8 @@ namespace ACE.Server.Command.Handlers
         private static void HandleCharmCurve(Session session, string[] parameters)
         {
             var charmName = parameters.Length > 0 ? ResolveCharmName(parameters, 0, out _) : null;
-            // the Bounty Discount Charm: every level to 20, then every 10th to 100 - the levels above its cap as a projection
-            if (charmName == CharmSettingsManager.BountyDiscountBlock.CharmName) { Reply(session, CharmSettingsManager.BountyDiscount.CurveText()); return; }
+            // the Bounty Hunters Charm: the price, total and cut of level 1 and every 5th level to 100
+            if (charmName == CharmSettingsManager.BountyHuntersBlock.CharmName) { Reply(session, CharmSettingsManager.BountyHunters.CurveText()); return; }
             var block = charmName != null && CharmSettingsManager.LeveledBlocks.TryGetValue(charmName, out var b) ? b : null;
             if (block == null) { Reply(session, "Usage: /charm curve <name>. Levelled charms: " + LevelledCharmNames + "."); return; }
 
@@ -411,9 +414,9 @@ namespace ACE.Server.Command.Handlers
             Reply(session, $"{target.Name}: {Player.CharmProgressText(block, target.GetCharmCoins(abilityId))}");
         }
 
-        /// <summary>The coin-levelled charms' /charm names: the levelled combat charms and bountydiscount.</summary>
+        /// <summary>The coin-levelled charms' /charm names: the levelled combat charms and bountyhunters.</summary>
         private static string LevelledCharmNames =>
-            string.Join(", ", CharmSettingsManager.LeveledBlocks.Keys.Append(CharmSettingsManager.BountyDiscountBlock.CharmName));
+            string.Join(", ", CharmSettingsManager.LeveledBlocks.Keys.Append(CharmSettingsManager.BountyHuntersBlock.CharmName));
 
         private static void Reply(Session session, string msg)
         {
@@ -458,7 +461,7 @@ namespace ACE.Server.Command.Handlers
                 "improvedcleave"     => "Improved Cleave",
                 "armorbreaker"       => "Armor Breaker",
                 "shieldarc"          => "Shield Arc",
-                "bountydiscount"     => "Bounty Discount",
+                "bountyhunters"      => "Bounty Hunters",
                 _                    => charmName
             };
         }

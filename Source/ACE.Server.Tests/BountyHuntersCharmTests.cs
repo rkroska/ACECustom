@@ -6,18 +6,18 @@ using ACE.Entity.Enum.Properties;
 using ACE.Server.WorldObjects;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
-using Block = ACE.Server.WorldObjects.CharmSettingsManager.BountyDiscountBlock;
+using Block = ACE.Server.WorldObjects.CharmSettingsManager.BountyHuntersBlock;
 
 namespace ACE.Server.Tests
 {
     /// <summary>
-    /// The Bounty Discount Charm (2026-12-13): levels 0-100; a week of Prestige Coins (40 an hour, 24 hours, 7 days = 6,720)
+    /// The Bounty Hunters Charm (2026-12-13): levels 0-100; a week of Prestige Coins (40 an hour, 24 hours, 7 days = 6,720)
     /// reaches level 20 and each level costs 4 pct more than the one before; the cut starts small and ramps up by the same
     /// 4 pct a level, to half the kills at level 100 (a 5,000 kill bounty asks for 2,500). Pure: a fresh block in every test
     /// (the live one is never changed), no database, no world.
     /// </summary>
     [TestClass]
-    public class BountyDiscountCharmTests
+    public class BountyHuntersCharmTests
     {
         private static Block Fresh() => new Block();
 
@@ -231,17 +231,17 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void Charm_IsWiredLikeTheOthers_ButIsNoCombatCharm()
         {
-            var id = CharmAbilityRegistry.BountyDiscountAbilityId;
+            var id = CharmAbilityRegistry.BountyHuntersAbilityId;
             Assert.AreEqual(id, CharmAbilityRegistry.GetAbilityIdForWCID(78780033));
             Assert.IsTrue(CharmAbilityRegistry.RegisteredIds.Contains(id));
-            Assert.AreEqual("Bounty Discount", CharmAbilityRegistry.GetDisplayName(id));
+            Assert.AreEqual("Bounty Hunters", CharmAbilityRegistry.GetDisplayName(id));
             var sameId = typeof(CharmAbilityRegistry).GetFields()
                 .Where(f => f.IsLiteral && f.FieldType == typeof(int) && f.Name.EndsWith("AbilityId"))
                 .Count(f => (int)f.GetRawConstantValue() == id);
             Assert.AreEqual(1, sameId, "another ability on the same id would toggle the wrong player property");
 
-            Assert.AreEqual(PropertyInt64.BountyDiscountCharmCoins, Player.CharmCoinsProperty(id));
-            Assert.AreSame((object)CharmSettingsManager.BountyDiscount, (object)CharmSettingsManager.CoinLevelsFor(id));
+            Assert.AreEqual(PropertyInt64.BountyHuntersCharmCoins, Player.CharmCoinsProperty(id));
+            Assert.AreSame((object)CharmSettingsManager.BountyHunters, (object)CharmSettingsManager.CoinLevelsFor(id));
             Assert.AreEqual(id, CharmSettingsManager.CoinLevelsAbilityId(Block.CharmName));
             Assert.IsNull(CharmSettingsManager.LeveledBlockFor(id), "no T11+ rule and no zone cap");
             Assert.AreEqual(0, CharmSettingsManager.LeveledAbilityId(Block.CharmName));
@@ -265,11 +265,11 @@ namespace ACE.Server.Tests
                 Assert.AreEqual("Level 0 (0% to 1)", Player.CharmLevelText(b, 0));
                 Assert.AreEqual("Level 100 (max)", Player.CharmLevelText(b, 279294));
                 Assert.AreEqual("Level 100 (max)", Player.CharmLevelText(b, 9_999_999));
-                Assert.AreEqual("Put 226 Prestige Coins into your Bounty Discount Charm?\n\nCoins: 0 -> 226\nLevel 0 -> Level 1 (0% to 2)",
+                Assert.AreEqual("Put 226 Prestige Coins into your Bounty Hunters Charm?\n\nCoins: 0 -> 226\nLevel 0 -> Level 1 (0% to 2)",
                     Player.CharmInfusionPromptText(b, 0, 226));
                 StringAssert.EndsWith(Player.CharmInfusionPromptText(b, b.CoinsToReach(99), b.CoinsToReach(100) - b.CoinsToReach(99)), "Level 99 -> Level 100 (max)");
                 Assert.IsNull(Player.CoinsToNextLevelText(b, 279294));
-                Assert.AreEqual("Bounty Discount Charm - Level 0 (0% to 1) - 0 coins put in - 226 more coins to level 1", Player.CharmProgressText(b, 0));
+                Assert.AreEqual("Bounty Hunters Charm - Level 0 (0% to 1) - 0 coins put in - 226 more coins to level 1", Player.CharmProgressText(b, 0));
 
                 StringAssert.Contains(b.PlayerText(100), "50% fewer kills");
                 StringAssert.Contains(b.PlayerText(100), "asks for 2,500");
