@@ -464,7 +464,19 @@ namespace ACE.Server.Market
                 }
                 Background("buy from bank", () =>
                 {
-                    var r = Buy(listingId, account, charId, name, price, out var listing, ip, c);
+                    BuyResult r;
+                    MarketListing listing;
+                    try { r = Buy(listingId, account, charId, name, price, out listing, ip, c); }
+                    catch (Exception ex)
+                    {
+                        // the buy may or may not have committed: either way the money is the buyer's (the item, or the
+                        // wallet), so nothing is refunded on a guess
+                        log.Error($"{Tag} bank-paid buy of {listingId} by {name} failed: {ex.Message}");
+                        var unsure = $"The market couldn't finish that buy. {MarketCurrencies.Format(shortfall, c)} came from your bank: if #{listingId} isn't waiting for /market claim, the money is in your market wallet (/market wallet, /market withdraw).";
+                        say(unsure);
+                        finished?.Invoke(false, unsure);
+                        return;
+                    }
                     if (r == BuyResult.Ok)
                     {
                         var ok = $"{BuyMessage(r, listing)} {MarketCurrencies.Format(shortfall, c)} of it came from your bank.";
@@ -474,7 +486,7 @@ namespace ACE.Server.Market
                     }
                     var failed = BuyMessage(r, listing);
                     say(failed);
-                    finished?.Invoke(false, $"{failed} The {MarketCurrencies.Format(shortfall, c)} taken from your bank goes back to it.");
+                    finished?.Invoke(false, $"{failed} The {MarketCurrencies.Format(shortfall, c)} taken from your bank goes back to it; if the bank can't take it, it stays in your market wallet.");
                     p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
                         Withdraw(p, c, shortfall, m => say($"Returning the {MarketCurrencies.Format(shortfall, c)} taken from your bank: {m}"))));
                 });
