@@ -1,5 +1,5 @@
 -- ------------------------------------------------------------------------------------
--- Market Broker Tamsin (NPC) - wcid 78781900, the player market's item desk
+-- Tamsin (Market Stash) (NPC) - wcid 78781900, the player market's item desk
 -- Body, clothes and stats copied from the Paragon Collector 98760421 (itself from the forge smith 78780400); only the
 -- name, title, emotes and the broker flag differ.
 --
@@ -78,7 +78,7 @@ VALUES (78781900, 1, 5)
      , (78781900, 38, 1) /* SellPrice */;
 
 INSERT INTO `weenie_properties_string` (`object_Id`, `type`, `value`)
-VALUES (78781900, 1, 'Market Broker Tamsin')
+VALUES (78781900, 1, 'Tamsin (Market Stash)')
      , (78781900, 3, 'Male')
      , (78781900, 4, 'Aluvian')
      , (78781900, 5, 'Market Broker');
@@ -136,4 +136,4 @@ VALUES
 DELETE FROM `landblock_instance` WHERE `guid` = 0x7016C0B0 AND `weenie_Class_Id` = 78781900;
 
 INSERT INTO `landblock_instance` (`guid`, `weenie_Class_Id`, `obj_Cell_Id`, `origin_X`, `origin_Y`, `origin_Z`, `angles_W`, `angles_X`, `angles_Y`, `angles_Z`, `is_Link_Child`, `last_Modified`)
-VALUES (0x7016C0B0, 78781900, 0x016C01C3, 59.5, -36.5, 0.0075, -0.707107, 0, 0, -0.707107, False, '2026-12-10 12:00:00') /* Market Broker Tamsin */;
+VALUES (0x7016C0B0, 78781900, 0x016C01C3, 59.5, -36.5, 0.0075, -0.707107, 0, 0, -0.707107, False, '2026-12-10 12:00:00') /* Tamsin (Market Stash) */;
