@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 
+using log4net;
 using Newtonsoft.Json;
 
 namespace ACE.Common
@@ -11,6 +12,8 @@ namespace ACE.Common
     /// </summary>
     public class ThreadConfiguration
     {
+        private static readonly ILog log = LogManager.GetLogger(typeof(ThreadConfiguration));
+
         private double worldThreadCountMultiplier;
         private double databaseThreadCountMultiplier;
 
@@ -99,7 +102,12 @@ namespace ACE.Common
         public int DatabaseSaveParallelism
         {
             get => SaveParallelOptions.MaxDegreeOfParallelism;
-            set => SaveParallelOptions.MaxDegreeOfParallelism = Math.Max(1, value);
+            set
+            {
+                if (value < 1)
+                    log.Warn($"[CONFIG] Threading.DatabaseSaveParallelism is {value}; using 1 (landblock saves will be single-threaded). A restart applies a change.");
+                SaveParallelOptions.MaxDegreeOfParallelism = Math.Max(1, value);
+            }
         }
 
         [JsonIgnore]

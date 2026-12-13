@@ -470,9 +470,12 @@ namespace ACE.Database
             }
         }
 
-        public bool SaveBiotasInParallel(IEnumerable<(ACE.Entity.Models.Biota biota, ReaderWriterLockSlim rwLock)> biotas)
+        private static readonly ParallelOptions UnboundedParallelOptions = new ParallelOptions();
+
+        /// <param name="options">Thread cap; null keeps the old unbounded behaviour (trade, death, logout and player saves).</param>
+        public bool SaveBiotasInParallel(IEnumerable<(ACE.Entity.Models.Biota biota, ReaderWriterLockSlim rwLock)> biotas, ParallelOptions options = null)
         {
-            return Parallel.ForEach(biotas, ConfigManager.Config.Server.Threading.SaveParallelOptions, (biota, state) =>
+            return Parallel.ForEach(biotas, options ?? UnboundedParallelOptions, (biota, state) =>
             {
                 if (!SaveBiota(biota.biota, biota.rwLock))
                 {

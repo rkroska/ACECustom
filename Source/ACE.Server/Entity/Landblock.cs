@@ -2340,7 +2340,8 @@ namespace ACE.Server.Entity
                         });
                         clearFlagsAction.EnqueueChain();
                     },
-                    $"SaveDB:Landblock:{this.Id.Raw}{(this.VariationId.HasValue ? $":v{this.VariationId.Value}" : string.Empty)}"
+                    $"SaveDB:Landblock:{this.Id.Raw}{(this.VariationId.HasValue ? $":v{this.VariationId.Value}" : string.Empty)}",
+                    ACE.Common.ConfigManager.Config.Server.Threading.SaveParallelOptions
                 );
             }
         }
