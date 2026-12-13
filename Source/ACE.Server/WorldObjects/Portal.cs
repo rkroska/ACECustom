@@ -470,6 +470,9 @@ namespace ACE.Server.WorldObjects
             else
                 AdjustDungeon(portalDest);
 
+            // tiered dungeons: taking a room's exit portal credits that room, as in retail. Nothing outside a tier copy.
+            ACE.Server.Managers.TieredDungeons.TieredDungeonRuns.OnExitPortal(this, player);
+
             // Do NOT pre-set player.Location.Variation to the destination here. Teleport() decides
             // variation-change handling (ghost-object sweep + landblock instance relocation) by
             // comparing Location.Variation against the destination; mutating Location early makes

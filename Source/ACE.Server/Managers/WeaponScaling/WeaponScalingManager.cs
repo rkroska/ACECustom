@@ -166,6 +166,15 @@ namespace ACE.Server.Managers.WeaponScaling
         // caster-vs-bow damage ratio.
         public double CasterTierStep { get; set; } = 0.06;
 
+        // Smooth tier steps (proposal 2026-12-08). With these OFF (the default, and what older stores load as) a lane's
+        // tier term counts only whole steps: a holder 499 augs short of the next cap gets nothing for them, then +6 pct
+        // at the cap. ON, the step counts partial progress toward the next cap (TierStepsSmooth), so the term climbs
+        // steadily between caps and lands on exactly the same values AT every cap. The weapon's own cap still ends it.
+        // One switch per lane, like the step knobs, so casters and launchers can be tried apart; both on keeps the two
+        // lanes identical (owner 2026-08-06).
+        public bool CasterSmoothSteps { get; set; } = false;
+        public bool LauncherSmoothSteps { get; set; } = false;
+
         // Multiplicative composition rescale (owner GO 2026-08-06, CasterDamageShare_Plan):
         // the caster modifier is wandMod x (1 + THIS x enchantmentSum) instead of the stock
         // wandMod + enchantmentSum. Without it Spirit Drinker (+0.005/itemAug, +17.50 at the

@@ -251,6 +251,80 @@ namespace ACE.Server.Tests
             Assert.IsFalse(ZoneStat.WeaponCardChances.Contains(ZoneStat.SlayerPoolShare), "a weapon_*_chance name would make it a card");
         }
 
+        // -- Bag of Vengeance from the pool (2026-12-12) --------------------------------------------------
+
+        [TestMethod]
+        public void VengeanceMode_IsAppended_AndIsASalvageBagStat()
+        {
+            Assert.AreEqual(ZoneStat.BagBaneChanceT25, ZoneStat.All[Array.IndexOf(ZoneStat.All, ZoneStat.BagVengeancePoolMode) - 1], "appended after the previous tail");
+            Assert.AreEqual(1, ZoneStat.All.Count(k => k == ZoneStat.BagVengeancePoolMode), "registered once");
+            Assert.AreEqual("Salvage bags", ZoneStatCatalog.GroupOf(ZoneStat.BagVengeancePoolMode), "listed next to bag_weight_vengeance");
+            Assert.IsFalse(ZoneStat.WeaponCardChances.Contains(ZoneStat.BagVengeancePoolMode), "not a weapon card");
+            Assert.AreEqual(ZoneStat.BagVengeancePoolMode, ZoneStatEditor.NormalizeStat("BAG_VENGEANCE_POOL_MODE"), "settable by name");
+            Assert.IsNotNull(ZoneStatHelp.For(ZoneStat.BagVengeancePoolMode), "has help");
+        }
+
+        [TestMethod]
+        public void VengeanceMode_ReadsZeroOrOne()
+        {
+            Assert.AreEqual(ZoneSlayerPool.VengeanceMode.Killed, ZoneSlayerPool.VengeanceModeOf(0.0), "unset / 0 keeps the killed species");
+            Assert.AreEqual(ZoneSlayerPool.VengeanceMode.Killed, ZoneSlayerPool.VengeanceModeOf(0.4));
+            Assert.AreEqual(ZoneSlayerPool.VengeanceMode.Killed, ZoneSlayerPool.VengeanceModeOf(-1.0));
+            Assert.AreEqual(ZoneSlayerPool.VengeanceMode.Killed, ZoneSlayerPool.VengeanceModeOf(double.NaN));
+            Assert.AreEqual(ZoneSlayerPool.VengeanceMode.Pool, ZoneSlayerPool.VengeanceModeOf(1.0));
+            Assert.AreEqual(ZoneSlayerPool.VengeanceMode.Pool, ZoneSlayerPool.VengeanceModeOf(2.0), "above 1 is still the pool");
+        }
+
+        [TestMethod]
+        public void VengeancePick_UsesThePoolWeights_WithAnEdgeForTheKilledSpecies()
+        {
+            Assert.AreEqual(2L, ZoneSlayerPool.KilledSpeciesEdge, "the killed species counts twice");
+
+            var zone = NewZone();
+            for (var i = 0; i < 9; i++)
+                ZoneSlayerPool.Add(zone, CreatureType.Ursuin);
+            ZoneSlayerPool.Add(zone, CreatureType.Moarsman);
+
+            int Moarsmen(CreatureType? killed)
+            {
+                var n = 0;
+                const int steps = 1000;
+                for (var i = 0; i < steps; i++)
+                    if (ZoneSlayerPool.PickWithEdge(zone, killed, (i + 0.5) / steps) == CreatureType.Moarsman)
+                        n++;
+                return n;
+            }
+
+            Assert.AreEqual(100, Moarsmen(null), "no killed species: the plain 9 to 1 weights");
+            Assert.AreEqual(100, Moarsmen(CreatureType.Olthoi), "a killed species the pool never counted gets no edge");
+            Assert.AreEqual(182, Moarsmen(CreatureType.Moarsman), "killed a Moarsman: 2 in 11");
+            Assert.AreEqual(53, Moarsmen(CreatureType.Ursuin), "killed an Ursuin: 18 to 1, so a Moarsman 1 in 19");
+
+            Assert.IsNull(ZoneSlayerPool.PickWithEdge(NewZone(), CreatureType.Ursuin, 0.5), "an empty pool keeps the killed species");
+            Assert.AreEqual(CreatureType.Ursuin, ZoneSlayerPool.PickWithEdge(zone, null, 1.0), "the top of the roll stays in range");
+        }
+
+        [TestMethod]
+        public void VengeanceDrop_AsksThePool_AndKeepsTheKilledSpeciesOtherwise()
+        {
+            var src = Source("ACE.Server", "Entity", "GearEssences.cs");
+            var hunt = src.IndexOf("if (wcid == HuntWcid)", StringComparison.Ordinal);
+            Assert.IsTrue(hunt > 0);
+            var pick = src.IndexOf("ZoneSlayerPool.PickForVengeance(killed, zoneLoot, tier)", hunt, StringComparison.Ordinal);
+            var keep = src.IndexOf("var bagSpecies = species.Value;", hunt, StringComparison.Ordinal);
+            Assert.IsTrue(keep > hunt && pick > keep, "starts from the killed species, then asks the pool");
+            Assert.IsTrue(src.IndexOf("GearEssenceHuntCreatureType, (int)bagSpecies", pick, StringComparison.Ordinal) > pick, "the bag stores the chosen species");
+
+            var pool = Source("ACE.Server", "Managers", "ZoneControl", "ZoneSlayerPool.cs");
+            var fn = pool.IndexOf("public static CreatureType? PickForVengeance", StringComparison.Ordinal);
+            Assert.IsTrue(fn > 0);
+            Assert.IsTrue(pool.IndexOf("ZoneStat.BagVengeancePoolMode", fn, StringComparison.Ordinal) > fn, "reads its own stat, not slayer_pool_share");
+
+            var death = Source("ACE.Server", "WorldObjects", "Creature_Death.cs");
+            StringAssert.Contains(death, "GearEssences.TryRollDrop(zoneLoot, killer?.Name, this, Volatile.Read(ref killerBagChanceMult), effectiveTreasure.Tier)",
+                "the kill passes its tier for the share");
+        }
+
         private static string Source(params string[] parts) => TestSource.Read(parts);
 
         [TestMethod]

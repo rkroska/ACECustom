@@ -85,6 +85,7 @@ namespace ACE.Server.WorldObjects
             sb.Append(EssenceRefill.Dump());
             sb.Append(UniversalSummoning.Dump());
             sb.Append(Fork.Dump());
+            sb.Append(BountyHunters.Dump());
             foreach (var leveled in LeveledBlocks.Values) sb.Append(leveled.Dump());
             return sb.ToString();
         }
@@ -113,34 +114,42 @@ namespace ACE.Server.WorldObjects
                 "essencerefill"      => EssenceRefill,
                 "universalsummoning" => UniversalSummoning,
                 "fork"               => Fork,
+                BountyHuntersBlock.CharmName => BountyHunters,
                 _                    => Leveled(charmName)
             };
 
             if (block == null) { found = false; return null; }
 
-            var result = block.TrySet(key, value);
-            if (result != null)
+            // the change, the value read back and its save are one step, under the lock the import, export and startup
+            // load take (review 2026-12-13 round 2): /charm runs on the game thread and on the console, and two changes at
+            // once could otherwise be saved in the opposite order to the one they took effect in - a restart would then
+            // bring back the older value
+            lock (Sync)
             {
-                var persistedCharmName = charmName.ToLower() switch
+                var result = block.TrySet(key, value);
+                if (result != null)
                 {
-                    "pentacast"       => "splitcast",
-                    "prismaticstrike" => "omnistrike",
-                    _                 => charmName.ToLower(),
-                };
+                    var persistedCharmName = charmName.ToLower() switch
+                    {
+                        "pentacast"       => "splitcast",
+                        "prismaticstrike" => "omnistrike",
+                        _                 => charmName.ToLower(),
+                    };
 
-                var persistedKey = key.ToLower() is "on" or "off" or "true" or "false"
-                    ? "enabled"
-                    : key.ToLower();
+                    var persistedKey = key.ToLower() is "on" or "off" or "true" or "false"
+                        ? "enabled"
+                        : key.ToLower();
 
-                PersistKey(persistedCharmName, persistedKey, block.GetRaw(persistedKey));
+                    PersistKey(persistedCharmName, persistedKey, block.GetRaw(persistedKey));
 
-                // a levelled charm's saved rows carry their format with them (review 2026-10-20 round 2): without this row
-                // LoadAll would take a single /charm change for a pre-schedule leftover and drop it at the next start
-                if (block is LeveledCharmBlock)
-                    PersistKey(persistedCharmName, LeveledCharmBlock.VersionKey,
-                        LeveledCharmBlock.SettingsVersion.ToString(CultureInfo.InvariantCulture));
+                    // a levelled charm's saved rows carry their format with them (review 2026-10-20 round 2): without this row
+                    // LoadAll would take a single /charm change for a pre-schedule leftover and drop it at the next start
+                    if (block is LeveledCharmBlock)
+                        PersistKey(persistedCharmName, LeveledCharmBlock.VersionKey,
+                            LeveledCharmBlock.SettingsVersion.ToString(CultureInfo.InvariantCulture));
+                }
+                return result;
             }
-            return result;
         }
 
         /// <summary>
@@ -148,20 +157,24 @@ namespace ACE.Server.WorldObjects
         /// </summary>
         public static void ResetAll()
         {
-            ManaBarrier.Reset();        PersistBlock("manabarrier",        ManaBarrier);
-            ExplosiveArrow.Reset();     PersistBlock("explosivearrow",     ExplosiveArrow);
-            Shrapnel.Reset();           PersistBlock("shrapnel",           Shrapnel);
-            Agony.Reset();              PersistBlock("agony",              Agony);
-            SplitCast.Reset();          PersistBlock("splitcast",          SplitCast);
-            Omnistrike.Reset();          PersistBlock("omnistrike",         Omnistrike);
-            AutoRebuff.Reset();         PersistBlock("autorebuff",         AutoRebuff);
-            InfiniteCasting.Reset();    PersistBlock("infinitecasting",    InfiniteCasting);
-            AsheronsFavor.Reset();      PersistBlock("asheronsfavor",      AsheronsFavor);
-            Artisans.Reset();           PersistBlock("artisans",           Artisans);
-            EssenceRefill.Reset();      PersistBlock("essencerefill",      EssenceRefill);
-            UniversalSummoning.Reset(); PersistBlock("universalsummoning", UniversalSummoning);
-            Fork.Reset();               PersistBlock("fork",               Fork);
-            foreach (var leveled in LeveledBlocks.Values) { leveled.Reset(); PersistBlock(leveled.Name, leveled); }
+            lock (Sync) // saved in order with every other change (see TrySet)
+            {
+                ManaBarrier.Reset();        PersistBlock("manabarrier",        ManaBarrier);
+                ExplosiveArrow.Reset();     PersistBlock("explosivearrow",     ExplosiveArrow);
+                Shrapnel.Reset();           PersistBlock("shrapnel",           Shrapnel);
+                Agony.Reset();              PersistBlock("agony",              Agony);
+                SplitCast.Reset();          PersistBlock("splitcast",          SplitCast);
+                Omnistrike.Reset();          PersistBlock("omnistrike",         Omnistrike);
+                AutoRebuff.Reset();         PersistBlock("autorebuff",         AutoRebuff);
+                InfiniteCasting.Reset();    PersistBlock("infinitecasting",    InfiniteCasting);
+                AsheronsFavor.Reset();      PersistBlock("asheronsfavor",      AsheronsFavor);
+                Artisans.Reset();           PersistBlock("artisans",           Artisans);
+                EssenceRefill.Reset();      PersistBlock("essencerefill",      EssenceRefill);
+                UniversalSummoning.Reset(); PersistBlock("universalsummoning", UniversalSummoning);
+                Fork.Reset();               PersistBlock("fork",               Fork);
+                BountyHunters.Reset();     PersistBlock(BountyHuntersBlock.CharmName, BountyHunters);
+                foreach (var leveled in LeveledBlocks.Values) { leveled.Reset(); PersistBlock(leveled.Name, leveled); }
+            }
         }
 
         /// <summary>
@@ -170,28 +183,32 @@ namespace ACE.Server.WorldObjects
         /// </summary>
         public static bool TryReset(string charmName)
         {
-            switch (charmName)
+            lock (Sync) // saved in order with every other change (see TrySet)
             {
-                case "manabarrier":        ManaBarrier.Reset();        PersistBlock("manabarrier",        ManaBarrier);        return true;
-                case "explosivearrow":     ExplosiveArrow.Reset();     PersistBlock("explosivearrow",     ExplosiveArrow);     return true;
-                case "shrapnel":           Shrapnel.Reset();           PersistBlock("shrapnel",           Shrapnel);           return true;
-                case "agony":              Agony.Reset();              PersistBlock("agony",              Agony);              return true;
-                case "pentacast":
-                case "splitcast":          SplitCast.Reset();          PersistBlock("splitcast",          SplitCast);          return true;
-                case "prismaticstrike":
-                case "omnistrike":         Omnistrike.Reset();          PersistBlock("omnistrike",         Omnistrike);          return true;
-                case "autorebuff":         AutoRebuff.Reset();         PersistBlock("autorebuff",         AutoRebuff);         return true;
-                case "infinitecasting":    InfiniteCasting.Reset();    PersistBlock("infinitecasting",    InfiniteCasting);    return true;
-                case "asheronsfavor":      AsheronsFavor.Reset();      PersistBlock("asheronsfavor",      AsheronsFavor);      return true;
-                case "artisans":           Artisans.Reset();           PersistBlock("artisans",           Artisans);           return true;
-                case "essencerefill":      EssenceRefill.Reset();      PersistBlock("essencerefill",      EssenceRefill);      return true;
-                case "universalsummoning": UniversalSummoning.Reset(); PersistBlock("universalsummoning", UniversalSummoning); return true;
-                case "fork":               Fork.Reset();               PersistBlock("fork",               Fork);               return true;
-                default:
-                    var leveled = Leveled(charmName);
-                    if (leveled == null) return false;
-                    leveled.Reset(); PersistBlock(leveled.Name, leveled);
-                    return true;
+                switch (charmName)
+                {
+                    case "manabarrier":        ManaBarrier.Reset();        PersistBlock("manabarrier",        ManaBarrier);        return true;
+                    case "explosivearrow":     ExplosiveArrow.Reset();     PersistBlock("explosivearrow",     ExplosiveArrow);     return true;
+                    case "shrapnel":           Shrapnel.Reset();           PersistBlock("shrapnel",           Shrapnel);           return true;
+                    case "agony":              Agony.Reset();              PersistBlock("agony",              Agony);              return true;
+                    case "pentacast":
+                    case "splitcast":          SplitCast.Reset();          PersistBlock("splitcast",          SplitCast);          return true;
+                    case "prismaticstrike":
+                    case "omnistrike":         Omnistrike.Reset();          PersistBlock("omnistrike",         Omnistrike);          return true;
+                    case "autorebuff":         AutoRebuff.Reset();         PersistBlock("autorebuff",         AutoRebuff);         return true;
+                    case "infinitecasting":    InfiniteCasting.Reset();    PersistBlock("infinitecasting",    InfiniteCasting);    return true;
+                    case "asheronsfavor":      AsheronsFavor.Reset();      PersistBlock("asheronsfavor",      AsheronsFavor);      return true;
+                    case "artisans":           Artisans.Reset();           PersistBlock("artisans",           Artisans);           return true;
+                    case "essencerefill":      EssenceRefill.Reset();      PersistBlock("essencerefill",      EssenceRefill);      return true;
+                    case "universalsummoning": UniversalSummoning.Reset(); PersistBlock("universalsummoning", UniversalSummoning); return true;
+                    case "fork":               Fork.Reset();               PersistBlock("fork",               Fork);               return true;
+                    case BountyHuntersBlock.CharmName: BountyHunters.Reset(); PersistBlock(BountyHuntersBlock.CharmName, BountyHunters); return true;
+                    default:
+                        var leveled = Leveled(charmName);
+                        if (leveled == null) return false;
+                        leveled.Reset(); PersistBlock(leveled.Name, leveled);
+                        return true;
+                }
             }
         }
 
@@ -214,6 +231,7 @@ namespace ACE.Server.WorldObjects
                 "essencerefill"      => EssenceRefill.Dump(),
                 "universalsummoning" => UniversalSummoning.Dump(),
                 "fork"               => Fork.Dump(),
+                BountyHuntersBlock.CharmName => BountyHunters.Dump(),
                 _                    => Leveled(charmName)?.Dump()
             };
         }
@@ -237,6 +255,7 @@ namespace ACE.Server.WorldObjects
                 "essencerefill"      => EssenceRefill.Help(),
                 "universalsummoning" => UniversalSummoning.Help(),
                 "fork"               => Fork.Help(),
+                BountyHuntersBlock.CharmName => BountyHunters.Help(),
                 _                    => Leveled(charmName)?.Help()
             };
         }
@@ -402,6 +421,7 @@ CREATE TABLE IF NOT EXISTS `charm_settings` (
             "essencerefill"      => EssenceRefill,
             "universalsummoning" => UniversalSummoning,
             "fork"               => Fork,
+                BountyHuntersBlock.CharmName => BountyHunters,
             _                    => Leveled(charmName)
         };
 

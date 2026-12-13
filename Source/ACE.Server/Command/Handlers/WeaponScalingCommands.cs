@@ -146,7 +146,7 @@ namespace ACE.Server.Command.Handlers
             "Weapon Scaling config (plugin fallback).",
             "show | enable on|off | tier <t> cap|minwield|minwieldcreature|minwieldlife|minwieldskillcharm <n> | tier add <t> [cap] [minwield] | tier remove <t> | "
             + "script <name> kmin|kmax <v> | script add <name> [kmin] [kmax] | script remove <name> | "
-            + "kc min|max <v> | sync on|off | reset | reload")]
+            + "kc min|max <v> | smooth caster|launcher on|off | sync on|off | reset | reload")]
         public static void HandleWeaponScale(Session session, params string[] parameters)
         {
             void Msg(string s) => ChatPacket.SendServerMessage(session, s, ChatMessageType.Broadcast);
@@ -168,6 +168,7 @@ namespace ACE.Server.Command.Handlers
                 Msg("  /weaponscale ladder <name>       print a family's 16 rungs with step pct");
                 Msg("  /weaponscale script add <name> [kmin] [kmax] | script remove <name>");
                 Msg("  /weaponscale kc min <v> | kc max <v>   crit-channel coefficient range");
+                Msg("  /weaponscale smooth caster|launcher on|off   tier steps grow steadily between caps (same values AT each cap)");
                 Msg("  /weaponscale tighten <v>         Scheme C: fraction of family variance a q1000 weapon sheds (0.7 = S keeps 30 pct)");
                 Msg("  /weaponscale grade <S|A|B|C|D|F> <weight>   drop-frequency weight (relative; quality rolls uniform inside the band)");
                 Msg("  /weaponscale reset               restore locked launch defaults (plan section 4)");
@@ -202,6 +203,7 @@ namespace ACE.Server.Command.Handlers
                     var cfg = WeaponScalingManager.Current;
                     var sb = new StringBuilder();
                     sb.AppendLine($"Weapon Scaling: {(cfg.Enabled ? "Enabled" : "Disabled")} (kc {cfg.KcMin:0.###}-{cfg.KcMax:0.###}, tighten {cfg.TightenStrength:0.###})");
+                    sb.AppendLine($"  tier step: caster {cfg.CasterTierStep:0.###} ({(cfg.CasterSmoothSteps ? "smooth" : "whole steps")}), launcher {cfg.LauncherTierStep:0.###} ({(cfg.LauncherSmoothSteps ? "smooth" : "whole steps")})");
                     // Current is always Normalized, and Normalize always folds the Triune column: one form only
                     sb.AppendLine("  tier | cap | item | creature | life | attack skill augs");
                     foreach (var t in cfg.Tiers)
@@ -495,6 +497,25 @@ namespace ACE.Server.Command.Handlers
                     return;
                 }
 
+                case "smooth":
+                {
+                    var lane = args.Length >= 2 ? args[1].ToLowerInvariant() : "";
+                    var val = args.Length >= 3 ? args[2].ToLowerInvariant() : "";
+                    if ((lane != "caster" && lane != "launcher") || (val != "on" && val != "off"))
+                    {
+                        Msg("Usage: /weaponscale smooth caster|launcher on|off");
+                        return;
+                    }
+                    var on = val == "on";
+                    WeaponScalingManager.Mutate(cfg =>
+                    {
+                        if (lane == "caster") cfg.CasterSmoothSteps = on;
+                        else cfg.LauncherSmoothSteps = on;
+                    });
+                    Msg($"{lane} tier steps: {(on ? "smooth (partial progress between caps counts)" : "whole steps (as before)")}.");
+                    return;
+                }
+
                 case "grade":
                 {
                     if (args.Length < 3 || !TryParseDouble(args[2], out var gw))
@@ -551,6 +572,8 @@ namespace ACE.Server.Command.Handlers
                         cfg.KcMax = d.KcMax;
                         cfg.TightenStrength = d.TightenStrength;
                         cfg.GradeWeights = d.GradeWeights;
+                        cfg.CasterSmoothSteps = d.CasterSmoothSteps;
+                        cfg.LauncherSmoothSteps = d.LauncherSmoothSteps;
                     });
                     Msg("Weapon Scaling config reset to locked launch defaults (system Disabled).");
                     return;
@@ -1303,7 +1326,49 @@ namespace ACE.Server.Command.Handlers
             }
         }
 
-        private static readonly string[] ZcRareKinds = { "weapon", "melee", "missile", "caster", "1h", "2h", "war", "void", "armor", "shield", "jewelry", "cloak", "clothing" };
+        private static readonly string[] ZcRareKinds = { "weapon", "melee", "missile", "caster", "1h", "2h", "war", "void", "heavy", "light", "finesse", "bow", "crossbow", "thrown", "armor", "shield", "jewelry", "cloak", "clothing" };
+
+        /// <summary>A one-item zone loot set for a /zcrare kind, the way the slot special spawns a piece the kill did not roll.</summary>
+        private static ACE.Server.Factories.LootGenerationFactory.ZoneLootSetCounts ZcRareCountsFor(string kind)
+        {
+            var one = new ACE.Server.Factories.LootGenerationFactory.ZoneLootSetCounts();
+            var weapon = ACE.Server.Factories.LootGenerationFactory.ZoneSetWeaponPickFor(kind);
+            if (weapon != null)
+            {
+                one.WeaponPicks = new List<ACE.Server.Factories.LootGenerationFactory.ZoneSetWeaponPick> { weapon.Value };
+                return one;
+            }
+            switch (kind)
+            {
+                case "shield": one.Shield = 1; break;
+                case "cloak": one.Cloak = 1; break;
+                case "clothing": one.Clothing = 1; break;
+                case "jewelry":
+                    switch (ACE.Common.ThreadSafeRandom.Next(0, 3))
+                    {
+                        case 0: one.Amulet = 1; break;
+                        case 1: one.Ring = 1; break;
+                        case 2: one.Bracelet = 1; break;
+                        default: one.Trinket = 1; break;
+                    }
+                    break;
+                default:   // armor: one of the nine body slots
+                    switch (ACE.Common.ThreadSafeRandom.Next(0, 8))
+                    {
+                        case 0: one.Helm = 1; break;
+                        case 1: one.Chest = 1; break;
+                        case 2: one.Shoulder = 1; break;
+                        case 3: one.Bracer = 1; break;
+                        case 4: one.Glove = 1; break;
+                        case 5: one.Girth = 1; break;
+                        case 6: one.UpperLeg = 1; break;
+                        case 7: one.LowerLeg = 1; break;
+                        default: one.Boot = 1; break;
+                    }
+                    break;
+            }
+            return one;
+        }
 
         [CommandHandler("zcrare", AccessLevel.Developer, CommandHandlerFlag.RequiresWorld, 1,
             "T11+ rares: mint a Pristine or Ascendant test item through the real drop path, or show your rare odds.",
@@ -1433,96 +1498,20 @@ namespace ACE.Server.Command.Handlers
                 slayerSource = "appraised " + target.Name;
             }
 
-            // ASCENDANT (owner 2026-10-09): the number typed is the DROP tier - the tier of the kill being imitated. The item
-            // is made at drop tier + the live bonus setting (never past 25) and keeps the drop tier as its wield gate, exactly
-            // as ZoneRare.TryRollDrop sets a real one up. For Pristine the two are the same tier and there is no gate tier.
+            // the one shared rare maker (ZoneRareExchange.Mint, also the Sunforger's): the number typed is the DROP tier
             var ascendant = rareTier == ZoneRareTier.Ascendant;
             var dropTier = tier;
-            if (ascendant)
-                tier = ZoneRare.AscendantTier(dropTier, ACE.Server.Managers.ServerConfig.zc_rare_ascendant_tier_bonus.Value);
-            var gateTier = ascendant ? dropTier : 0;
-
-            // the profile a kill at this tier would roll from: the zone the caller stands in when it is a zone of this
-            // tier, else the tier Default every zone of the tier inherits. An Ascendant piece is ALWAYS rolled from its own
-            // (item) tier's Default - the kill's zone belongs to the lower drop tier - through the same helper the drop uses.
-            var zoneProfile = !ascendant && ZoneControlManager.GetEffectiveVariation(player) == tier ? ZoneControlManager.ResolveZoneDefaultForPlayer(player) : null;
-            var p = zoneProfile ?? (ascendant ? ZoneRare.AscendantProfile(tier) : ZoneControlManager.EvaluateTierDefault(tier));
-            var profileNote = zoneProfile != null ? $"zone {zoneProfile.ScopeKey}" : $"tier {tier} Default";
-
-            // a one-item zone loot set, the way the slot special spawns a piece the kill did not roll
-            var one = new ACE.Server.Factories.LootGenerationFactory.ZoneLootSetCounts();
-            switch (kind)
+            var one = ZcRareCountsFor(kind);
+            var minted = ZoneRareExchange.Mint(player, rareTier, one, dropTier, slayerType, "Created by");
+            if (minted.Item == null)
             {
-                case "weapon":
-                case "melee":
-                case "missile":
-                case "caster":
-                case "1h":
-                case "2h":
-                case "war":
-                case "void":
-                    one.WeaponPicks = new List<ACE.Server.Factories.LootGenerationFactory.ZoneSetWeaponPick> { ACE.Server.Factories.LootGenerationFactory.ZoneSetWeaponPickFor(kind).Value };
-                    break;
-                case "shield": one.Shield = 1; break;
-                case "cloak": one.Cloak = 1; break;
-                case "clothing": one.Clothing = 1; break;
-                case "jewelry":
-                    switch (ACE.Common.ThreadSafeRandom.Next(0, 3))
-                    {
-                        case 0: one.Amulet = 1; break;
-                        case 1: one.Ring = 1; break;
-                        case 2: one.Bracelet = 1; break;
-                        default: one.Trinket = 1; break;
-                    }
-                    break;
-                default:   // armor: one of the nine body slots
-                    switch (ACE.Common.ThreadSafeRandom.Next(0, 8))
-                    {
-                        case 0: one.Helm = 1; break;
-                        case 1: one.Chest = 1; break;
-                        case 2: one.Shoulder = 1; break;
-                        case 3: one.Bracer = 1; break;
-                        case 4: one.Glove = 1; break;
-                        case 5: one.Girth = 1; break;
-                        case 6: one.UpperLeg = 1; break;
-                        case 7: one.LowerLeg = 1; break;
-                        default: one.Boot = 1; break;
-                    }
-                    break;
-            }
-
-            var treasure = ACE.Server.WorldObjects.Creature.ZoneFallbackTreasureAt(tier);
-            var dropFloor = ZoneStatResolver.GradeFloorOf(p);
-            List<WorldObject> made;
-            using (ZoneStatResolver.ScopeDropFloor(dropFloor))
-                made = ACE.Server.Factories.LootGenerationFactory.CreateZoneLootSet(treasure, one);
-
-            var wo = made.FirstOrDefault(ZoneRare.IsEligible);
-            foreach (var extra in made)
-                if (!ReferenceEquals(extra, wo))
-                    extra.Destroy();
-            if (wo == null)
-            {
-                Msg($"zcrare: the loot generator produced no {kind} at tier {tier} (see the server log) - nothing created.");
+                Msg($"zcrare: {minted.Error} ({kind}) (see the server log) - nothing created.");
                 return;
             }
-
-            // THE sweep a kill's loot loop runs, in rare mode. No monster: provenance and Slayer are handled around it.
-            ACE.Server.WorldObjects.Creature.ApplyZoneDropSweep(wo, p, null, tier, false, null, dropFloor, rareTier, slayerType, gateTier);
-
-            if (!ZoneRare.IsRare(wo))
-            {
-                Msg($"zcrare: {wo.Name} came out of the sweep without the rare flag (see the server log) - destroyed.");
-                wo.Destroy();
-                return;
-            }
-
-            // with no monster the mutator can only write a "Location: <scope> v0" line - replace it with the forge-style provenance
-            var kept = (wo.LongDesc ?? "").Split('\n').Where(l => !l.StartsWith("Location:") && !l.StartsWith("Dropped by")).ToList();
-            while (kept.Count > 0 && kept[kept.Count - 1].Trim().Length == 0)
-                kept.RemoveAt(kept.Count - 1);
-            var provenance = $"Created by: {player.Name}\nTier: {tier}";
-            wo.LongDesc = kept.Count > 0 ? string.Join("\n", kept) + "\n\n" + provenance : provenance;
+            var wo = minted.Item;
+            tier = minted.ItemTier;
+            var gateTier = minted.GateTier;
+            var profileNote = minted.ProfileNote;
 
             if (!player.TryCreateInInventoryWithNetworking(wo))
             {

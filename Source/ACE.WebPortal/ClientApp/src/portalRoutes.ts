@@ -35,8 +35,9 @@ import {
   MessageCircle,
   Wrench,
   FlaskConical,
+  Dices,
   Bug,
-  ListChecks
+  ListChecks,
 } from 'lucide-react'
 import { headingKey } from './modPages'
 
@@ -74,6 +75,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'player-tools', path: '/tools', label: 'Player Tools', section: 'Player', icon: Wrench, menu: 'tools' },
   { key: 'dressing-room', path: '/dressing-room', label: 'Dressing Room', section: 'Player', icon: Shirt, menu: 'guides' },
   { key: 'recipes', path: '/recipes', label: 'Recipes', section: 'Player', icon: FlaskConical, menu: 'guides' },
+  { key: 'bag-tester', path: '/bag-tester', label: 'Salvage Bag Tester', section: 'Player', icon: Dices, menu: 'tools' },
   { key: 'active-bonuses', path: '/active-bonuses', label: 'Active Bonuses', section: 'Player', icon: Sparkles, menu: 'tools' },
   { key: 'patch-notes', path: '/patch-notes', label: 'Patch Notes', section: 'Player', icon: FileText, menu: 'start' },
   { key: 'map', path: '/map', label: '3D Showroom', section: 'Player', icon: Globe, placeholder: false, menu: 'tools' },

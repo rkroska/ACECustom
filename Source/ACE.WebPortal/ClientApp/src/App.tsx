@@ -31,6 +31,7 @@ import CharacterDetail from './components/CharacterDetail'
 
 import Leaderboards from './components/Leaderboards'
 import ConnectionHistory from './components/ConnectionHistory'
+import BagTester from './components/bag-tester/BagTester'
 
 import { useAuthStore } from './store/useAuthStore'
 
@@ -118,7 +119,8 @@ function App() {
 
 
 
-  const normalizedPath = location.pathname.replace(/\/+$/, '') || '/';
+  // Lower case: the router matches paths whatever their case, so the guest checks below must too.
+  const normalizedPath = (location.pathname.replace(/\/+$/, '') || '/').toLowerCase();
 
   const isPetGuidePath = normalizedPath === '/pets' || normalizedPath.startsWith('/pets/');
 
@@ -140,7 +142,9 @@ function App() {
   const isRecipesPath = normalizedPath === '/recipes' || normalizedPath.startsWith('/recipes/');
   const isPatchNotesPath = isPublicPatchNotesPath(normalizedPath);
 
-  if (!isAuthenticated && (normalizedPath === '/how-to-play' || isRecipesPath || isPatchNotesPath || isModPagePath || normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || normalizedPath === '/t11' || normalizedPath === '/active-bonuses' || isPetGuidePath || isPlayerToolsPath)) {
+  const isGuestPage = ['/how-to-play', '/map', '/pet-breeding', '/dressing-room', '/t11', '/active-bonuses'].includes(normalizedPath);
+
+  if (!isAuthenticated && (isGuestPage || isRecipesPath || isPatchNotesPath || isModPagePath || isPetGuidePath || isPlayerToolsPath)) {
     return (
       <MainLayout>
         <Routes>
@@ -243,6 +247,12 @@ function App() {
         <Route path="/connection-history" element={
           <ProtectedRoute pageKey="connection-history">
             <ConnectionHistory />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/bag-tester" element={
+          <ProtectedRoute pageKey="bag-tester">
+            <BagTester />
           </ProtectedRoute>
         } />
 

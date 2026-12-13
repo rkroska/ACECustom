@@ -62,7 +62,8 @@ moving to `78780250`-`78780254`; the sinks patch deletes those old rows on every
 | `78780030` | Summon Essence Refill Charm (`CharmGrantsAbility` 24) |
 | `78780031` | Universal Summoning Mastery Charm (`CharmGrantsAbility` 25) |
 | `78780032` | Universal Quiver Charm (`CharmGrantsAbility` 36; `Database/Updates/World/2026-11-11-00-Universal-Quiver-Charm.sql`) |
-| `78780033`–`78780089` | *Available* |
+| `78780033` | Bounty Hunters Charm (`CharmGrantsAbility` 37; levelled with Charm Infusion Gems, settings `/charm bountyhunters`; `Database/Updates/World/2026-12-13-00-Bounty-Hunters-Charm.sql`) |
+| `78780034`–`78780089` | *Available* |
 
 Tier variants of the same ability (if needed later) can use adjacent IDs (e.g. 31–33) without leaving the block.
 
