@@ -859,7 +859,7 @@ namespace ACE.Server.Market
                     }
                     shopViews[charId] = new ShopView { Broker = broker.Guid.Full, At = DateTime.UtcNow, Items = view };
                     broker.ApproachMarketShop(p, view.Values.Select(v => v.Item).ToList());
-                    if (view.Count == 0) BrokerTell(p, brokerName, "I hold nothing for you right now. Hand me an item to sell it.");
+                    if (view.Count == 0) BrokerTell(p, brokerName, "I hold nothing for you right now. Sell me an item to put it on the market: I pay nothing now, I keep it in your market stash.");
                     else if (more > 0) BrokerTell(p, brokerName, $"I hold {more} more for you than fit in my window. Take some back, then talk to me again.");
                 }));
             });
@@ -900,6 +900,33 @@ namespace ACE.Server.Market
             var cutoff = DateTime.UtcNow - TimeSpan.FromMinutes(30);
             foreach (var kv in shopViews)
                 if (kv.Value.At < cutoff) shopViews.TryRemove(kv); // only this snapshot: a view reopened meanwhile stays
+        }
+
+        /// <summary>Why the broker won't take this item as handed over (dragged onto her or put on her sell tab), or null.
+        /// <paramref name="amount"/> is how many of a stack were offered: she takes whole stacks only.</summary>
+        public static string BrokerTakeRefusal(WorldObject item, int amount)
+        {
+            if (item is Container) return "I take single items, not packs. Take the items out first.";
+            var refusal = HandInRefusal(item);
+            if (refusal == null && item.StackSize.HasValue && amount < item.StackSize.Value)
+                refusal = "I take whole stacks only. Split off the part you want to sell into its own stack, then give me that stack.";
+            return refusal;
+        }
+
+        /// <summary>Stashes items put on the broker's sell tab one at a time (one market action at a time per character):
+        /// the next starts when the previous one reports back. <paramref name="finished"/> runs on the player's thread
+        /// once all are done.</summary>
+        public static void StashEach(Player p, Queue<uint> itemGuids, Action<string> report, Action finished = null)
+        {
+            if (itemGuids.Count == 0) { if (finished != null) p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, finished)); return; }
+            var guid = itemGuids.Dequeue();
+            p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () => Stash(p, guid, (id, msg) =>
+            {
+                report(msg);
+                // a failure (stash full, market paused, save trouble) would repeat for the rest: stop and say so
+                if (id == 0 && itemGuids.Count > 0) { report($"I didn't take the other {itemGuids.Count}. They are still in your pack."); itemGuids.Clear(); }
+                StashEach(p, itemGuids, report, finished);
+            })));
         }
 
         /// <summary>Claims one at a time: the next starts when the previous one reports back. A full pack stops the run

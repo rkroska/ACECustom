@@ -136,6 +136,28 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
+            // Player market: "selling" to the broker pays nothing; each item goes into the account's market stash
+            // (MarketService.Stash), one at a time, then her window is refreshed to show it. Ahead of the bank lock: nothing is paid.
+            if (CurrentLandblock?.GetObject(vendorGuid) is Vendor broker && broker.GetProperty(PropertyBool.MarketBroker) == true)
+            {
+                var brokerName = broker.Name;
+                void Tell(string msg) => Session?.Network?.EnqueueSend(new GameMessageSystemChat($"{brokerName} tells you, \"{msg}\"", ChatMessageType.Tell));
+                var take = new Queue<uint>();
+                foreach (var profile in itemProfiles.GroupBy(i => i.ObjectGuid).Select(g => g.First()))
+                {
+                    var item = FindObject(profile.ObjectGuid, SearchLocations.MyInventory, out _, out _, out _);
+                    if (item == null) continue;
+                    var refusal = ACE.Server.Market.MarketService.BrokerTakeRefusal(item, profile.Amount);
+                    if (refusal != null) { Tell($"{item.Name}: {refusal}"); continue; }
+                    take.Enqueue(item.Guid.Full);
+                }
+                SendUseDoneEvent();
+                if (take.Count == 0) return;
+                ACE.Server.Market.MarketService.StashEach(this, take, Tell,
+                    () => { if (LastOpenedContainerId == broker.Guid && !broker.IsDestroyed) ACE.Server.Market.MarketService.OpenShop(this, broker); });
+                return;
+            }
+
             // bank lock (/banklock): a sale is paid into the bank, which takes nothing in while locked - so nothing is sold
             if (IsBankLocked)
             {
@@ -153,13 +175,6 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
-            // Player market: the broker takes items handed to her (dragged onto her), never through the sell window
-            if (vendor.GetProperty(PropertyBool.MarketBroker) == true)
-            {
-                Session.Network.EnqueueSend(new GameMessageSystemChat($"{vendor.Name} tells you, \"I don't buy items. To sell something on the market, hand it to me: drag it onto me.\"", ChatMessageType.Tell));
-                SendUseDoneEvent();
-                return;
-            }
 
             // diagnostic timing, toggled with /modifybool vendor_sell_timing_log
             var timingStart = ServerConfig.vendor_sell_timing_log.Value ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;

@@ -79,8 +79,10 @@ only the viewer's items: GiveBackItems(Claimable) = bought and waiting, plus the
 expired or never listed), first 100, only rows whose container is escrow. They are display copies made from the
 escrow biotas (same guid, Value 0, never saved or placed), kept per character in MarketService.shopViews (pruned
 after 30 min) so appraisal works. Buying one runs ShopBuy -> ClaimEach -> Claim, which re-checks the listing and
-the escrow row as /market claim does; the window refreshes afterwards. Her sell window refuses everything (hand-ins
-stay drag-onto-her). /market claim all stays as the fallback.
+the escrow row as /market claim does; the window refreshes afterwards. Her sell tab is the hand-in (Caleb,
+2026-12-13: dragging an item onto a vendor opens the sell tab): "selling" pays nothing and runs StashEach -> Stash
+for each item, one at a time, with the same refusals as a drag (BrokerTakeRefusal), then refreshes her window.
+/market claim all stays as the fallback.
 
 ## Same-IP block + review log (Caleb, 2026-12-11)
 
