@@ -685,18 +685,21 @@ namespace ACE.Server.Network.Structure
                     // a levelled charm shows its owner's level, worked out from the Prestige Coins they have put in
                     // (2026-10-24). Charms are bonded + attuned, so the one appraising a charm is the one carrying it.
                     var charmBlock = CharmSettingsManager.LeveledBlockFor(charmAbilityId);
-                    var charmCoins = charmBlock != null && examiner != null ? examiner.GetCharmCoins(charmAbilityId) : -1;
-                    if (charmCoins >= 0) tier = charmBlock.LevelFromCoins(charmCoins);
+                    // the Bounty Hunters Charm (2026-12-13) is levelled by coins too, from level 0 - but it is not a combat
+                    // charm, so the T11+ and zone cap lines below stay with charmBlock (the levelled combat charms)
+                    var coinBlock = CharmSettingsManager.CoinLevelsFor(charmAbilityId);
+                    var charmCoins = coinBlock != null && examiner != null ? examiner.GetCharmCoins(charmAbilityId) : -1;
+                    if (charmCoins >= 0) tier = coinBlock.LevelFromCoins(charmCoins);
                     var maxTier = wo.GetProperty(PropertyInt.CharmMaxLevel);
                     var tierStr = maxTier.HasValue ? $"{tier}/{maxTier}" : $"{tier}";
                     var isOn    = wo.GetProperty(PropertyBool.IsCharmActivated) == true;
                     var status  = isOn ? "Status: ON" : "Status: OFF";
                     // the levelled charms (1-100) say "Level" and what the charm does at this level, from the live settings
-                    var levelled = CharmSettingsManager.PlayerTextFor(charmAbilityId, tier);
+                    var levelled = coinBlock?.PlayerText(tier);
                     if (charmCoins >= 0)
                     {
-                        var charmNext = tier >= CharmSettingsManager.LeveledCharmBlock.MaxLevel ? "" : $" - next level in {charmBlock.CoinsToReach(tier + 1) - charmCoins:N0}";
-                        charmHeader = $"Charm [{Player.CharmLevelText(charmBlock, charmCoins)}]\nPrestige Coins put in: {charmCoins:N0}{charmNext}\n\n{status}\n\nDouble click to toggle ability on / off. Use a Charm Infusion Gem on it to raise its level.";
+                        var charmNext = tier >= coinBlock.TopLevel ? "" : $" - next level in {coinBlock.CoinsToReach(tier + 1) - charmCoins:N0}";
+                        charmHeader = $"Charm [{Player.CharmLevelText(coinBlock, charmCoins)}]\nPrestige Coins put in: {charmCoins:N0}{charmNext}\n\n{status}\n\nDouble click to toggle ability on / off. Use a Charm Infusion Gem on it to raise its level.";
                     }
                     else
                         charmHeader = $"Charm [{(levelled != null ? "Level" : "Tier")} {tierStr}]\n\n{status}\n\nDouble click to toggle ability on / off.";
