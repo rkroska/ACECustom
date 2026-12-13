@@ -335,6 +335,9 @@ namespace ACE.Server.Managers
             // /event join|leave, the Join/Leave Event buttons and the portal's Discord Roles page use this same bot
             DiscordRoleManager.Attach(_discordSocketClient);
 
+            // the portal's Player Reports page: a daily, ranked list of action items from what players say on Discord
+            PlayerReportManager.Attach(_discordSocketClient);
+
             // CodeRabbit: Handle fire-and-forget async failures
             Task.Run(async () => 
             {

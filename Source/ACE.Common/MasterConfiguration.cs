@@ -17,5 +17,7 @@ namespace ACE.Common
         public PatchNotesConfiguration PatchNotes { get; set; } = new PatchNotesConfiguration();
 
         public WebPortalConfiguration WebPortal { get; set; } = new WebPortalConfiguration();
+
+        public AnthropicConfiguration Anthropic { get; set; } = new AnthropicConfiguration();
     }
 }
