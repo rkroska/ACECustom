@@ -722,12 +722,12 @@ namespace ACE.Server.Entity
             if (player.IsTrading)
                 return "You can't use a bag while you are trading.";
 
-            return VerifyItem(essence, target);
+            return VerifyItem(essence, target, player);
         }
 
         /// <summary>The checks of <see cref="Verify"/> that read only the bag and the item, not where they are: what the
         /// portal's bag sandbox (GearEssences.Sandbox.cs) runs on its in-memory copies. Null = OK.</summary>
-        private static string VerifyItem(WorldObject essence, WorldObject target)
+        private static string VerifyItem(WorldObject essence, WorldObject target, Player player = null)
         {
             if (IsTainted(target))
                 return $"Your {target.Name} is Tainted. Bags no longer work on it.";

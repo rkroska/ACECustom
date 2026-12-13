@@ -85,7 +85,7 @@ namespace ACE.Server.Managers.ZoneControl
                 return ZoneRare.BagRefusalText(target.Name, tier);
             var fee = BagFee;
             return BagRule(max, target.GetProperty(PropertyInt.ZcRareBagUses) ?? 0, IsRareBagKind(kind), fee,
-                fee > 0 ? ForgeService.Funds(player) : 0, target.Name, ZoneRare.TierName(tier));
+                fee > 0 && player != null ? ForgeService.Funds(player) : long.MaxValue, target.Name, ZoneRare.TierName(tier));
         }
 
         /// <summary>The line a bag's popup adds on a rare: maximum rolls, which use this is, and the fee.</summary>
