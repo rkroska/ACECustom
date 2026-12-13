@@ -170,6 +170,46 @@ namespace ACE.Server.Managers.ZoneControl
             return zone == null ? null : Pick(zone, ThreadSafeRandom.Next(0.0f, 1.0f));
         }
 
+        /// <summary>
+        /// A species for a weapon made with no kill behind it (a rare exchange commission, 2026-12-11): weighted by spawn count
+        /// across every zone of <paramref name="tier"/> (zone keys end in "|tier"), or across every zone when none of that
+        /// tier has counted a spawn yet. Null while the pool is empty: the weapon then has no Slayer, as a `/zcrare` mint
+        /// without a creature.
+        /// </summary>
+        public static CreatureType? PickForTier(int tier, double roll)
+            => PickFrom(pools.ToArray(), tier, roll);
+
+        internal static CreatureType? PickFrom(IReadOnlyList<KeyValuePair<string, ConcurrentDictionary<CreatureType, long>>> zones, int tier, double roll)
+        {
+            var suffix = "|" + tier.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var merged = new Dictionary<CreatureType, long>();
+            foreach (var pass in new[] { true, false })
+            {
+                foreach (var z in zones)
+                {
+                    if (pass && !z.Key.EndsWith(suffix, StringComparison.Ordinal))
+                        continue;
+                    foreach (var e in z.Value)
+                        if (e.Value > 0)
+                            merged[e.Key] = (merged.TryGetValue(e.Key, out var n) ? n : 0) + e.Value;
+                }
+                if (merged.Count > 0)
+                    break;
+            }
+            if (merged.Count == 0)
+                return null;
+
+            var picks = merged.OrderBy(e => e.Key).ToArray();
+            var target = Math.Clamp(roll, 0.0, 1.0) * picks.Sum(e => e.Value);
+            foreach (var e in picks)
+            {
+                target -= e.Value;
+                if (target < 0)
+                    return e.Key;
+            }
+            return picks[^1].Key;
+        }
+
         /// <summary>How bag_vengeance_pool_mode reads (owner 2026-12-12): off (the killed species) or the zone's Slayer pool.</summary>
         public enum VengeanceMode { Killed = 0, Pool = 1 }
 

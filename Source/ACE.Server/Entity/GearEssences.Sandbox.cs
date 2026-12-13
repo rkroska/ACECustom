@@ -151,6 +151,8 @@ namespace ACE.Server.Entity
                 return (refusal, null);
 
             var result = Execute(target, plan);
+            if (ZoneRare.IsRare(target))   // the same item-side counter a real use advances, so the sandbox cannot outrun the cap
+                target.SetProperty(PropertyInt.ZcRareBagUses, (target.GetProperty(PropertyInt.ZcRareBagUses) ?? 0) + 1);
             if (plan.Kind != EssenceKind.Edge)
                 target.SetProperty(PropertyBool.GearEssenceWorked, true);
             return (null, $"Your {essence.Name} {result}");

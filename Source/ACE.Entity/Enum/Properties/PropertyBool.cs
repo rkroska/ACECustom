@@ -493,6 +493,11 @@ namespace ACE.Entity.Enum.Properties
         /// Server-only - not an assessment property.</summary>
         ParagonCollector = 56100,
 
+        /// <summary>T11+ RARES, exchange (owner 2026-12-11): on an NPC, makes it the Sunforger. A rare handed to it is offered
+        /// for break-down into Sunforged Filings, Filings are smelted into Sunforged Ingots, and a commission is redeemed for a
+        /// new rare (ZoneRareExchange.HandleGive). 51102, free in the bool enum. Server-only.</summary>
+        RareSunforger = 51102,
+
         /// <summary>Bank lock (2026-11-20): on a CHARACTER, staff locked the bank (/banklock). No banked currency changes - nothing
         /// in, nothing out, by any path - and the bank reads as empty to the game until /bankunlock (BankLock.cs). 56300, free
         /// in EVERY Property enum. Server-only - not an assessment property.</summary>

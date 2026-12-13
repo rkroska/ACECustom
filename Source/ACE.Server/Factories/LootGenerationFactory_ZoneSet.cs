@@ -183,8 +183,9 @@ namespace ACE.Server.Factories
         public const double ZoneLootVoidWeightDefault = 1.0 / 7.0;
 
         /// <summary>Which group a weapon pick was drawn for. Any = no constraint: today's roll inside the family (legacy
-        /// per-slot mode and the `/zcrare weapon|melee|caster` dev mint).</summary>
-        public enum ZoneSetWeaponVariant { Any, OneHanded, TwoHanded, War, Void }
+        /// per-slot mode and the `/zcrare weapon|melee|caster` dev mint). Heavy / Light / Finesse force a one-handed melee
+        /// skill, Bow / Crossbow / Thrown force a missile kind (rare exchange commissions, 2026-12-11). Append only.</summary>
+        public enum ZoneSetWeaponVariant { Any, OneHanded, TwoHanded, War, Void, Heavy, Light, Finesse, Bow, Crossbow, Thrown }
 
         /// <summary>One weapon to create: an index into the private family list plus the group variant.</summary>
         public readonly record struct ZoneSetWeaponPick(int Family, ZoneSetWeaponVariant Variant);
@@ -769,6 +770,12 @@ namespace ACE.Server.Factories
                 case "2h": return new ZoneSetWeaponPick(zoneSetTwoHandedFamilies[ThreadSafeRandom.Next(0, zoneSetTwoHandedFamilies.Length - 1)], ZoneSetWeaponVariant.TwoHanded);
                 case "war": return new ZoneSetWeaponPick(zoneSetCasterFamily, ZoneSetWeaponVariant.War);
                 case "void": return new ZoneSetWeaponPick(zoneSetCasterFamily, ZoneSetWeaponVariant.Void);
+                case "heavy": return new ZoneSetWeaponPick(RollZoneSetWeaponFamily(true, false, false), ZoneSetWeaponVariant.Heavy);
+                case "light": return new ZoneSetWeaponPick(RollZoneSetWeaponFamily(true, false, false), ZoneSetWeaponVariant.Light);
+                case "finesse": return new ZoneSetWeaponPick(RollZoneSetWeaponFamily(true, false, false), ZoneSetWeaponVariant.Finesse);
+                case "bow": return new ZoneSetWeaponPick(zoneSetMissileFamily, ZoneSetWeaponVariant.Bow);
+                case "crossbow": return new ZoneSetWeaponPick(zoneSetMissileFamily, ZoneSetWeaponVariant.Crossbow);
+                case "thrown": return new ZoneSetWeaponPick(zoneSetMissileFamily, ZoneSetWeaponVariant.Thrown);
                 default: return null;
             }
         }
@@ -1587,6 +1594,16 @@ namespace ACE.Server.Factories
         /// instead of once per kill.</summary>
         private static readonly ConcurrentDictionary<int, bool> zoneSetVoidFallbackWarned = new();
 
+        /// <summary>The missile kind to roll: 0 = bow, 1 = crossbow, 2 = atlatl. Bow / Crossbow / Thrown force one; anything
+        /// else rolls the three evenly, as before.</summary>
+        internal static int MissileKindFor(ZoneSetWeaponVariant variant) => variant switch
+        {
+            ZoneSetWeaponVariant.Bow => 0,
+            ZoneSetWeaponVariant.Crossbow => 1,
+            ZoneSetWeaponVariant.Thrown => 2,
+            _ => ThreadSafeRandom.Next(0, 2),
+        };
+
         private static WorldObject CreateZoneSetWeapon(TreasureDeath profile, ZoneSetFamily family, ZoneSetWeaponVariant variant)
         {
             var treasureRoll = new TreasureRoll(TreasureItemType_Orig.Weapon);
@@ -1594,7 +1611,7 @@ namespace ACE.Server.Factories
             switch (family)
             {
                 case ZoneSetFamily.Missile:
-                    switch (ThreadSafeRandom.Next(0, 2))
+                    switch (MissileKindFor(variant))
                     {
                         case 0:
                             treasureRoll.WeaponType = TreasureWeaponType.Bow;
@@ -1655,6 +1672,12 @@ namespace ACE.Server.Factories
         /// </summary>
         internal static int RollZoneSetMeleeSkill(ZoneSetWeaponVariant variant, bool canTwoHand)
         {
+            switch (variant)
+            {
+                case ZoneSetWeaponVariant.Heavy: return 1;
+                case ZoneSetWeaponVariant.Light: return 2;
+                case ZoneSetWeaponVariant.Finesse: return 3;
+            }
             if (variant == ZoneSetWeaponVariant.TwoHanded && canTwoHand)
                 return 4;
             if (variant == ZoneSetWeaponVariant.Any)
