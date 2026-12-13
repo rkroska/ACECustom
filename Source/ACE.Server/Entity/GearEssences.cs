@@ -2070,6 +2070,7 @@ namespace ACE.Server.Entity
             // T11+ RARES (owner 2026-12-11): the bag fee on a rare is taken first - it is the step that can fail - and handed
             // back if the bag then cannot be used or the item comes through unchanged
             var isRare = ZoneRare.IsRare(target);
+            var rareUsesBefore = target.GetProperty(PropertyInt.ZcRareBagUses) ?? 0;
             var rareFee = isRare ? ZoneRareExchange.BagFee : 0;
             if (rareFee > 0 && !ForgeService.ChargeFee(player, rareFee, "RareBag"))
             {
@@ -2108,6 +2109,8 @@ namespace ACE.Server.Entity
                 // that landed would hand out the effect AND a new essence. Either way the item's state is saved and resent,
                 // so client, memory and DB agree, and the log carries enough to review it.
                 var untouched = Fingerprint(target) == before;
+                if (untouched && isRare)
+                    target.SetProperty(PropertyInt.ZcRareBagUses, rareUsesBefore);   // a refunded bag gives its use back
                 var refunded = untouched && Refund(player, essenceWcid, huntSpecies, essenceName);
                 if (untouched)
                     ZoneRareExchange.RefundFee(player, rareFee, "RareBag");

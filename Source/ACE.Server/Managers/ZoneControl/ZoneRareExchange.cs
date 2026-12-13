@@ -395,6 +395,7 @@ namespace ACE.Server.Managers.ZoneControl
                 return;
             }
 
+            player.SaveBiotaToDatabase();
             log.Info($"[RareExchange] BREAKDOWN {player.Name} (0x{player.Guid.Full:X8}, account {player.Account?.AccountName ?? "?"}): {ZoneRare.TierName(tier)} {name} (0x{guid:X8}) -> {filings} Filings, fee {fee}. Record was: {record}");
             Audit(player, $"[RARE] {player.Name} broke down the {name} ({ZoneRare.TierName(tier)}, 0x{guid:X8}) into {filings} Sunforged Filings.");
             Say(player, npc, $"It is done. Your {name} is now {filings} Sunforged Filings.");
@@ -417,7 +418,15 @@ namespace ACE.Server.Managers.ZoneControl
                 Say(player, npc, "Finish your trade first.");
                 return;
             }
-            var fee = TotalFee(Math.Max(0, ServerConfig.rare_smelt_fee.Value), ingots);
+            var perFee = Math.Max(0, ServerConfig.rare_smelt_fee.Value);
+            if (perFee > 0)
+                ingots = (int)Math.Min(ingots, Math.Max(0, ForgeService.Funds(player) / perFee));   // smelt what the player can pay for
+            if (ingots < 1)
+            {
+                Say(player, npc, CheckFee(player, perFee));
+                return;
+            }
+            var fee = TotalFee(perFee, ingots);
             var feeRefusal = CheckFee(player, fee);
             if (feeRefusal != null)
             {
@@ -574,6 +583,7 @@ namespace ACE.Server.Managers.ZoneControl
                 return;
             }
 
+            player.SaveBiotaToDatabase();   // the fee and the used-up commission go to the database with the new rare
             var word = ZoneRare.TierName(rareTier);
             log.Info($"[RareExchange] COMMISSION {player.Name} (0x{player.Guid.Full:X8}, account {player.Account?.AccountName ?? "?"}): {commissionName} -> {word} {wo.NameWithMaterial} (0x{wo.Guid.Full:X8}, wcid {wo.WeenieClassId}), "
                 + $"item tier {minted.ItemTier}, gate tier {minted.GateTier}, {minted.ProfileNote}, slayer {wo.SlayerCreatureType?.ToString() ?? "none"}, fee {fee}. Record: {wo.GetProperty(PropertyString.ZcModifiers)}");
@@ -599,6 +609,11 @@ namespace ACE.Server.Managers.ZoneControl
                     if (!yes || timedOut)
                     {
                         Say(player, npc, "As you wish. Nothing was done.");
+                        return;
+                    }
+                    if (!ServerConfig.rare_exchange_enabled.Value)
+                    {
+                        Say(player, npc, "My forge is banked for now. Nothing was done.");
                         return;
                     }
                     onYes();
