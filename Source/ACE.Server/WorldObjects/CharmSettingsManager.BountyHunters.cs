@@ -94,7 +94,8 @@ namespace ACE.Server.WorldObjects
             private volatile Values v = Defaults();
 
             /// <summary>One settings change at a time: the console and the game run /charm on different threads, and a change
-            /// copies the snapshot it read, so two at once could undo each other (CodeRabbit). Readers stay lock-free.</summary>
+            /// copies the snapshot it read, so two at once could undo each other (CodeRabbit). Readers stay lock-free. The
+            /// save to charm_settings is ordered by CharmSettingsManager's own lock (TrySet), which is held around this one.</summary>
             private readonly object writeLock = new object();
 
             // -- the curves (pure: the live tables are built from these) -------------------------------------------------
