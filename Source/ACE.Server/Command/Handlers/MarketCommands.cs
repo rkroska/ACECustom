@@ -26,25 +26,24 @@ namespace ACE.Server.Command.Handlers
         private static readonly ILog log = LogManager.GetLogger(typeof(MarketCommands));
 
         private const string Help =
-            "[Market] Selling: give an item to the Market Broker (Marketplace). It waits in your stash, where you list it\n" +
-            "here or on the website; nothing has to stay on your character. When it sells, the money goes to your market\n" +
-            "wallet; /market withdraw moves it to your bank. Buying pays from the same wallet: /market deposit moves money\n" +
-            "in from your bank (/bank deposit puts pack money in the bank). Currencies: py, lum, ec (Enlightened Coins).\n" +
-            "Flow: pack -> broker -> stash -> listed -> sold -> money in wallet -> /market withdraw -> bank.\n" +
+            "[Market] Selling: sell an item to Tamsin (Market Stash) in the Marketplace. She pays nothing then: it waits in\n" +
+            "your stash, where you list it here or on the website. When it sells, the money goes to your bank by itself (to\n" +
+            "whichever character of yours is online). Buying in game pays from your bank. Currencies: py, lum, ec.\n" +
+            "The market wallet is only needed to buy on the website: /market deposit fills it from your bank.\n" +
             "  /market wallet                         - your market wallet and your recent sales\n" +
-            "  /market deposit <amount> <py|lum|ec>   - move from your bank into the wallet\n" +
+            "  /market deposit <amount> <py|lum|ec>   - move from your bank into the wallet (for website buys)\n" +
             "  /market withdraw <amount> <py|lum|ec>  - move from the wallet to your bank\n" +
             "  /market stash                          - what the broker holds for you (numbers to use below)\n" +
             "  /market price <#> [py|lum|ec]          - suggested price for a stash item (or the item you appraised)\n" +
             "  /market list <#> <price> <py|lum|ec> [days] [note] - put a stash item up for sale\n" +
             "  /market unlist <#>                     - take it off sale; it goes back to your stash\n" +
             "  /market search <words>                 - items for sale\n" +
-            "  /market buy <#>                        - shows the price and how to confirm\n" +
+            "  /market buy <#>                        - shows the price and how to confirm; your bank pays\n" +
             "  /market claim all                      - collect everything you bought\n" +
             "  /market claim <#>                      - collect one bought item, or take a stash item back\n" +
-            "Or use the broker (Tamsin, in the Marketplace): her window lists everything she holds for you; buy an item to take it back, free.\n" +
+            "Or use Tamsin's window: it lists everything she holds for you; buy an item to take it back, free.\n" +
             "Amounts: 250000, 250k, 1.5m, 2b (a dot for decimals, no commas). New listings can be bought after a short wait.\n" +
-            "The broker refuses packs, part stacks, coins, attuned, quest, timed or partly used items.";
+            "She refuses packs, part stacks, currency, attuned, retained, earned gems, quest, timed or partly used items.";
 
         private static void Say(Session session, string msg)
         {
@@ -300,9 +299,13 @@ namespace ACE.Server.Command.Handlers
                     Tagged(session, "The price changed. Check the listing again.");
                 else if (r == BuyResult.NotEnoughMoney && listing != null)
                 {
+                    // in game the bank pays what the wallet lacks (Caleb, 2026-12-13); the price was confirmed above
                     var free = MarketDb.GetWallet(account).TryGetValue(listing.Currency, out var v) ? v.Free : 0;
-                    Tagged(session, $"That costs {MarketCurrencies.Exact(listing.Price, listing.Currency)} but your market wallet has {MarketCurrencies.Exact(free, listing.Currency)} free. " +
-                        $"/market deposit <amount> {MarketCurrencies.Unit(listing.Currency).ToLowerInvariant()} moves money in from your bank.");
+                    var shortfall = listing.Price - Math.Max(0, free);
+                    var price = listing.Price;
+                    var cur = listing.Currency;
+                    p.EnqueueAction(new ACE.Server.Entity.Actions.ActionEventDelegate(ACE.Server.Entity.Actions.ActionType.Market_PlayerAction,
+                        () => MarketService.BuyWithBank(p, id, price, cur, shortfall, ip, m => Tagged(session, m))));
                 }
                 else
                     Tagged(session, MarketService.BuyMessage(r, listing));

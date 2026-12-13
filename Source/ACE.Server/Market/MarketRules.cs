@@ -22,6 +22,8 @@ namespace ACE.Server.Market
         public int? MaxStructure;
         public bool SaveInProgress;
         public bool IsDestroyed;
+        /// <summary>The owner marked it retained (kept from vendors); the sell tab must not take it by accident.</summary>
+        public bool Retained;
         /// <summary>A server-side reason this exact weenie may not be sold (quest key, pet device, ...), or null.</summary>
         public string Blocked;
     }
@@ -51,6 +53,7 @@ namespace ACE.Server.Market
                 return $"The {name} can't be listed.";
             if (f.Attuned != AttunedStatus.Normal || f.ContainsAttuned) return $"The {name} is attuned and can't be traded.";
             if (f.InTradeWindow) return $"The {name} is in a trade window.";
+            if (f.Retained) return $"The {name} is retained. Un-retain it first if you really want to sell it.";
             if (f.Lifespan.HasValue) return $"The {name} has a timer and would decay in escrow.";
             if (f.CooldownId.HasValue && f.CooldownId.Value != 0) return $"Items with a use cooldown can't be listed yet.";
             if (f.MaxStackSize.HasValue && f.MaxStackSize.Value > 1 && f.StackSize < 1) return "That stack is empty.";

@@ -84,6 +84,16 @@ the escrow row as /market claim does; the window refreshes afterwards. Her sell 
 for each item, one at a time, with the same refusals as a drag (BrokerTakeRefusal), then refreshes her window.
 /market claim all stays as the fallback.
 
+Bank first (Caleb, 2026-12-13: "use the bank as long as it's safe"): market_wallet.unpaid is sale money owed to a
+bank (Credit proceeds; spending caps it at free). PayOut withdraws min(unpaid, free) per currency to an online
+character of the account (CreateWithdrawOp payout: pays unpaid down; CancelOp owes it again), on login, right
+after a sale, and from Tick (retry at most every 5 min per account). Lum waits for a luminance-flagged character;
+a bank lock waits. In-game /market buy that the wallet can't cover: BuyWithBank = Deposit(shortfall), Buy, and on a
+failed buy Withdraw(shortfall) back. Deposited money (website buys) is never paid out by itself. Every bank change
+still goes through Deposit / Withdraw ops (saved, stamped, swept). Hand-ins also refuse retained items and earned
+augmentation gems; currencies other than py/lum/ec say they can't be sold. The sell tab always releases the client's
+sell lock (InventoryServerSaveFailed) so a refused sale can't leave "You can only move one item at a time".
+
 ## Same-IP block + review log (Caleb, 2026-12-11)
 
 Ruling: no same-IP buying and selling between players; keep price logging for admins; flag very cheap or otherwise

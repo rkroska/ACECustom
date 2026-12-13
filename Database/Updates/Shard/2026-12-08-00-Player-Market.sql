@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS `market_wallet` (
   `currency` TINYINT UNSIGNED NOT NULL,
   `free` BIGINT NOT NULL DEFAULT 0,
   `held` BIGINT NOT NULL DEFAULT 0,
+  `unpaid` BIGINT NOT NULL DEFAULT 0,
   PRIMARY KEY (`account_id`, `currency`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS `market_wallet_op` (

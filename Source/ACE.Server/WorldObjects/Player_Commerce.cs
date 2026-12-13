@@ -140,6 +140,9 @@ namespace ACE.Server.WorldObjects
             // (MarketService.Stash), one at a time, then her window is refreshed to show it. Ahead of the bank lock: nothing is paid.
             if (CurrentLandblock?.GetObject(vendorGuid) is Vendor broker && broker.GetProperty(PropertyBool.MarketBroker) == true)
             {
+                // release the client's sell lock now (a vendor that takes nothing sends this too); whatever is taken leaves the
+                // pack as each stash finishes, and Stash re-checks every item, so moving it meanwhile is safe
+                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, Guid.Full));
                 var brokerName = broker.Name;
                 void Tell(string msg) => Session?.Network?.EnqueueSend(new GameMessageSystemChat($"{brokerName} tells you, \"{msg}\"", ChatMessageType.Tell));
                 var take = new Queue<uint>();

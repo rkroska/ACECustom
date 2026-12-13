@@ -223,10 +223,12 @@ namespace ACE.Server.Market
         // ---------------------------------------------------------------------------------------------------------
         // wallet: deposit / withdraw (in game only, on the player's thread)
 
-        /// <summary>Bank -> wallet. The wallet is credited only after the character row with the debit is saved.</summary>
-        public static void Deposit(Player p, MarketCurrency c, long amount, Action<string> done = null)
+        /// <summary>Bank -> wallet. The wallet is credited only after the character row with the debit is saved.
+        /// <paramref name="landed"/> runs once, after the message: true only when the money is in the wallet now.</summary>
+        public static void Deposit(Player p, MarketCurrency c, long amount, Action<string> done = null, Action<bool> landed = null)
         {
-            void Say(string m) { if (done != null) done(m); else Reply(p, m); }
+            // every path below says exactly one thing, so landed runs exactly once
+            void Say(string m, bool ok = false) { if (done != null) done(m); else Reply(p, m); landed?.Invoke(ok); }
             if (!Enabled) { Say("The market is closed."); return; }
             if (amount <= 0) { Say("The amount must be more than 0."); return; }
             if (BankLock.IsLocked(p)) { Say("Your bank is locked."); return; }
@@ -265,30 +267,35 @@ namespace ACE.Server.Market
             {
                 Background("finish deposit", () =>
                 {
+                    string said;
+                    var landedNow = false;
                     try
                     {
                         // a save can report success without writing (a concurrency conflict re-saves later): only the
                         // stamp on the saved row proves the bank debit landed; otherwise the op stays pending for the sweep
                         var saved = ok && (MarketDb.ReadSavedStamp(p.Guid.Full) ?? 0) >= opId;
                         if (saved && MarketDb.FinishDeposit(opId))
-                            Say($"Deposited {MarketCurrencies.Format(amount, c)} into your market wallet.");
+                        { said = $"Deposited {MarketCurrencies.Format(amount, c)} into your market wallet."; landedNow = true; }
                         else if (!saved)
-                            Say($"Deposit of {MarketCurrencies.Format(amount, c)} is waiting for your character to save; it lands in your wallet within a few minutes.");
+                            said = $"Deposit of {MarketCurrencies.Format(amount, c)} is waiting for your character to save; it lands in your wallet within a few minutes.";
                         else
-                            Say($"Your bank paid {MarketCurrencies.Format(amount, c)}; the market is still booking it and it reaches your wallet within a few minutes.");
+                            said = $"Your bank paid {MarketCurrencies.Format(amount, c)}; the market is still booking it and it reaches your wallet within a few minutes.";
                     }
                     catch (Exception ex)
                     {
                         log.Error($"{Tag} finish deposit {opId} failed: {ex}");
-                        Say($"Your bank paid {MarketCurrencies.Format(amount, c)}; the market is still booking it and it reaches your wallet within a few minutes.");
+                        said = $"Your bank paid {MarketCurrencies.Format(amount, c)}; the market is still booking it and it reaches your wallet within a few minutes.";
                     }
-                    finally { NotBusy(p.Guid.Full, busyToken); }
+                    // not busy before anyone hears back, so a follow-up market action (BuyWithBank's refund) isn't refused as busy
+                    NotBusy(p.Guid.Full, busyToken);
+                    Say(said, landedNow);
                 });
             });
         }
 
-        /// <summary>Wallet -> bank. The wallet is debited first (in one transaction with the op), then the bank credit is saved.</summary>
-        public static void Withdraw(Player p, MarketCurrency c, long amount, Action<string> done = null)
+        /// <summary>Wallet -> bank. The wallet is debited first (in one transaction with the op), then the bank credit is saved.
+        /// <paramref name="payout"/>: sale money paid out by itself (<see cref="PayOut"/>); it pays down what the bank is owed.</summary>
+        public static void Withdraw(Player p, MarketCurrency c, long amount, Action<string> done = null, bool payout = false)
         {
             void Say(string m) { if (done != null) done(m); else Reply(p, m); }
             if (!ExitsEnabled) { Say("Withdrawals are paused."); return; }
@@ -304,7 +311,7 @@ namespace ACE.Server.Market
             try
             {
                 if (MarketDb.HasPendingOp(p.Guid.Full)) { NotBusy(p.Guid.Full, busyToken); Say("Your last deposit or withdrawal is still finishing."); return; }
-                opId = MarketDb.CreateWithdrawOp(account, p.Guid.Full, c, amount);
+                opId = MarketDb.CreateWithdrawOp(account, p.Guid.Full, c, amount, payout);
                 if (opId != null) TagBusy(p.Guid.Full, busyToken, $"op:{opId}");
             }
             catch (Exception ex)
@@ -333,19 +340,120 @@ namespace ACE.Server.Market
                     {
                         // only the stamp on the saved row proves the bank credit landed (see Deposit)
                         var saved = ok && (MarketDb.ReadSavedStamp(p.Guid.Full) ?? 0) >= id;
+                        var what = payout ? $"{PayoutSaid}{MarketCurrencies.Format(amount, c)} into your bank" : null;
                         if (saved && MarketDb.FinishWithdraw(id))
-                            Say($"Withdrew {MarketCurrencies.Format(amount, c)} to your bank.");
+                            Say(payout ? what + "." : $"Withdrew {MarketCurrencies.Format(amount, c)} to your bank.");
                         else if (!saved)
-                            Say($"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank and saves within a few minutes.");
+                            Say(payout ? what + " (it saves within a few minutes)." : $"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank and saves within a few minutes.");
                         else
-                            Say($"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank; the market finishes its books within a few minutes.");
+                            Say(payout ? what + "." : $"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank; the market finishes its books within a few minutes.");
                     }
                     catch (Exception ex)
                     {
                         log.Error($"{Tag} finish withdraw {id} failed: {ex}");
-                        Say($"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank; the market finishes its books within a few minutes.");
+                        Say(payout ? $"{PayoutSaid}{MarketCurrencies.Format(amount, c)} into your bank."
+                            : $"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank; the market finishes its books within a few minutes.");
                     }
                     finally { NotBusy(p.Guid.Full, busyToken); }
+                });
+            });
+        }
+
+        // ---------------------------------------------------------------------------------------------------------
+        // bank first (Caleb, 2026-12-13): sale money goes to the bank by itself, and an in-game buy takes what the wallet
+        // lacks from the bank. Both use Deposit / Withdraw above, so the bank only changes through their saved, stamped ops.
+
+        private const string PayoutSaid = "Your market sales paid ";
+        // account -> when its payout run started; a run older than 10 minutes is treated as lost (a save callback that never
+        // came back), so one lost callback can't stop the account's payouts until a restart
+        private static readonly ConcurrentDictionary<uint, DateTime> payoutRunning = new();
+        private static readonly ConcurrentDictionary<uint, DateTime> payoutTried = new();
+
+        /// <summary>Pays sale money owed to the account into this character's bank, one currency at a time. Quiet unless money
+        /// moves. <paramref name="retry"/> (from Tick) tries an account at most every 5 minutes, so a bank that keeps refusing
+        /// isn't hammered; a login or a fresh sale always tries.</summary>
+        public static void PayOut(Player p, bool retry = false)
+        {
+            if (!ExitsEnabled || p?.Session == null || BankLock.IsLocked(p)) return;
+            var account = AccountOf(p);
+            if (account == 0) return;
+            if (retry && payoutTried.TryGetValue(account, out var last) && DateTime.UtcNow - last < TimeSpan.FromMinutes(5)) return;
+            var now = DateTime.UtcNow;
+            if (!payoutRunning.TryAdd(account, now))
+            {
+                if (!payoutRunning.TryGetValue(account, out var started) || now - started < TimeSpan.FromMinutes(10)
+                    || !payoutRunning.TryUpdate(account, now, started)) return;
+                log.Warn($"{Tag} payout run for account {account} never finished; starting again");
+            }
+            payoutTried[account] = DateTime.UtcNow;
+            Task.Run(() =>
+            {
+                Dictionary<MarketCurrency, long> due;
+                try { due = MarketDb.PayoutDue(account); }
+                catch (Exception ex) { log.Error($"{Tag} payout read for {p.Name} failed: {ex.Message}"); payoutRunning.TryRemove(account, out _); return; }
+                var queue = new Queue<(MarketCurrency C, long Amount)>(due.Where(kv => kv.Value > 0).Select(kv => (kv.Key, kv.Value)));
+                p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () => PayNext(p, account, queue)));
+            });
+        }
+
+        private static void PayNext(Player p, uint account, Queue<(MarketCurrency C, long Amount)> queue)
+        {
+            // a character that can't hold luminance leaves it owed, for one that can
+            while (queue.Count > 0 && queue.Peek().C == MarketCurrency.Luminance && (p.MaximumLuminance ?? 0) == 0) queue.Dequeue();
+            if (queue.Count == 0 || p.Session == null) { payoutRunning.TryRemove(account, out _); return; }
+            var (c, amount) = queue.Dequeue();
+            try
+            {
+            Withdraw(p, c, amount, msg =>
+            {
+                // only money that moved is worth a line; anything else stays owed and Tick tries again
+                if (msg.StartsWith(PayoutSaid)) Reply(p, msg);
+                else log.Info($"{Tag} payout of {amount} {c} to {p.Name} waits: {msg}");
+                p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () => PayNext(p, account, queue)));
+            }, payout: true);
+            }
+            catch (Exception ex)
+            {
+                log.Error($"{Tag} payout of {amount} {c} to {p.Name} failed: {ex}");
+                payoutRunning.TryRemove(account, out _);
+            }
+        }
+
+        /// <summary>From Tick: pays accounts owed sale money that have a character online.</summary>
+        private static void PayOutOnline()
+        {
+            var owed = MarketDb.AccountsOwedPayout();
+            if (owed.Count == 0) return;
+            foreach (var p in PlayerManager.GetAllOnline())
+                if (owed.Remove(AccountOf(p))) PayOut(p, retry: true);
+        }
+
+        /// <summary>A sale just booked: pay the seller now if a character of theirs is online.</summary>
+        private static void PayOutSeller(uint sellerAccount)
+        {
+            if (sellerAccount == 0) return;
+            var p = PlayerManager.GetAllOnline().FirstOrDefault(x => AccountOf(x) == sellerAccount);
+            if (p != null) PayOut(p);
+        }
+
+        /// <summary>An in-game buy the wallet can't cover: take <paramref name="shortfall"/> from the bank (Deposit), then buy.
+        /// If the buy fails after that, the same amount goes back to the bank (Withdraw). Player thread.</summary>
+        public static void BuyWithBank(Player p, long listingId, long price, MarketCurrency c, long shortfall, System.Net.IPAddress ip, Action<string> say)
+        {
+            var account = AccountOf(p);
+            var charId = p.Guid.Full;
+            var name = p.Name;
+            string depositSaid = null;
+            Deposit(p, c, shortfall, m => depositSaid = m, landed =>
+            {
+                if (!landed) { say($"Paying from your bank didn't work: {depositSaid}"); return; }
+                Background("buy from bank", () =>
+                {
+                    var r = Buy(listingId, account, charId, name, price, out var listing, ip, c);
+                    if (r == BuyResult.Ok) { say($"{BuyMessage(r, listing)} {MarketCurrencies.Format(shortfall, c)} of it came from your bank."); return; }
+                    say(BuyMessage(r, listing));
+                    p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
+                        Withdraw(p, c, shortfall, m => say($"Returning the {MarketCurrencies.Format(shortfall, c)} taken from your bank: {m}"))));
                 });
             });
         }
@@ -397,7 +505,8 @@ namespace ACE.Server.Market
                 MaxStructure = wo.MaxStructure,
                 SaveInProgress = wo.SaveInProgress,
                 IsDestroyed = wo.IsDestroyed,
-                Blocked = Blocked(wo.WeenieClassId, wo.GetProperty(PropertyString.Quest)),
+                Retained = wo.Retained,
+                Blocked = EarnedGemRefusal(wo) ?? Blocked(wo.WeenieClassId, wo.GetProperty(PropertyString.Quest)),
             };
         }
 
@@ -405,10 +514,22 @@ namespace ACE.Server.Market
         private static string Blocked(uint wcid, string quest)
         {
             if (!string.IsNullOrEmpty(quest)) return "Quest items can't be listed.";
-            // currencies trade through the wallet; as items they would vanish from the economy ledger's supply count
-            if (EconomyLedger.Currencies.Any(c => c.Items != null && c.Items.Contains(wcid))) return "Currency is traded through your market wallet, not listed.";
+            // currencies never go on the market as items: they would vanish from the economy ledger's supply count. Only the
+            // wallet's own (py, lum, ec) have a market route; the rest can't be traded here at all.
+            var cur = EconomyLedger.Currencies.FirstOrDefault(c => c.Items != null && c.Items.Contains(wcid));
+            if (cur != null)
+                return WalletCurrencyKeys.Contains(cur.Key)
+                    ? $"{cur.Name} are traded as money: bank them, and the market pays and charges your bank."
+                    : $"{cur.Name} can't be sold on the market.";
             return null;
         }
+
+        private static readonly HashSet<string> WalletCurrencyKeys = new(StringComparer.OrdinalIgnoreCase) { "pyreals", "luminance", "enlightened-coins" };
+
+        /// <summary>An earned augmentation gem is bound to its earner (owner 2026-12-05, AugGems.Protect): never on the market,
+        /// nor a pack holding one.</summary>
+        private static string EarnedGemRefusal(WorldObject wo)
+            => ACE.Server.Managers.ZoneControl.AugGems.HoldsEarnedGem(wo) ? "Earned augmentation gems are bound to you and can't be sold." : null;
 
         private static MarketListing Draft(uint itemGuid, MarketSnapshot snap, uint account, uint charId, string charName)
         {
@@ -617,8 +738,9 @@ namespace ACE.Server.Market
         public static string HandInRefusal(WorldObject item)
         {
             if (item == null) return null;
-            if (item.WeenieType == WeenieType.Coin) return "Currency is traded through your market wallet (/market deposit), not handed to me.";
-            return Blocked(item.WeenieClassId, item.GetProperty(PropertyString.Quest));
+            if (item.WeenieType == WeenieType.Coin) return "Pyreals are traded as money: bank them, and the market pays and charges your bank.";
+            if (item.Retained) return $"The {MarketText.Ascii(item.Name ?? "item", 64)} is retained. Un-retain it first if you really want to sell it.";
+            return EarnedGemRefusal(item) ?? Blocked(item.WeenieClassId, item.GetProperty(PropertyString.Quest));
         }
 
         public static BuyResult Buy(long listingId, uint buyerAccount, uint buyerChar, string buyerName, long? expectedPrice, out MarketListing listing, System.Net.IPAddress buyerIp = null, MarketCurrency? expectedCurrency = null)
@@ -656,7 +778,8 @@ namespace ACE.Server.Market
                 log.Info($"{Tag} listing {listingId} {listing.Name} sold to {buyerName} for {listing.Price} {listing.Currency} (tax {listing.Tax})");
                 var seller = PlayerManager.GetOnlinePlayer(listing.SellerChar);
                 if (seller != null)
-                    Reply(seller, $"Your {MarketText.NoArticle(listing.Name)} sold for {MarketCurrencies.Format(listing.Price, listing.Currency)}; {MarketCurrencies.Format(listing.Price - (listing.Tax ?? 0), listing.Currency)} is in your market wallet.");
+                    Reply(seller, $"Your {MarketText.NoArticle(listing.Name)} sold for {MarketCurrencies.Format(listing.Price, listing.Currency)}; {MarketCurrencies.Format(listing.Price - (listing.Tax ?? 0), listing.Currency)} goes to your bank.");
+                PayOutSeller(listing.SellerAccount);
                 var sold = listing;
                 Background("outlier check", () => CheckOutlier(sold));
             }
@@ -672,12 +795,13 @@ namespace ACE.Server.Market
             var off = p.GetProperty(PropertyFloat.LogoffTimestamp) ?? 0;
             var since = off > 0 ? DateTimeOffset.FromUnixTimeSeconds((long)off).UtcDateTime : DateTime.UtcNow.AddDays(-1);
             if (since > DateTime.UtcNow) since = DateTime.UtcNow.AddDays(-1); // the PK timer stores a future time there
+            PayOut(p);
             Background("login notice", () =>
             {
                 var (sold, waiting) = MarketDb.LoginCounts(account, since);
                 if (sold == 0 && waiting == 0) return;
                 var parts = new List<string>();
-                if (sold > 0) parts.Add($"{sold} of your item{(sold == 1 ? "" : "s")} sold while you were away (/market wallet shows which, and the money)");
+                if (sold > 0) parts.Add($"{sold} of your item{(sold == 1 ? "" : "s")} sold while you were away (the money goes to your bank; /market wallet shows which)");
                 if (waiting > 0) parts.Add($"{waiting} bought item{(waiting == 1 ? "" : "s")} waiting for you (talk to the market broker, or /market claim all)");
                 Reply(p, string.Join("; ", parts) + ".");
             });
@@ -1266,6 +1390,7 @@ namespace ACE.Server.Market
             {
                 MarketThrottle.Prune();
                 PruneShopViews();
+                PayOutOnline();
                 MarketDb.ExpireDue();
                 foreach (var op in MarketDb.PendingOps(DateTime.UtcNow.AddMinutes(-2)))
                     ResolveOp(op, startup: false);

@@ -243,6 +243,34 @@ namespace ACE.Server.Tests
             Assert.AreEqual(0L, Free(Buyer));
         }
 
+        private static long Due(uint account, MarketCurrency c = MarketCurrency.Pyreals) => MarketDb.PayoutDue(account).TryGetValue(c, out var v) ? v : 0;
+
+        [TestMethod]
+        public void Payout_OnlySaleMoneyIsOwed_PaidDown_OwedAgainOnCancel()
+        {
+            Fund(Buyer, 5000);
+            Assert.AreEqual(0L, Due(Buyer), "deposited money is never paid out by itself");
+            var id = OpenListing(itemGuid: 0x80000300, price: 1000);
+            Assert.AreEqual(BuyResult.Ok, MarketDb.Buy(id, Buyer, 2, "Buyer", 0, TimeSpan.Zero, null, out _));
+            Assert.AreEqual(1000L, Due(Seller), "the sale is owed to the seller's bank");
+            Assert.IsTrue(MarketDb.AccountsOwedPayout().Contains(Seller));
+            Fund(Seller, 500);
+            Assert.AreEqual(1000L, Due(Seller), "a deposit doesn't add to what is owed");
+
+            var op = MarketDb.CreateWithdrawOp(Seller, 1, MarketCurrency.Pyreals, 1000, payout: true).Value;
+            Assert.AreEqual(0L, Due(Seller));
+            Assert.AreEqual(500L, Free(Seller), "the deposit stays in the wallet");
+            Assert.IsTrue(MarketDb.CancelOp(op, "bank refused"));
+            Assert.AreEqual(1000L, Due(Seller), "a cancelled payout is owed again");
+            Assert.AreEqual(1500L, Free(Seller));
+
+            // spending lowers what is owed to what is left
+            var w = MarketDb.CreateWithdrawOp(Seller, 1, MarketCurrency.Pyreals, 1200).Value;
+            Assert.IsTrue(MarketDb.FinishWithdraw(w));
+            Assert.AreEqual(300L, Due(Seller));
+            Assert.IsTrue(MarketDb.CheckBooks().All(x => x.Balanced));
+        }
+
         [TestMethod]
         public void Buy_MovesMoneyAndTax_Once()
         {
