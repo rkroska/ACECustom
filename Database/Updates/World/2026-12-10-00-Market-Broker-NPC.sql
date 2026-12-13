@@ -32,9 +32,9 @@ VALUES (78781900, 1, 16)
      , (78781900, 133, 4)
      , (78781900, 134, 16)
      , (78781900, 146, 133)
-     , (78781900, 74, 0) /* MerchandiseItemTypes: buys nothing */
+     , (78781900, 74, 2130706431) /* MerchandiseItemTypes: every type but gameboards, so the client lets anything onto her sell tab; the server decides (BrokerTakeRefusal) */
      , (78781900, 75, 0) /* MerchandiseMinValue */
-     , (78781900, 76, 0) /* MerchandiseMaxValue */;
+     , (78781900, 76, 2147483647) /* MerchandiseMaxValue: no ceiling */;
 
 INSERT INTO `weenie_properties_bool` (`object_Id`, `type`, `value`)
 VALUES (78781900, 1, True)
