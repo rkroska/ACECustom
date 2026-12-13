@@ -412,7 +412,7 @@ namespace ACE.Server.Managers.ZoneControl
                 return;
             }
 
-            player.SaveBiotaToDatabase();
+            player.SavePlayerToDatabase();
             log.Info($"[RareExchange] BREAKDOWN {player.Name} (0x{player.Guid.Full:X8}, account {player.Account?.AccountName ?? "?"}): {ZoneRare.TierName(tier)} {name} (0x{guid:X8}) -> {filings} Filings, fee {fee}. Record was: {record}");
             Audit(player, $"[RARE] {player.Name} broke down the {name} ({ZoneRare.TierName(tier)}, 0x{guid:X8}) into {filings} Sunforged Filings.");
             Say(player, npc, $"It is done. Your {name} is now {filings} Sunforged Filings.");
@@ -489,7 +489,7 @@ namespace ACE.Server.Managers.ZoneControl
                     Say(player, npc, back ? "Nothing was done: make room in your pack first." : "Something went wrong. Please tell an admin.");
                     return;
                 }
-                player.SaveBiotaToDatabase();   // the reduced Filings stack and the fee persist with the Ingot
+                player.SavePlayerToDatabase();   // the reduced Filings stack and the fee persist with the Ingot
                 log.Info($"[RareExchange] SMELT {player.Name} (0x{player.Guid.Full:X8}): {use} Filings -> {ingots} Ingots, fee {fee}");
                 Say(player, npc, $"It is done: {ingots} Sunforged Ingot{(ingots == 1 ? "" : "s")}.");
             });
@@ -625,7 +625,7 @@ namespace ACE.Server.Managers.ZoneControl
                 return;
             }
 
-            player.SaveBiotaToDatabase();   // the fee and the used-up commission go to the database with the new rare
+            player.SavePlayerToDatabase();   // the fee and the used-up commission go to the database with the new rare
             var word = ZoneRare.TierName(rareTier);
             log.Info($"[RareExchange] COMMISSION {player.Name} (0x{player.Guid.Full:X8}, account {player.Account?.AccountName ?? "?"}): {commissionName} -> {word} {wo.NameWithMaterial} (0x{wo.Guid.Full:X8}, wcid {wo.WeenieClassId}), "
                 + $"item tier {minted.ItemTier}, gate tier {minted.GateTier}, {minted.ProfileNote}, slayer {wo.SlayerCreatureType?.ToString() ?? "none"}, fee {fee}. Record: {wo.GetProperty(PropertyString.ZcModifiers)}");
