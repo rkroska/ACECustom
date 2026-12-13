@@ -390,17 +390,23 @@ namespace ACE.Server.Market
             {
                 Dictionary<MarketCurrency, long> due;
                 try { due = MarketDb.PayoutDue(account); }
-                catch (Exception ex) { log.Error($"{Tag} payout read for {p.Name} failed: {ex.Message}"); payoutRunning.TryRemove(account, out _); return; }
+                catch (Exception ex) { log.Error($"{Tag} payout read for {p.Name} failed: {ex.Message}"); EndPayout(account, now); return; }
                 var queue = new Queue<(MarketCurrency C, long Amount)>(due.Where(kv => kv.Value > 0).Select(kv => (kv.Key, kv.Value)));
-                p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () => PayNext(p, account, queue)));
+                p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () => PayNext(p, account, now, queue)));
             });
         }
 
-        private static void PayNext(Player p, uint account, Queue<(MarketCurrency C, long Amount)> queue)
+        /// <summary>Releases the account's payout gate only if run <paramref name="run"/> still holds it (a run replaced as stale
+        /// must not free its replacement's gate).</summary>
+        private static void EndPayout(uint account, DateTime run) => payoutRunning.TryRemove(new KeyValuePair<uint, DateTime>(account, run));
+
+        private static void PayNext(Player p, uint account, DateTime run, Queue<(MarketCurrency C, long Amount)> queue)
         {
+            // a run replaced as stale stops here and leaves the gate to its replacement
+            if (!payoutRunning.TryGetValue(account, out var holder) || holder != run) return;
             // a character that can't hold luminance leaves it owed, for one that can
             while (queue.Count > 0 && queue.Peek().C == MarketCurrency.Luminance && (p.MaximumLuminance ?? 0) == 0) queue.Dequeue();
-            if (queue.Count == 0 || p.Session == null) { payoutRunning.TryRemove(account, out _); return; }
+            if (queue.Count == 0 || p.Session == null) { EndPayout(account, run); return; }
             var (c, amount) = queue.Dequeue();
             try
             {
@@ -409,13 +415,13 @@ namespace ACE.Server.Market
                 // only money that moved is worth a line; anything else stays owed and Tick tries again
                 if (msg.StartsWith(PayoutSaid)) Reply(p, msg);
                 else log.Info($"{Tag} payout of {amount} {c} to {p.Name} waits: {msg}");
-                p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () => PayNext(p, account, queue)));
+                p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () => PayNext(p, account, run, queue)));
             }, payout: true);
             }
             catch (Exception ex)
             {
                 log.Error($"{Tag} payout of {amount} {c} to {p.Name} failed: {ex}");
-                payoutRunning.TryRemove(account, out _);
+                EndPayout(account, run);
             }
         }
 
@@ -449,7 +455,9 @@ namespace ACE.Server.Market
             {
                 if (!landed)
                 {
-                    var no = $"Paying from your bank didn't work: {depositSaid}";
+                    // if the bank was charged but the market couldn't confirm it, recovery credits the market wallet later:
+                    // the money is never lost, so say where it would be rather than buy or refund on a guess
+                    var no = $"Paying from your bank didn't work: {depositSaid} If your bank was charged anyway, the money shows up in your market wallet (/market wallet).";
                     say(no);
                     finished?.Invoke(false, no);
                     return;

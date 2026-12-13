@@ -442,8 +442,11 @@ CREATE TABLE IF NOT EXISTS `market_tax` (
         /// (unpaid is set first, so it reads free before the change.)</summary>
         private static bool Debit(DbConnection con, DbTransaction tx, uint account, MarketCurrency c, long amount, string reason, long? refId, bool payout = false)
         {
-            var unpaid = payout ? "GREATEST(0, LEAST(unpaid, free) - @n)" : "LEAST(unpaid, free - @n)";
-            var n = Exec(con, tx, $"UPDATE market_wallet SET unpaid = {unpaid}, free = free - @n WHERE account_id=@a AND currency=@c AND free >= @n",
+            // a payout takes only money still owed: a stale request (the sale money was spent meanwhile) is refused, so
+            // deposited money is never paid out and a cancel never turns it into owed money
+            var unpaid = payout ? "LEAST(unpaid, free) - @n" : "LEAST(unpaid, free - @n)";
+            var owed = payout ? " AND LEAST(unpaid, free) >= @n" : "";
+            var n = Exec(con, tx, $"UPDATE market_wallet SET unpaid = {unpaid}, free = free - @n WHERE account_id=@a AND currency=@c AND free >= @n{owed}",
                 ("@a", account), ("@c", (byte)c), ("@n", amount));
             if (n != 1) return false;
             Journal(con, tx, account, c, -amount, 0, reason, refId);

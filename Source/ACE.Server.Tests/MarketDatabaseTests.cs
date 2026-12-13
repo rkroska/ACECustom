@@ -268,6 +268,15 @@ namespace ACE.Server.Tests
             var w = MarketDb.CreateWithdrawOp(Seller, 1, MarketCurrency.Pyreals, 1200).Value;
             Assert.IsTrue(MarketDb.FinishWithdraw(w));
             Assert.AreEqual(300L, Due(Seller));
+
+            // a stale payout (read 300 owed, but the money was spent and a deposit refilled the wallet) is refused: it
+            // would pay out deposited money
+            var spend = MarketDb.CreateWithdrawOp(Seller, 1, MarketCurrency.Pyreals, 300).Value;
+            Assert.IsTrue(MarketDb.FinishWithdraw(spend));
+            Fund(Seller, 400);
+            Assert.AreEqual(0L, Due(Seller));
+            Assert.IsNull(MarketDb.CreateWithdrawOp(Seller, 1, MarketCurrency.Pyreals, 300, payout: true), "nothing is owed, so no payout");
+            Assert.AreEqual(400L, Free(Seller));
             Assert.IsTrue(MarketDb.CheckBooks().All(x => x.Balanced));
         }
 

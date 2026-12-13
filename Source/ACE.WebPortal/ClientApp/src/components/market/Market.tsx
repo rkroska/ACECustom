@@ -354,7 +354,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
               )}
               <div className="flex gap-2 justify-end pt-2">
                 <button className={ghostCls} onClick={() => setConfirm(false)}>Not now</button>
-                <button className={btnCls} disabled={busy || !enabled || (free != null && l.price > free && !online?.length)} onClick={buy}>{busy ? 'Buying...' : 'Buy it'}</button>
+                <button className={btnCls} disabled={busy || !enabled || free == null || (l.price > free && !online?.length)} onClick={buy}>{busy ? 'Buying...' : 'Buy it'}</button>
               </div>
             </div>
           </Modal>
