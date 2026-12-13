@@ -46,11 +46,17 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void BagConfirmText_SaysWhichUseAndTheFee()
         {
-            var text = ZoneRareExchange.BagConfirmText("Pristine", 1, 2, 250000000);
-            StringAssert.Contains(text, "bag 2 of the 2");
-            StringAssert.Contains(text, "250,000,000 pyreals");
-            Assert.IsTrue(text.All(c => c < 128), "client text must be ASCII");
-            Assert.IsFalse(ZoneRareExchange.BagConfirmText("Pristine", 0, 2, 0).Contains("pyreals"));
+            var saved = System.Globalization.CultureInfo.CurrentCulture;
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("en-US");
+            try
+            {
+                var text = ZoneRareExchange.BagConfirmText("Pristine", 1, 2, 250000000);
+                StringAssert.Contains(text, "bag 2 of the 2");
+                StringAssert.Contains(text, "250,000,000 pyreals");
+                Assert.IsTrue(text.All(c => c < 128), "client text must be ASCII");
+                Assert.IsFalse(ZoneRareExchange.BagConfirmText("Pristine", 0, 2, 0).Contains("pyreals"));
+            }
+            finally { System.Globalization.CultureInfo.CurrentCulture = saved; }
         }
 
         [TestMethod]

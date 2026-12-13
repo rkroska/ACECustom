@@ -84,6 +84,8 @@ namespace ACE.Server.Managers.ZoneControl
             if (max <= 0)
                 return ZoneRare.BagRefusalText(target.Name, tier);
             var fee = BagFee;
+            if (fee > 0 && player != null && player.IsBankLocked)
+                return "Your bank is locked. Unlock it before paying the fee for a bag on a rare.";
             return BagRule(max, target.GetProperty(PropertyInt.ZcRareBagUses) ?? 0, IsRareBagKind(kind), fee,
                 fee > 0 && player != null ? ForgeService.Funds(player) : long.MaxValue, target.Name, ZoneRare.TierName(tier));
         }
@@ -330,10 +332,15 @@ namespace ACE.Server.Managers.ZoneControl
             return null;
         }
 
+        /// <summary>A locked bank cannot take a refund, so no fee is charged from one: a failed step must leave the pyreals as they were.</summary>
         private static string CheckFee(Player player, long fee)
-            => fee > 0 && ForgeService.Funds(player) < fee
+            => fee > 0 && player.IsBankLocked
+                ? "Your bank is locked. Unlock it before paying for this work."
+                : fee > 0 && ForgeService.Funds(player) < fee
                 ? $"The work costs {fee:N0} pyreals. You have {ForgeService.Funds(player):N0} between your bank and your pack."
                 : null;
+
+        private const string NoRoom = "Make room in your pack first: I need one free slot.";
 
         private static void OfferBreakdown(Player player, WorldObject npc, WorldObject item)
         {
@@ -341,6 +348,7 @@ namespace ACE.Server.Managers.ZoneControl
             var fee = BreakdownFee(tier);
             var filings = FilingsFor(tier, ServerConfig.rare_filings_per_pristine.Value, ServerConfig.rare_filings_per_ascendant.Value);
             var refusal = CheckInPack(player, item) ?? CheckFee(player, fee)
+                ?? (player.GetFreeInventorySlots() < 1 ? NoRoom : null)
                 ?? (filings < 1 || filings > 1000 ? "I can't break that down today." : null);
             if (refusal != null)
             {
@@ -356,7 +364,7 @@ namespace ACE.Server.Managers.ZoneControl
             Ask(player, npc, question, "break-down", () =>
             {
                 var again = player.FindObject(itemGuid, Player.SearchLocations.MyInventory | Player.SearchLocations.MyEquippedItems);
-                var why = again == null ? "the item is gone." : !ZoneRare.IsRare(again) ? "that is no longer a rare." : CheckInPack(player, again) ?? CheckFee(player, fee);
+                var why = again == null ? "the item is gone." : !ZoneRare.IsRare(again) ? "that is no longer a rare." : CheckInPack(player, again) ?? CheckFee(player, fee) ?? (player.GetFreeInventorySlots() < 1 ? NoRoom : null);
                 if (why != null)
                 {
                     Say(player, npc, $"Nothing was done: {why}");
@@ -374,23 +382,21 @@ namespace ACE.Server.Managers.ZoneControl
                 return;
             }
 
-            if (!GiveStack(player, FilingsWcid, filings))
-            {
-                RefundFee(player, fee, "RareBreakdown");
-                Say(player, npc, "Nothing was done: make room in your pack first.");
-                return;
-            }
-
+            // the rare goes first (durable before done): a stop between the two steps then costs the player, never duplicates
             var name = item.NameWithMaterial;
             var guid = item.Guid.Full;
             var record = item.GetProperty(PropertyString.ZcModifiers);
             if (!player.TryConsumeFromInventoryWithNetworking(item))
             {
-                // the Filings are in the pack and the rare is still there: take the Filings back so nothing is duplicated
-                var takenBack = player.TryConsumeFromInventoryWithNetworking(FilingsWcid, filings);
-                if (takenBack)
-                    RefundFee(player, fee, "RareBreakdown");
-                log.Error($"[RareExchange] {player.Name}: could not destroy {name} (0x{guid:X8}) after giving {filings} Filings; Filings {(takenBack ? "taken back, fee returned" : "NOT taken back - check by hand")}");
+                RefundFee(player, fee, "RareBreakdown");
+                log.Error($"[RareExchange] {player.Name}: could not destroy {name} (0x{guid:X8}); fee returned, nothing given");
+                Say(player, npc, "Something went wrong. Please tell an admin.");
+                return;
+            }
+
+            if (!GiveStack(player, FilingsWcid, filings))
+            {
+                log.Error($"[RareExchange] {player.Name} (0x{player.Guid.Full:X8}): destroyed {name} (0x{guid:X8}) but could not give {filings} Filings - OWED BY HAND. Record was: {record}");
                 Say(player, npc, "Something went wrong. Please tell an admin.");
                 return;
             }
@@ -426,6 +432,11 @@ namespace ACE.Server.Managers.ZoneControl
                 Say(player, npc, CheckFee(player, perFee));
                 return;
             }
+            if (player.GetFreeInventorySlots() < 1)
+            {
+                Say(player, npc, NoRoom);
+                return;
+            }
             var fee = TotalFee(perFee, ingots);
             var feeRefusal = CheckFee(player, fee);
             if (feeRefusal != null)
@@ -440,7 +451,7 @@ namespace ACE.Server.Managers.ZoneControl
 
             Ask(player, npc, question, "smelt", () =>
             {
-                if (player.GetNumInventoryItemsOfWCID(FilingsWcid) < use || player.IsTrading || CheckFee(player, fee) != null)
+                if (player.GetNumInventoryItemsOfWCID(FilingsWcid) < use || player.IsTrading || CheckFee(player, fee) != null || player.GetFreeInventorySlots() < 1)
                 {
                     Say(player, npc, "Nothing was done: your Filings, your trade or your pyreals changed. Hand me the Filings again.");
                     return;
@@ -465,6 +476,7 @@ namespace ACE.Server.Managers.ZoneControl
                     Say(player, npc, back ? "Nothing was done: make room in your pack first." : "Something went wrong. Please tell an admin.");
                     return;
                 }
+                player.SaveBiotaToDatabase();   // the reduced Filings stack and the fee persist with the Ingot
                 log.Info($"[RareExchange] SMELT {player.Name} (0x{player.Guid.Full:X8}): {use} Filings -> {ingots} Ingots, fee {fee}");
                 Say(player, npc, $"It is done: {ingots} Sunforged Ingot{(ingots == 1 ? "" : "s")}.");
             });
@@ -477,7 +489,7 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>The tier a commission is made at: the redeemer's own tier - the highest enabled zone tier they qualify for,
         /// the same tier their rare drops count from. 0 = none (below tier 11 or no enabled zone).</summary>
-        private static int RedeemTier(Player player) => ZoneRare.OddsFor(player, 0).OwnTier;
+        private static int RedeemTier(Player player) => ZoneRare.OwnTier(TierHitGate.PlayerTier(player), ZoneControlManager.EnabledZoneTiers);
 
         private static void OfferRedeem(Player player, WorldObject npc, WorldObject commission)
         {
@@ -499,7 +511,7 @@ namespace ACE.Server.Managers.ZoneControl
             }
 
             var fee = CommissionFee(rareTier);
-            var refusal = CheckInPack(player, commission) ?? CheckFee(player, fee);
+            var refusal = CheckInPack(player, commission) ?? CheckFee(player, fee) ?? (player.GetFreeInventorySlots() < 1 ? NoRoom : null);
             if (refusal != null)
             {
                 Say(player, npc, refusal);
@@ -513,11 +525,12 @@ namespace ACE.Server.Managers.ZoneControl
             var price = fee > 0 ? $" for {fee:N0} pyreals" : "";
             var question = $"Redeem your {commission.Name}{price}?\n\nYou get a {word} {slotName} for tier {tier}.{ascendantNote} Its properties are chosen at random, each at its maximum.\n\nThe commission is used up.";
             var commissionGuid = commission.Guid.Full;
+            var quotedItemTier = rareTier == ZoneRareTier.Ascendant ? ZoneRare.AscendantTier(tier, ServerConfig.zc_rare_ascendant_tier_bonus.Value) : tier;
 
             Ask(player, npc, question, "commission", () =>
             {
                 var c = player.FindObject(commissionGuid, Player.SearchLocations.MyInventory | Player.SearchLocations.MyEquippedItems);
-                var why = c == null ? "the commission is gone." : RedeemTier(player) != tier ? "your tier changed." : CheckInPack(player, c) ?? CheckFee(player, fee);
+                var why = c == null ? "the commission is gone." : RedeemTier(player) != tier ? "your tier changed." : (rareTier == ZoneRareTier.Ascendant ? ZoneRare.AscendantTier(tier, ServerConfig.zc_rare_ascendant_tier_bonus.Value) : tier) != quotedItemTier ? "the tier of the item changed." : CheckInPack(player, c) ?? CheckFee(player, fee) ?? (player.GetFreeInventorySlots() < 1 ? NoRoom : null);
                 if (why != null)
                 {
                     Say(player, npc, $"Nothing was done: {why}");
@@ -536,12 +549,7 @@ namespace ACE.Server.Managers.ZoneControl
                 return;
             }
 
-            if (!ForgeService.ChargeFee(player, fee, "RareCommission"))
-            {
-                Say(player, npc, "Nothing was done: you could not pay the fee.");
-                return;
-            }
-
+            // the rare is made in memory first; the fee, the commission and the rare then change in one run
             Minted minted;
             try
             {
@@ -556,30 +564,40 @@ namespace ACE.Server.Managers.ZoneControl
 
             if (minted.Item == null)
             {
-                RefundFee(player, fee, "RareCommission");
-                log.Error($"[RareExchange] {player.Name}: could not make a {rareTier} {slot} at tier {tier}: {minted.Error}; fee returned, commission kept");
+                log.Error($"[RareExchange] {player.Name}: could not make a {rareTier} {slot} at tier {tier}: {minted.Error}; nothing charged, commission kept");
                 Say(player, npc, "The forge failed me. Nothing was used. Please tell an admin.");
                 return;
             }
 
             var wo = minted.Item;
-            if (!player.TryCreateInInventoryWithNetworking(wo))
+            var commissionName = commission.Name;
+            var commissionWcid = commission.WeenieClassId;
+
+            if (!ForgeService.ChargeFee(player, fee, "RareCommission"))
             {
                 wo.Destroy();
-                RefundFee(player, fee, "RareCommission");
-                Say(player, npc, "Nothing was done: make room in your pack first.");
+                Say(player, npc, "Nothing was done: you could not pay the fee.");
                 return;
             }
 
-            var commissionName = commission.Name;
+            // the commission goes first (durable before done): a stop after this costs the player, never duplicates
             if (!player.TryConsumeFromInventoryWithNetworking(commission, 1))
             {
-                // the new rare is in the pack and the commission is still there: take the rare back so nothing is duplicated
-                var takenBack = player.TryConsumeFromInventoryWithNetworking(wo);
-                if (takenBack)
-                    RefundFee(player, fee, "RareCommission");
-                log.Error($"[RareExchange] {player.Name}: could not use up {commissionName} after making {wo.Name} (0x{wo.Guid.Full:X8}); rare {(takenBack ? "taken back, fee returned" : "NOT taken back - check by hand")}");
+                wo.Destroy();
+                RefundFee(player, fee, "RareCommission");
+                log.Error($"[RareExchange] {player.Name}: could not use up {commissionName}; fee returned, nothing made");
                 Say(player, npc, "Something went wrong. Please tell an admin.");
+                return;
+            }
+
+            if (!player.TryCreateInInventoryWithNetworking(wo))
+            {
+                wo.Destroy();
+                var back = GiveStack(player, commissionWcid, 1);
+                if (back)
+                    RefundFee(player, fee, "RareCommission");
+                log.Error($"[RareExchange] {player.Name}: no room for the new rare; commission {(back ? "given back, fee returned" : "NOT given back - OWED BY HAND with the fee")}");
+                Say(player, npc, back ? "Nothing was done: make room in your pack first." : "Something went wrong. Please tell an admin.");
                 return;
             }
 

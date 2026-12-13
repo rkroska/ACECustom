@@ -2089,6 +2089,8 @@ namespace ACE.Server.Entity
             // bring the used essence back next to the changed item
             if (!essence.IsDestroyed)
                 essence.SaveBiotaToDatabase();
+            if (rareFee > 0)
+                player.SaveBiotaToDatabase();   // the fee leaves the bank with the used bag
 
             var before = Fingerprint(target);
 
@@ -2147,6 +2149,11 @@ namespace ACE.Server.Entity
             var state = Fingerprint(target);
             var kind = KindOf(essence.WeenieClassId);
             var tier = ZoneStatResolver.TierOf(target);
+            return PromptStateBase(essence, target, state, kind, tier) + (ZoneRare.IsRare(target) ? "|rarefee " + ZoneRareExchange.BagFee : "");
+        }
+
+        private static string PromptStateBase(WorldObject essence, WorldObject target, string state, EssenceKind kind, int tier)
+        {
             // Madness and Tempering show their odds in the prompt; an admin change to them under an open prompt must not apply
             // odds the player never saw (CodeRabbit 2026-11-26). The rolls themselves stay fresh at "Yes".
             if (kind == EssenceKind.Chaos)
