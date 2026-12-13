@@ -469,6 +469,15 @@ namespace ACE.Server.Managers.ZoneControl
                     Say(player, npc, "Nothing was done: your Filings, your trade or your pyreals changed. Hand me the Filings again.");
                     return;
                 }
+                // an overburdened player cannot take the Ingot or the Filings back: check both fit before anything is consumed
+                var probe = MakeStack(IngotWcid, ingots);
+                var fits = probe != null && player.CanAddToInventory(probe);
+                probe?.Destroy();
+                if (!fits)
+                {
+                    Say(player, npc, "Nothing was done: you cannot carry the Ingots. Lighten your pack first.");
+                    return;
+                }
                 if (!ForgeService.ChargeFee(player, fee, "RareSmelt"))
                 {
                     Say(player, npc, "Nothing was done: you could not pay the fee.");
