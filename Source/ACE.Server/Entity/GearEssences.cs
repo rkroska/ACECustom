@@ -2090,7 +2090,7 @@ namespace ACE.Server.Entity
             if (!essence.IsDestroyed)
                 essence.SaveBiotaToDatabase();
             if (rareFee > 0)
-                player.SaveBiotaToDatabase();   // the fee leaves the bank with the used bag
+                player.SavePlayerToDatabase();   // the fee leaves the bank with the used bag
 
             var before = Fingerprint(target);
 
