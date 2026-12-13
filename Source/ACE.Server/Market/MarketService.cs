@@ -814,6 +814,9 @@ namespace ACE.Server.Market
             var account = AccountOf(p);
             // one lookup at a time per character, so clicking her over and over can't pile up database reads
             var charId = p.Guid.Full;
+            // what the player had open when they asked: if that changes before the read returns (they opened a chest,
+            // another vendor or a corpse), the answer is stale and must not replace that window
+            var openedBefore = p.LastOpenedContainerId;
             if (!shopLookups.TryAdd(charId, 0)) return;
             Task.Run(() =>
             {
@@ -841,7 +844,7 @@ namespace ACE.Server.Market
 
                 p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
                 {
-                    if (p.Session == null || broker.IsDestroyed) return;
+                    if (p.Session == null || broker.IsDestroyed || p.LastOpenedContainerId != openedBefore) return;
                     var view = new Dictionary<uint, (WorldObject Item, long Listing)>();
                     foreach (var (l, b) in rows)
                     {
@@ -894,7 +897,7 @@ namespace ACE.Server.Market
         {
             var cutoff = DateTime.UtcNow - TimeSpan.FromMinutes(30);
             foreach (var kv in shopViews)
-                if (kv.Value.At < cutoff) shopViews.TryRemove(kv.Key, out _);
+                if (kv.Value.At < cutoff) shopViews.TryRemove(kv); // only this snapshot: a view reopened meanwhile stays
         }
 
         /// <summary>Claims one at a time: the next starts when the previous one reports back. A full pack stops the run

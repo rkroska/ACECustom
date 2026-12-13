@@ -261,9 +261,10 @@ export function Sold() {
     if (currency) p.set('currency', currency)
     let stale = false
     setLoading(true)
+    setRows([]) // never show the last filter's rows under the new one
     api.get<Listing[]>(`/api/market/history?${p}`)
       .then(r => { if (!stale) { setRows(r ?? []); setErr(null) } })
-      .catch(e => { if (!stale) setErr(errText(e, 'Could not load the history.')) })
+      .catch(e => { if (!stale) { setRows([]); setErr(errText(e, 'Could not load the history.')) } })
       .finally(() => { if (!stale) setLoading(false) })
     return () => { stale = true }
   }, [currency, days])
