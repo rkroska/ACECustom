@@ -93,6 +93,10 @@ namespace ACE.Server.WorldObjects
 
             private volatile Values v = Defaults();
 
+            /// <summary>One settings change at a time: the console and the game run /charm on different threads, and a change
+            /// copies the snapshot it read, so two at once could undo each other (CodeRabbit). Readers stay lock-free.</summary>
+            private readonly object writeLock = new object();
+
             // -- the curves (pure: the live tables are built from these) -------------------------------------------------
 
             /// <summary>Coins that reach each level 0-100 on a price curve: level 20 at exactly <paramref name="coins20"/>,
@@ -244,7 +248,11 @@ namespace ACE.Server.WorldObjects
             /// <summary>The keys that move the price or the cap - a change re-levels every player from their coins.</summary>
             public static bool IsCurveKey(string key) => key is "maxlevel" or "coins20" or "coingrowth";
 
-            public void Reset() => v = Defaults();
+            public void Reset()
+            {
+                lock (writeLock)
+                    v = Defaults();
+            }
 
             public string TrySet(string key, string value) => Set(key, value, out _);
 
@@ -264,49 +272,52 @@ namespace ACE.Server.WorldObjects
                 key = (key ?? "").ToLowerInvariant();
                 if (key is "on" or "off" or "true" or "false") { value = key; key = "enabled"; }
                 value = (value ?? "").Trim();
-                var s = v;
-                switch (key)
+                lock (writeLock)
                 {
-                    case "enabled":
-                        if (!ParseBool(value, out var on)) return $"Invalid bool: '{value}'";
-                        v = s.With(enabled: on);
-                        ok = true;
-                        return $"{CharmName}.enabled = {B(on)}";
+                    var s = v;
+                    switch (key)
+                    {
+                        case "enabled":
+                            if (!ParseBool(value, out var on)) return $"Invalid bool: '{value}'";
+                            v = s.With(enabled: on);
+                            ok = true;
+                            return $"{CharmName}.enabled = {B(on)}";
 
-                    case "maxlevel":
-                        if (!ParseInt(value, out var max) || max < 1 || max > CurveTop)
-                            return $"{CharmName}.maxlevel must be a whole number from 1 to {CurveTop}.";
-                        v = s.With(maxLevel: max);
-                        ok = true;
-                        return $"{CharmName}.maxlevel = {max}  ({Ends(v)})";
+                        case "maxlevel":
+                            if (!ParseInt(value, out var max) || max < 1 || max > CurveTop)
+                                return $"{CharmName}.maxlevel must be a whole number from 1 to {CurveTop}.";
+                            v = s.With(maxLevel: max);
+                            ok = true;
+                            return $"{CharmName}.maxlevel = {max}  ({Ends(v)})";
 
-                    case "coins20":
-                        if (!long.TryParse(value.Replace(",", ""), NumberStyles.Integer, CultureInfo.InvariantCulture, out var coins20) || coins20 < MinCoins20 || coins20 > MaxCoins20)
-                            return $"{CharmName}.coins20 must be a whole number of coins from {N(MinCoins20)} to {N(MaxCoins20)}.";
-                        v = s.With(coins20: coins20);
-                        ok = true;
-                        return $"{CharmName}.coins20 = {N(coins20)}  ({Ends(v)})";
+                        case "coins20":
+                            if (!long.TryParse(value.Replace(",", ""), NumberStyles.Integer, CultureInfo.InvariantCulture, out var coins20) || coins20 < MinCoins20 || coins20 > MaxCoins20)
+                                return $"{CharmName}.coins20 must be a whole number of coins from {N(MinCoins20)} to {N(MaxCoins20)}.";
+                            v = s.With(coins20: coins20);
+                            ok = true;
+                            return $"{CharmName}.coins20 = {N(coins20)}  ({Ends(v)})";
 
-                    case "coingrowth":
-                        if (!ParseDouble(value, out var growth) || growth < 1.0 || growth > MaxGrowth)
-                            return $"{CharmName}.coingrowth must be a number from 1 to {D(MaxGrowth)} (1.04 = each level costs 4 pct more than the one before).";
-                        v = s.With(coinGrowth: growth);
-                        ok = true;
-                        return $"{CharmName}.coingrowth = {D(growth)}  ({Ends(v)})";
+                        case "coingrowth":
+                            if (!ParseDouble(value, out var growth) || growth < 1.0 || growth > MaxGrowth)
+                                return $"{CharmName}.coingrowth must be a number from 1 to {D(MaxGrowth)} (1.04 = each level costs 4 pct more than the one before).";
+                            v = s.With(coinGrowth: growth);
+                            ok = true;
+                            return $"{CharmName}.coingrowth = {D(growth)}  ({Ends(v)})";
 
-                    case "percent100":
-                        if (!ParseDouble(value, out var percent100) || percent100 < 0 || percent100 > MaxDiscountPercent)
-                            return $"{CharmName}.percent100 must be a number from 0 to {MaxDiscountPercent} (pct fewer kills at level {CurveTop}).";
-                        v = s.With(percent100: percent100);
-                        ok = true;
-                        return $"{CharmName}.percent100 = {D(percent100)}  ({Ends(v)})";
+                        case "percent100":
+                            if (!ParseDouble(value, out var percent100) || percent100 < 0 || percent100 > MaxDiscountPercent)
+                                return $"{CharmName}.percent100 must be a number from 0 to {MaxDiscountPercent} (pct fewer kills at level {CurveTop}).";
+                            v = s.With(percent100: percent100);
+                            ok = true;
+                            return $"{CharmName}.percent100 = {D(percent100)}  ({Ends(v)})";
 
-                    case "ramp":
-                        if (!ParseDouble(value, out var ramp) || ramp < 1.0 || ramp > MaxGrowth)
-                            return $"{CharmName}.ramp must be a number from 1 to {D(MaxGrowth)} (1 = every level cuts the same; the coingrowth value = every coin buys the same cut).";
-                        v = s.With(ramp: ramp);
-                        ok = true;
-                        return $"{CharmName}.ramp = {D(ramp)}  ({Ends(v)})";
+                        case "ramp":
+                            if (!ParseDouble(value, out var ramp) || ramp < 1.0 || ramp > MaxGrowth)
+                                return $"{CharmName}.ramp must be a number from 1 to {D(MaxGrowth)} (1 = every level cuts the same; the coingrowth value = every coin buys the same cut).";
+                            v = s.With(ramp: ramp);
+                            ok = true;
+                            return $"{CharmName}.ramp = {D(ramp)}  ({Ends(v)})";
+                    }
                 }
                 return null;
             }

@@ -65,14 +65,16 @@ namespace ACE.Server.WorldObjects
 
         /// <summary>Sets the coins put into a coin-levelled charm (held to 0 .. the coins that reach its top level), then shows
         /// the level it reaches on every copy carried and, when the charm is switched on, makes the ability use it at once.
-        /// Returns the whole level.</summary>
-        public int SetCharmCoins(int abilityId, long coins)
+        /// Returns the whole level. <paramref name="holdToTop"/> false (an infusion): the coins are stored as given, so a top
+        /// level lowered between the gem's check and this credit never takes back coins already paid - the level is held
+        /// to the new top instead (CodeRabbit).</summary>
+        public int SetCharmCoins(int abilityId, long coins, bool holdToTop = true)
         {
             var prop = CharmCoinsProperty(abilityId);
             var block = CharmSettingsManager.CoinLevelsFor(abilityId);
             if (prop == null || block == null) return 0;
 
-            coins = Math.Clamp(coins, 0, block.MaxCoins);
+            coins = holdToTop ? Math.Clamp(coins, 0, block.MaxCoins) : Math.Max(0, coins);
             SetProperty(prop.Value, coins);
             Session?.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt64(this, prop.Value, coins));
             return ApplyCharmLevel(abilityId, block.LevelFromCoins(coins));
@@ -225,7 +227,8 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
-            var level = SetCharmCoins(abilityId, coinsBefore + amount);
+            // the gem is gone, so every coin it held is credited: no hold to the top level here (it was checked above)
+            var level = SetCharmCoins(abilityId, coinsBefore + amount, holdToTop: false);
             var coins = GetCharmCoins(abilityId);
             log.Info($"[CHARM] {Name} put {amount} Prestige Coins into {block.DisplayName} with {gem.Name} ({gem.WeenieClassId}): {coinsBefore} -> {coins} coins, level {level}.");
 
