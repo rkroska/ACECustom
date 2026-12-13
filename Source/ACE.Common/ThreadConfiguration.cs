@@ -88,5 +88,21 @@ namespace ACE.Common
         // Database Thread Management
         [JsonIgnore]
         public readonly ParallelOptions DatabaseParallelOptions = new ParallelOptions();
+
+        /// <summary>
+        /// Most threads one landblock save may use at once (default 4, at least 1). Each save thread blocks on a database call, so
+        /// an unbounded Parallel.ForEach on the shared thread pool starved the world loop's own Parallel.ForEach calls: every
+        /// landblock that loaded together saved together, every 5 minutes (prod lag, 2026-12-13).
+        /// </summary>
+        [System.ComponentModel.DefaultValue(4)]
+        [JsonProperty(DefaultValueHandling = DefaultValueHandling.Populate)]
+        public int DatabaseSaveParallelism
+        {
+            get => SaveParallelOptions.MaxDegreeOfParallelism;
+            set => SaveParallelOptions.MaxDegreeOfParallelism = Math.Max(1, value);
+        }
+
+        [JsonIgnore]
+        public readonly ParallelOptions SaveParallelOptions = new ParallelOptions { MaxDegreeOfParallelism = 4 };
     }
 }
