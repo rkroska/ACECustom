@@ -245,7 +245,7 @@ namespace ACE.Server.Managers
         };
 
         /// <summary>The Quartermasters' shop, in order (owner 11-15: the vendor layout page - "put it on the vendor"). "bound" = the
-        /// Bound Storage Pack. A look not listed is not sold: strongboxes that wear it keep it and a pack already bought still works.
+        /// Personal Storage Pack. A look not listed is not sold: strongboxes that wear it keep it and a pack already bought still works.
         /// C:\AI\TestRig\make_storage_packs_sql.py reads this list; C:\AI\TestRig\import_storage_layout.py writes it.</summary>
         public static readonly IReadOnlyList<string> VendorOrder = new List<string>
         {
@@ -362,7 +362,7 @@ namespace ACE.Server.Managers
             // (a strongbox that exists always opens; a new one is decided by Limits.NewPageAllowed / a Storage Pack - review 12-11)
             if (number < 1 || number > MaxBoxNumber)
             {
-                Say(player, $"There is no {(kind == PageKind.Account ? "Strongbox" : "Bound Strongbox")} {number}. /storage boxes lists yours.");
+                Say(player, $"There is no {(kind == PageKind.Account ? "Strongbox" : "Personal Strongbox")} {number}. /storage boxes lists yours.");
                 return;
             }
             var accountId = player.Account.AccountId;
@@ -391,7 +391,7 @@ namespace ACE.Server.Managers
         public static void ListStyles(Player player)
         {
             ListLooks(player);
-            Say(player, "Admin: /storage style <box> <look> (Bound: b1) gives a strongbox a look and its sort category; /storage style <box> auto = the plain chest (General).");
+            Say(player, "Admin: /storage style <box> <look> (Personal: p1) gives a strongbox a look and its sort category; /storage style <box> auto = the plain chest (General).");
         }
     }
 }

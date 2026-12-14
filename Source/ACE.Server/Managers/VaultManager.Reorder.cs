@@ -13,7 +13,7 @@ namespace ACE.Server.Managers
 {
     /// <summary>
     /// Rearranging the strongboxes (owner 11-15: "yes, build the drag to rearrange"): dropping one on another place in the
-    /// plugin's window moves it there, or /storage move (the retail client cannot drag one in the storage slot's list). Bound Strongboxes move among themselves, strongboxes among themselves. The place is
+    /// plugin's window moves it there, or /storage move (the retail client cannot drag one in the storage slot's list). Personal Strongboxes move among themselves, strongboxes among themselves. The place is
     /// saved on each strongbox (PropertyInt.VaultPageOrder), so every character on the account sees the same order - box numbers, names
     /// and looks never change (/storage list 3 is still strongbox 3).
     /// </summary>
@@ -36,7 +36,7 @@ namespace ACE.Server.Managers
             Query(player, (pages, items) =>
             {
                 var order = pages.Where(p => p.Attuned == bound).OrderBy(ListOrder).ThenBy(p => p.Number).Select(p => p.Number).ToList();
-                var name = $"{(bound ? "Bound Strongbox" : "Strongbox")} {number}";
+                var name = $"{(bound ? "Personal Strongbox" : "Strongbox")} {number}";
                 if (!order.Remove(number))
                 {
                     Say(player, $"You have no {name}. /storage boxes lists yours.");
@@ -47,12 +47,12 @@ namespace ACE.Server.Managers
                 SaveOrder(player, bound, order, () =>
                 {
                     ListChanged(player);
-                    Say(player, $"{name} is now number {to} in the list of your {(bound ? "Bound Strongboxes" : "strongboxes")}. Click another pack and back to see it.");
+                    Say(player, $"{name} is now number {to} in the list of your {(bound ? "Personal Strongboxes" : "strongboxes")}. Click another pack and back to see it.");
                 });
             });
         }
 
-        /// <summary>Saves a group's order (Bound Strongboxes or strongboxes, by number, first to last) - the storage plugin's
+        /// <summary>Saves a group's order (Personal Strongboxes or strongboxes, by number, first to last) - the storage plugin's
         /// drag (11-15), /storage move. A strongbox in memory takes its place there (and saves it); the rest are written to their rows. Then
         /// <paramref name="after"/> on the world queue, while the player is still on.</summary>
         public static void SaveOrder(Player player, bool bound, List<int> order, Action after)

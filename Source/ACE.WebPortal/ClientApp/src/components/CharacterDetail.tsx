@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { ChevronLeft, LogOut, Award, Star, Info, Activity, Package, ScrollText, Skull, MapPin } from 'lucide-react'
+import { ChevronLeft, LogOut, Award, Star, Info, Activity, Package, ScrollText, Skull, MapPin, Archive } from 'lucide-react'
 import { api } from '../services/api'
 import { Character } from '../types'
 import CharacterStats from './character/CharacterStats'
@@ -8,6 +8,7 @@ import CharacterSkills from './character/CharacterSkills'
 import CharacterInventory from './character/CharacterInventory'
 import CharacterStamps from './character/CharacterStamps'
 import CharacterStatus from './character/CharacterStatus'
+import StorageView from './storage/StorageView'
 import Modal from './common/Modal'
 import TabButton from './common/TabButton'
 import { formatLandblockHex } from '../utils/location'
@@ -21,7 +22,9 @@ export default function CharacterDetail() {
   const guid = parseInt(guidParam || '0')
   
   const [detail, setDetail] = useState<CharacterDetailData | null>(null)
-  const VALID_TABS = ['general', 'skills', 'inventory', 'stamps', 'status']
+  // staff open a player's storage here; the own storage is a page of its own
+  const isStaffView = window.location.hash.includes('/players/')
+  const VALID_TABS = ['general', 'skills', 'inventory', 'stamps', 'status', ...(isStaffView ? ['storage'] : [])]
   const [activeTab, setActiveTab] = useState(tabParam && VALID_TABS.includes(tabParam) ? tabParam : 'general')
   const [isLoading, setIsLoading] = useState(true)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
@@ -215,7 +218,7 @@ export default function CharacterDetail() {
       {/* Traditional Tabs Navigation */}
       <div className="shrink-0 px-8 bg-neutral-900">
         <div className="max-w-6xl mx-auto">
-          <div className="flex items-end gap-1 border-b border-neutral-800">
+          <div className="flex items-end gap-1 border-b border-neutral-800 overflow-x-auto overflow-y-hidden">
             <TabButton 
               label="General" 
               active={activeTab === 'general'} 
@@ -246,6 +249,14 @@ export default function CharacterDetail() {
               onClick={() => handleTabChange('status')} 
               icon={<Skull className="w-3.5 h-3.5 text-red-400/70" />} 
             />
+            {isStaffView && (
+              <TabButton 
+                label="Storage" 
+                active={activeTab === 'storage'} 
+                onClick={() => handleTabChange('storage')} 
+                icon={<Archive className="w-3.5 h-3.5 text-amber-400" />} 
+              />
+            )}
           </div>
         </div>
       </div>
@@ -258,6 +269,7 @@ export default function CharacterDetail() {
           {activeTab === 'inventory' && <CharacterInventory guid={guid} />}
           {activeTab === 'stamps' && <CharacterStamps guid={guid} />}
           {activeTab === 'status' && <CharacterStatus guid={guid} isAdmin={detail.isAdmin} />}
+          {activeTab === 'storage' && <StorageView key={guid} character={guid} className="lg:h-[70vh]" />}
         </div>
       </div>
     </div>

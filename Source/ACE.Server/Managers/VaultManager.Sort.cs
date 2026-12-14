@@ -17,7 +17,7 @@ namespace ACE.Server.Managers
     /// /storage sort (owner 10-28: "Full sort command", retail first): every item in the account's strongboxes is re-filed. A strongbox the
     /// player gave a rule ("t16 bows", VaultManager.SortRules) takes what fits it; the rest goes BY LOOK (11-14): a strongbox's look (its
     /// Storage Pack) is its category, and what has no box of its kind goes to the General (plain) ones. The sort never makes or names
-    /// a strongbox. A strongbox the player named themselves and gave no rule is left out (its items stay); Bound Strongboxes are not touched.
+    /// a strongbox. A strongbox the player named themselves and gave no rule is left out (its items stay); Personal Strongboxes are not touched.
     ///
     /// One sort at a time on the whole server, the others wait in line (owner 12-13: 200 players, "any type of que or limits"):
     ///  1. the strongboxes load a few at a time, and wait until nothing of theirs is unwritten;

@@ -91,7 +91,7 @@ namespace ACE.Server.Managers
         /// <summary>One item between the player's packs and box N, in memory: the box is loaded (never set down), the item moves through
         /// the same container code a drag uses, both rows are saved. The account's open strongbox (a chest window) closes first, so no
         /// window misses the change. Refused - nothing moved - when the item is gone, the box or the packs are full, or an attuned item
-        /// would leave the player's own Bound box. The caller has checked DirectGapOk.</summary>
+        /// would leave the player's own Personal box. The caller has checked DirectGapOk.</summary>
         private static void DirectMove(Player player, uint guid, bool take, bool bound, int number)
         {
             if (!DirectMoveAllowed(player))
@@ -351,7 +351,7 @@ namespace ACE.Server.Managers
             }
             if (item.IsAttunedOrContainsAttuned && !(page.IsAttunedPage && page.VaultCharacter == player.Guid.Full))
             {
-                WireRefuse(player, $"{item.Name} is attuned - it can only go in your own Bound Strongbox.");
+                WireRefuse(player, $"{item.Name} is attuned - it can only go in your own Personal Strongbox.");
                 return;
             }
             if (page.Inventory.Count >= VaultPage.PageItems)

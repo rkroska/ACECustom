@@ -1,0 +1,213 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+
+using Microsoft.EntityFrameworkCore;
+
+using ACE.Database;
+using ACE.Database.Models.Shard;
+using ACE.Entity;
+using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
+using ACE.Entity.Models;
+using ACE.Server.Entity;
+using ACE.Server.Entity.Actions;
+using ACE.Server.Factories;
+using ACE.Server.WorldObjects;
+
+namespace ACE.Server.Managers
+{
+    /// <summary>
+    /// The storage as the website shows it (the Storage page and the item search on the Characters page): reads only, nothing here moves or changes
+    /// anything. Unlike a character in the game the site sees every strongbox of the account: the Personal ones of all its characters too. The callers
+    /// (StorageController, CharacterController) have checked whose account it is. Web request threads; what is in memory is read on the world queue.
+    /// </summary>
+    public static partial class VaultManager
+    {
+        /// <param name="Id">0 = the free first strongbox, which is made by the first item put in it</param>
+        /// <param name="OwnerGuid">the character of a Personal Strongbox, else 0</param>
+        public sealed record SiteBox(uint Id, bool Bound, int Number, string Name, uint OwnerGuid, string OwnerName, int Count, int MaxItems, string Rule,
+            uint IconId, uint IconOverlayId, uint IconUnderlayId);
+
+        public sealed record SiteItem(uint Guid, uint BoxId, string Name, uint Wcid, int StackSize, string Kind, bool Attuned, uint ItemType, uint UiEffects,
+            uint IconId, uint IconOverlayId, uint IconUnderlayId, uint IconOverlaySecondaryId);
+
+        public sealed record SiteFound(List<SiteItem> Items, int Total, List<SiteBox> Boxes);
+
+        private static readonly TimeSpan SiteWait = TimeSpan.FromSeconds(10);
+
+        /// <summary>Runs <paramref name="read"/> on the world queue and hands back what it read. A TimeoutException when the world does not get to it.</summary>
+        private static Task<T> OnWorldQueue<T>(Func<T> read)
+        {
+            var answer = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
+            {
+                try { answer.TrySetResult(read()); }
+                catch (Exception e) { answer.TrySetException(e); }
+            }));
+            return answer.Task.WaitAsync(SiteWait);
+        }
+
+        /// <summary>The account a strongbox belongs to; null = there is no such strongbox, or its character is gone.</summary>
+        public static uint? SiteAccountOf(uint boxId)
+        {
+            ReadBoxes();
+            BoxEntry box;
+            lock (Sync)
+                if (!BoxesById.TryGetValue(boxId, out box))
+                    return null;
+            return box.Kind == PageKind.Account ? box.Owner : PlayerManager.FindByGuid(box.Owner)?.Account?.AccountId;
+        }
+
+        /// <summary>The Personal Strongboxes of each of <paramref name="characters"/> (guid -> name, in the order they are shown), then the account's
+        /// strongboxes; each group in the order its player gave it. Personal ones come first in the game's lists too.</summary>
+        private static List<(PageRow Page, uint Owner, string OwnerName)> SitePages(uint accountId, IReadOnlyCollection<(uint Guid, string Name)> characters)
+        {
+            ReadBoxes();
+            var owners = new Dictionary<uint, (uint Guid, string Name)>();
+            var boxes = BoxesOf(PageKind.Account, accountId);
+            foreach (var c in characters)
+                foreach (var box in BoxesOf(PageKind.Attuned, c.Guid))
+                {
+                    owners[box.Id] = c;
+                    boxes.Add(box);
+                }
+            var place = characters.Select((c, i) => (c.Guid, i)).ToDictionary(c => c.Guid, c => c.i);
+            return Pages(boxes).Select(p => (Page: p, Owner: owners.GetValueOrDefault(p.Id)))
+                .OrderByDescending(p => p.Page.Attuned).ThenBy(p => place.GetValueOrDefault(p.Owner.Guid)).ThenBy(p => ListOrder(p.Page)).ThenBy(p => p.Page.Number)
+                .Select(p => (p.Page, p.Owner.Guid, p.Owner.Name)).ToList();
+        }
+
+        private static SiteBox ToSite((PageRow Page, uint Owner, string OwnerName) p, int count)
+        {
+            var look = LookOf(p.Page);
+            return new SiteBox(p.Page.Id, p.Page.Attuned, p.Page.Number, PageName(p.Page.Attuned, p.Page.Number, LabelOf(p.Page)), p.Owner, p.OwnerName, count, VaultPage.PageItems,
+                p.Page.Rule, look.Icon, look.Overlay, look.Underlay);
+        }
+
+        private static SiteItem ToSite(WireItem i) =>
+            new(i.Guid, i.PageId, i.Name, i.Wcid, i.Stack, i.Kind, i.Attuned, i.Type, i.Fx, i.Icon, i.Overlay, i.Underlay, i.Overlay2);
+
+        /// <summary>Every strongbox with how much is in it.</summary>
+        public static async Task<List<SiteBox>> SiteBoxes(uint accountId, IReadOnlyCollection<(uint Guid, string Name)> characters)
+        {
+            var pages = SitePages(accountId, characters);
+            var notLoaded = new List<PageRow>();
+            var counts = await OnWorldQueue(() => MemoryItems(pages.Select(p => p.Page), notLoaded).ToDictionary(m => m.Page.Id, m => m.Items.Length));
+            DatabaseCounts(notLoaded, counts);
+            var boxes = pages.Select(p => ToSite(p, counts.GetValueOrDefault(p.Page.Id))).ToList();
+            if (boxes.All(b => b.Bound))
+                boxes.Add(ToSite((new PageRow(0, 1, false, null), 0, null), 0));   // as in the game: the free first one is shown before it is made
+            return boxes;
+        }
+
+        /// <summary>What is in one strongbox, by name. The caller has checked whose it is (SiteAccountOf).</summary>
+        public static async Task<List<SiteItem>> SiteItems(uint boxId)
+        {
+            var notLoaded = new List<PageRow>();
+            var inMemory = await OnWorldQueue(() => MemoryItems(new[] { new PageRow(boxId, 0, false, null) }, notLoaded));
+            var items = inMemory.SelectMany(m => m.Items.Select(i => FromObject(i, boxId))).Concat(WireDatabaseItems(notLoaded));
+            return items.OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.Guid).Select(ToSite).ToList();
+        }
+
+        /// <summary>Stored items whose name contains the words, or whose wcid is the number - at most <paramref name="most"/> of them, and how many there are.</summary>
+        public static async Task<SiteFound> SiteFind(uint accountId, IReadOnlyCollection<(uint Guid, string Name)> characters, string words, uint? wcid, int most)
+        {
+            var pages = SitePages(accountId, characters);
+            var notLoaded = new List<PageRow>();
+            var inMemory = await OnWorldQueue(() => MemoryItems(pages.Select(p => p.Page), notLoaded));
+            var rows = inMemory.SelectMany(m => m.Items.Where(i => i.WeenieClassId == wcid || i.Name?.Contains(words, StringComparison.OrdinalIgnoreCase) == true)
+                .Select(i => FromObject(i, m.Page.Id))).ToList();
+            var total = rows.Count;
+            if (notLoaded.Count > 0)
+            {
+                using var ctx = new ShardDbContext();
+                var ids = notLoaded.Select(p => p.Id).ToList();
+                var stored = ctx.BiotaPropertiesIID.AsNoTracking().Where(r => r.Type == (ushort)PropertyInstanceId.Container && ids.Contains(r.Value));
+                // only the matches come over: an account can have 25,000 items stored
+                var found = stored.Join(ctx.BiotaPropertiesString.Where(s => s.Type == (ushort)PropertyString.Name && s.Value.Contains(words)), r => r.ObjectId, s => s.ObjectId,
+                    (r, s) => new { r.ObjectId, r.Value }).ToList().Select(r => (r.ObjectId, r.Value)).ToList();
+                if (wcid is uint number)
+                    found.AddRange(stored.Join(ctx.Biota.Where(b => b.WeenieClassId == number), r => r.ObjectId, b => b.Id, (r, b) => new { r.ObjectId, r.Value }).ToList()
+                        .Select(r => (r.ObjectId, r.Value)));
+                var seen = rows.Select(r => r.Guid).ToHashSet();   // one moved between the two reads is in both
+                found = found.Where(r => seen.Add(r.ObjectId)).OrderBy(r => r.ObjectId).ToList();
+                total += found.Count;
+                rows.AddRange(WireRows(ctx, found.Take(Math.Max(0, most - rows.Count)).ToList()));
+            }
+            var shown = rows.Take(most).OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.Guid).Select(ToSite).ToList();
+            var boxIds = shown.Select(i => i.BoxId).ToHashSet();
+            return new SiteFound(shown, total, pages.Where(p => boxIds.Contains(p.Page.Id)).Select(p => ToSite(p, 0)).ToList());
+        }
+
+        // ---- one item, as the examine window shows it ------------------------------------------------------------------------
+
+        /// <summary>The words of a stored item; null = it is not in that strongbox (any more).</summary>
+        public static async Task<ItemDetails> SiteStoredItem(uint accountId, uint boxId, uint guid)
+        {
+            var (loaded, details) = await OnWorldQueue(() =>
+            {
+                VaultPage page;
+                lock (Sync)
+                    Instances.TryGetValue(boxId, out page);
+                if (page == null || !page.InventoryLoaded)
+                    return (false, null);
+                return (true, page.Inventory.TryGetValue(new ObjectGuid(guid), out var item) ? ItemDetails.Of(item, SiteExaminer(accountId, boxId)) : null);
+            });
+            return loaded ? details : await SiteDatabaseItem(guid, (container, _) => container == boxId, () => SiteExaminer(accountId, boxId));
+        }
+
+        /// <summary>The words of an item a character carries or wears; null = it does not have it (any more).</summary>
+        public static async Task<ItemDetails> SiteCarriedItem(uint characterId, uint guid)
+        {
+            var (online, details) = await OnWorldQueue(() =>
+            {
+                var player = PlayerManager.GetOnlinePlayer(characterId);
+                if (player == null)
+                    return (false, null);
+                var item = player.FindObject(guid, Player.SearchLocations.MyInventory | Player.SearchLocations.MyEquippedItems);
+                return (true, item != null ? ItemDetails.Of(item, player) : null);
+            });
+            if (online)
+                return details;
+            return await SiteDatabaseItem(guid, (container, wielder) =>
+            {
+                if (container == characterId || wielder == characterId)
+                    return true;
+                if (container == 0)
+                    return false;
+                using var ctx = new ShardDbContext();   // in one of its packs
+                return ctx.BiotaPropertiesIID.Any(r => r.ObjectId == container && r.Type == (ushort)PropertyInstanceId.Container && r.Value == characterId);
+            }, () => null);   // not seen by another character of the account: a charm would show that one's level
+        }
+
+        /// <summary>The character that looks at a stored item: one of the account that is in the game (for a Personal Strongbox only its own). World queue.</summary>
+        private static Player SiteExaminer(uint accountId, uint boxId)
+        {
+            lock (Sync)
+                if (BoxesById.TryGetValue(boxId, out var box) && box.Kind == PageKind.Attuned)
+                    return PlayerManager.GetOnlinePlayer(box.Owner);
+            return PlayerManager.GetAllOnline().FirstOrDefault(p => p.Account?.AccountId == accountId);
+        }
+
+        /// <summary>An item that is not in memory: a copy made from its saved row only to read its words from - never in the world, never saved.</summary>
+        private static async Task<ItemDetails> SiteDatabaseItem(uint guid, Func<uint, uint, bool> isThere, Func<Player> examiner)
+        {
+            var row = DatabaseManager.Shard.BaseDatabase.GetBiota(guid, true);
+            if (row == null)
+                return null;
+            uint In(PropertyInstanceId p) => row.BiotaPropertiesIID.FirstOrDefault(r => r.Type == (ushort)p)?.Value ?? 0;
+            if (!isThere(In(PropertyInstanceId.Container), In(PropertyInstanceId.Wielder)))
+                return null;
+            if ((WeenieType)row.WeenieType == WeenieType.Container)
+                return ItemDetails.Named(row.BiotaPropertiesString.FirstOrDefault(s => s.Type == (ushort)PropertyString.Name)?.Value);   // a pack: a copy would load everything in it too
+            var copy = WorldObjectFactory.CreateWorldObject(row);
+            return copy == null ? null : await OnWorldQueue(() => ItemDetails.Of(copy, examiner()));
+        }
+
+        /// <summary>The kind the Storage lists show for an item ("Bows", "Jewelry"), from its properties alone.</summary>
+        public static string KindOf(ACE.Entity.Models.Biota biota) => ClassifyParts((ItemType)(biota.GetProperty(PropertyInt.ItemType) ?? 0), (WeaponType)(biota.GetProperty(PropertyInt.WeaponType) ?? 0),
+            (EquipMask?)biota.GetProperty(PropertyInt.ValidLocations), biota.WeenieClassId).Name;
+    }
+}

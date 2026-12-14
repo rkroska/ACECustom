@@ -13,8 +13,8 @@ namespace ACE.Server.Managers
     /// <summary>
     /// Storage Packs (owner 11-14, C:\AI\Storage_Slots_Plan_2026-11-14.md): bought from a Quartermaster vendor (Enlightened Coins or MMDs),
     /// attuned (never traded). Using one (double-click, anywhere) adds the next strongbox to the account - wearing the pack's look, which
-    /// is also what /storage sort files into it - and uses the pack up. A Bound Storage Pack adds this character's next Bound Strongbox.
-    /// At the account's limit (vault_max_pages, Bound Strongboxes counted) the pack is refused and kept. One pack at a time per account.
+    /// is also what /storage sort files into it - and uses the pack up. A Personal Storage Pack adds this character's next Personal Strongbox.
+    /// At the account's limit (vault_max_pages, Personal Strongboxes counted) the pack is refused and kept. One pack at a time per account.
     /// Weenies: C:\AI\2026-11-14_AccountStorage_Packs.sql (PropertyInt.VaultPackStyle = the look, PropertyBool.VaultPackBound).
     /// </summary>
     public static partial class VaultManager
@@ -92,7 +92,7 @@ namespace ACE.Server.Managers
                         var number = Enumerable.Range(1, maxPages).FirstOrDefault(n => !have.Contains(n));
                         if (number == 0)
                         {
-                            Say(player, $"Your account has all {maxPages} strongboxes it can hold (Bound Strongboxes count too).");
+                            Say(player, $"Your account has all {maxPages} strongboxes it can hold (Personal Strongboxes count too).");
                             return;
                         }
 
@@ -124,10 +124,10 @@ namespace ACE.Server.Managers
                         var style = StyleOf(styleNo);
                         log.Info($"[VAULT] {player.Name} used {pack.Name} 0x{packGuid:X8}: {(bound ? "attuned" : $"account {accountId}")} page {number} = 0x{page.Biota.Id:X8}, look {style.Key}");
                         Say(player, (bound
-                            ? $"Bound Strongbox {number} is yours ({style.Name} look). Attuned items keep to Bound Strongboxes."
+                            ? $"Personal Strongbox {number} is yours ({style.Name} look). Attuned items keep to Personal Strongboxes."
                             : $"Strongbox {number} is yours ({style.Name} look). /storage sort fills it with {(CategoryOf(style) == General ? "anything that has no strongbox of its own kind" : CategoryOf(style))}.")
                             + " It is in the storage pack beside your inventory."
-                            + (freeFirst ? $" Your free {(bound ? "Bound Strongbox 1" : "Strongbox 1")} is ready too." : ""));
+                            + (freeFirst ? $" Your free {(bound ? "Personal Strongbox 1" : "Strongbox 1")} is ready too." : ""));
                     }
                     finally
                     {

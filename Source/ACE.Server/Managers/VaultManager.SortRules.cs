@@ -297,7 +297,7 @@ namespace ACE.Server.Managers
         {
             if (kind == PageKind.Attuned)
             {
-                Say(player, "A Bound Strongbox is never sorted, so it has no rule.");
+                Say(player, "A Personal Strongbox is never sorted, so it has no rule.");
                 return;
             }
             SortRule rule = null;

@@ -1128,11 +1128,11 @@ namespace ACE.Server.WorldObjects
 
             if (containerRootOwner != this) // Is our target on the landscape?
             {
-                // Account Vault: attuned items may go into the character's own open Bound Strongbox, nowhere else - also not out of it
+                // Account Vault: attuned items may go into the character's own open Personal Strongbox, nowhere else - also not out of it
                 if ((itemRootOwner == this || itemRootOwner is VaultPage) && item.IsAttunedOrContainsAttuned && !(container is VaultPage attunedPage && attunedPage.AcceptsAttunedFrom(this)))
                 {
                     if (container is VaultPage)
-                        SendTransientError($"{item.Name} is attuned - it only goes in your Bound Strongbox");
+                        SendTransientError($"{item.Name} is attuned - it only goes in your Personal Strongbox");
                     Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, itemGuid, WeenieError.AttunedItem));
                     return false;
                 }
@@ -2915,11 +2915,11 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
-            // (a Bound Strongbox is its stacks' root owner: an attuned stack leaves it only for its own character)
+            // (a Personal Strongbox is its stacks' root owner: an attuned stack leaves it only for its own character)
             if (stack.IsAttunedOrContainsAttuned && (stackRootOwner == this || stackRootOwner is VaultPage) && containerRootOwner != this && !(container is VaultPage attunedPage && attunedPage.AcceptsAttunedFrom(this)))
             {
                 if (container is VaultPage)
-                    SendTransientError($"{stack.Name} is attuned - it only goes in your Bound Strongbox");
+                    SendTransientError($"{stack.Name} is attuned - it only goes in your Personal Strongbox");
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId));
                 return;
             }
@@ -3912,7 +3912,7 @@ namespace ACE.Server.WorldObjects
                 && !(targetStack.Container is VaultPage attunedTargetPage && attunedTargetPage.AcceptsAttunedFrom(this)))
             {
                 if (targetStack.Container is VaultPage)
-                    SendTransientError($"{sourceStack.Name} is attuned - it only goes in your Bound Strongbox");
+                    SendTransientError($"{sourceStack.Name} is attuned - it only goes in your Personal Strongbox");
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, sourceStack.Guid.Full));
                 return;
             }

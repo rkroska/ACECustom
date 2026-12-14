@@ -72,6 +72,8 @@ export interface InventoryItem {
   iconOverlaySecondaryId?: number;
   itemType?: number;
   uiEffects?: number;
+  kind?: string;
+  attuned?: boolean;
 }
 
 export interface AccountItemMatch {
@@ -87,6 +89,67 @@ export interface AccountItemSearchResult {
   totalMatches: number;
   charactersSearched: number;
   truncated: boolean;
+  /** Matches in the strongboxes. Null = there was no storage to search, or it could not be read (storedFailed). */
+  stored?: { items: StorageItem[]; total: number; boxes: StorageBox[] } | null;
+  storedFailed?: boolean;
+}
+
+// --- Storage (Account Vault) ---
+
+export interface StorageBox {
+  /** 0 = the free first strongbox, nothing was put in it yet. */
+  id: number;
+  bound: boolean;
+  number: number;
+  name: string;
+  ownerGuid: number;
+  ownerName?: string | null;
+  count: number;
+  maxItems: number;
+  rule?: string | null;
+  iconId: number;
+  iconOverlayId: number;
+  iconUnderlayId: number;
+}
+
+export interface StorageItem {
+  guid: number;
+  boxId: number;
+  name: string;
+  wcid: number;
+  stackSize: number;
+  kind: string;
+  attuned: boolean;
+  itemType: number;
+  uiEffects: number;
+  iconId: number;
+  iconOverlayId: number;
+  iconUnderlayId: number;
+  iconOverlaySecondaryId: number;
+}
+
+export interface StorageOverview {
+  enabled: boolean;
+  boxes: StorageBox[];
+  characters: { guid: number; name: string; isOnline: boolean }[];
+}
+
+export interface ItemDetailsRow {
+  label: string;
+  value: string;
+}
+
+/** An item as the game's examine window shows it (ItemDetails on the server). */
+export interface ItemDetails {
+  name: string;
+  rows: ItemDetailsRow[];
+  protections: ItemDetailsRow[];
+  spells: { name: string; text?: string | null }[];
+  text?: string | null;
+  use?: string | null;
+  inscription?: string | null;
+  /** The character some of the lines are about. Null = nobody is in the game, and those lines are left out. */
+  seenBy?: string | null;
 }
 
 // --- Property & Server Management ---

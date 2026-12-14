@@ -135,6 +135,8 @@ namespace ACE.Server.Controllers
             public uint IconOverlaySecondaryId { get; set; }
             public uint ItemType { get; set; }
             public uint UiEffects { get; set; }
+            public string Kind { get; set; }
+            public bool Attuned { get; set; }
         }
 
         [HttpGet("list")]
@@ -414,6 +416,9 @@ namespace ACE.Server.Controllers
             public int TotalMatches { get; set; }
             public int CharactersSearched { get; set; }
             public bool Truncated { get; set; }
+            /// <summary>Matches in the strongboxes, with the strongboxes they are in. Null = no storage to search, or it could not be read (StoredFailed).</summary>
+            public VaultManager.SiteFound Stored { get; set; }
+            public bool StoredFailed { get; set; }
         }
 
         private const int AccountItemSearchMaxResults = 200;
@@ -441,21 +446,27 @@ namespace ACE.Server.Controllers
 
         /// <summary>
         /// Searches every character on the logged-in account for items whose name contains the query,
-        /// or whose WCID equals it when the query is a number. Covers packs and equipped items;
-        /// house storage is not included.
+        /// or whose WCID equals it when the query is a number. Covers packs, equipped items and the account's
+        /// strongboxes; house storage is not included. Staff can search the account of any character.
         /// </summary>
         [HttpGet("inventory-search")]
-        public IActionResult SearchAccountInventory([FromQuery] string q)
+        public async Task<IActionResult> SearchAccountInventory([FromQuery] string q, [FromQuery] uint? character)
         {
-            var accountId = CurrentAccountId;
-            if (accountId == null) return Unauthorized();
+            var user = CurrentAccountId;
+            if (user == null) return Unauthorized();
+            var accountId = user;
+            if (character is uint guid)
+            {
+                if (!IsAuthorizedForCharacter(guid, out IPlayer whose)) return Forbid();
+                accountId = whose.Account.AccountId;
+            }
 
             q = q?.Trim();
             if (string.IsNullOrEmpty(q) || q.Length < 2)
                 return BadRequest("Enter at least 2 characters.");
 
             // Each offline character is a database load, so space searches out per account.
-            if (!TryAdmitAccountItemSearch(accountId.Value))
+            if (!TryAdmitAccountItemSearch(user.Value))
                 return StatusCode(429, "Please wait a moment before searching again.");
 
             var isWcid = uint.TryParse(q, out var wcidQuery);
@@ -506,6 +517,19 @@ namespace ACE.Server.Controllers
             }
 
             result.Truncated = result.TotalMatches > result.Matches.Count;
+
+            if (ServerConfig.vault_enabled.Value && MaySeeStorageOf(accountId.Value))
+            {
+                try
+                {
+                    result.Stored = await VaultManager.SiteFind(accountId.Value, StorageController.CharactersOf(accountId.Value), q, isWcid ? wcidQuery : null, AccountItemSearchMaxResults);
+                }
+                catch (Exception e)
+                {
+                    Log.Error($"[VAULT] site: the search in the storage of account {accountId} failed: {e}");
+                    result.StoredFailed = true;
+                }
+            }
             return Ok(result);
         }
 
@@ -870,7 +894,9 @@ namespace ACE.Server.Controllers
                 IconOverlayId = biota.GetProperty(PropertyDataId.IconOverlay) ?? 0,
                 IconOverlaySecondaryId = biota.GetProperty(PropertyDataId.IconOverlaySecondary) ?? 0,
                 ItemType = (uint)biota.GetItemType(),
-                UiEffects = (uint)(biota.GetProperty(PropertyInt.UiEffects) ?? 0)
+                UiEffects = (uint)(biota.GetProperty(PropertyInt.UiEffects) ?? 0),
+                Kind = VaultManager.KindOf(biota),
+                Attuned = (biota.GetProperty(PropertyInt.Attuned) ?? 0) > 0,
             };
         }
 

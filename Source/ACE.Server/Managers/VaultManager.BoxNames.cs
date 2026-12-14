@@ -13,21 +13,21 @@ namespace ACE.Server.Managers
     /// Strongboxes by name (owner 11-14: "Does every strongbox need to say 'Strongbox N' at the start? Can we freely rename?" ->
     /// "what ever you think is best"). A named strongbox shows its name first and keeps its number ("Bow Stash (#1)",
     /// PageName). Every /storage command that takes a strongbox takes its number
-    /// ("3", Bound: "b1") or its name - the whole name or the start of it, any case; quotes allowed. Names need not be unique: a name
+    /// ("3", Bound: "p1") or its name - the whole name or the start of it, any case; quotes allowed. Names need not be unique: a name
     /// that fits several strongboxes lists them and asks for the number (so /storage sort's names never clash with a player's).
     /// </summary>
     public static partial class VaultManager
     {
-        private static readonly Regex FullBoxName = new(@"^(bound )?strongbox (\d+)(?= |$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private static readonly Regex FullBoxName = new(@"^(personal |bound )?strongbox (\d+)(?= |$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-        /// <summary>"3" or "Strongbox 3" = Strongbox 3; "b3" (or the old "a3") or "Bound Strongbox 3" = Bound Strongbox 3.</summary>
+        /// <summary>"3" or "Strongbox 3" = Strongbox 3; "p3" (or the old "b3", "a3") or "Personal Strongbox 3" = Personal Strongbox 3.</summary>
         public static bool TryBoxNumber(string text, out PageKind kind, out int number)
         {
             text = (text ?? "").Trim();
             if (FullBoxName.Match(text) is { Success: true } full && full.Length == text.Length)
-                text = (full.Groups[1].Success ? "b" : "") + full.Groups[2].Value;
+                text = (full.Groups[1].Success ? "p" : "") + full.Groups[2].Value;
             kind = PageKind.Account;
-            if (text.Length > 1 && (char.ToLowerInvariant(text[0]) == 'b' || char.ToLowerInvariant(text[0]) == 'a') && char.IsDigit(text[1]))
+            if (text.Length > 1 && (char.ToLowerInvariant(text[0]) is 'p' or 'b' or 'a') && char.IsDigit(text[1]))
             {
                 kind = PageKind.Attuned;
                 text = text.Substring(1);
@@ -47,7 +47,7 @@ namespace ACE.Server.Managers
             }
             if (text.Length == 0)
             {
-                Say(player, "Which strongbox? Give its number (Bound: b1) or its name.");
+                Say(player, "Which strongbox? Give its number (Personal: p1) or its name.");
                 return;
             }
             if (player.Account == null)
@@ -92,7 +92,7 @@ namespace ACE.Server.Managers
                         return;
                     }
                     Say(player, $"'{text}' fits {fit.Count} strongboxes: "
-                        + string.Join(", ", fit.OrderBy(p => p.Attuned).ThenBy(p => p.Number).Take(10).Select(p => $"{p.Label} = {(p.Attuned ? "b" : "")}{p.Number}"))
+                        + string.Join(", ", fit.OrderBy(p => p.Attuned).ThenBy(p => p.Number).Take(10).Select(p => $"{p.Label} = {(p.Attuned ? "p" : "")}{p.Number}"))
                         + " - use the number.");
                 }));
             });

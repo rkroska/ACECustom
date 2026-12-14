@@ -30,7 +30,7 @@ namespace ACE.Server.Managers
     /// "Storage" in it. Only the client believes in that pack: it is never in Player.Inventory, takes no real pack slot and holds nothing.
     /// - With the storage plugin, a click on it also opens the plugin's window ([[VSO]]): the client asks the server about the mana of
     ///   whatever is clicked (QueryItemMana), which is how the click is seen here.
-    /// - With or without it, the client lists the player's strongboxes as icons, sent as the pack's contents (Bound ones first). A double-click on
+    /// - With or without it, the client lists the player's strongboxes as icons, sent as the pack's contents (Personal ones first). A double-click on
     ///   one is a Use: its items are sent and the client shows them in its loot window, with nothing on the ground. The window's close
     ///   button is a second Use. Items are dragged with the normal handlers, which find the strongbox through Player.OpenStrongbox.
     ///

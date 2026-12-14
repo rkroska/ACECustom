@@ -112,7 +112,7 @@ namespace ACE.Server.Managers
             var slot = player.StorageSlot;
             if (slot == null)   // no list of strongboxes to double-click
             {
-                Say(player, "Name the strongbox too: /storage copy look <box> item  (box = its number, b<n> for a Bound one, or its name)");
+                Say(player, "Name the strongbox too: /storage copy look <box> item  (box = its number, p<n> for a Personal one, or its name)");
                 return;
             }
             Volatile.Write(ref slot.Look, new PendingLook(look, what, Time.GetUnixTime() + LookWaitSeconds));
@@ -179,7 +179,7 @@ namespace ACE.Server.Managers
             if (words.Count < 2)
             {
                 Say(player, "Any picture for a strongbox, free: examine an item, type /storage copy look, then double-click the strongbox that gets it.");
-                Say(player, "/storage copy look <box> item does it without the double-click (box = its number, b<n> for a Bound one, or its name).");
+                Say(player, "/storage copy look <box> item does it without the double-click (box = its number, p<n> for a Personal one, or its name).");
                 Say(player, "/storage copy look <box> <icon> [overlay] [underlay] takes icon numbers; /iteminfo shows those of the item you examined last.");
                 Say(player, "/storage copy look <box> <pack> takes a Storage Pack's picture by name (/storage copy look packs lists them); /storage copy look <box> reset brings its own back.");
                 return;

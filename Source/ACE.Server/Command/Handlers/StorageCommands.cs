@@ -11,7 +11,7 @@ namespace ACE.Server.Command.Handlers
 {
     /// <summary>
     /// Account Vault, player side (owner 2026-10-28): /storage. Players call it Storage - /vault is the Vaulted Dungeons roster.
-    /// Players see Strongboxes (250 items each) and Bound Strongboxes (attuned items, one character's own); in code they are
+    /// Players see Strongboxes (250 items each) and Personal Strongboxes (attuned items, one character's own); in code they are
     /// pages (VaultPage). They open from the storage slot beside the inventory (VaultManager.Slot), anywhere. The
     /// plugins read "/storage wire", so all other text here is for people.
     /// </summary>
@@ -21,12 +21,12 @@ namespace ACE.Server.Command.Handlers
             "Your storage is the last pack beside your inventory: click it to see your strongboxes, then double-click one to open it.\n"
             + "/storage - the Storage plugin's window, if you have it\n"
             + "/storage boxes - how full each strongbox is\n"
-            + "/storage list <box> - every item in a strongbox (<box> = its number, b<n> for a Bound one, or its name / the start of it)\n"
+            + "/storage list <box> - every item in a strongbox (<box> = its number, p<n> for a Personal one, or its name / the start of it)\n"
             + "/storage find <text> - every stored item whose name has the text\n"
             + "/storage get <name> - take one item back (of several with that name the highest tier, then the lowest strongbox number); part of a name that fits different items lists them\n"
             + "/storage put <item id> - store one item you carry in the strongbox you have open\n"
             + "/storage rename <box> \"new name\" - rename a strongbox; /storage rename <box> clears its name\n"
-            + "/storage move <box> <place> - move a strongbox in the list (1 = first); Bound ones stay among themselves\n"
+            + "/storage move <box> <place> - move a strongbox in the list (1 = first); Personal ones stay among themselves\n"
             + "/storage copy look - the strongbox you double-click next takes the picture of the item you examined last; /storage copy look help has the other ways\n"
             + "/storage style [<box> <look>] - admin only: give a strongbox a look and its sort category; players pick a picture with /storage copy look\n"
             + "/storage sort - every item goes to the strongbox whose rule or look fits it (plain chests take the rest); ones you named and gave no rule stay as they are\n"
@@ -35,7 +35,7 @@ namespace ACE.Server.Command.Handlers
             + "/storage close - close the open strongbox";
 
         [CommandHandler("storage", AccessLevel.Player, CommandHandlerFlag.RequiresWorld,
-            "Your account storage: strongboxes of 250 items, shared by every character on the account (attuned items in a Bound Strongbox of their own).",
+            "Your account storage: strongboxes of 250 items, shared by every character on the account (attuned items in a Personal Strongbox of their own).",
             Usage)]
         public static void HandleStorage(Session session, params string[] parameters)
         {
@@ -106,7 +106,7 @@ namespace ACE.Server.Command.Handlers
                         return;
                     }
                     // owner 11-14: players pick how each strongbox looks, so they can tell which holds what. The look is the LAST word,
-                    // the strongbox everything before it (a number, b<n>, or its name: /storage style bow stash quiver)
+                    // the strongbox everything before it (a number, p<n>, or its name: /storage style bow stash quiver)
                     var text = arg.Trim();
                     var cut = text.LastIndexOf(' ');
                     if (cut < 0)
@@ -127,7 +127,7 @@ namespace ACE.Server.Command.Handlers
                 case "name":     // the storage plugins send this one
                     if (parameters.Length < 2)
                     {
-                        VaultManager.Say(player, "Usage: /storage rename <box> \"new name\"  (box = its name, its number, or b<n> for a Bound one; no new name clears it)");
+                        VaultManager.Say(player, "Usage: /storage rename <box> \"new name\"  (box = its name, its number, or p<n> for a Personal one; no new name clears it)");
                         return;
                     }
                     VaultManager.Rename(player, parameters.Skip(1).ToList());
@@ -140,7 +140,7 @@ namespace ACE.Server.Command.Handlers
                     var cut = text.LastIndexOf(' ');
                     if (cut < 0 || !int.TryParse(text.Substring(cut + 1), NumberStyles.None, CultureInfo.InvariantCulture, out var place) || place < 1)
                     {
-                        VaultManager.Say(player, "Usage: /storage move <box> <place>  (box = its number, b<n> for a Bound one, or its name; place 1 = first)");
+                        VaultManager.Say(player, "Usage: /storage move <box> <place>  (box = its number, p<n> for a Personal one, or its name; place 1 = first)");
                         return;
                     }
                     VaultManager.WithBox(player, text.Substring(0, cut), (kind, boxNo) => VaultManager.MoveBox(player, kind, boxNo, place));
@@ -161,9 +161,9 @@ namespace ACE.Server.Command.Handlers
                         }
                         var inBox = items.GroupBy(i => i.Page.Id).ToDictionary(g => g.Key, g => g.Count());
                         foreach (var p in pages)
-                            player.SendMessage($"[Storage] {(p.Attuned ? "Bound Strongbox" : "Strongbox")} {p.Number}: {inBox.GetValueOrDefault(p.Id)} of {ACE.Server.WorldObjects.VaultPage.PageItems}{(string.IsNullOrEmpty(p.Label) ? "" : " - " + p.Label)}{(string.IsNullOrEmpty(p.Rule) ? "" : $" (takes: {p.Rule})")}");
+                            player.SendMessage($"[Storage] {(p.Attuned ? "Personal Strongbox" : "Strongbox")} {p.Number}: {inBox.GetValueOrDefault(p.Id)} of {ACE.Server.WorldObjects.VaultPage.PageItems}{(string.IsNullOrEmpty(p.Label) ? "" : " - " + p.Label)}{(string.IsNullOrEmpty(p.Rule) ? "" : $" (takes: {p.Rule})")}");
                         player.SendMessage($"[Storage] {items.Count(i => !i.Page.Attuned)} items in {pages.Count(p => !p.Attuned)} strongbox(es), "
-                            + $"{items.Count(i => i.Page.Attuned)} in Bound Strongbox(es). Allowed: {VaultManager.MaxPages} strongboxes in all, Bound ones counted.");
+                            + $"{items.Count(i => i.Page.Attuned)} in Personal Strongbox(es). Allowed: {VaultManager.MaxPages} strongboxes in all, Personal ones counted.");
                     });
                     return;
 
@@ -171,7 +171,7 @@ namespace ACE.Server.Command.Handlers
                 {
                     if (arg.Trim().Length == 0)
                     {
-                        VaultManager.Say(player, "Usage: /storage list <box>  (its number - Bound: b<n> - or its name)");
+                        VaultManager.Say(player, "Usage: /storage list <box>  (its number - Personal: p<n> - or its name)");
                         return;
                     }
                     VaultManager.WithBox(player, arg, (kind, page) =>
@@ -181,13 +181,13 @@ namespace ACE.Server.Command.Handlers
                         {
                             if (!pages.Any(p => p.Number == page && p.Attuned == attuned))
                             {
-                                VaultManager.Say(player, $"You have no {(attuned ? "Bound Strongbox" : "Strongbox")} {page}. /storage boxes lists yours.");
+                                VaultManager.Say(player, $"You have no {(attuned ? "Personal Strongbox" : "Strongbox")} {page}. /storage boxes lists yours.");
                                 return;
                             }
                             var rows = items.Where(i => i.Page.Number == page && i.Page.Attuned == attuned).OrderBy(i => i.Name).ToList();
                             foreach (var line in VaultManager.Lines(rows, withBox: false))
                                 player.SendMessage(line);
-                            VaultManager.Say(player, $"{(attuned ? "Bound Strongbox" : "Strongbox")} {page} has {rows.Count} item{(rows.Count == 1 ? "" : "s")}.");
+                            VaultManager.Say(player, $"{(attuned ? "Personal Strongbox" : "Strongbox")} {page} has {rows.Count} item{(rows.Count == 1 ? "" : "s")}.");
                         });
                     });
                     return;

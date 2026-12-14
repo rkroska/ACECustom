@@ -16,7 +16,7 @@ namespace ACE.Server.Managers
     /// </summary>
     public static partial class VaultManager
     {
-        /// <param name="Owner">the account, or the character of a Bound Strongbox</param>
+        /// <param name="Owner">the account, or the character of a Personal Strongbox</param>
         /// <param name="AccountId">the account it counts for (0 = its character is not known any more)</param>
         private sealed record BoxEntry(uint Id, PageKind Kind, uint Owner, int Number, uint AccountId);
 
@@ -24,6 +24,7 @@ namespace ACE.Server.Managers
         // both null until read; under Sync
         private static Dictionary<(PageKind Kind, uint Owner), List<BoxEntry>> BoxesByOwner;
         private static Dictionary<uint, List<BoxEntry>> BoxesByAccount;
+        private static readonly Dictionary<uint, BoxEntry> BoxesById = new();
 
         private static bool BoxesKnown
         {
@@ -79,9 +80,10 @@ namespace ACE.Server.Managers
             }
             Add(BoxesByOwner, (box.Kind, box.Owner));
             Add(BoxesByAccount, box.AccountId);
+            BoxesById[box.Id] = box;
         }
 
-        /// <summary>The strongboxes of an account, or the Bound ones of a character. Empty before ReadBoxes.</summary>
+        /// <summary>The strongboxes of an account, or the Personal ones of a character. Empty before ReadBoxes.</summary>
         private static List<BoxEntry> BoxesOf(PageKind kind, uint owner)
         {
             lock (Sync)
@@ -91,7 +93,7 @@ namespace ACE.Server.Managers
         private static uint? BoxId(PageKind kind, uint accountId, uint characterId, int number) =>
             BoxesOf(kind, kind == PageKind.Account ? accountId : characterId).FirstOrDefault(b => b.Number == number)?.Id;
 
-        /// <summary>The account's strongboxes plus every one of its characters' Bound Strongboxes (not those of a deleted character).</summary>
+        /// <summary>The account's strongboxes plus every one of its characters' Personal Strongboxes (not those of a deleted character).</summary>
         private static int TotalBoxes(uint accountId)
         {
             List<BoxEntry> boxes;
@@ -100,12 +102,16 @@ namespace ACE.Server.Managers
             return boxes.Count(b => b.Kind == PageKind.Account || PlayerManager.FindByGuid(b.Owner) != null);
         }
 
-        /// <summary>The account's strongboxes and this character's Bound ones, by kind and number, with their names, looks, places and rules: from the
+        /// <summary>The account's strongboxes and this character's Personal ones, by kind and number, with their names, looks, places and rules: from the
         /// copy in memory where there is one (a name just given may not be written yet), else from the database. Worker thread.</summary>
         public static List<PageRow> Pages(uint accountId, uint characterId)
         {
             ReadBoxes();
-            var boxes = BoxesOf(PageKind.Account, accountId).Concat(BoxesOf(PageKind.Attuned, characterId)).ToList();
+            return Pages(BoxesOf(PageKind.Account, accountId).Concat(BoxesOf(PageKind.Attuned, characterId)).ToList());
+        }
+
+        private static List<PageRow> Pages(List<BoxEntry> boxes)
+        {
             var loaded = new Dictionary<uint, VaultPage>();
             lock (Sync)
                 foreach (var box in boxes)

@@ -35,7 +35,7 @@ namespace ACE.Server.Managers
     ///   [[VSR]]words=word~group~category,category~slots~damage;...   (every word a rule takes; no group = a second word for the same thing)
     ///   gen = when the read was taken (rises per read): a plugin keeps the newest per box and drops an older line that arrives late
     ///   (an "all" goes out one box per 0.1 s - a box read after a move can overtake it).
-    ///   [[VSL]]looks=key~name~icon~category;...   (the Quartermasters' shop in order; "bound" = the Bound Storage Pack)
+    ///   [[VSL]]looks=key~name~icon~category;...   (the Quartermasters' shop in order; "bound" = the Personal Storage Pack)
     ///   [[VSC]]all | [[VSC]]box=kind~number      (something changed: read it again)
     ///   [[VSE]]text                               (a wire verb was refused - the reason; also said in chat)
     ///   [[VSO]] | [[VSO]]pack                     (open the plugin's window - plain /storage | a click on the storage slot)
@@ -326,7 +326,7 @@ namespace ACE.Server.Managers
             {
                 if (key == "bound")
                 {
-                    rows.Add($"bound~Bound Storage Pack~{(coffer?.Icon ?? 0x0600218Du):X8}~Bound");
+                    rows.Add($"bound~Personal Storage Pack~{(coffer?.Icon ?? 0x0600218Du):X8}~Bound");
                     continue;
                 }
                 var s = FindStyle(key);
@@ -337,7 +337,7 @@ namespace ACE.Server.Managers
         }
 
         private sealed record WireItem(uint Guid, string Name, int Stack, int Tier, uint Type, uint Icon, uint Overlay, uint Underlay, uint Fx,
-            string Kind, bool Attuned, uint PageId, uint Damage, uint Slots);
+            string Kind, bool Attuned, uint PageId, uint Damage, uint Slots, uint Wcid, uint Overlay2);
 
         private static string Row(WireItem i) =>
             $"{i.Guid:X8}~{W(i.Name)}~{i.Stack}~{i.Tier}~{i.Type}~{i.Icon:X8}~{i.Overlay:X8}~{i.Underlay:X8}~{i.Fx}~{W(i.Kind)}~{(i.Attuned ? 1 : 0)}~{Hex(i.Damage)}~{Hex(i.Slots)}";
@@ -346,18 +346,24 @@ namespace ACE.Server.Managers
 
         private static WireItem FromObject(WorldObject wo, uint pageId) =>
             new(wo.Guid.Full, wo.Name ?? "?", wo.StackSize ?? 1, ZoneControl.ZoneCraftGate.TierOf(wo), (uint)wo.ItemType, wo.IconId,
-                wo.IconOverlayId ?? 0, wo.IconUnderlayId ?? 0, (uint)(wo.UiEffects ?? 0), Classify(wo).Name, (wo.GetProperty(PropertyInt.Attuned) ?? 0) > 0, pageId, (uint)wo.W_DamageType, (uint)(wo.ValidLocations ?? 0));
+                wo.IconOverlayId ?? 0, wo.IconUnderlayId ?? 0, (uint)(wo.UiEffects ?? 0), Classify(wo).Name, (wo.GetProperty(PropertyInt.Attuned) ?? 0) > 0, pageId, (uint)wo.W_DamageType, (uint)(wo.ValidLocations ?? 0),
+                wo.WeenieClassId, wo.IconOverlaySecondary ?? 0);
 
         /// <summary>Items of pages not in memory, with what the plugin draws (icon, overlay, underlay, effects) and sorts by (worker thread).</summary>
         private static List<WireItem> WireDatabaseItems(List<PageRow> pages)
         {
-            var rows = new List<WireItem>();
             if (pages.Count == 0)
-                return rows;
+                return new List<WireItem>();
             using var ctx = new ShardDbContext();
             var pageIds = pages.Select(p => p.Id).ToList();
-            var inPage = ctx.BiotaPropertiesIID.Where(r => r.Type == (ushort)PropertyInstanceId.Container && pageIds.Contains(r.Value))
-                .Select(r => new { r.ObjectId, r.Value }).ToList();
+            return WireRows(ctx, ctx.BiotaPropertiesIID.Where(r => r.Type == (ushort)PropertyInstanceId.Container && pageIds.Contains(r.Value))
+                .Select(r => new { r.ObjectId, r.Value }).ToList().Select(r => (r.ObjectId, r.Value)).ToList());
+        }
+
+        /// <param name="inPage">the items, each with its page</param>
+        private static List<WireItem> WireRows(ShardDbContext ctx, List<(uint ObjectId, uint Value)> inPage)
+        {
+            var rows = new List<WireItem>();
             if (inPage.Count == 0)
                 return rows;
             var ids = inPage.Select(r => r.ObjectId).ToList();
@@ -367,7 +373,7 @@ namespace ACE.Server.Managers
                 (ushort)PropertyInt.WeaponType, (ushort)PropertyInt.ValidLocations, (ushort)PropertyInt.Attuned, (ushort)PropertyInt.DamageType, (ushort)PropertyInt.WeaponAugScaleTier };
             var ints = ctx.BiotaPropertiesInt.Where(r => intTypes.Contains(r.Type) && ids.Contains(r.ObjectId)).Select(r => new { r.ObjectId, r.Type, r.Value }).ToList()
                 .GroupBy(r => r.ObjectId).ToDictionary(g => g.Key, g => g.ToDictionary(r => r.Type, r => r.Value));
-            var didTypes = new[] { (ushort)PropertyDataId.Icon, (ushort)PropertyDataId.IconOverlay, (ushort)PropertyDataId.IconUnderlay };
+            var didTypes = new[] { (ushort)PropertyDataId.Icon, (ushort)PropertyDataId.IconOverlay, (ushort)PropertyDataId.IconUnderlay, (ushort)PropertyDataId.IconOverlaySecondary };
             var dids = ctx.BiotaPropertiesDID.Where(r => didTypes.Contains(r.Type) && ids.Contains(r.ObjectId)).Select(r => new { r.ObjectId, r.Type, r.Value }).ToList()
                 .GroupBy(r => r.ObjectId).ToDictionary(g => g.Key, g => g.ToDictionary(r => r.Type, r => r.Value));
             foreach (var r in inPage)
@@ -381,9 +387,22 @@ namespace ACE.Server.Managers
                     wcids.GetValueOrDefault(r.ObjectId)).Name;
                 rows.Add(new WireItem(r.ObjectId, names.GetValueOrDefault(r.ObjectId, "?"), I(PropertyInt.StackSize, 1), Math.Max(I(PropertyInt.ZcTier), I(PropertyInt.WeaponAugScaleTier)), (uint)type,
                     D(PropertyDataId.Icon), D(PropertyDataId.IconOverlay), D(PropertyDataId.IconUnderlay), (uint)I(PropertyInt.UiEffects), kind,
-                    I(PropertyInt.Attuned) > 0, r.Value, (uint)I(PropertyInt.DamageType), (uint)I(PropertyInt.ValidLocations)));
+                    I(PropertyInt.Attuned) > 0, r.Value, (uint)I(PropertyInt.DamageType), (uint)I(PropertyInt.ValidLocations),
+                    wcids.GetValueOrDefault(r.ObjectId), D(PropertyDataId.IconOverlaySecondary)));
             }
             return rows;
+        }
+
+        /// <summary>How many items each of these pages has, from the database (worker thread).</summary>
+        private static void DatabaseCounts(List<PageRow> pages, Dictionary<uint, int> counts)
+        {
+            if (pages.Count == 0)
+                return;
+            var ids = pages.Select(p => p.Id).ToList();
+            using var ctx = new ShardDbContext();
+            foreach (var g in ctx.BiotaPropertiesIID.Where(r => r.Type == (ushort)PropertyInstanceId.Container && ids.Contains(r.Value))
+                .GroupBy(r => r.Value).Select(g => new { g.Key, Count = g.Count() }))
+                counts[g.Key] = g.Count;
         }
 
         /// <summary>What a plugin still waits to read. One read at a time for a player, the next no sooner than 0.25 s after it began (1.5 s for
@@ -515,14 +534,7 @@ namespace ACE.Server.Managers
                         {
                             var items = inMemory.SelectMany(m => m.Items.Select(i => FromObject(i, m.Page.Id))).ToList();
                             items.AddRange(WireDatabaseItems(notLoaded));
-                            if (countFromDb.Count > 0)
-                            {
-                                var ids = countFromDb.Select(p => p.Id).ToList();
-                                using var ctx = new ShardDbContext();
-                                foreach (var g in ctx.BiotaPropertiesIID.Where(r => r.Type == (ushort)PropertyInstanceId.Container && ids.Contains(r.Value))
-                                    .GroupBy(r => r.Value).Select(g => new { g.Key, Count = g.Count() }))
-                                    counts[g.Key] = g.Count;
-                            }
+                            DatabaseCounts(countFromDb, counts);
                             foreach (var g in items.GroupBy(i => i.PageId))
                                 counts[g.Key] = g.Count();
                             (boxes, lines) = WireLines(player.StorageSlot, pages, items, counts, Asked, gen);
@@ -682,7 +694,7 @@ namespace ACE.Server.Managers
             });
         }
 
-        /// <summary>An item the player carries into box N (DirectPut checks the item: attuned only to the player's own Bound box, no packs,
+        /// <summary>An item the player carries into box N (DirectPut checks the item: attuned only to the player's own Personal box, no packs,
         /// a full box refused).</summary>
         private static void WirePut(Player player, uint guid, bool bound, int number)
         {
@@ -699,7 +711,7 @@ namespace ACE.Server.Managers
 
         /// <summary>Box to box, in memory (the way the sort moves items): both boxes loaded, the item out of one and into the other,
         /// all three saved. The account's open box closes first (its chest window would not see the change). Refused, and nothing
-        /// moves, when the item is no longer there, the target is full, or an attuned item would leave the player's Bound boxes.</summary>
+        /// moves, when the item is no longer there, the target is full, or an attuned item would leave the player's Personal boxes.</summary>
         private static void WireMove(Player player, uint guid, bool fromBound, int fromNumber, bool toBound, int toNumber)
         {
             if (!CanUseVault(player, out var why))
@@ -855,7 +867,7 @@ namespace ACE.Server.Managers
                 }
                 if (item.IsAttunedOrContainsAttuned && !(to.IsAttunedPage && to.VaultCharacter == player.Guid.Full))
                 {
-                    WireRefuse(player, $"{item.Name} is attuned - it can only go in your own Bound Strongbox.");
+                    WireRefuse(player, $"{item.Name} is attuned - it can only go in your own Personal Strongbox.");
                     return;
                 }
                 from.BulkMove = to.BulkMove = true;

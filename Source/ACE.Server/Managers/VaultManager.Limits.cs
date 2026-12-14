@@ -6,8 +6,8 @@ namespace ACE.Server.Managers
 {
     /// <summary>
     /// Who may have a NEW strongbox (owner 11-14, C:\AI\Storage_Slots_Plan_2026-11-14.md): every account starts with Strongbox 1 and every
-    /// character with Bound Strongbox 1, free; every other strongbox comes from a Storage Pack (bought from a Quartermaster, used to add
-    /// it). An account holds at most vault_max_pages strongboxes counting its own AND every character's Bound Strongboxes. Strongboxes
+    /// character with Personal Strongbox 1, free; every other strongbox comes from a Storage Pack (bought from a Quartermaster, used to add
+    /// it). An account holds at most vault_max_pages strongboxes counting its own AND every character's Personal Strongboxes. Strongboxes
     /// made before this rule are kept. Every new strongbox is made in ResolvePage, which asks here first.
     /// </summary>
     public static partial class VaultManager
@@ -32,11 +32,11 @@ namespace ACE.Server.Managers
             }
             if (!granted)
             {
-                // the free one: Strongbox 1 for an account with none, Bound Strongbox 1 for a character with none
+                // the free one: Strongbox 1 for an account with none, Personal Strongbox 1 for a character with none
                 if (number == 1 && BoxesOf(kind, kind == PageKind.Account ? accountId : player.Guid.Full).Count == 0)
                     return CheckTotal(accountId, out why);
                 why = kind == PageKind.Attuned
-                    ? $"Bound Strongbox {number} is not yours yet. A Quartermaster sells Bound Storage Packs - each one adds a Bound Strongbox."
+                    ? $"Personal Strongbox {number} is not yours yet. A Quartermaster sells Personal Storage Packs - each one adds a Personal Strongbox."
                     : $"Strongbox {number} is not yours yet. A Quartermaster sells Storage Packs - each one adds a strongbox.";
                 return false;
             }
@@ -49,7 +49,7 @@ namespace ACE.Server.Managers
             var max = MaxPages;
             if (TotalBoxes(accountId) < max)
                 return true;
-            why = $"Your account has all {max} strongboxes it can hold (Bound Strongboxes count too).";
+            why = $"Your account has all {max} strongboxes it can hold (Personal Strongboxes count too).";
             return false;
         }
     }

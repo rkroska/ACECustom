@@ -264,15 +264,15 @@ namespace ACE.Server.Managers
             return page;
         }
 
-        /// <summary>"Strongbox 3", "Bound Strongbox 1" (owner 10-28: not "page"); a named one "Bows (#3)", "Arrows (bound #1)" - its name
+        /// <summary>"Strongbox 3", "Personal Strongbox 1" (owner 10-28: not "page"); a named one "Bows (#3)", "Arrows (personal #1)" - its name
         /// first, the number kept for commands (owner 11-14).</summary>
         public static string PageName(VaultPage page) => PageName(page.IsAttunedPage, page.VaultPageNumber, page.GetProperty(PropertyString.VaultPageLabel));
 
         private static string PageName(bool bound, int number, string label)
         {
             if (!string.IsNullOrEmpty(label))
-                return bound ? $"{label} (bound #{number})" : $"{label} (#{number})";
-            return bound ? $"Bound Strongbox {number}" : $"Strongbox {number}";
+                return bound ? $"{label} (personal #{number})" : $"{label} (#{number})";
+            return bound ? $"Personal Strongbox {number}" : $"Strongbox {number}";
         }
 
         /// <summary>/storage rename 3 Bows (or with no label: clears it). The page is made if it does not exist yet.</summary>
@@ -286,7 +286,7 @@ namespace ACE.Server.Managers
             // (a strongbox that exists always opens; a new one is decided by Limits.NewPageAllowed / a Storage Pack - review 12-11)
             if (number < 1 || number > MaxBoxNumber)
             {
-                Say(player, $"There is no {(kind == PageKind.Account ? "Strongbox" : "Bound Strongbox")} {number}. /storage boxes lists yours.");
+                Say(player, $"There is no {(kind == PageKind.Account ? "Strongbox" : "Personal Strongbox")} {number}. /storage boxes lists yours.");
                 return;
             }
             label = (label ?? "").Trim();
@@ -297,7 +297,7 @@ namespace ACE.Server.Managers
             }
             if (TryBoxNumber(label, out _, out _))
             {
-                Say(player, "A strongbox name cannot look like another strongbox's number (3, b1, Strongbox 3) - commands would take it as that one.");
+                Say(player, "A strongbox name cannot look like another strongbox's number (3, p1, Strongbox 3) - commands would take it as that one.");
                 return;
             }
             var accountId = player.Account.AccountId;
@@ -324,9 +324,9 @@ namespace ACE.Server.Managers
                 lock (Sync)
                     KeepLoadedLocked(page);   // a page loaded only to name it leaves memory like a closed one
                 ListChanged(player);   // the storage slot and the plugin show the new name
-                var plain = $"{(kind == PageKind.Attuned ? "Bound Strongbox" : "Strongbox")} {number}";
+                var plain = $"{(kind == PageKind.Attuned ? "Personal Strongbox" : "Strongbox")} {number}";
                 Say(player, label.Length == 0 ? $"{plain} has no name now."
-                    : $"{plain} is now '{label}'. Commands take its name or {(kind == PageKind.Attuned ? "b" : "")}{number}.");
+                    : $"{plain} is now '{label}'. Commands take its name or {(kind == PageKind.Attuned ? "p" : "")}{number}.");
             });
         }
 
@@ -376,7 +376,7 @@ namespace ACE.Server.Managers
             }
             if (item.IsAttunedOrContainsAttuned && !page.AcceptsAttunedFrom(player))
             {
-                Say(player, $"{item.Name} is attuned - it can only go in your Bound Strongbox.");
+                Say(player, $"{item.Name} is attuned - it can only go in your Personal Strongbox.");
                 return;
             }
             if (page.Inventory.Count >= VaultPage.PageItems)

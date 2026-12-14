@@ -97,13 +97,16 @@ namespace ACE.Server.Network.Structure
             BuildProfile(wo, examiner, success);
         }
 
+        private static bool IsStaff(Player examiner) =>
+            examiner != null && (examiner.IsAdmin || examiner.IsSentinel || examiner.IsEnvoy || examiner.IsArch || examiner.IsPsr);
+
         /// <summary>
         /// Builds the whole appraisal response for <paramref name="wo"/> as <paramref name="examiner"/> sees it: properties,
         /// spells, the Zone Control resolve (T11+ ratings and weapon cards as the item would have them once equipped - display
         /// only, the item is never written), the weapon / armor / creature profiles and the loot properties.
         /// </summary>
         /// <param name="wo">The object being appraised.</param>
-        /// <param name="examiner">The player appraising it.</param>
+        /// <param name="examiner">The player appraising it. null = nobody in the game is looking (the website's Storage page): what depends on the character is left out.</param>
         /// <param name="success">False for a failed appraisal: most details are then withheld.</param>
         public void BuildProfile(WorldObject wo, Player examiner, bool success = true)
         {
@@ -164,10 +167,10 @@ namespace ACE.Server.Network.Structure
             if (PropertiesIID.ContainsKey(PropertyInstanceId.AllowedActivator) && !PropertiesBool.ContainsKey(PropertyBool.AppraisalHasAllowedActivator))
                 PropertiesBool.Add(PropertyBool.AppraisalHasAllowedActivator, true);
 
-            if (PropertiesString.ContainsKey(PropertyString.ScribeAccount) && !examiner.IsAdmin && !examiner.IsSentinel && !examiner.IsEnvoy && !examiner.IsArch && !examiner.IsPsr)
+            if (PropertiesString.ContainsKey(PropertyString.ScribeAccount) && !IsStaff(examiner))
                 PropertiesString.Remove(PropertyString.ScribeAccount);
 
-            if (PropertiesString.ContainsKey(PropertyString.HouseOwnerAccount) && !examiner.IsAdmin && !examiner.IsSentinel && !examiner.IsEnvoy && !examiner.IsArch && !examiner.IsPsr)
+            if (PropertiesString.ContainsKey(PropertyString.HouseOwnerAccount) && !IsStaff(examiner))
                 PropertiesString.Remove(PropertyString.HouseOwnerAccount);
 
             if (PropertiesInt.ContainsKey(PropertyInt.Lifespan))
@@ -226,7 +229,7 @@ namespace ACE.Server.Network.Structure
                 {
                     var resistLockpick = LockHelper.GetResistLockpick(wo);
 
-                    if (resistLockpick != null)
+                    if (resistLockpick != null && examiner != null)
                     {
                         PropertiesInt[PropertyInt.ResistLockpick] = (int)resistLockpick;
 
@@ -428,7 +431,7 @@ namespace ACE.Server.Network.Structure
                             PropertiesString[PropertyString.LongDesc] = msg;
                     }
 
-                    var summonDur = petDevice.BuildCombatPetSummonDurationAppraisal(examiner);
+                    var summonDur = examiner != null ? petDevice.BuildCombatPetSummonDurationAppraisal(examiner) : null;   // "for you"
                     if (!string.IsNullOrWhiteSpace(summonDur))
                     {
                         if (PropertiesString.ContainsKey(PropertyString.LongDesc))
@@ -1501,14 +1504,15 @@ namespace ACE.Server.Network.Structure
 
             // Determine skill: explicit WeaponSkill, or fallback for Casters (Wands)
             var checkSkill = weapon.WeaponSkill;
-            if (checkSkill == Skill.None && weapon is Caster)
+            if (checkSkill == Skill.None && weapon is Caster && examiner != null)
             {
                 uint warBase = examiner.GetCreatureSkill(Skill.WarMagic).Base;
                 uint voidBase = examiner.GetCreatureSkill(Skill.VoidMagic).Base;
                 checkSkill = (voidBase > warBase) ? Skill.VoidMagic : Skill.WarMagic;
             }
 
-            CreatureSkill skill = examiner.GetCreatureSkill(checkSkill);
+            // null = nobody is looking: an effect whose strength comes from the skill shows only its name
+            CreatureSkill skill = examiner?.GetCreatureSkill(checkSkill);
 
             // Bag of Madness (owner 2026-11-26): a card pushed past its band's max says so right after its value. Not while the
             // zone lock holds (the line then shows the fallback, not the rolled value).
@@ -1615,8 +1619,7 @@ namespace ACE.Server.Network.Structure
             if (weapon.HasImbuedEffect(ImbuedEffectType.CripplingBlow)
                 && !WorldObject.CritImbuesSuppressedOnItem(weapon))
             {
-                var mod = WorldObject.GetCripplingBlowMod(skill);
-                effectDescriptions.Add($"- {ImbuedEffectType.CripplingBlow.DisplayName()}: {mod:0.##}x Crit Dmg");
+                effectDescriptions.Add($"- {ImbuedEffectType.CripplingBlow.DisplayName()}" + (skill != null ? $": {WorldObject.GetCripplingBlowMod(skill):0.##}x Crit Dmg" : ""));
             }
 
             // Armor Rending: fraction of the target's armor IGNORED. Zone Control loot carries a
@@ -1628,10 +1631,13 @@ namespace ACE.Server.Network.Structure
             {
                 var rendOverride = ZcFloat(weapon, (PropertyFloat)ACE.Server.Managers.ZoneControl.ZoneLootMutator.ArmorRendOverridePropId);
                 var ignored = zcLocked ? 0.0
-                    : rendOverride.HasValue
-                    ? Math.Clamp(rendOverride.Value, 0.0, 1.0)
+                    : rendOverride.HasValue || skill == null
+                    ? Math.Clamp(rendOverride ?? 0.0, 0.0, 1.0)
                     : 1.0 - WorldObject.GetArmorRendingMod(skill);
-                effectDescriptions.Add($"- {ImbuedEffectType.ArmorRending.DisplayName()}: {ignored:P1} Ignored{CardRange((PropertyFloat)ACE.Server.Managers.ZoneControl.ZoneLootMutator.ArmorRendOverridePropId, percentFormat1)}");
+                if (skill == null && !rendOverride.HasValue)
+                    effectDescriptions.Add($"- {ImbuedEffectType.ArmorRending.DisplayName()}");
+                else
+                    effectDescriptions.Add($"- {ImbuedEffectType.ArmorRending.DisplayName()}: {ignored:P1} Ignored{CardRange((PropertyFloat)ACE.Server.Managers.ZoneControl.ZoneLootMutator.ArmorRendOverridePropId, percentFormat1)}");
             }
 
             // Critical Strike - hidden for players, same reason as Crippling Blow above.
@@ -1640,9 +1646,8 @@ namespace ACE.Server.Network.Structure
             {
                 // pass the gear half of the gate so the panel shows the floor this weapon actually gets
                 // (retail 5 pct vs ZC-stamped 10 pct) - GetCriticalStrikeMod defaults to retail
-                var mod = WorldObject.GetCriticalStrikeMod(skill, false,
-                    ACE.Server.Managers.ZoneControl.ZoneControlManager.EndgameRulesApplyToPlayerGear(weapon));
-                effectDescriptions.Add($"- {ImbuedEffectType.CriticalStrike.DisplayName()}: +{mod:P1} Crit Chance");
+                effectDescriptions.Add($"- {ImbuedEffectType.CriticalStrike.DisplayName()}" + (skill != null ? $": +{WorldObject.GetCriticalStrikeMod(skill, false,
+                    ACE.Server.Managers.ZoneControl.ZoneControlManager.EndgameRulesApplyToPlayerGear(weapon)):P1} Crit Chance" : ""));
             }
 
             // Elemental Rendings
@@ -1662,7 +1667,7 @@ namespace ACE.Server.Network.Structure
             {
                 if (weapon.HasImbuedEffect(type))
                 {
-                    var mod = WorldObject.GetRendingMod(skill);
+                    var mod = skill != null ? WorldObject.GetRendingMod(skill) : 1.0f;
 
                     // Zone Control loot: the rend power override substitutes for the skill formula
                     // (rendingMod = 1 + override), mirroring GetWeaponResistanceModifier, so the tooltip
@@ -1670,6 +1675,11 @@ namespace ACE.Server.Network.Structure
                     var rendOverride = zcT10 ? null : ZcFloat(weapon, (PropertyFloat)ACE.Server.Managers.ZoneControl.ZoneLootMutator.RendingModOverridePropId);
                     if (rendOverride.HasValue && rendOverride.Value > 0)
                         mod = 1.0f + (float)rendOverride.Value;
+                    else if (skill == null)
+                    {
+                        effectDescriptions.Add($"- {type.DisplayName()}");
+                        continue;
+                    }
 
                     // NO "(vuln)" SUFFIX (owner 2026-08-27: "Rend is not a vuln, text should not be
                     // there"). It shared a slot with the vuln multiplier internally - they are MAX'd,
@@ -1699,23 +1709,27 @@ namespace ACE.Server.Network.Structure
             if (weapon.IgnoreMagicArmor || weapon.IgnoreMagicResist)
                 effectDescriptions.Add("- Phantom: Ignores Magic Protections");
 
-            // Calculate Effective Melee Defense
-            var meleeSkill = examiner.GetCreatureSkill(Skill.MeleeDefense).Current;
-            var wepMeleeDef = (float)(weapon.WeaponDefense ?? 1.0f);
-            if (weapon.WeaponDefense > 0 && weapon.WeaponDefense < 1 && ((weapon.GetProperty(PropertyInt.ImbueStackingBits) ?? 0) & 4) != 0)
-                wepMeleeDef += 1;
-            wepMeleeDef = ACE.Server.Managers.ZoneControl.ZoneLockFallback.WeaponPercent(weapon, (weapon.Wielder as Player) ?? examiner, PropertyFloat.WeaponDefense, wepMeleeDef, display: true);   // zone lock: T10 %
+            // Calculate Effective Melee Defense (the examiner's own: left out when nobody is looking)
+            uint? emdVal = null;
+            if (examiner != null)
+            {
+                var meleeSkill = examiner.GetCreatureSkill(Skill.MeleeDefense).Current;
+                var wepMeleeDef = (float)(weapon.WeaponDefense ?? 1.0f);
+                if (weapon.WeaponDefense > 0 && weapon.WeaponDefense < 1 && ((weapon.GetProperty(PropertyInt.ImbueStackingBits) ?? 0) & 4) != 0)
+                    wepMeleeDef += 1;
+                wepMeleeDef = ACE.Server.Managers.ZoneControl.ZoneLockFallback.WeaponPercent(weapon, (weapon.Wielder as Player) ?? examiner, PropertyFloat.WeaponDefense, wepMeleeDef, display: true);   // zone lock: T10 %
 
-            var meleeMod = wepMeleeDef + weapon.EnchantmentManager.GetDefenseMod();
-            if (weapon.IsEnchantable)
-                meleeMod += examiner.EnchantmentManager.GetDefenseMod();
+                var meleeMod = wepMeleeDef + weapon.EnchantmentManager.GetDefenseMod();
+                if (weapon.IsEnchantable)
+                    meleeMod += examiner.EnchantmentManager.GetDefenseMod();
 
-            var meleeImbues = examiner.GetDefenseImbues(ImbuedEffectType.MeleeDefense);
-            var meleeLum = examiner.LuminanceAugmentMeleeDefenseCount ?? 0;
-            var burdenMod = examiner.GetBurdenMod();
+                var meleeImbues = examiner.GetDefenseImbues(ImbuedEffectType.MeleeDefense);
+                var meleeLum = examiner.LuminanceAugmentMeleeDefenseCount ?? 0;
+                var burdenMod = examiner.GetBurdenMod();
 
-            // Option B: stanceMod = 1.0f, not exhausted
-            uint emdVal = (uint)Math.Round(meleeSkill * meleeMod * burdenMod * 1.0f + meleeImbues + meleeLum);
+                // Option B: stanceMod = 1.0f, not exhausted
+                emdVal = (uint)Math.Round(meleeSkill * meleeMod * burdenMod * 1.0f + meleeImbues + meleeLum);
+            }
 
             // Salvage Bag weapon traits (owner 2026-11-28): the bag-only fillers and the banes, sorted in with the cards
             effectDescriptions.AddRange(WeaponTraits.AppraisalLines(weapon, zcLocked));
@@ -1802,7 +1816,8 @@ namespace ACE.Server.Network.Structure
                     effectDescriptions.Add($"- Cast on Strike: {ringName} ({(!zcLocked ? (weapon.ProcSpellRate2 ?? 0f) : zcT10 ? (float)Math.Min(weapon.ProcSpellRate2 ?? 0f, ACE.Server.Managers.ZoneControl.ZoneLockFallback.ProcRateCap) : 0f) * 100f:0.#}% proc chance)");
             }
 
-            effectDescriptions.Add($"- Effective Melee Defense: {emdVal}");
+            if (emdVal.HasValue)
+                effectDescriptions.Add($"- Effective Melee Defense: {emdVal}");
 
             // the tier wield gates (Creature + Item + Life at every tier since the 2026-11-22 Triune retire) - the same lines, in the
             // same order, as the armour block (LootGenerationFactory.WieldLineFor)

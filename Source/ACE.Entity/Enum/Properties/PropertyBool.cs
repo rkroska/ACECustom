@@ -520,7 +520,7 @@ namespace ACE.Entity.Enum.Properties
         /// by the player - the next sort may change it. A strongbox the player named is left out of the sort. Server-only.</summary>
         VaultPageAutoLabel = 50705,
 
-        /// <summary>Account Vault (2026-11-14): on a Storage Pack WEENIE, the pack adds a Bound Strongbox (this character's, attuned items)
+        /// <summary>Account Vault (2026-11-14): on a Storage Pack WEENIE, the pack adds a Personal Strongbox (this character's, attuned items)
         /// instead of an account strongbox. Server-only.</summary>
         VaultPackBound = 50708,
 
