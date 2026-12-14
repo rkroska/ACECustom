@@ -336,18 +336,21 @@ namespace ACE.Server.Managers
             WireSend(player, "[[VSL]]looks=" + string.Join(";", rows));
         }
 
-        private sealed record WireItem(uint Guid, string Name, int Stack, int Tier, uint Type, uint Icon, uint Overlay, uint Underlay, uint Fx,
-            string Kind, bool Attuned, uint PageId, uint Damage, uint Slots, uint Wcid, uint Overlay2);
+        internal sealed record WireItem(uint Guid, string Name, int Stack, int Tier, uint Type, uint Icon, uint Overlay, uint Underlay, uint Fx,
+            string Kind, bool Attuned, uint PageId, uint Damage, uint Slots, uint Wcid, uint Overlay2, int KindOrder);
 
         private static string Row(WireItem i) =>
             $"{i.Guid:X8}~{W(i.Name)}~{i.Stack}~{i.Tier}~{i.Type}~{i.Icon:X8}~{i.Overlay:X8}~{i.Underlay:X8}~{i.Fx}~{W(i.Kind)}~{(i.Attuned ? 1 : 0)}~{Hex(i.Damage)}~{Hex(i.Slots)}";
 
         private static string Hex(uint bits) => bits == 0 ? "" : bits.ToString("X", CultureInfo.InvariantCulture);
 
-        private static WireItem FromObject(WorldObject wo, uint pageId) =>
-            new(wo.Guid.Full, wo.Name ?? "?", wo.StackSize ?? 1, ZoneControl.ZoneCraftGate.TierOf(wo), (uint)wo.ItemType, wo.IconId,
-                wo.IconOverlayId ?? 0, wo.IconUnderlayId ?? 0, (uint)(wo.UiEffects ?? 0), Classify(wo).Name, (wo.GetProperty(PropertyInt.Attuned) ?? 0) > 0, pageId, (uint)wo.W_DamageType, (uint)(wo.ValidLocations ?? 0),
-                wo.WeenieClassId, wo.IconOverlaySecondary ?? 0);
+        private static WireItem FromObject(WorldObject wo, uint pageId)
+        {
+            var (order, kind) = Classify(wo);
+            return new(wo.Guid.Full, wo.Name ?? "?", wo.StackSize ?? 1, ZoneControl.ZoneCraftGate.TierOf(wo), (uint)wo.ItemType, wo.IconId,
+                wo.IconOverlayId ?? 0, wo.IconUnderlayId ?? 0, (uint)(wo.UiEffects ?? 0), kind, (wo.GetProperty(PropertyInt.Attuned) ?? 0) > 0, pageId, (uint)wo.W_DamageType, (uint)(wo.ValidLocations ?? 0),
+                wo.WeenieClassId, wo.IconOverlaySecondary ?? 0, order);
+        }
 
         /// <summary>Items of pages not in memory, with what the plugin draws (icon, overlay, underlay, effects) and sorts by (worker thread).</summary>
         private static List<WireItem> WireDatabaseItems(List<PageRow> pages)
@@ -383,12 +386,12 @@ namespace ACE.Server.Managers
                 int I(PropertyInt t, int d = 0) => iv.TryGetValue((ushort)t, out var v) ? v : d;
                 uint D(PropertyDataId t) => dv.TryGetValue((ushort)t, out var v) ? v : 0;
                 var type = (ItemType)I(PropertyInt.ItemType);
-                var kind = ClassifyParts(type, (WeaponType)I(PropertyInt.WeaponType), iv.ContainsKey((ushort)PropertyInt.ValidLocations) ? (EquipMask)I(PropertyInt.ValidLocations) : null,
-                    wcids.GetValueOrDefault(r.ObjectId)).Name;
+                var (kindOrder, kind) = ClassifyParts(type, (WeaponType)I(PropertyInt.WeaponType), iv.ContainsKey((ushort)PropertyInt.ValidLocations) ? (EquipMask)I(PropertyInt.ValidLocations) : null,
+                    wcids.GetValueOrDefault(r.ObjectId));
                 rows.Add(new WireItem(r.ObjectId, names.GetValueOrDefault(r.ObjectId, "?"), I(PropertyInt.StackSize, 1), Math.Max(I(PropertyInt.ZcTier), I(PropertyInt.WeaponAugScaleTier)), (uint)type,
                     D(PropertyDataId.Icon), D(PropertyDataId.IconOverlay), D(PropertyDataId.IconUnderlay), (uint)I(PropertyInt.UiEffects), kind,
                     I(PropertyInt.Attuned) > 0, r.Value, (uint)I(PropertyInt.DamageType), (uint)I(PropertyInt.ValidLocations),
-                    wcids.GetValueOrDefault(r.ObjectId), D(PropertyDataId.IconOverlaySecondary)));
+                    wcids.GetValueOrDefault(r.ObjectId), D(PropertyDataId.IconOverlaySecondary), kindOrder));
             }
             return rows;
         }

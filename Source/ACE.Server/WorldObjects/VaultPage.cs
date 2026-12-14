@@ -128,6 +128,17 @@ namespace ACE.Server.WorldObjects
             }
         }
 
+        /// <summary>The same items in another order, first to last.</summary>
+        public void Rearrange(List<WorldObject> items)
+        {
+            for (var slot = 0; slot < items.Count; slot++)
+            {
+                items[slot].PlacementPosition ??= 0;
+                if (items[slot].PlacementPosition != slot)
+                    ShiftPlace(items[slot], slot - items[slot].PlacementPosition.Value);
+            }
+        }
+
         // the items' places, written for the whole strongbox at once (VaultManager.PlacesChanged)
         internal bool PlacesUnsaved, PlacesTimer;
         internal int PlacesSaving;

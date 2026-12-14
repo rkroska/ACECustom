@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 using ACE.Common;
 
@@ -52,6 +54,24 @@ namespace ACE.Server.Managers
         public static SiteSortStatus SiteAskSort(uint accountId, string order, IReadOnlyDictionary<int, string> rules)
         {
             SiteCheck(WhyNoSiteSort());
+            var (newOrder, newRules) = SiteRules(accountId, order, rules);
+            var online = OnlineOf(accountId);
+            var site = new SiteSort();
+            lock (Sync)
+            {
+                if (IsSorting(accountId))
+                    throw new SiteRefusedException("The Quartermaster is sorting your strongboxes - one moment.");
+                if (!AskSort(accountId, online, online?.Name ?? "the website", site, newOrder, newRules, out var answer))
+                    throw new SiteRefusedException(answer);
+                SiteSorts[accountId] = site;
+            }
+            log.Info($"[VAULT] account {accountId} asked for a sort (website), {newRules.Count} new rule(s)");
+            return SiteSortState(accountId);
+        }
+
+        /// <summary>What the website sends for a sort, read and checked.</summary>
+        private static (TierOrder? Order, Dictionary<int, SortRule> Rules) SiteRules(uint accountId, string order, IReadOnlyDictionary<int, string> rules)
+        {
             TierOrder? newOrder = null;
             if (!string.IsNullOrEmpty(order))
                 newOrder = OrderWords.TryGetValue(order, out var o) ? o : throw new SiteRefusedException("Pick one order: high, low or kind.");
@@ -69,18 +89,94 @@ namespace ACE.Server.Managers
                     throw new SiteRefusedException($"Strongbox {number}: {why}");
                 newRules[number] = rule;
             }
-            var online = OnlineOf(accountId);
-            var site = new SiteSort();
+            return (newOrder, newRules);
+        }
+
+        // ---- what a sort would do, shown while the rules are picked -----------------------------------------------------------
+
+        public sealed record SitePreviewBox(uint Id, int Count);
+        public sealed record SitePreviewItem(SiteItem Item, int Tier);
+        /// <param name="Sample">one of them, for its picture; null = there is none</param>
+        public sealed record SiteOwned(int Count, SiteItem Sample);
+
+        /// <param name="Boxes">how many items each account strongbox has after the sort</param>
+        /// <param name="Moves">items that go to another strongbox</param>
+        /// <param name="NoPlace">items no strongbox takes, or has room for</param>
+        /// <param name="Own">rule word -> the stored items it means</param>
+        /// <param name="Items">what is in the strongbox asked for after the sort; null = none was asked for</param>
+        public sealed record SitePreview(List<SitePreviewBox> Boxes, int Moves, int NoPlace, Dictionary<string, SiteOwned> Own, List<SitePreviewItem> Items);
+
+        private sealed record PreviewItems(double Read, List<WireItem> Items, Dictionary<string, SiteOwned> Own);
+
+        private static readonly Dictionary<uint, PreviewItems> Previews = new();   // by account, under Sync: the next click does not read it all again
+        private const double PreviewKeeps = 30;
+        private static readonly SemaphoreSlim PreviewsAtOnce = new(3);             // an account can have 25,000 items: the others wait a moment
+        private static readonly HashSet<uint> PreviewsRunning = new();             // under Sync. One at a time for an account: it never takes every place
+
+        /// <summary>Where a sort with these rules would put everything: the sort's own plan, nothing is changed.</summary>
+        /// <param name="show">the strongbox whose items are shown, 0 = none</param>
+        /// <param name="fresh">something changed since the last look: read the items again</param>
+        /// <param name="gone">nobody waits for the answer any more: the page asked again</param>
+        public static async Task<SitePreview> SitePreviewSort(uint accountId, string order, IReadOnlyDictionary<int, string> rules, uint show, bool fresh, CancellationToken gone)
+        {
+            SiteCheck(WhyNoSiteSort());
+            var (newOrder, newRules) = SiteRules(accountId, order, rules);
+            bool MyTurn()
+            {
+                lock (Sync)
+                    return PreviewsRunning.Add(accountId);
+            }
+            var since = Time.GetUnixTime();
+            while (!MyTurn())
+            {
+                if (gone.IsCancellationRequested || Time.GetUnixTime() - since > SiteWait.TotalSeconds)
+                    throw new SiteRefusedException("The Quartermaster is busy - one moment.");
+                await Task.Delay(50);
+            }
+            var mayRead = false;
+            try
+            {
+                mayRead = await PreviewsAtOnce.WaitAsync(SiteWait);
+                if (!mayRead)
+                    throw new SiteRefusedException("The Quartermaster is busy - one moment.");
+                var pages = Pages(BoxesOf(PageKind.Account, accountId));
+                var stored = await ItemsForPreview(accountId, pages, fresh);
+                var boxes = pages.Select(p => PlanBoxOf(p.Id, p.Number, CategoryOf(StyleOf(p.Style)), LabelOf(p), p.Rule, newRules)).ToList();
+                var plan = Plan(boxes, stored.Items, newOrder ?? OrderOf(pages.MinBy(p => p.Number)?.SortOrder));
+                var before = stored.Items.ToLookup(i => i.PageId);
+                var after = pages.ToDictionary(p => p.Id, p => plan.Places.GetValueOrDefault(p.Id) ?? before[p.Id].ToList());
+                return new SitePreview(pages.Select(p => new SitePreviewBox(p.Id, after[p.Id].Count)).ToList(), after.Sum(a => a.Value.Count(i => i.PageId != a.Key)),
+                    plan.NoChest.Values.Sum() + plan.Misfiled, stored.Own, after.GetValueOrDefault(show)?.Select(i => new SitePreviewItem(ToSite(i), i.Tier)).ToList());
+            }
+            finally
+            {
+                if (mayRead)
+                    PreviewsAtOnce.Release();
+                lock (Sync)
+                    PreviewsRunning.Remove(accountId);
+            }
+        }
+
+        private static async Task<PreviewItems> ItemsForPreview(uint accountId, List<PageRow> pages, bool fresh)
+        {
+            var now = Time.GetUnixTime();
             lock (Sync)
             {
-                if (IsSorting(accountId))
-                    throw new SiteRefusedException("The Quartermaster is sorting your strongboxes - one moment.");
-                if (!AskSort(accountId, online, online?.Name ?? "the website", site, newOrder, newRules, out var answer))
-                    throw new SiteRefusedException(answer);
-                SiteSorts[accountId] = site;
+                foreach (var old in Previews.Where(p => now - p.Value.Read > PreviewKeeps).Select(p => p.Key).ToList())
+                    Previews.Remove(old);
+                if (Previews.TryGetValue(accountId, out var kept) && (!fresh || now - kept.Read < 1))
+                    return kept;
             }
-            log.Info($"[VAULT] account {accountId} asked for a sort (website), {newRules.Count} new rule(s)");
-            return SiteSortState(accountId);
+            var notLoaded = new List<PageRow>();
+            var inMemory = await OnWorldQueue(() => MemoryItems(pages, notLoaded).Select(m => (m.Page, Items: m.Items.OrderBy(i => i.PlacementPosition ?? 0).ToList())).ToList());
+            var items = inMemory.SelectMany(m => m.Items.Select(i => FromObject(i, m.Page.Id))).ToList();
+            items.AddRange(WireDatabaseItems(notLoaded));
+            items = items.DistinctBy(i => i.Guid).ToList();   // one moved between the two reads is in both
+            SiteOwned Owned(SortRule rule) => new(items.Count(rule.Fits), items.FirstOrDefault(rule.Fits) is { } first ? ToSite(first) : null);
+            var read = new PreviewItems(now, items, SiteRuleWords.ToDictionary(w => w.Word, w => Owned(ParseRule(w.Word, out _))));
+            lock (Sync)
+                Previews[accountId] = read;
+            return read;
         }
     }
 }

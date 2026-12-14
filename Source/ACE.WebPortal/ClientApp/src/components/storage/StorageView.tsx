@@ -1,10 +1,10 @@
-import { DragEvent, FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Activity, ArrowRightLeft, ArrowUpDown, Package, Pencil, RefreshCw, Search } from 'lucide-react'
 import { api } from '../../services/api'
 import { searchItems } from '../../services/itemSearch'
 import { moveItems, MoveResult, PickedItem, Place } from '../../services/storageMoves'
-import { AccountItemSearchResult, InventoryItem, StorageBox, StorageItem, StorageOrder, StorageOverview } from '../../types'
+import { AccountItemSearchResult, InventoryItem, StorageBox, StorageItem, StorageOrder, StorageOverview, StorageSortState } from '../../types'
 import { getIconUrl } from '../../utils/icon'
 import { sameRule } from '../../utils/sortRule'
 import StorageItemDetails from './StorageItemDetails'
@@ -13,6 +13,7 @@ import StorageMoveDialog from './StorageMoveDialog'
 import StorageNameField from './StorageNameField'
 import StorageResult, { StorageNews } from './StorageResult'
 import StorageSort from './StorageSort'
+import { reorder, useRowDrag } from './useRowDrag'
 
 interface Group {
   title: string | null
@@ -45,7 +46,7 @@ const card = 'bg-neutral-950/50 border border-neutral-800 rounded-xl overflow-hi
 
 /**
  * The strongboxes of an account and the packs of its characters: places on the left, what is in the chosen one in the middle, an item's details
- * on the right. On the own account strongboxes can be named, and items moved and sorted when the server allows it. `character` = staff looking at the
+ * on the right. On the own account strongboxes can be named and dragged to another place, and items moved, dragged and sorted when the server allows it. `character` = staff looking at the
  * account of that character: they only look.
  */
 export default function StorageView({ character, className = '' }: { character?: number; className?: string }) {
@@ -64,7 +65,7 @@ export default function StorageView({ character, className = '' }: { character?:
   const [tooShort, setTooShort] = useState(false)
   const details = useRef<HTMLDivElement>(null)
   const [naming, setNaming] = useState<number | null>(null)   // the strongbox whose name is being typed
-  const [drag, setDrag] = useState<{ id: number; over: number; after: boolean } | null>(null)   // a strongbox on its way to another place in the list
+  const dragRow = useRowDrag()                                // a strongbox, or an item, on its way to another place in its list
   const [movingOn, setMovingOn] = useState(false)             // "Move items" is on: the lists have tick boxes
   const [picks, setPicks] = useState<PickedItem[]>([])
   const [choosing, setChoosing] = useState(false)             // the "Move to" window is open
@@ -75,6 +76,7 @@ export default function StorageView({ character, className = '' }: { character?:
   const [drafts, setDrafts] = useState<Record<number, string>>({})   // the Sort view's, see there
   const [newOrder, setNewOrder] = useState<StorageOrder | null>(null)
 
+  const [sortRuns, setSortRuns] = useState(false)
   const enabled = overview?.enabled === true
   const boxes = overview?.boxes ?? []
   const characters = overview?.characters ?? []
@@ -129,6 +131,22 @@ export default function StorageView({ character, className = '' }: { character?:
       .catch(err => { if (!controller.signal.aborted) setContent({ place, error: errorText(err) }) })
     return () => controller.abort()
   }, [enabled, searching, place, reads])
+
+  const leftTheSort = sortRuns && !sorting
+  useEffect(() => {   // the lists are read again when it is done
+    if (!leftTheSort) return
+    const controller = new AbortController()
+    const timer = window.setInterval(() => {
+      api.get<StorageSortState>('/api/storage/sort', { signal: controller.signal })
+        .then(s => {
+          if (!s || s.sorting || s.place > 0) return
+          setSortRuns(false)
+          readAgain()
+        })
+        .catch(() => { /* asked again */ })
+    }, 2500)
+    return () => { controller.abort(); window.clearInterval(timer) }
+  }, [leftTheSort, readAgain])
 
   // the address is the search: typing only fills the box, Enter asks
   const [seenQuery, setSeenQuery] = useState(query)
@@ -239,39 +257,35 @@ export default function StorageView({ character, className = '' }: { character?:
   const nameNext = (b: StorageBox, step: -1 | 0 | 1) =>
     setNaming(now => now !== b.id ? now : step === 0 ? null : order[order.findIndex(x => x.id === b.id) + step]?.id ?? null)   // another one was opened meanwhile
 
-  // a strongbox is dragged among its own kind: the account's, or the Personal ones of one character
-  const dragged = boxes.find(b => b.id === drag?.id)
-  const takesDrag = (b: StorageBox) => !!dragged && b.bound === dragged.bound && b.ownerGuid === dragged.ownerGuid
-  const lowerHalf = (e: DragEvent) => {
-    const at = e.currentTarget.getBoundingClientRect()
-    return e.clientY > at.top + at.height / 2
-  }
-  const dragOver = (e: DragEvent, b: StorageBox) => {
-    if (!drag || !takesDrag(b)) return
-    e.preventDefault()
-    const after = lowerHalf(e)
-    if (drag.over !== b.id || drag.after !== after) setDrag({ ...drag, over: b.id, after })
-  }
-  const drop = async (e: DragEvent, onto: StorageBox) => {
-    e.preventDefault()
-    const after = lowerHalf(e)   // where it was let go, not what was drawn last
-    setDrag(null)
-    if (!dragged || !takesDrag(onto) || onto.id === dragged.id || ordering.current) return
-    const group = boxes.filter(takesDrag)
-    const rest = group.filter(b => b.id !== dragged.id)
-    rest.splice(rest.findIndex(b => b.id === onto.id) + (after ? 1 : 0), 0, dragged)
-    if (rest.every((b, n) => b.id === group[n].id)) return
+  /** A new order is on the screen already; the reading after it has the last word. */
+  const saveOrder = async (url: string, body: object) => {
     ordering.current = true
-    const next = [...rest]
-    setOverview({ ...overview, boxes: boxes.map(b => takesDrag(b) ? next.shift()! : b) })   // at once; the reading after it has the last word
     try {
-      await api.post('/api/storage/order', { boxes: rest.map(b => b.id) })
+      await api.post(url, body)
       setNews(n => n?.result ? n : null)   // an earlier order's error; a move's Undo stays
     } catch (err) {
       setNews({ text: errorText(err), undo: false })
     }
     ordering.current = false
     readAgain()
+  }
+  const kindOf = (b: StorageBox) => b.bound ? `personal ${b.ownerGuid}` : 'account'   // a strongbox is dragged among its own kind
+  const dropBox = (id: number, onto: number, after: boolean) => {
+    const dragged = boxes.find(b => b.id === id)
+    if (!dragged || ordering.current) return
+    const group = boxes.filter(b => kindOf(b) === kindOf(dragged))
+    const next = reorder(group, b => b.id, id, onto, after)
+    if (!next) return
+    const left = [...next]
+    setOverview({ ...overview, boxes: boxes.map(b => kindOf(b) === kindOf(dragged) ? left.shift()! : b) })
+    saveOrder('/api/storage/order', { boxes: next.map(b => b.id) })
+  }
+  const dropItem = (guid: number, onto: number, after: boolean) => {
+    const items = box && content?.place === place ? content.groups?.[0]?.items : undefined   // all of them, whatever the filter shows
+    const next = items && !ordering.current ? reorder<ListedItem>(items, i => i.guid, guid, onto, after) : null
+    if (!box || !next) return
+    setContent({ place: `b${box.id}`, groups: [{ title: null, items: next }] })
+    saveOrder(`/api/storage/box/${box.id}/place`, { item: guid, onto, after })
   }
 
   const online = new Set(characters.filter(c => c.isOnline).map(c => `c${c.guid}`))
@@ -321,8 +335,10 @@ export default function StorageView({ character, className = '' }: { character?:
 
   const placeButton = (key: Place, name: string, picture: ReactNode, under: ReactNode, named?: StorageBox) => {
     const active = key === place && !searching && !sorting
-    const draggable = overview.canRename && naming === null && !!named && named.id !== 0 && boxes.filter(b => b.bound === named.bound && b.ownerGuid === named.ownerGuid).length > 1
-    const line = !drag || drag.over !== named?.id || drag.over === drag.id ? '' : drag.after ? 'shadow-[inset_0_-2px_0_#3b82f6]' : 'shadow-[inset_0_2px_0_#3b82f6]'
+    const drag = named && dragRow({
+      id: named.id, name: named.name, group: kindOf(named), onDrop: dropBox,
+      can: overview.canRename && naming === null && named.id !== 0 && boxes.filter(b => kindOf(b) === kindOf(named)).length > 1,
+    })
     const look = `group flex items-center border-l-[3px] transition-colors ${active ? 'bg-blue-600/15 border-blue-600' : 'border-transparent hover:bg-white/[0.04]'}`
     if (named && naming === named.id) {
       return (
@@ -335,14 +351,9 @@ export default function StorageView({ character, className = '' }: { character?:
     return (
       <div
         key={key}
-        className={`${look} ${line} ${named && drag?.id === named.id ? 'opacity-40' : ''}`}
-        draggable={draggable}
-        onDragStart={e => { if (!named || !draggable) return; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', named.name); setDrag({ id: named.id, over: named.id, after: false }) }}
-        onDragEnter={named && (e => dragOver(e, named))}
-        onDragOver={named && (e => dragOver(e, named))}
-        onDrop={named && (e => drop(e, named))}
-        onDragEnd={() => setDrag(null)}
-        title={draggable ? 'Drag it up or down to change its place' : undefined}
+        {...drag}
+        className={`${look} ${drag?.className ?? ''}`}
+        title={drag?.draggable ? 'Drag it up or down to change its place' : undefined}
       >
         <button type="button" onClick={() => choosePlace(key)} onDoubleClick={named && (() => setNaming(named.id))} aria-current={active} className="flex-1 min-w-0 flex items-center gap-2.5 px-2.5 py-1.5 text-left">
           {picture}
@@ -361,7 +372,7 @@ export default function StorageView({ character, className = '' }: { character?:
   }
   const boxButton = (b: StorageBox) => {
     const full = b.count >= b.maxItems
-    return placeButton(`b${b.id}`, b.name, <img src={getIconUrl(b)} alt="" className="w-7 h-7 object-contain shrink-0" loading="lazy" />, (
+    return placeButton(`b${b.id}`, b.name, <img src={getIconUrl(b)} alt="" draggable={false} className="w-7 h-7 object-contain shrink-0" loading="lazy" />, (
       <>
         <span className="block truncate text-[11px] text-neutral-400" title={b.rule ? `Sort rule: ${b.rule}` : undefined}>
           <span className={full ? 'text-amber-400' : ''}>{b.count}/{b.maxItems}</span>
@@ -410,6 +421,9 @@ export default function StorageView({ character, className = '' }: { character?:
       {tooShort && <p className="text-[13px] text-red-400 shrink-0">Enter at least 2 characters.</p>}
       {asked && !known && !searching && !busy && <p className="text-[13px] text-amber-400 shrink-0">That strongbox or character is not on this account.</p>}
 
+      {sorting ? (
+        <StorageSort boxes={own.filter(b => b.id !== 0)} drafts={drafts} setDrafts={setDrafts} newOrder={newOrder} setNewOrder={setNewOrder} version={version} reading={busy} runs={sortRuns} setRuns={setSortRuns} onSorted={readAgain} onClose={() => go({ view: null })} />
+      ) : (
       <div className="lg:flex-1 lg:min-h-0 grid gap-3 grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] lg:grid-rows-[minmax(0,3fr)_minmax(0,2fr)] xl:grid-cols-[240px_minmax(0,1fr)_310px] xl:grid-rows-[minmax(0,1fr)]">
         <nav className={`${card} min-h-0 max-h-72 lg:max-h-none lg:row-span-2 xl:row-span-1`} aria-label="Places">
           <div className="overflow-y-auto custom-scrollbar pb-2">
@@ -426,7 +440,6 @@ export default function StorageView({ character, className = '' }: { character?:
           </div>
         </nav>
 
-        {sorting ? <StorageSort boxes={own.filter(b => b.id !== 0)} drafts={drafts} setDrafts={setDrafts} newOrder={newOrder} setNewOrder={setNewOrder} version={version} reading={busy} className={`${card} lg:min-h-0 lg:row-span-2 xl:row-span-1 xl:col-span-2`} onSorted={readAgain} /> : (<>
         <div className={`${card} min-h-[200px] lg:min-h-0 max-h-[70vh] lg:max-h-none`}>
           <div className="flex items-center gap-4 min-h-[52px] px-4 py-2 bg-neutral-800/70 border-b-2 border-neutral-700 shrink-0">
             {searching ? (
@@ -452,7 +465,7 @@ export default function StorageView({ character, className = '' }: { character?:
               </>
             )}
           </div>
-          <div className="flex-1 overflow-y-auto custom-scrollbar" key={searching ? `q${query}` : place}>
+          <div className="flex-1 overflow-y-auto custom-scrollbar py-2" key={searching ? `q${query}` : place}>
             {searching ? (
               <>
                 {!foundNow && <Activity className="w-6 h-6 my-10 mx-auto text-blue-500 animate-spin" />}
@@ -479,7 +492,8 @@ export default function StorageView({ character, className = '' }: { character?:
                     {g.title && <div className={heading}>{g.title} ({g.items.length})</div>}
                     {g.items.map(i => (
                       <StorageItemRow key={i.guid} item={i} selected={i === picked} onClick={() => chooseItem(i.guid, place)}
-                        ticks={pickable.length > 0} ticked={ticked.has(i.guid)} onTick={canPick(place, g.fixed) ? () => tick(i, place) : undefined} />
+                        ticks={pickable.length > 0} ticked={ticked.has(i.guid)} onTick={canPick(place, g.fixed) ? () => tick(i, place) : undefined}
+                        drag={canMove && box ? dragRow({ id: i.guid, name: i.name, group: 'items', can: total > 1, onDrop: dropItem }) : undefined} />
                     ))}
                   </div>
                 ))}
@@ -504,8 +518,8 @@ export default function StorageView({ character, className = '' }: { character?:
             <StorageItemDetails item={picked} url={pickedUrl} empty={gone ? 'That item is not in here any more.' : 'Click an item to see its details.'} />
           </div>
         </div>
-        </>)}
       </div>
+      )}
       {canMove && <StorageMoveDialog open={choosing && picks.length > 0} items={picks} overview={overview} onPick={to => move(picks, to)} onClose={() => setChoosing(false)} />}
       {news && <StorageResult news={news} onUndo={() => news.result && undo(news.result)} onClose={() => setNews(null)} />}
     </div>

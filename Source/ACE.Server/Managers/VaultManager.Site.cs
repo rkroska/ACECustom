@@ -85,7 +85,7 @@ namespace ACE.Server.Managers
         {
             var look = LookOf(p.Page);
             return new SiteBox(p.Page.Id, p.Page.Attuned, p.Page.Number, PageName(p.Page.Attuned, p.Page.Number, LabelOf(p.Page)), LabelOf(p.Page), CategoryOf(StyleOf(p.Page.Style)), p.Owner, p.OwnerName, count, VaultPage.PageItems,
-                p.Page.Rule, look.Icon, look.Overlay, look.Underlay);
+                string.IsNullOrEmpty(p.Page.Rule) ? null : ParseRule(p.Page.Rule, out _)?.PlainText ?? p.Page.Rule, look.Icon, look.Overlay, look.Underlay);
         }
 
         private static SiteItem ToSite(WireItem i) =>
@@ -104,13 +104,19 @@ namespace ACE.Server.Managers
             return boxes;
         }
 
-        /// <summary>What is in one strongbox, by name. The caller has checked whose it is (SiteAccountOf).</summary>
+        /// <summary>What is in one strongbox, in the order the game shows it. The caller has checked whose it is (SiteAccountOf).</summary>
         public static async Task<List<SiteItem>> SiteItems(uint boxId)
         {
             var notLoaded = new List<PageRow>();
-            var inMemory = await OnWorldQueue(() => MemoryItems(new[] { new PageRow(boxId, 0, false, null) }, notLoaded));
-            var items = inMemory.SelectMany(m => m.Items.Select(i => FromObject(i, boxId))).Concat(WireDatabaseItems(notLoaded));
-            return items.OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.Guid).Select(ToSite).ToList();
+            var inMemory = await OnWorldQueue(() => MemoryItems(new[] { new PageRow(boxId, 0, false, null) }, notLoaded)
+                .SelectMany(m => m.Items).OrderBy(i => i.PlacementPosition ?? 0).ThenBy(i => i.Guid.Full).ToList());
+            if (notLoaded.Count == 0)
+                return inMemory.Select(i => ToSite(FromObject(i, boxId))).ToList();
+            var items = WireDatabaseItems(notLoaded);
+            var ids = items.Select(i => i.Guid).ToList();
+            using var ctx = new ShardDbContext();
+            var places = ctx.BiotaPropertiesInt.Where(r => r.Type == (ushort)PropertyInt.PlacementPosition && ids.Contains(r.ObjectId)).ToDictionary(r => r.ObjectId, r => r.Value);
+            return items.OrderBy(i => places.GetValueOrDefault(i.Guid)).ThenBy(i => i.Guid).Select(ToSite).ToList();
         }
 
         /// <summary>Stored items whose name contains the words, or whose wcid is the number - at most <paramref name="most"/> of them, and how many there are.</summary>

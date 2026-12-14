@@ -12,7 +12,7 @@ using ACE.Server.WorldObjects;
 namespace ACE.Server.Managers
 {
     /// <summary>
-    /// What the website's Storage page changes (owner 12-14): a strongbox's name and its place in the list, and items moved between strongboxes (no character needed) or to and
+    /// What the website's Storage page changes (owner 12-14): a strongbox's name and its place in the list, an item's place in it, and items moved between strongboxes (no character needed) or to and
     /// from the packs of a character that is in the game. Every move runs the plugin's own code (MoveBetween, TakeOut, PutIn): the same refusals, the
     /// same saves, the same log lines. StorageController has checked that all of it belongs to who asks. The web request waits; every step runs on the
     /// world queue, and looks again there at everything that may have changed since the last one.
@@ -157,6 +157,45 @@ namespace ACE.Server.Managers
                 throw new SiteRefusedException("The new order could not be saved. Try it again.");
         }
 
+        /// <summary>An item to another place in its strongbox: right before or after <paramref name="onto"/>. As the game shows them, too.</summary>
+        public static async Task SitePlaceItem(uint accountId, uint boxId, uint guid, uint onto, bool after)
+        {
+            SiteCheck(WhyNoSiteMove());
+            var page = await SitePage(accountId, boxId);
+            await SiteItemsLoaded(new[] { page });
+            await OnWorldQueueOrNever(() =>
+            {
+                SiteCheck(WhySiteClosed(accountId));
+                SiteCheck(WhyNoSiteMove());
+                if (!IsLiveCopy(page))
+                    throw new SiteRefusedException("That strongbox was put away meanwhile. Try it again.");
+                var items = page.Inventory.Values.OrderBy(i => i.PlacementPosition ?? 0).ToList();
+                var item = items.Find(i => i.Guid.Full == guid);
+                var next = items.Find(i => i.Guid.Full == onto);
+                if (item == null || next == null || item == next)
+                    throw new SiteRefusedException("Something in that strongbox has changed meanwhile. Look at it and try it again.");
+                SiteUses(page);
+                items.Remove(item);
+                items.Insert(items.IndexOf(next) + (after ? 1 : 0), item);
+                page.Rearrange(items);
+                SaveChangedItems(page, 20);   // one with changes of its own is not in the write of the places
+                return true;
+            });
+        }
+
+        /// <summary>World queue: it stays in memory for now, and its window in the game, which would not see what is done here, closes.</summary>
+        private static void SiteUses(VaultPage page)
+        {
+            lock (Sync)
+                KeepLoadedLocked(page, KeepAskedPageSeconds);
+            if (!IsOpenPage(page))
+                return;
+            var viewer = page.ShownTo ?? page.PendingViewer;
+            ClosePage(page, viewer);
+            if (!Gone(viewer))
+                Say(viewer, $"{PageName(page)} closed (its items are being moved on the website).");
+        }
+
         /// <summary>Moves up to SiteMostAtOnce items, a few in each step. What cannot move stays where it is, with the reason. One move at a time for an
         /// account, the plugin's counted.</summary>
         public static async Task<SiteMoved> SiteMove(uint accountId, SitePlace from, SitePlace to, IReadOnlyCollection<uint> items)
@@ -252,16 +291,7 @@ namespace ACE.Server.Managers
                 SiteCheck((CanUseVault(player, out var why) ? WhyNoDirectMove(player) : why) is string no ? $"{player.Name}: {no}" : null);
             }
             foreach (var page in pages)
-            {
-                lock (Sync)
-                    KeepLoadedLocked(page, KeepAskedPageSeconds);
-                if (!IsOpenPage(page))
-                    continue;
-                var viewer = page.ShownTo ?? page.PendingViewer;   // its window in the game would not see what is moved here
-                ClosePage(page, viewer);
-                if (!Gone(viewer))
-                    Say(viewer, $"{PageName(page)} closed (its items are being moved on the website).");
-            }
+                SiteUses(page);
 
             var batch = new List<WorldObject>();
             try

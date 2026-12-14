@@ -22,6 +22,8 @@ namespace ACE.Server.Managers
         public sealed class SortRule
         {
             public string Text = "";
+            /// <summary>The same with one word for each thing ("wands" is "casters"), for the website: its buttons have those words.</summary>
+            public string PlainText = "";
             public readonly HashSet<string> Kinds = new();
             public EquipMask Slots;
             public DamageType Elements;
@@ -49,20 +51,13 @@ namespace ACE.Server.Managers
                 }
             }
 
-            public bool Fits(WorldObject item, string kind)
-            {
-                if ((Kinds.Count > 0 || Slots != 0) && !Kinds.Contains(kind) && ((item.ValidLocations ?? 0) & Slots) == 0)
-                    return false;
-                if (Elements != 0 && (item.W_DamageType & Elements) == 0)
-                    return false;
-                if (Tiers.Count > 0)
-                {
-                    var tier = ZoneControl.ZoneCraftGate.TierOf(item);
-                    if (!Tiers.Any(t => tier >= t.From && tier <= t.To))
-                        return false;
-                }
-                return Names.Count == 0 || Names.Any(n => item.Name != null && item.Name.Contains(n, StringComparison.OrdinalIgnoreCase));
-            }
+            private bool IsWhatItAsks(WireItem item) => Kinds.Contains(item.Kind) || ((EquipMask)item.Slots & Slots) != 0;
+
+            internal bool Fits(WireItem item) =>
+                ((Kinds.Count == 0 && Slots == 0) || IsWhatItAsks(item))
+                && (Elements == 0 || ((DamageType)item.Damage & Elements) != 0)
+                && (Tiers.Count == 0 || Tiers.Any(t => item.Tier >= t.From && item.Tier <= t.To))
+                && (Names.Count == 0 || Names.Any(n => item.Name.Contains(n, StringComparison.OrdinalIgnoreCase)));
         }
 
         private static readonly string[] MeleeKinds = { "Swords", "Axes", "Maces", "Spears", "Daggers", "Staves", "Unarmed", "Two-Handed" };
@@ -126,6 +121,11 @@ namespace ACE.Server.Managers
             ("Damage", new[] { "slash", "pierce", "bludgeon", "cold", "fire", "acid", "lightning", "void" }),
         };
 
+        /// <summary>Any word for what an item is -> the one the plugins and the website have a button for ("wands" -> "casters").</summary>
+        private static readonly Dictionary<string, string> ShownWords = KindWords.Keys.Concat(SlotWords.Keys).Concat(ElementWords.Keys).ToDictionary(w => w,
+            w => WordGroups.SelectMany(g => g.Words).First(s => SlotWords.GetValueOrDefault(s) == SlotWords.GetValueOrDefault(w) && ElementWords.GetValueOrDefault(s) == ElementWords.GetValueOrDefault(w)
+                && (KindWords.GetValueOrDefault(s) ?? Array.Empty<string>()).SequenceEqual(KindWords.GetValueOrDefault(w) ?? Array.Empty<string>())), StringComparer.OrdinalIgnoreCase);
+
         /// <summary>Every word for what an item is, with what it means, for the plugins ([[VSR]]).</summary>
         private static readonly string RuleWordRows = string.Join(";", WordGroups.SelectMany(g => g.Words.Select(w => (Word: w, g.Group)))
             .Concat(KindWords.Keys.Concat(SlotWords.Keys).Concat(ElementWords.Keys).Except(WordGroups.SelectMany(g => g.Words)).Select(w => (Word: w, Group: "")))
@@ -135,7 +135,7 @@ namespace ACE.Server.Managers
         /// <summary>The same words for the website. Here, below WordGroups: static fields are set file by file, and in a file before this one it is still null.</summary>
         private static readonly List<SiteRuleWord> SiteRuleWords = WordGroups.SelectMany(g => g.Words.Select(w => new SiteRuleWord(w, g.Group))).ToList();
 
-        private const int MaxRuleLength = 120;
+        private const int MaxRuleLength = 240;   // every kind of weapon by its own word is 90
         private const int MaxRuleTier = 99;
         private const int FirstTier = 11;   // items below it carry no tier (ZoneCraftGate.TierOf)
         private const string RuleHelp = "Kinds: bows, crossbows, thrown, casters, swords, axes, maces, spears, daggers, staves, unarmed, twohanded, melee, missile, weapons, armor, shields, jewelry, clothing, "
@@ -214,6 +214,7 @@ namespace ACE.Server.Managers
                 return null;
             }
             rule.Text = string.Join(" ", shown);
+            rule.PlainText = string.Join(" ", shown.Select(w => ShownWords.GetValueOrDefault(w, w)).Distinct());
             if (rule.Text.Length > MaxRuleLength)
             {
                 why = $"That rule is too long (at most {MaxRuleLength} letters).";

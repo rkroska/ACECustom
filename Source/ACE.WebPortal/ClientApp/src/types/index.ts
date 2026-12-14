@@ -163,6 +163,19 @@ export interface StorageSortState {
   words: { word: string; group: string }[];
 }
 
+/** What a sort would do. */
+export interface StorageSortPreview {
+  boxes: { id: number; count: number }[];
+  /** Items that go to another strongbox. */
+  moves: number;
+  /** Items no strongbox takes, or has room for. */
+  noPlace: number;
+  /** Rule word -> the stored items it means. */
+  own: Record<string, { count: number; sample?: StorageItem | null }>;
+  /** What is in the strongbox asked for after the sort. */
+  items?: { item: StorageItem; tier: number }[] | null;
+}
+
 export type StorageOrder = 'high' | 'low' | 'kind';
 
 export interface ItemDetailsRow {

@@ -398,67 +398,84 @@ namespace ACE.Server.Managers
 
         private sealed class SortPlan
         {
-            public readonly Dictionary<VaultPage, List<WorldObject>> After = new();
+            public readonly Dictionary<uint, List<WireItem>> Places = new();   // strongbox id -> what is in it then, in order; the ones left alone are not here
+            public readonly Dictionary<VaultPage, List<WorldObject>> After = new();   // the same as objects: the real sort's
             public readonly Dictionary<string, int> NoBox = new();   // kind -> items in a plain chest: no strongbox of their own kind
             public readonly Dictionary<string, int> FullBox = new();   // ... or it was full
             public readonly Dictionary<string, int> NoChest = new();   // ... and there is no plain chest either
             public int Sorted, Misfiled, Kept;
         }
 
+        /// <param name="Packs">things in it that stay where they are (a pack or focus cannot be put in one)</param>
+        private sealed record PlanBox(uint Id, int Number, string Category, SortRule Rule, bool LeftAlone, int Packs);
+
+        /// <param name="label">the name its player gave it</param>
+        private static PlanBox PlanBoxOf(uint id, int number, string category, string label, string ruleText, Dictionary<int, SortRule> newRules, int packs = 0)
+        {
+            var isNew = newRules.TryGetValue(number, out var rule);
+            if (!isNew && !string.IsNullOrEmpty(ruleText))
+                rule = ParseRule(ruleText, out _);
+            // a strongbox the player named stays as it is, unless they also said what goes in it - as does one whose rule this server cannot read
+            var leftAlone = rule == null && ((!isNew && !string.IsNullOrEmpty(ruleText)) || !string.IsNullOrEmpty(label));
+            return new PlanBox(id, number, category, rule, leftAlone, packs);
+        }
+
         /// <summary>Where everything goes (worker thread; reads only - the account's storage is closed, nobody else changes these items).</summary>
         private static SortPlan PlanSort(SortRun run)
         {
-            var plan = new SortPlan();
-            var rules = run.Pages.ToDictionary(p => p, p => run.NewRules.TryGetValue(p.VaultPageNumber, out var changed) ? changed : RuleOf(p));
-            // a strongbox the player named stays as it is, unless they also said what goes in it - as does one whose rule this server cannot read
-            bool LeftAlone(VaultPage p) => rules[p] == null && ((!run.NewRules.ContainsKey(p.VaultPageNumber) && !string.IsNullOrEmpty(p.GetProperty(PropertyString.VaultPageRule)))
-                || (!string.IsNullOrEmpty(p.GetProperty(PropertyString.VaultPageLabel)) && p.GetProperty(PropertyBool.VaultPageAutoLabel) != true));
-            var boxes = run.Pages.Where(p => !LeftAlone(p)).OrderBy(p => p.VaultPageNumber).ToList();
-            plan.Kept = run.Pages.Count - boxes.Count;
-            var order = run.NewOrder ?? OrderOf(run.Pages);
-            var from = new Dictionary<WorldObject, VaultPage>();
-            foreach (var p in boxes)
-            {
-                // (a pack or focus cannot be put in one; should one be there, it stays where it is)
-                plan.After[p] = run.Before[p].Where(i => i.UseBackpackSlot).ToList();
-                foreach (var item in run.Before[p].Where(i => !i.UseBackpackSlot))
-                    from[item] = p;
-            }
-            plan.Sorted = from.Count;
+            var boxes = run.Pages.Select(p => PlanBoxOf(p.Biota.Id, p.VaultPageNumber, CategoryOf(p), p.GetProperty(PropertyBool.VaultPageAutoLabel) == true ? null : p.GetProperty(PropertyString.VaultPageLabel),
+                p.GetProperty(PropertyString.VaultPageRule), run.NewRules, run.Before[p].Count(i => i.UseBackpackSlot))).ToList();
+            var items = run.Before.Values.SelectMany(i => i).Where(i => !i.UseBackpackSlot).ToDictionary(i => i.Guid.Full);
+            var plan = Plan(boxes, run.Before.SelectMany(b => b.Value.Where(i => !i.UseBackpackSlot).Select(i => FromObject(i, b.Key.Biota.Id))), run.NewOrder ?? OrderOf(run.Pages));
+            foreach (var p in run.Pages)
+                if (plan.Places.TryGetValue(p.Biota.Id, out var inIt))
+                    plan.After[p] = run.Before[p].Where(i => i.UseBackpackSlot).Concat(inIt.Select(i => items[i.Guid])).ToList();
+            return plan;
+        }
 
-            bool Put(VaultPage page, WorldObject item)
+        /// <summary>The rules of the sort, for the sort itself and for the website's look at what it would do.</summary>
+        private static SortPlan Plan(List<PlanBox> all, IEnumerable<WireItem> stored, TierOrder order)
+        {
+            var plan = new SortPlan();
+            var boxes = all.Where(b => !b.LeftAlone).OrderBy(b => b.Number).ToList();
+            plan.Kept = all.Count - boxes.Count;
+            foreach (var b in boxes)
+                plan.Places[b.Id] = new List<WireItem>();
+            var items = stored.Where(i => plan.Places.ContainsKey(i.PageId)).ToList();
+            plan.Sorted = items.Count;
+
+            bool Put(PlanBox box, WireItem item)
             {
-                var inIt = plan.After[page];
-                if (inIt.Count >= VaultPage.PageItems)
+                var inIt = plan.Places[box.Id];
+                if (inIt.Count + box.Packs >= VaultPage.PageItems)
                     return false;
                 inIt.Add(item);
                 return true;
             }
 
             // the strongboxes with a rule: the one that asks for the most comes first ("t16 acid bows" before "bows")
-            var ruled = boxes.Where(p => rules[p] != null).OrderByDescending(p => rules[p].Asks).ThenBy(p => p.VaultPageNumber).ToList();
-            var byLook = boxes.Where(p => rules[p] == null).GroupBy(CategoryOf).ToDictionary(g => g.Key, g => g.ToList());
-            var general = byLook.GetValueOrDefault(General) ?? new List<VaultPage>();
-            var kinds = from.Keys.ToDictionary(i => i, Classify);
-            var leftover = new List<WorldObject>();
+            var ruled = boxes.Where(b => b.Rule != null).OrderByDescending(b => b.Rule.Asks).ThenBy(b => b.Number).ToList();
+            var byLook = boxes.Where(b => b.Rule == null).GroupBy(b => b.Category).ToDictionary(g => g.Key, g => g.ToList());
+            var general = byLook.GetValueOrDefault(General) ?? new List<PlanBox>();
+            var leftover = new List<WireItem>();
             // "kind": what it is comes first; "high" / "low": its tier
-            IEnumerable<WorldObject> InOrder(IEnumerable<WorldObject> items, TierOrder by) => by == TierOrder.ByKind
-                ? items.OrderBy(i => kinds[i].Order).ThenBy(i => i, ItemOrder.For(by))
-                : items.OrderBy(i => ZoneControl.ZoneCraftGate.TierOf(i) * (by == TierOrder.HighFirst ? -1 : 1)).ThenBy(i => kinds[i].Order).ThenBy(i => i, ItemOrder.For(by));
-            foreach (var item in InOrder(from.Keys, order))
+            IEnumerable<WireItem> InOrder(IEnumerable<WireItem> some, TierOrder by) => by == TierOrder.ByKind
+                ? some.OrderBy(i => i.KindOrder).ThenBy(i => i, ItemOrder.For(by))
+                : some.OrderBy(i => i.Tier * (by == TierOrder.HighFirst ? -1 : 1)).ThenBy(i => i.KindOrder).ThenBy(i => i, ItemOrder.For(by));
+            foreach (var item in InOrder(items, order))
             {
-                var kind = kinds[item].Name;
-                var asking = ruled.Where(p => rules[p].Fits(item, kind)).ToList();
-                if (asking.Any(p => Put(p, item)))
+                var kind = item.Kind;
+                var asking = ruled.Where(b => b.Rule.Fits(item)).ToList();
+                if (asking.Any(b => Put(b, item)))
                     continue;
-                if (byLook.TryGetValue(kind, out var own) && own.Any(p => Put(p, item)))
+                if (byLook.TryGetValue(kind, out var own) && own.Any(b => Put(b, item)))
                     continue;
                 if (general.Count == 0 && asking.Count == 0 && own == null)
                 {
                     leftover.Add(item);
                     plan.NoChest[kind] = plan.NoChest.GetValueOrDefault(kind) + 1;
                 }
-                else if (!general.Any(p => Put(p, item)))
+                else if (!general.Any(b => Put(b, item)))
                 {
                     leftover.Add(item);
                     plan.Misfiled++;
@@ -470,17 +487,15 @@ namespace ACE.Server.Managers
             }
             // nothing is ever lost: back where it was, else any strongbox with room, else where it was whatever its size (more than 250 items in
             // one come only from before this sort: they fitted there)
+            var byId = boxes.ToDictionary(b => b.Id);
             foreach (var item in leftover)
             {
-                if (!Put(from[item], item) && !boxes.Any(p => Put(p, item)))
-                    plan.After[from[item]].Add(item);
+                if (!Put(byId[item.PageId], item) && !boxes.Any(b => Put(b, item)))
+                    plan.Places[item.PageId].Add(item);
             }
             // each strongbox in its own order
-            foreach (var p in boxes)
-            {
-                var inIt = InOrder(plan.After[p].Where(i => !i.UseBackpackSlot), rules[p]?.Order ?? order).ToList();
-                plan.After[p] = plan.After[p].Where(i => i.UseBackpackSlot).Concat(inIt).ToList();
-            }
+            foreach (var b in boxes)
+                plan.Places[b.Id] = InOrder(plan.Places[b.Id], b.Rule?.Order ?? order).ToList();
             return plan;
         }
 
@@ -647,7 +662,7 @@ namespace ACE.Server.Managers
 
         /// <summary>Inside a kind: weapons by element, armor by slot, then the highest tier first. HighFirst / LowFirst: the tier
         /// before those. Then the name.</summary>
-        private sealed class ItemOrder : IComparer<WorldObject>
+        private sealed class ItemOrder : IComparer<WireItem>
         {
             private static readonly ItemOrder[] All = { new(TierOrder.ByKind), new(TierOrder.HighFirst), new(TierOrder.LowFirst) };
             public static ItemOrder For(TierOrder order) => All[(int)order];
@@ -655,23 +670,23 @@ namespace ACE.Server.Managers
             private readonly TierOrder order;
             private ItemOrder(TierOrder order) { this.order = order; }
 
-            public int Compare(WorldObject a, WorldObject b)
+            public int Compare(WireItem a, WireItem b)
             {
                 int c;
-                var tiers = ZoneControl.ZoneCraftGate.TierOf(b).CompareTo(ZoneControl.ZoneCraftGate.TierOf(a));   // the highest first
+                var tiers = b.Tier.CompareTo(a.Tier);   // the highest first
                 if (order == TierOrder.HighFirst && tiers != 0) return tiers;
                 if (order == TierOrder.LowFirst && tiers != 0) return -tiers;
-                if ((a.ItemType & ItemType.WeaponOrCaster) != 0)
+                if (((ItemType)a.Type & ItemType.WeaponOrCaster) != 0)
                 {
-                    if ((c = ((int)a.W_DamageType).CompareTo((int)b.W_DamageType)) != 0) return c;
+                    if ((c = a.Damage.CompareTo(b.Damage)) != 0) return c;
                 }
-                else if ((a.ItemType & (ItemType.Armor | ItemType.Clothing | ItemType.Jewelry)) != 0)
+                else if (((ItemType)a.Type & (ItemType.Armor | ItemType.Clothing | ItemType.Jewelry)) != 0)
                 {
-                    if ((c = ((uint)(a.ValidLocations ?? 0)).CompareTo((uint)(b.ValidLocations ?? 0))) != 0) return c;
+                    if ((c = a.Slots.CompareTo(b.Slots)) != 0) return c;
                 }
                 if (tiers != 0) return tiers;
                 if ((c = string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase)) != 0) return c;
-                return a.Guid.Full.CompareTo(b.Guid.Full);
+                return a.Guid.CompareTo(b.Guid);
             }
         }
     }

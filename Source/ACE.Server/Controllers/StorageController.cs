@@ -25,10 +25,16 @@ namespace ACE.Server.Web.Controllers
         public sealed record RenameRequest(string Name);
         /// <param name="Boxes">the ids of all strongboxes of one kind, first to last</param>
         public sealed record OrderRequest(List<uint> Boxes);
+        /// <param name="Onto">the item it goes right before, or after</param>
+        public sealed record PlaceRequest(uint Item, uint Onto, bool After);
         /// <param name="From">as the page names a place: "b" + a strongbox's id, "c" + a character's guid (its packs)</param>
         public sealed record MoveRequest(string From, string To, List<uint> Items);
         /// <param name="Rules">strongbox number -> what it takes from now on, empty = no rule any more</param>
         public sealed record SortRequest(string Order, Dictionary<int, string> Rules);
+
+        /// <param name="Show">the strongbox whose items after the sort are wanted, 0 = none</param>
+        /// <param name="Fresh">something changed since the last look</param>
+        public sealed record PreviewRequest(string Order, Dictionary<int, string> Rules, uint Show, bool Fresh);
 
         private const int RequestsPerMinute = 240;   // every click is one; only a script asks for more
         private static readonly ConcurrentDictionary<uint, (DateTime Start, int Count)> requests = new();
@@ -79,6 +85,16 @@ namespace ACE.Server.Web.Controllers
         public Task<IActionResult> Rename(uint id, [FromBody] RenameRequest request) =>
             Change($"the name of strongbox 0x{id:X8}", account => id == 0 || AccountOfBox(id) == account, async account => new { id = await VaultManager.SiteRename(account, id, request?.Name) });
 
+        /// <summary>An item to another place in its strongbox.</summary>
+        [HttpPost("box/{id}/place"), RequestSizeLimit(MostBytes)]
+        public Task<IActionResult> Place(uint id, [FromBody] PlaceRequest request) => request == null
+            ? Task.FromResult<IActionResult>(BadRequest(new { message = "There is nothing to put in order." }))
+            : Change($"the place of item 0x{request.Item:X8} in strongbox 0x{id:X8}", account => AccountOfBox(id) == account, async account =>
+            {
+                await VaultManager.SitePlaceItem(account, id, request.Item, request.Onto, request.After);
+                return new { done = true };
+            });
+
         /// <summary>The place of the strongboxes in the list, as the plugin's drag.</summary>
         [HttpPost("order"), RequestSizeLimit(MostBytes)]
         public Task<IActionResult> Order([FromBody] OrderRequest request) => request?.Boxes is not { Count: > 0 } boxes
@@ -110,6 +126,11 @@ namespace ACE.Server.Web.Controllers
         [HttpPost("sort"), RequestSizeLimit(MostBytes)]
         public Task<IActionResult> Sort([FromBody] SortRequest request) =>
             Change("a sort", _ => true, account => Task.FromResult(VaultManager.SiteAskSort(account, request?.Order, request?.Rules)));
+
+        /// <summary>What a sort with these rules would do; it changes nothing.</summary>
+        [HttpPost("sort/preview"), RequestSizeLimit(MostBytes)]
+        public Task<IActionResult> PreviewSort([FromBody] PreviewRequest request) =>
+            Change("a look at a sort", _ => true, account => VaultManager.SitePreviewSort(account, request?.Order, request?.Rules, request?.Show ?? 0, request?.Fresh == true, HttpContext.RequestAborted));
 
         private static uint? AccountOfBox(uint id) => ServerConfig.vault_enabled.Value ? VaultManager.SiteAccountOf(id) : null;
 
