@@ -67,8 +67,9 @@ namespace ACE.Server.Managers
             internal bool RefreshTimer;
             internal uint NewBoundGuid, NewAccountGuid;
             internal PendingLook Look;   // /storage copy look: the picture the next double-clicked strongbox gets
-            internal uint ToldAbout;     // OnExamine
-            internal double ToldAt;
+            internal double ToldAt;      // OnExamine
+            internal double QuietUntil;
+            internal uint QuietAbout;
             internal uint HeldItem;      // OverStorageWindow
             internal double HeldUntil;
             internal volatile bool Plain;   // see the top of this file
@@ -235,6 +236,7 @@ namespace ACE.Server.Managers
                     messages.Add(new GameMessageDeleteObject(old.Shown));
             slot.Boxes = boxes.ToArray();
             messages.Add(new GameEventViewContents(player.Session, slot.Icon.Guid, boxes.Select(b => b.Shown.Guid).ToList()));
+            slot.QuietUntil = Time.GetUnixTime() + 5;
             player.Session.Network.EnqueueSend(messages.ToArray());
             if (madePlain && WireSubscribed(player))
                 WireAsk(player, (boxes[0].Kind == PageKind.Attuned, boxes[0].Number));   // any one: the list of strongboxes, with these icons, comes with it
@@ -326,21 +328,38 @@ namespace ACE.Server.Managers
 
         /// <summary>The pack an item is asked into. A double-click on loot (a corpse, a chest, the open strongbox, the ground) asks for the
         /// pack on screen in the AC:Unreal client, always at its first place. With the storage slot on screen it goes into the player's own
-        /// packs then, the main pack first.</summary>
-        public static uint LootPack(Player player, uint itemGuid, uint containerGuid, int placement)
+        /// packs then, the main pack first. The same for an item of the open strongbox and a pack of the player's that is full (owner 12-14).</summary>
+        public static uint LootPack(Player player, uint itemGuid, uint containerGuid, ref int placement)
         {
             var slot = player.StorageSlot;
-            if (slot == null || containerGuid != slot.Icon.Guid.Full || placement != 0)
+            if (slot == null)
                 return containerGuid;
-            var item = player.FindObject(itemGuid, Player.SearchLocations.LocationsICanMove, out _, out var owner, out _);
-            if (item == null || owner == player)   // one of the player's own, dragged there: OnDrag tells what to do
-                return containerGuid;
+            WorldObject item;
+            if (containerGuid == slot.Icon.Guid.Full)
+            {
+                if (placement != 0)
+                    return containerGuid;
+                item = player.FindObject(itemGuid, Player.SearchLocations.LocationsICanMove, out _, out var owner, out _);
+                if (item == null || owner == player)   // one of the player's own, dragged there: OnDrag tells what to do
+                    return containerGuid;
+            }
+            else
+            {
+                if (player.OpenStrongbox is not VaultPage page || !page.Inventory.TryGetValue(new ObjectGuid(itemGuid), out item))
+                    return containerGuid;
+                if (!IsFullPack(player, containerGuid))
+                    return containerGuid;
+                placement = 0;   // its place was one in the full pack
+            }
             if (item.UseBackpackSlot ? player.GetFreeContainerSlots() > 0 : player.GetFreeInventorySlots(false) > 0)
                 return player.Guid.Full;
             var side = item.UseBackpackSlot ? null : player.Inventory.Values.OfType<Container>().OrderBy(c => c.PlacementPosition ?? 0).FirstOrDefault(c => c.GetFreeInventorySlots(false) > 0
                 && !(player.IsTrading && player.ItemsInTradeWindow.Contains(c.Guid)));
             return side?.Guid.Full ?? containerGuid;   // no room: OnDrag says so
         }
+
+        private static bool IsFullPack(Player player, uint guid) =>
+            (guid == player.Guid.Full ? player : player.Inventory.GetValueOrDefault(new ObjectGuid(guid)) as Container)?.GetFreeInventorySlots(false) <= 0;
 
         /// <summary>Player.HandleActionPutItemInContainer, before anything is looked up. True = not a move of an item: the slot and its
         /// strongboxes stay where they are, and the slot itself holds nothing.
@@ -356,6 +375,12 @@ namespace ACE.Server.Managers
             {
                 var own = player.FindObject(itemGuid, Player.SearchLocations.MyInventory | Player.SearchLocations.MyEquippedItems, out _, out _, out _) != null;
                 player.SendTransientError(own || placement != 0 ? "Double-click a strongbox, then drag items into its window" : "Your packs are full");
+                return true;
+            }
+            // LootPack found no other pack. Said before the item leaves the strongbox: put back, it would come first in it
+            if (player.OpenStrongbox is VaultPage page && page.Inventory.ContainsKey(new ObjectGuid(itemGuid)) && IsFullPack(player, containerGuid))
+            {
+                player.SendTransientError("Your packs are full");
                 return true;
             }
             var target = slot.Find(containerGuid);
@@ -399,16 +424,24 @@ namespace ACE.Server.Managers
 
         /// <summary>The player examines one of the strongboxes. The retail client closes the text after a second unless that strongbox is open:
         /// the icon is in no pack it knows. (Told that it is in one, the client keeps the text but no longer opens the strongbox, 12-14.) So
-        /// the text goes to chat too.</summary>
+        /// the text goes to chat too. Decal plugins ask as well: about each strongbox the player clicks, and about several once the list was sent
+        /// again (after a sort, one each 0.6 s: owner 12-14, "spam while sorting"). So it comes once in 10 minutes - it is nearly the same for
+        /// every strongbox - and not just after the list.</summary>
         public static void OnExamine(Player player, WorldObject shown)
         {
             var slot = player.StorageSlot;
             if (slot == null || slot.Plain || shown == slot.Icon || player.OpenStrongbox?.Guid.Full == shown.Guid.Full)
                 return;
             var now = Time.GetUnixTime();
-            if (slot.ToldAbout == shown.Guid.Full && now - slot.ToldAt < 300)   // the client asks twice, and ours asks again later by itself
+            if (now < slot.QuietUntil)
+            {
+                if (slot.QuietAbout != shown.Guid.Full)
+                    slot.QuietUntil = Math.Max(slot.QuietUntil, now + 3);   // until it has been through all of them
+                slot.QuietAbout = shown.Guid.Full;
                 return;
-            slot.ToldAbout = shown.Guid.Full;
+            }
+            if (now - slot.ToldAt < 600)
+                return;
             slot.ToldAt = now;
             Say(player, $"{shown.Name}: {shown.LongDesc.Replace("\n\n", "\n")}");
         }
@@ -455,7 +488,8 @@ namespace ACE.Server.Managers
             }
             if (box != null && player.OpenStrongbox is VaultPage parts && parts.Chest != null && parts.Guid.Full == box.Guid && parts.Inventory.Count > PartItems)
             {
-                parts.ShownFrom = parts.ShownFrom + PartItems < parts.Inventory.Count ? parts.ShownFrom + PartItems : 0;
+                var last = parts.Inventory.Count - PartItems;   // the last part is the last 120, not what is left and then the first ones again
+                parts.ShownFrom = parts.ShownFrom >= last ? 0 : Math.Min(parts.ShownFrom + PartItems, last);
                 ShowPart(parts, tell: true);
                 player.SendUseDoneEvent();
                 return;
@@ -624,7 +658,7 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>The loot window of a Plain client ends at 120 squares, in the order it is told of the items (read in v181, 12-14).</summary>
-        private const int PartItems = 120;
+        public const int PartItems = 120;
 
         /// <summary>For a Plain client: what its loot window shows of the open strongbox. All items are named, those from ShownFrom on first.</summary>
         internal static void ShowPart(VaultPage page, bool tell = false)
@@ -633,17 +667,21 @@ namespace ACE.Server.Managers
             if (page.Chest == null || !page.IsOpen || Gone(player))
                 return;
             var items = page.Inventory.Values.OrderBy(i => i.PlacementPosition ?? 0).Select(i => i.Guid).ToList();
-            if (page.ShownFrom >= items.Count)
-                page.ShownFrom = 0;
+            page.ShownFrom = Math.Clamp(page.ShownFrom, 0, Math.Max(0, items.Count - PartItems));
             player.Session.Network.EnqueueSend(new GameEventViewContents(player.Session, page.Guid, items.Skip(page.ShownFrom).Concat(items.Take(page.ShownFrom)).ToList()));
             if (tell)
-                Say(player, $"{page.Name}: items {page.ShownFrom + 1} to {Math.Min(page.ShownFrom + PartItems, items.Count)} of {items.Count}. Double-click the strongbox again for the next ones.");
+                Say(player, $"{page.Name}: items {page.ShownFrom + 1} to {Math.Min(page.ShownFrom + PartItems, items.Count)} of {items.Count}. "
+                    + (page.ShownFrom + PartItems < items.Count ? "Double-click the strongbox again for the next ones." : "That is the end - double-click the strongbox again for the first ones."));
         }
 
         /// <summary>The place in the strongbox for a place in the loot window (ShowPart).</summary>
-        public static int PlaceInBox(Player player, uint containerGuid, int placement) =>
-            player.OpenStrongbox is VaultPage page && page.Guid.Full == containerGuid && page.ShownFrom > 0 && placement >= 0 && page.Inventory.Count > 0
-                ? (page.ShownFrom + placement) % page.Inventory.Count : placement;
+        public static int PlaceInBox(Player player, uint containerGuid, int placement)
+        {
+            if (player.OpenStrongbox is not VaultPage page || page.Guid.Full != containerGuid || page.ShownFrom <= 0 || placement < 0)
+                return placement;
+            var place = page.ShownFrom + placement;
+            return place <= page.Inventory.Count ? place : place % Math.Max(1, page.Inventory.Count);   // items were taken out of the last part: the first ones follow in it
+        }
 
         /// <summary>For a Plain client: the open strongbox as a chest at the player's feet, that nobody can see or click. The client is told to
         /// forget it when the strongbox closes (Retire).</summary>

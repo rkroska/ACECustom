@@ -12,8 +12,8 @@ namespace ACE.Server.Command.Handlers
     /// <summary>
     /// Account Vault, player side (owner 2026-10-28): /storage. Players call it Storage - /vault is the Vaulted Dungeons roster.
     /// Players see Strongboxes (250 items each) and Bound Strongboxes (attuned items, one character's own); in code they are
-    /// pages (VaultPage). They open from the storage slot beside the inventory (VaultManager.Slot), anywhere. The item lines ("[Storage]
-    /// item 0x... box N tier T stack S | Name", "bound box N" for a Bound Strongbox) are one per item so a client plugin can read them.
+    /// pages (VaultPage). They open from the storage slot beside the inventory (VaultManager.Slot), anywhere. The
+    /// plugins read "/storage wire", so all other text here is for people.
     /// </summary>
     public static class StorageCommands
     {
@@ -23,7 +23,7 @@ namespace ACE.Server.Command.Handlers
             + "/storage boxes - how full each strongbox is\n"
             + "/storage list <box> - every item in a strongbox (<box> = its number, b<n> for a Bound one, or its name / the start of it)\n"
             + "/storage find <text> - every stored item whose name has the text\n"
-            + "/storage get <item id or name> - take one item back; a name that fits several lists them\n"
+            + "/storage get <name> - take one item back (of several with that name the highest tier, then the lowest strongbox number); part of a name that fits different items lists them\n"
             + "/storage put <item id> - store one item you carry in the strongbox you have open\n"
             + "/storage rename <box> \"new name\" - rename a strongbox; /storage rename <box> clears its name\n"
             + "/storage move <box> <place> - move a strongbox in the list (1 = first); Bound ones stay among themselves\n"
@@ -185,9 +185,9 @@ namespace ACE.Server.Command.Handlers
                                 return;
                             }
                             var rows = items.Where(i => i.Page.Number == page && i.Page.Attuned == attuned).OrderBy(i => i.Name).ToList();
-                            foreach (var r in rows)
-                                player.SendMessage(VaultManager.Line(r));
-                            player.SendMessage($"[Storage] end of {(attuned ? "Bound Strongbox" : "Strongbox")} {page}: {rows.Count} item(s)");
+                            foreach (var line in VaultManager.Lines(rows, withBox: false))
+                                player.SendMessage(line);
+                            VaultManager.Say(player, $"{(attuned ? "Bound Strongbox" : "Strongbox")} {page} has {rows.Count} item{(rows.Count == 1 ? "" : "s")}.");
                         });
                     });
                     return;
@@ -203,9 +203,11 @@ namespace ACE.Server.Command.Handlers
                     {
                         var rows = items.Where(i => i.Name.Contains(arg.Trim(), StringComparison.OrdinalIgnoreCase))
                             .OrderBy(i => i.Page.Attuned).ThenBy(i => i.Page.Number).ThenBy(i => i.Name).ToList();
-                        foreach (var r in rows.Take(200))
-                            player.SendMessage(VaultManager.Line(r));
-                        player.SendMessage($"[Storage] end of find '{arg.Trim()}': {rows.Count} item(s){(rows.Count > 200 ? " (first 200 shown)" : "")}");
+                        var lines = VaultManager.Lines(rows).Take(201).ToList();
+                        foreach (var line in lines.Take(200))
+                            player.SendMessage(line);
+                        VaultManager.Say(player, rows.Count == 0 ? $"Nothing in your storage has '{arg.Trim()}' in its name."
+                            : $"{rows.Count} item{(rows.Count == 1 ? " has" : "s have")} '{arg.Trim()}' in the name.{(lines.Count > 200 ? " Only the first 200 lines are shown." : "")}");
                     });
                     return;
 
@@ -228,10 +230,10 @@ namespace ACE.Server.Command.Handlers
                     var text = arg.Trim();
                     if (text.Length == 0)
                     {
-                        VaultManager.Say(player, "Usage: /storage get <item id or name>");
+                        VaultManager.Say(player, "Usage: /storage get <name>");
                         return;
                     }
-                    // an id is 0x... or exactly 8 hex digits; anything else is (part of) a name
+                    // an id (from a plugin) is 0x... or exactly 8 hex digits; anything else is (part of) a name
                     var hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? text.Substring(2) : text;
                     var isId = (hex.Length == 8 || text.Length != hex.Length) && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out _);
                     var guid = isId ? uint.Parse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture) : 0u;
@@ -245,14 +247,16 @@ namespace ACE.Server.Command.Handlers
                             // a whole-name match wins over a part-name match
                             var exact = items.Where(i => i.Name.Equals(text, StringComparison.OrdinalIgnoreCase)).ToList();
                             var part = exact.Count > 0 ? exact : items.Where(i => i.Name.Contains(text, StringComparison.OrdinalIgnoreCase)).ToList();
-                            if (part.Count > 1)
+                            var names = part.Select(i => i.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+                            if (names > 1)
                             {
-                                foreach (var r in part.OrderBy(i => i.Page.Attuned).ThenBy(i => i.Page.Number).Take(15))
-                                    player.SendMessage(VaultManager.Line(r));
-                                VaultManager.Say(player, $"{part.Count} items fit '{text}'{(part.Count > 15 ? " (first 15 shown)" : "")} - /storage get <id> takes one.");
+                                var lines = VaultManager.Lines(part.OrderBy(i => i.Page.Attuned).ThenBy(i => i.Page.Number).ThenBy(i => i.Name)).Take(16).ToList();
+                                foreach (var line in lines.Take(15))
+                                    player.SendMessage(line);
+                                VaultManager.Say(player, $"{names} different items fit '{text}'{(lines.Count > 15 ? " (only the first 15 lines are shown)" : "")} - type more of the name.");
                                 return;
                             }
-                            row = part.FirstOrDefault();
+                            row = part.OrderByDescending(i => i.Tier).ThenBy(i => i.Page.Attuned).ThenBy(i => i.Page.Number).FirstOrDefault();
                         }
                         if (row == null)
                         {

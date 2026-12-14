@@ -147,6 +147,8 @@ namespace ACE.Server.WorldObjects
                 return;
             base.OnAddItem(addedItem);
             VaultManager.LogMove(this, addedItem, true);
+            if (ShownFrom > 0 && addedItem.PlacementPosition >= ShownFrom + VaultManager.PartItems)   // put behind the last one shown: it is to be seen
+                ShownFrom = addedItem.PlacementPosition.Value - VaultManager.PartItems + 1;
 
             // An item that arrives with changes nobody writes: a stack SPLIT into the strongbox (the split saves only the stack it took
             // from; the new one waited for the box to close, and a crash before that lost it - review 12-11). Saved on the world queue

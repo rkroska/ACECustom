@@ -1045,7 +1045,6 @@ namespace ACE.Server.WorldObjects
             }
 
             // Account Vault: the storage slot and the strongboxes it lists are no items and no packs of the player's
-            containerGuid = VaultManager.LootPack(this, itemGuid, containerGuid, placement);
             if (VaultManager.OnDrag(this, itemGuid, containerGuid, placement))
             {
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, itemGuid));
@@ -1237,6 +1236,8 @@ namespace ACE.Server.WorldObjects
         {
             //Console.WriteLine($"{Name}.HandleActionPutItemInContainer({itemGuid:X8}, {containerGuid:X8}, {placement})");
             
+            if (!IsBusy)   // else it waits as it was asked (NextPickup), and the pack is picked then
+                containerGuid = VaultManager.LootPack(this, itemGuid, containerGuid, ref placement);   // Account Vault
 
             if (!HandleActionPutItemInContainer_Verify(itemGuid, containerGuid, placement,
                 out Container itemRootOwner, out WorldObject item, out Container containerRootOwner, out Container container, out bool itemWasEquipped))
@@ -2828,7 +2829,7 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
-            containerId = VaultManager.LootPack(this, stackId, containerId, placementPosition);   // Account Vault
+            containerId = VaultManager.LootPack(this, stackId, containerId, ref placementPosition);   // Account Vault
             placementPosition = VaultManager.PlaceInBox(this, containerId, placementPosition);
             var stack = FindObject(new ObjectGuid(stackId), SearchLocations.LocationsICanMove, out var stackFoundInContainer, out var stackRootOwner, out _);
             var container = FindObject(new ObjectGuid(containerId), SearchLocations.MyInventory | SearchLocations.Landblock | SearchLocations.LastUsedContainer, out _, out var containerRootOwner, out _) as Container;

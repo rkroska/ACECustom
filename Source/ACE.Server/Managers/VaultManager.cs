@@ -676,7 +676,13 @@ namespace ACE.Server.Managers
             });
         }
 
-        public static string Line(ItemRow r) =>
-            $"[Storage] item 0x{r.Guid:X8} {(r.Page.Attuned ? "bound " : "")}box {r.Page.Number} tier {r.Tier} stack {r.Stack} | {r.Name}";
+        /// <summary>Items in words (/storage find, list, get): one line for all of a name and tier in one strongbox.</summary>
+        public static IEnumerable<string> Lines(IEnumerable<ItemRow> rows, bool withBox = true) =>
+            rows.GroupBy(r => (r.Page.Id, r.Name, r.Tier)).Select(g =>
+            {
+                var r = g.First();
+                var n = g.Sum(i => (long)i.Stack);
+                return $"[Storage] {(withBox ? PageName(r.Page.Attuned, r.Page.Number, LabelOf(r.Page)) + ": " : "")}{r.Name}{(r.Tier > 0 ? $", tier {r.Tier}" : "")}{(n > 1 ? $" ({n})" : "")}";
+            });
     }
 }
