@@ -171,7 +171,7 @@ export interface StorageSortPreview {
   /** Items no strongbox takes, or has room for. */
   noPlace: number;
   /** Rule word -> the stored items it means. */
-  own: Record<string, { count: number; sample?: StorageItem | null }>;
+  own: Record<string, { count: number }>;
   /** What is in the strongbox asked for after the sort. */
   items?: { item: StorageItem; tier: number }[] | null;
 }

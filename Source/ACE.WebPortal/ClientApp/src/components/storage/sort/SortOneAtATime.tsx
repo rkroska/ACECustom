@@ -2,10 +2,16 @@ import { ReactNode } from 'react'
 import { Activity } from 'lucide-react'
 import { StorageBox, StorageSortPreview } from '../../../types'
 import { getIconUrl } from '../../../utils/icon'
-import { panel, panelHead, panelTitle, ruleText, SortLayoutProps, withoutRule } from './sortLayout'
+import { panel, panelHead, panelTitle, ruleText, RuleWord, withoutRule } from './sortLayout'
 import { AfterCount, DamagePicks, KindPicks, NamePicks, OrderPicks, TierPicks } from './SortParts'
 
-interface Props extends SortLayoutProps {
+interface Props {
+  boxes: StorageBox[]
+  words: RuleWord[]
+  ruleOf: (b: StorageBox) => string
+  /** The new rule of the selected strongbox. */
+  onChange: (rule: string) => void
+  preview: StorageSortPreview | null
   selected: StorageBox
   onSelect: (number: number) => void
   /** What is in it after the sort, null = on its way. */
@@ -14,10 +20,9 @@ interface Props extends SortLayoutProps {
   failed: boolean
 }
 
-/** Layout 1: a strongbox on the left, a few questions about it, and what will be in it. */
-export default function SortOneAtATime({ boxes, words, ruleOf, setRules, preview, selected, onSelect, items, failed }: Props) {
+/** A strongbox on the left, a few questions about it, and what will be in it. */
+export default function SortOneAtATime({ boxes, words, ruleOf, onChange, preview, selected, onSelect, items, failed }: Props) {
   const rule = ruleOf(selected)
-  const change = (next: string) => setRules({ [selected.number]: next })
   const nameOf = new Map(boxes.map(b => [b.id, b.name]))
   const question = (title: string, hint: string, picks: ReactNode) => (
     <section className="mb-5">
@@ -49,14 +54,14 @@ export default function SortOneAtATime({ boxes, words, ruleOf, setRules, preview
       <div className={panel}>
         <div className={panelHead}>
           <h2 className={panelTitle}>What goes in {selected.name}?</h2>
-          {rule && <button type="button" onClick={() => change('')} className="px-3 py-1 rounded-lg border border-neutral-700 text-[13px] text-neutral-300 hover:text-white">Clear</button>}
+          {rule && <button type="button" onClick={() => onChange('')} className="px-3 py-1 rounded-lg border border-neutral-700 text-[13px] text-neutral-300 hover:text-white">Clear</button>}
         </div>
         <div className="flex-1 overflow-y-auto custom-scrollbar p-4">
-          {question('What is it?', 'none picked = anything. The number is how many are in your strongboxes', <KindPicks rule={rule} onChange={change} words={words} preview={preview} />)}
-          {question('Which tier?', 'none picked = every tier', <TierPicks rule={rule} onChange={change} />)}
-          {question('Which damage?', 'weapons only, none picked = all', <DamagePicks rule={rule} onChange={change} words={words} />)}
-          {question('Part of the name', 'not needed', <NamePicks key={selected.number} rule={rule} onChange={change} />)}
-          {question('Order inside', '', <OrderPicks rule={rule} onChange={change} />)}
+          {question('What is it?', 'none picked = anything. The number is how many are in your strongboxes', <KindPicks rule={rule} onChange={onChange} words={words} preview={preview} />)}
+          {question('Which tier?', 'none picked = every tier', <TierPicks rule={rule} onChange={onChange} />)}
+          {question('Which damage?', 'weapons only, none picked = all', <DamagePicks rule={rule} onChange={onChange} words={words} />)}
+          {question('Part of the name', 'not needed', <NamePicks key={selected.number} rule={rule} onChange={onChange} />)}
+          {question('Order inside', '', <OrderPicks rule={rule} onChange={onChange} />)}
         </div>
       </div>
 

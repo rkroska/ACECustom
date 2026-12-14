@@ -8,7 +8,6 @@ const SHOWN: Record<string, string> = {
 }
 
 const TIER = /^t(\d+)(\+|-t?(\d+))?$/
-const NO_TIER = ['salvage', 'gems', 'consumables', 'components', 'keys']   // the server takes no tier for these alone
 const MISSILE = ['bows', 'crossbows', 'thrown']
 const MELEE = ['swords', 'axes', 'maces', 'spears', 'daggers', 'staves', 'unarmed', 'twohanded']
 /** The words that stand for several others. */
@@ -49,27 +48,8 @@ export function toggleWord(text: string, word: string): string {
 export const withoutLoneOrder = (text: string) => ruleWords(text).every(w => ORDER_WORDS.includes(w)) ? '' : text
 
 /** Adds a word for what an item is. The words it stands for, and those that stand for it, give way: "All weapons" or "Bows", not both. */
-export const addKind = (text: string, word: string) => ruleText([...ruleWords(text).filter(w => w !== word && !means(w, word) && !means(word, w)), word])
+const addKind = (text: string, word: string) => ruleText([...ruleWords(text).filter(w => w !== word && !means(w, word) && !means(word, w)), word])
 export const toggleKind = (text: string, word: string) => ruleWords(text).includes(word) ? toggleWord(text, word) : addKind(text, word)
-
-/** The rule takes this kind of item, by its own word or by one that stands for it. */
-export const takesKind = (text: string, word: string) => ruleWords(text).some(w => w === word || means(w, word))
-
-/**
- * The rule without one kind of item (or without all a word stands for): "All armor" without helms is every other piece by its own word.
- * With no kind left there is no rule: what is left of "t15 bows" would take everything of that tier. A tier or a damage type that no kind
- * left can have goes too.
- */
-export function withoutKind(text: string, word: string, kinds: string[]): string {
-  const words = ruleWords(text)
-  if (!words.some(w => w === word || means(w, word) || means(word, w))) return text
-  const left = words.flatMap(w => means(w, word) ? MEANS[w].filter(m => !isAllWord(m)) : [w]).filter(w => w !== word && !means(word, w))
-  const still = left.filter(w => kinds.includes(w))
-  if (still.length === 0) return ''
-  const isWeapon = (w: string) => w === 'weapons' || means('weapons', w)
-  const isDamage = (w: string) => !kinds.includes(w) && !TIER.test(w) && !ORDER_WORDS.includes(w) && !w.startsWith('name:')
-  return ruleText([...new Set(left)].filter(w => TIER.test(w) ? still.some(k => !NO_TIER.includes(k)) : !isDamage(w) || still.some(isWeapon)))
-}
 
 /** The tiers a rule names. andHigher = the last of them, and every tier above it. */
 export function tiersOf(text: string): { tiers: number[]; andHigher: boolean } {

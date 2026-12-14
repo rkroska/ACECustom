@@ -3,27 +3,12 @@ import { Activity } from 'lucide-react'
 import { api } from '../../services/api'
 import { StorageBox, StorageOrder, StorageSortState } from '../../types'
 import { sameRule, withoutLoneOrder } from '../../utils/sortRule'
-import SortByKind from './sort/SortByKind'
-import SortDragAndDrop from './sort/SortDragAndDrop'
 import SortOneAtATime from './sort/SortOneAtATime'
-import SortTable from './sort/SortTable'
 import { ORDERS } from './sort/sortLayout'
 import { useSortPreview } from './sort/useSortPreview'
 
 const ASK_EVERY = 2500
 const card = 'bg-neutral-950/50 border border-neutral-800 rounded-xl flex flex-col'
-
-// four ways to pick the same rules: the owner tries them and keeps one
-const LAYOUTS = [['one', 'One at a time'], ['table', 'Table'], ['drag', 'Drag and drop'], ['kind', 'Where does it go?']] as const
-type Layout = typeof LAYOUTS[number][0]
-const LAYOUT_KEY = 'storage-sort-layout'
-function savedLayout(): Layout {
-  try {
-    return LAYOUTS.find(([key]) => key === localStorage.getItem(LAYOUT_KEY))?.[0] ?? 'one'
-  } catch {
-    return 'one'   // no storage in this browser: it starts with the first one each time
-  }
-}
 
 interface StorageSortProps {
   /** The account strongboxes: a sort leaves the personal ones alone. */
@@ -52,7 +37,6 @@ export default function StorageSort({ boxes, drafts, setDrafts, newOrder, setNew
   const [readyAt, setReadyAt] = useState(0)   // when the next sort is allowed
   const [now, setNow] = useState(0)
   const [selected, setSelected] = useState<number | null>(null)
-  const [layout, setLayout] = useState(savedLayout)
   const [error, setError] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
   const [result, setResult] = useState<string[] | null>(null)   // what the sort that just ended said, until the next change
@@ -104,20 +88,13 @@ export default function StorageSort({ boxes, drafts, setDrafts, newOrder, setNew
     setError(null)
     setResult(null)
   }
-  const setRules = (rules: Record<number, string>) => {
+  const setRule = (b: StorageBox, rule: string) => {
     changes()
-    const saved = new Map(boxes.map(b => [b.number, b.rule ?? '']))
-    setDrafts(d => Object.fromEntries(Object.entries({ ...d, ...rules }).map(([number, rule]) => [number, withoutLoneOrder(rule)] as const)
-      .filter(([number, rule]) => !sameRule(rule, saved.get(Number(number)) ?? ''))))
+    const next = withoutLoneOrder(rule)
+    setDrafts(d => sameRule(next, b.rule ?? '') ? Object.fromEntries(Object.entries(d).filter(([number]) => Number(number) !== b.number)) : { ...d, [b.number]: next })
   }
   const changedRules = Object.fromEntries(changed.map(b => [b.number, ruleOf(b)]))
-  const look = useSortPreview(newOrder, changedRules, layout === 'one' ? shown?.id ?? 0 : 0, version, running || !state?.enabled || !shown)
-  const pickLayout = (next: Layout) => {
-    setLayout(next)
-    try {
-      localStorage.setItem(LAYOUT_KEY, next)
-    } catch { /* it is only not remembered */ }
-  }
+  const look = useSortPreview(newOrder, changedRules, shown?.id ?? 0, version, running || !state?.enabled || !shown)
 
   const sort = async () => {
     setAsking(true)
@@ -158,16 +135,10 @@ export default function StorageSort({ boxes, drafts, setDrafts, newOrder, setNew
       {left.length > 0 && <span className="text-amber-400"> {left.map(b => b.name).join(', ')}: with a name and no rule, what is in there stays.</span>}
     </p>
   )
-  const props = { boxes, words: state.words, ruleOf, setRules, preview: look.preview }
 
   return (
     <div className="lg:flex-1 lg:min-h-0 flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 shrink-0">
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Layout">
-          {LAYOUTS.map(([key, label], n) => (
-            <button key={key} type="button" aria-pressed={layout === key} onClick={() => pickLayout(key)} className={`px-3 py-1.5 rounded-lg border text-[13px] font-semibold ${layout === key ? 'bg-blue-600 border-blue-600 text-white' : 'border-neutral-700 text-neutral-300 hover:text-white'}`}>{n + 1}. {label}</button>
-          ))}
-        </div>
         <label className="flex items-center gap-2 text-[13px] text-neutral-300">
           Order in the strongboxes
           <select value={order} onChange={e => { changes(); setNewOrder(e.target.value === state.order ? null : e.target.value as StorageOrder) }} className="bg-neutral-900 border border-neutral-700 rounded-lg px-2.5 py-1.5 text-[13px] text-white focus:outline-none focus:border-blue-400">
@@ -178,10 +149,7 @@ export default function StorageSort({ boxes, drafts, setDrafts, newOrder, setNew
       </div>
 
       <div className="lg:flex-1 lg:min-h-0">
-        {layout === 'one' && <SortOneAtATime {...props} selected={shown} onSelect={setSelected} items={look.items} failed={!!look.error} />}
-        {layout === 'table' && <SortTable {...props} />}
-        {layout === 'drag' && <SortDragAndDrop {...props} />}
-        {layout === 'kind' && <SortByKind {...props} />}
+        <SortOneAtATime boxes={boxes} words={state.words} ruleOf={ruleOf} onChange={rule => setRule(shown, rule)} preview={look.preview} selected={shown} onSelect={setSelected} items={look.items} failed={!!look.error} />
       </div>
 
       <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 px-4 py-2.5 rounded-xl border border-neutral-700 bg-neutral-900 shrink-0">
