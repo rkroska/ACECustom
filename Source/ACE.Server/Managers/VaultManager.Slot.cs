@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -35,6 +36,10 @@ namespace ACE.Server.Managers
     ///
     /// What the retail client needs for that (measured 12-12): a strongbox it lists has no container (else it counts as carried), and a
     /// use radius larger than any distance (the client closes a loot window whose object is out of reach, and it has no place at all).
+    ///
+    /// Thwargle's AC:Unreal client (read in v180, 12-13) lists no container inside a pack, and opens a loot window only for one that stands
+    /// in the world. Its Lua storage plugin says so ("hello plain"), and from then on (StorageSlot.Plain) that client is told of plain
+    /// items as the strongbox icons, with guids of their own, and of an opened strongbox as an unseen chest at the player's feet.
     /// </summary>
     public static partial class VaultManager
     {
@@ -44,11 +49,11 @@ namespace ACE.Server.Managers
         /// its first open.</summary>
         internal sealed class SlotBox
         {
-            public Container Shown;    // only the client knows it; it wears the strongbox's guid
+            public Container Shown;    // only the client knows it; it wears the strongbox's guid (not for a Plain client)
+            public uint Guid;          // the strongbox's
             public PageKind Kind;
             public int Number;
             public bool IsNew;
-            public uint Guid => Shown.Guid.Full;
         }
 
         /// <summary>What a player's client was told about its storage slot (Player.StorageSlot).</summary>
@@ -64,10 +69,16 @@ namespace ACE.Server.Managers
             internal PendingLook Look;   // /storage copy look: the picture the next double-clicked strongbox gets
             internal uint HeldItem;      // OverStorageWindow
             internal double HeldUntil;
+            internal volatile bool Plain;   // see the top of this file
+            private readonly ConcurrentDictionary<uint, uint> plainIcons = new();
 
             internal StorageSlot(Container icon) { Icon = icon; }
 
-            internal SlotBox Find(uint guid) => Boxes.FirstOrDefault(b => b.Guid == guid);
+            /// <summary>By the strongbox's guid or its icon's.</summary>
+            internal SlotBox Find(uint guid) => Boxes.FirstOrDefault(b => b.Guid == guid || b.Shown.Guid.Full == guid);
+
+            /// <summary>The guid the client knows a strongbox's icon by.</summary>
+            internal uint IconOf(uint guid) => Plain ? plainIcons.GetOrAdd(guid, _ => GuidManager.NewDynamicGuid().Full) : guid;
         }
 
         /// <summary>Asked once, before the client is told about the character: does this login get the slot?</summary>
@@ -91,7 +102,7 @@ namespace ACE.Server.Managers
             icon.ContainerId = player.Guid.Full;
             icon.PlacementPosition = PlaceAfterPacks(player);
             icon.ItemCapacity = SlotSize;
-            player.StorageSlot = new StorageSlot(icon);
+            player.StorageSlot = new StorageSlot(icon) { Plain = player.PlainStorageSlot };
             player.Session.Network.EnqueueSend(
                 new GameMessageCreateObject(icon),
                 new GameEventItemServerSaysContainId(player.Session, icon, player),
@@ -188,6 +199,7 @@ namespace ACE.Server.Managers
                 return;
             var messages = new List<OutboundGameMessage>();
             var boxes = new List<SlotBox>();
+            var madePlain = false;
             foreach (var kind in new[] { PageKind.Attuned, PageKind.Account })
             {
                 var mine = pages.Where(p => p.Attuned == (kind == PageKind.Attuned)).OrderBy(ListOrder).ThenBy(p => p.Number).ToList();
@@ -217,19 +229,22 @@ namespace ACE.Server.Managers
                 }
             }
             foreach (var old in slot.Boxes)
-                if (boxes.All(b => b.Guid != old.Guid))
+                if (boxes.All(b => b.Shown.Guid.Full != old.Shown.Guid.Full))
                     messages.Add(new GameMessageDeleteObject(old.Shown));
             slot.Boxes = boxes.ToArray();
             messages.Add(new GameEventViewContents(player.Session, slot.Icon.Guid, boxes.Select(b => b.Shown.Guid).ToList()));
             player.Session.Network.EnqueueSend(messages.ToArray());
+            if (madePlain && WireSubscribed(player))
+                WireAsk(player, (boxes[0].Kind == PageKind.Attuned, boxes[0].Number));   // any one: the list of strongboxes, with these icons, comes with it
 
             SlotBox Box(uint guid, PageKind kind, int number, bool isNew, string called, string rule, string name, BoxLook look)
             {
-                var shown = slot.Find(guid)?.Shown;
+                var iconGuid = slot.IconOf(guid);
+                var shown = slot.Boxes.FirstOrDefault(b => b.Shown.Guid.Full == iconGuid)?.Shown;
                 var known = shown != null;
                 if (!known)
                 {
-                    shown = new Container(DatabaseManager.World.GetCachedWeenie(VaultPageWcid), new ObjectGuid(guid))
+                    shown = new Container(DatabaseManager.World.GetCachedWeenie(VaultPageWcid), new ObjectGuid(iconGuid))
                     {
                         // 255 = "no limit" to the retail client: it reads the size as a signed byte, -1 = none, and 128-254 as negative = "completely
                         // full" whatever is inside (12-13, 250 refused every drag). The server keeps the real limit (VaultPage.PageItems)
@@ -238,6 +253,13 @@ namespace ACE.Server.Managers
                         UseRadius = 1000000f,   // it has no place: the client must never find it too far away
                         EncumbranceVal = 0
                     };
+                    if (iconGuid != guid)
+                    {
+                        madePlain = true;
+                        shown.ItemCapacity = 0;
+                        shown.ItemType = ItemType.Misc;
+                        shown.Biota.WeenieType = WeenieType.Generic;   // else it is flagged openable (UpdateObjectDescriptionFlags)
+                    }
                 }
                 // read when the player examines it, so a new name is in it at once
                 shown.LongDesc = "Double-click to open it. Drag items into or out of its window.\n\n"
@@ -254,7 +276,7 @@ namespace ACE.Server.Managers
                     look.PutOn(shown);
                     messages.Add(known ? new GameMessageUpdateObject(shown) : new GameMessageCreateObject(shown));
                 }
-                return new SlotBox { Shown = shown, Kind = kind, Number = number, IsNew = isNew };
+                return new SlotBox { Shown = shown, Guid = guid, Kind = kind, Number = number, IsNew = isNew };
             }
         }
 
@@ -318,7 +340,7 @@ namespace ACE.Server.Managers
             var target = slot.Find(containerGuid);
             if (target != null && player.OpenStrongbox?.Guid.Full != containerGuid)
             {
-                player.SendTransientError($"Double-click {target.Shown.Name} to open it first");
+                player.SendTransientError($"Double-click {target.Shown.Name}, then drag items into its window");
                 return true;
             }
             return false;
@@ -380,9 +402,9 @@ namespace ACE.Server.Managers
         {
             if (Gone(player))
                 return;
-            // the loot window's close button sends the same Use again
-            var shown = player.OpenStrongbox;
-            if (shown != null && shown.Guid.Full == guid)
+            // the loot window's close button sends the same Use again. Not so a Plain client, whose icons have other guids: its double-click
+            // opens the strongbox again (OpenBox closes it first)
+            if (player.OpenStrongbox is VaultPage shown && shown.Guid.Full == guid)
             {
                 ClosePage(shown, player);
                 player.SendUseDoneEvent();
@@ -405,7 +427,7 @@ namespace ACE.Server.Managers
             var now = Time.GetUnixTime();
             lock (Sync)
             {
-                if (OpenByAccount.TryGetValue(accountId, out var open) && open.PendingViewer == player && open.Guid.Full == guid)
+                if (OpenByAccount.TryGetValue(accountId, out var open) && open.PendingViewer == player && open.Guid.Full == box.Guid)
                     why = "";   // already on its way: that open answers
                 else if (LastOpenByAccount.TryGetValue(accountId, out var last) && now - last < 0.25)
                     why = "One strongbox at a time - a moment.";
@@ -528,25 +550,63 @@ namespace ACE.Server.Managers
             player.OpenStrongbox = page;
 
             var messages = new List<OutboundGameMessage>();
+            var plain = player.StorageSlot?.Plain == true;
+            var opened = ++page.Opened;
+            if (plain)
+                messages.Add(new GameMessageCreateObject(page.Chest = InTheWorld(page, player)));
             foreach (var item in page.Inventory.Values)
                 messages.Add(new GameMessageCreateObject(item));
-            messages.Add(new GameEventViewContents(player.Session, page));
+            if (!plain)
+                messages.Add(new GameEventViewContents(player.Session, page));
             messages.Add(new GameEventUseDone(player.Session));
             player.Session.Network.EnqueueSend(messages.ToArray());
+            if (plain)
+            {
+                // Its window opens only if the chest is there first, and what is sent together leaves UIQueue (the contents) before
+                // SmartboxQueue (the chest)
+                var chain = new ActionChain();
+                chain.AddDelaySeconds(0.15);
+                chain.AddAction(WorldManager.ActionQueue, ActionType.Vault_Page, () =>
+                {
+                    if (page.Opened == opened && page.ShownTo == player && page.IsOpen && !Gone(player))
+                        player.Session.Network.EnqueueSend(new GameEventViewContents(player.Session, page));
+                });
+                chain.EnqueueChain();
+            }
 
             log.Info($"[VAULT] {player.Name} opened {(page.IsAttunedPage ? "attuned" : $"account {page.VaultAccount}")} page {page.VaultPageNumber} (0x{page.Biota.Id:X8}), {page.Inventory.Count} item(s)");
-            WatchBox(page, player);
+            WatchBox(page, player, opened, player.LastTeleportTime);
+        }
+
+        /// <summary>For a Plain client: the open strongbox as a chest at the player's feet, that nobody can see or click. The client is told to
+        /// forget it when the strongbox closes (Retire).</summary>
+        private static Container InTheWorld(VaultPage page, Player player)
+        {
+            var chest = new Container(DatabaseManager.World.GetCachedWeenie(VaultPageWcid), page.Guid)
+            {
+                Name = page.Name,
+                Location = new Position(player.Location),
+                ItemCapacity = 255,
+                ContainerCapacity = 0,
+                UseRadius = 1000000f,   // the player walks away from it: never too far
+                Stuck = true,
+                UiHidden = true,
+                RadarBehavior = RadarBehavior.ShowNever
+            };
+            chest.SetProperty(PropertyInt.PhysicsState, (int)(PhysicsState.Ethereal | PhysicsState.IgnoreCollisions | PhysicsState.NoDraw | PhysicsState.Hidden));
+            LookOf(page).PutOn(chest);
+            return chest;
         }
 
         /// <summary>An open strongbox stays open until its player closes it or opens another - through a portal too, but not into combat, a
         /// player fight or death, and not past a logout.</summary>
-        private static void WatchBox(VaultPage page, Player player)
+        private static void WatchBox(VaultPage page, Player player, int opened, DateTime lastTeleport)
         {
             var chain = new ActionChain();
             chain.AddDelaySeconds(1);
             chain.AddAction(WorldManager.ActionQueue, ActionType.Vault_Page, () =>
             {
-                if (page.ShownTo != player || !page.IsOpen)
+                if (page.Opened != opened || page.ShownTo != player || !page.IsOpen)
                     return;
                 if (Gone(player))
                 {
@@ -562,9 +622,17 @@ namespace ACE.Server.Managers
                     why = "you are in a fight with another player";
                 else if (player.CombatMode != CombatMode.NonCombat)
                     why = "you went into combat mode";
+                else if (page.Chest != null && (player.Teleporting || player.LastTeleportTime != lastTeleport))
+                    why = "you went through a portal";   // that client closes its window by itself, and tells nobody
                 if (why == null)
                 {
-                    WatchBox(page, player);
+                    if (page.Chest != null && page.Chest.Location.Cell != player.Location.Cell)
+                    {
+                        // it stays with the player: that client forgets what is out of sight for 25 s, and closes the window with it
+                        page.Chest.Location = new Position(player.Location);
+                        player.Session.Network.EnqueueSend(new GameMessageUpdatePosition(page.Chest));
+                    }
+                    WatchBox(page, player, opened, lastTeleport);
                     return;
                 }
                 ClosePage(page, player);

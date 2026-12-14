@@ -12,6 +12,7 @@ using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Server.Entity.Actions;
+using ACE.Server.Network.GameMessages.Messages;
 using ACE.Server.Network;
 using ACE.Server.WorldObjects;
 
@@ -26,7 +27,8 @@ namespace ACE.Server.Managers
     ///
     ///   [[VSS]]v=1|near=0/1|anywhere=0/1|range=10|max=50|items=250|total=N|sorting=0/1|open=a~3|coin=1|mmd=1|admin=0/1|cansort=0/1|wait=N|hold=1
     ///   (wait = seconds until the account may sort again)
-    ///   [[VSB]]boxes=kind~number~label~style~order~count~category~icon~rule;...|gen=N|sort=kind/high/low   (kind a = strongbox, b = Bound;
+    ///   [[VSB]]boxes=kind~number~label~style~order~count~category~icon~rule~guid;...|gen=N|sort=kind/high/low   (kind a = strongbox, b = Bound;
+    ///   guid = its icon in the storage slot, hex, 0 = none;
     ///   the list's order; rule = what /storage sort puts in it, sort = the order inside a strongbox whose rule names none)
     ///   [[VSI]]box=kind~number|items=guid~name~stack~tier~itemtype~icon~overlay~underlay~uieffects~category~attuned~damage~slots;...|gen=N
     ///   (damage = DamageType, slots = EquipMask, both hex, empty = none)
@@ -38,8 +40,9 @@ namespace ACE.Server.Managers
     ///   [[VSE]]text                               (a wire verb was refused - the reason; also said in chat)
     ///   [[VSO]]                                   (open the plugin's window - plain /storage, a click on the storage slot)
     ///
-    /// Verbs: hello (state + looks + everything, and change notices from now on), all, state, looks, box &lt;k&gt; &lt;n&gt;,
+    /// Verbs: hello [plain] (state + looks + everything, and change notices from now on; plain = StorageSlot.Plain), all, state, looks, box &lt;k&gt; &lt;n&gt;,
     /// take &lt;guid&gt;, put &lt;guid&gt; &lt;k&gt; &lt;n&gt;, move &lt;guid&gt; &lt;fromK&gt; &lt;fromN&gt; &lt;toK&gt; &lt;toN&gt;, order &lt;k&gt; n1,n2,...,
+    /// open &lt;guid&gt; (a strongbox icon, opened as a double-click does),
     /// hold &lt;guid or 0&gt; (a game drag over the plugin's window: OverStorageWindow), sort [high|low|kind] [ ; &lt;n&gt; &lt;rule or clear&gt;] ..., bye.
     /// Everything works anywhere: take / put move items straight to / from the strongbox in memory (VaultManager.Anywhere). near= and
     /// anywhere= are 1 since 12-12 (they said whether a Vault was in range).
@@ -145,6 +148,18 @@ namespace ACE.Server.Managers
                             WireAsked.Remove(id);
                         WireSubs[player.Guid.Full] = player.Session;
                     }
+                    if (p.Length >= 2 && p[1].Equals("plain", StringComparison.OrdinalIgnoreCase))
+                        player.PlainStorageSlot = true;
+                    if (player.PlainStorageSlot && player.StorageSlot is StorageSlot plain && !plain.Plain)
+                    {
+                        if (player.OpenStrongbox is VaultPage shown)
+                            ClosePage(shown, player);
+                        // the icons it has go at once: they have the strongboxes' own guids, which an opened one is now shown with
+                        player.Session.Network.EnqueueSend(plain.Boxes.Select(b => new GameMessageDeleteObject(b.Shown)).ToArray());
+                        plain.Boxes = Array.Empty<SlotBox>();
+                        plain.Plain = true;
+                        RefreshSlot(player);
+                    }
                     WireState(player);
                     WireLooks(player);
                     WireSend(player, "[[VSR]]words=" + RuleWordRows);
@@ -176,6 +191,11 @@ namespace ACE.Server.Managers
                 case "put":
                     if (p.Length >= 4 && ParseGuid(p[1], out var pg) && ParseKind(p[2], out var pb) && int.TryParse(p[3], out var pn))
                         WirePut(player, pg, pb, pn);
+                    return;
+                case "open":
+                    if (p.Length >= 2 && ParseGuid(p[1], out var og) && player.StorageSlot?.Find(og) is SlotBox toOpen
+                        && (og != toOpen.Guid || player.OpenStrongbox?.Guid.Full != og))   // a Use of the strongbox's own guid would close it
+                        OnUse(player, og);
                     return;
                 case "hold":   // this item is dragged over the plugin's window (0 = not any more)
                     if (p.Length >= 2 && ParseGuid(p[1], out var hg) && player.StorageSlot is StorageSlot held)
@@ -505,7 +525,7 @@ namespace ACE.Server.Managers
                             }
                             foreach (var g in items.GroupBy(i => i.PageId))
                                 counts[g.Key] = g.Count();
-                            (boxes, lines) = WireLines(pages, items, counts, Asked, gen);
+                            (boxes, lines) = WireLines(player.StorageSlot, pages, items, counts, Asked, gen);
                         }
                         catch (Exception e) { Fail(e); return; }
                         done();
@@ -516,7 +536,7 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>Worker thread.</summary>
-        private static (string Boxes, List<((bool Bound, int Number) Box, string Line)> Lines) WireLines(List<PageRow> pages, List<WireItem> items, Dictionary<uint, int> counts,
+        private static (string Boxes, List<((bool Bound, int Number) Box, string Line)> Lines) WireLines(StorageSlot slot, List<PageRow> pages, List<WireItem> items, Dictionary<uint, int> counts,
             Func<PageRow, bool> asked, long gen)
         {
             // the free first strongboxes nobody used yet are shown too (the first put makes them), as the storage slot does
@@ -526,7 +546,8 @@ namespace ACE.Server.Managers
                 pages.Add(new PageRow(0, 1, false, null));
             var ordered = pages.Where(p => p.Attuned).OrderBy(ListOrder).ThenBy(p => p.Number)
                 .Concat(pages.Where(p => !p.Attuned).OrderBy(ListOrder).ThenBy(p => p.Number)).ToList();
-            var boxRows = ordered.Select(p => $"{K(p.Attuned)}~{p.Number}~{W(p.Label)}~{p.Style ?? 0}~{ListOrder(p)}~{counts.GetValueOrDefault(p.Id)}~{W(CategoryOf(StyleOf(p.Style)))}~{LookOf(p).Icon:X8}~{W(p.Rule)}");
+            var boxRows = ordered.Select(p => $"{K(p.Attuned)}~{p.Number}~{W(p.Label)}~{p.Style ?? 0}~{ListOrder(p)}~{counts.GetValueOrDefault(p.Id)}~{W(CategoryOf(StyleOf(p.Style)))}~{LookOf(p).Icon:X8}~{W(p.Rule)}~{IconGuid(p):X8}");
+            uint IconGuid(PageRow p) => slot?.Boxes.FirstOrDefault(b => b.Number == p.Number && b.Kind == (p.Attuned ? PageKind.Attuned : PageKind.Account)) is SlotBox b ? slot.IconOf(b.Guid) : 0;
             var sort = OrderOf(pages.Where(p => !p.Attuned).MinBy(p => p.Number)?.SortOrder);
             var byPage = items.GroupBy(i => i.PageId).ToDictionary(g => g.Key, g => g.ToList());
             var lines = ordered.Where(asked).Select(p => (Box: (p.Attuned, p.Number), Line:

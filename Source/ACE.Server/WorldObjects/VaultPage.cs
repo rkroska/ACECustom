@@ -67,6 +67,12 @@ namespace ACE.Server.WorldObjects
         /// <summary>The player whose client shows this page in its loot window (Player.OpenStrongbox is this page).</summary>
         public Player ShownTo;
 
+        /// <summary>Counts its openings: what was started for an earlier one ends (VaultManager.WatchBox).</summary>
+        public int Opened;
+
+        /// <summary>What a Plain client (VaultManager.StorageSlot) was told this open strongbox is: a chest in the world. Null = not that client.</summary>
+        public Container Chest;
+
         /// <summary>Whether this player may use this page at all (its account / its character).</summary>
         public bool BelongsTo(Player player)
         {

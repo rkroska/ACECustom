@@ -13,6 +13,7 @@ using ACE.Entity.Enum.Properties;
 using ACE.Server.Entity;
 using ACE.Server.Entity.Actions;
 using ACE.Server.Factories;
+using ACE.Server.Network.GameMessages.Messages;
 using ACE.Server.WorldObjects;
 
 namespace ACE.Server.Managers
@@ -417,6 +418,9 @@ namespace ACE.Server.Managers
             }
             if (shownTo != null)
             {
+                if (page.Chest != null && !Gone(shownTo))
+                    shownTo.Session.Network.EnqueueSend(new GameMessageDeleteObject(page.Chest));
+                page.Chest = null;
                 log.Info($"[VAULT] page 0x{page.Biota.Id:X8} ({(page.IsAttunedPage ? "attuned" : $"account {page.VaultAccount}")} page {page.VaultPageNumber}) closed, {page.Inventory.Count} item(s)");
                 if (!Gone(shownTo) && shownTo.StorageSlot?.Find(page.Guid.Full)?.Shown is Container shown && (shown.Name != PageName(page) || !LookOf(page).IsOn(shown)))
                     RefreshSlot(shownTo);   // renamed or given a look while it was open

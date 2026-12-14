@@ -667,6 +667,9 @@ namespace ACE.Server.WorldObjects
         /// <summary>Account Vault: the storage slot this player's client was told about - not a pack of the player's.</summary>
         public VaultManager.StorageSlot StorageSlot;
 
+        /// <summary>The plugin asked for StorageSlot.Plain - at login it may ask before the slot is there.</summary>
+        internal bool PlainStorageSlot;
+
         /// <summary>Account Vault: this login's client is told of one more pack slot, for the storage slot (decided before SendSelf).</summary>
         public bool HasStorageSlot;
 
