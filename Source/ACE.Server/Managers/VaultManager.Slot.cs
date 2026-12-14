@@ -67,6 +67,8 @@ namespace ACE.Server.Managers
             internal bool RefreshTimer;
             internal uint NewBoundGuid, NewAccountGuid;
             internal PendingLook Look;   // /storage copy look: the picture the next double-clicked strongbox gets
+            internal uint ToldAbout;     // OnExamine
+            internal double ToldAt;
             internal uint HeldItem;      // OverStorageWindow
             internal double HeldUntil;
             internal volatile bool Plain;   // see the top of this file
@@ -298,7 +300,7 @@ namespace ACE.Server.Managers
             if (slot == null || guid != slot.Icon.Guid.Full)
                 return false;
             if (WireSubscribed(player))
-                OpenStorage(player);
+                OpenStorage(player, packClicked: true);
             return true;
         }
 
@@ -322,6 +324,24 @@ namespace ACE.Server.Managers
             return true;
         }
 
+        /// <summary>The pack an item is asked into. A double-click on loot (a corpse, a chest, the open strongbox, the ground) asks for the
+        /// pack on screen in the AC:Unreal client, always at its first place. With the storage slot on screen it goes into the player's own
+        /// packs then, the main pack first.</summary>
+        public static uint LootPack(Player player, uint itemGuid, uint containerGuid, int placement)
+        {
+            var slot = player.StorageSlot;
+            if (slot == null || containerGuid != slot.Icon.Guid.Full || placement != 0)
+                return containerGuid;
+            var item = player.FindObject(itemGuid, Player.SearchLocations.LocationsICanMove, out _, out var owner, out _);
+            if (item == null || owner == player)   // one of the player's own, dragged there: OnDrag tells what to do
+                return containerGuid;
+            if (item.UseBackpackSlot ? player.GetFreeContainerSlots() > 0 : player.GetFreeInventorySlots(false) > 0)
+                return player.Guid.Full;
+            var side = item.UseBackpackSlot ? null : player.Inventory.Values.OfType<Container>().OrderBy(c => c.PlacementPosition ?? 0).FirstOrDefault(c => c.GetFreeInventorySlots(false) > 0
+                && !(player.IsTrading && player.ItemsInTradeWindow.Contains(c.Guid)));
+            return side?.Guid.Full ?? containerGuid;   // no room: OnDrag says so
+        }
+
         /// <summary>Player.HandleActionPutItemInContainer, before anything is looked up. True = not a move of an item: the slot and its
         /// strongboxes stay where they are, and the slot itself holds nothing.
         /// The caller tells the client that its item stays.</summary>
@@ -330,11 +350,12 @@ namespace ACE.Server.Managers
             var slot = player.StorageSlot;
             if (slot == null)
                 return false;
-            if (itemGuid == slot.Icon.Guid.Full || slot.Find(itemGuid) != null)
+            if (TellInStorage(player, itemGuid, slotOnly: true))
                 return true;
             if (containerGuid == slot.Icon.Guid.Full)
             {
-                player.SendTransientError("Double-click a strongbox, then drag items into its window");
+                var own = player.FindObject(itemGuid, Player.SearchLocations.MyInventory | Player.SearchLocations.MyEquippedItems, out _, out _, out _) != null;
+                player.SendTransientError(own || placement != 0 ? "Double-click a strongbox, then drag items into its window" : "Your packs are full");
                 return true;
             }
             var target = slot.Find(containerGuid);
@@ -376,9 +397,25 @@ namespace ACE.Server.Managers
             return guid == slot.Icon.Guid.Full ? slot.Icon : slot.Find(guid)?.Shown;
         }
 
+        /// <summary>The player examines one of the strongboxes. The retail client closes the text after a second unless that strongbox is open:
+        /// the icon is in no pack it knows. (Told that it is in one, the client keeps the text but no longer opens the strongbox, 12-14.) So
+        /// the text goes to chat too.</summary>
+        public static void OnExamine(Player player, WorldObject shown)
+        {
+            var slot = player.StorageSlot;
+            if (slot == null || slot.Plain || shown == slot.Icon || player.OpenStrongbox?.Guid.Full == shown.Guid.Full)
+                return;
+            var now = Time.GetUnixTime();
+            if (slot.ToldAbout == shown.Guid.Full && now - slot.ToldAt < 300)   // the client asks twice, and ours asks again later by itself
+                return;
+            slot.ToldAbout = shown.Guid.Full;
+            slot.ToldAt = now;
+            Say(player, $"{shown.Name}: {shown.LongDesc.Replace("\n\n", "\n")}");
+        }
+
         /// <summary>An item to be used, given or dropped that is not the player's: in the open strongbox, or the slot itself. The player is
         /// told. True = it was one of those.</summary>
-        public static bool TellInStorage(Player player, uint guid)
+        public static bool TellInStorage(Player player, uint guid, bool slotOnly = false)
         {
             if (SlotObject(player, guid) is WorldObject shown)
             {
@@ -386,7 +423,7 @@ namespace ACE.Server.Managers
                 return true;
             }
             var page = player.OpenStrongbox;
-            if (page == null || !page.Inventory.TryGetValue(new ObjectGuid(guid), out var item))
+            if (slotOnly || page == null || !page.Inventory.TryGetValue(new ObjectGuid(guid), out var item))
                 return false;
             player.SendTransientError($"{item.Name} is in {page.Name} - drag it into your own pack first");
             return true;
@@ -403,7 +440,7 @@ namespace ACE.Server.Managers
             if (Gone(player))
                 return;
             // the loot window's close button sends the same Use again. Not so a Plain client, whose icons have other guids: its double-click
-            // opens the strongbox again (OpenBox closes it first)
+            // shows the next part, or opens the strongbox again (OpenBox closes it first)
             if (player.OpenStrongbox is VaultPage shown && shown.Guid.Full == guid)
             {
                 ClosePage(shown, player);
@@ -413,6 +450,13 @@ namespace ACE.Server.Managers
             if (box != null && TakeLook(player) is PendingLook picked)
             {
                 ChangeLook(player, box.Kind, box.Number, page => SetLook(page, picked.Look), page => $"{PageName(page)} now has {picked.What}.");
+                player.SendUseDoneEvent();
+                return;
+            }
+            if (box != null && player.OpenStrongbox is VaultPage parts && parts.Chest != null && parts.Guid.Full == box.Guid && parts.Inventory.Count > PartItems)
+            {
+                parts.ShownFrom = parts.ShownFrom + PartItems < parts.Inventory.Count ? parts.ShownFrom + PartItems : 0;
+                ShowPart(parts, tell: true);
                 player.SendUseDoneEvent();
                 return;
             }
@@ -547,6 +591,7 @@ namespace ACE.Server.Managers
             page.IsOpen = true;
             page.Viewer = player.Guid.Full;
             page.ShownTo = player;
+            page.ShownFrom = 0;
             player.OpenStrongbox = page;
 
             var messages = new List<OutboundGameMessage>();
@@ -568,8 +613,8 @@ namespace ACE.Server.Managers
                 chain.AddDelaySeconds(0.15);
                 chain.AddAction(WorldManager.ActionQueue, ActionType.Vault_Page, () =>
                 {
-                    if (page.Opened == opened && page.ShownTo == player && page.IsOpen && !Gone(player))
-                        player.Session.Network.EnqueueSend(new GameEventViewContents(player.Session, page));
+                    if (page.Opened == opened)
+                        ShowPart(page, tell: page.Inventory.Count > PartItems);
                 });
                 chain.EnqueueChain();
             }
@@ -577,6 +622,28 @@ namespace ACE.Server.Managers
             log.Info($"[VAULT] {player.Name} opened {(page.IsAttunedPage ? "attuned" : $"account {page.VaultAccount}")} page {page.VaultPageNumber} (0x{page.Biota.Id:X8}), {page.Inventory.Count} item(s)");
             WatchBox(page, player, opened, player.LastTeleportTime);
         }
+
+        /// <summary>The loot window of a Plain client ends at 120 squares, in the order it is told of the items (read in v181, 12-14).</summary>
+        private const int PartItems = 120;
+
+        /// <summary>For a Plain client: what its loot window shows of the open strongbox. All items are named, those from ShownFrom on first.</summary>
+        internal static void ShowPart(VaultPage page, bool tell = false)
+        {
+            var player = page.ShownTo;
+            if (page.Chest == null || !page.IsOpen || Gone(player))
+                return;
+            var items = page.Inventory.Values.OrderBy(i => i.PlacementPosition ?? 0).Select(i => i.Guid).ToList();
+            if (page.ShownFrom >= items.Count)
+                page.ShownFrom = 0;
+            player.Session.Network.EnqueueSend(new GameEventViewContents(player.Session, page.Guid, items.Skip(page.ShownFrom).Concat(items.Take(page.ShownFrom)).ToList()));
+            if (tell)
+                Say(player, $"{page.Name}: items {page.ShownFrom + 1} to {Math.Min(page.ShownFrom + PartItems, items.Count)} of {items.Count}. Double-click the strongbox again for the next ones.");
+        }
+
+        /// <summary>The place in the strongbox for a place in the loot window (ShowPart).</summary>
+        public static int PlaceInBox(Player player, uint containerGuid, int placement) =>
+            player.OpenStrongbox is VaultPage page && page.Guid.Full == containerGuid && page.ShownFrom > 0 && placement >= 0 && page.Inventory.Count > 0
+                ? (page.ShownFrom + placement) % page.Inventory.Count : placement;
 
         /// <summary>For a Plain client: the open strongbox as a chest at the player's feet, that nobody can see or click. The client is told to
         /// forget it when the strongbox closes (Retire).</summary>

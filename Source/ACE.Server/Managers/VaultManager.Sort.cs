@@ -250,6 +250,8 @@ namespace ACE.Server.Managers
             {
                 if (message != null)
                     Say(run.Player, message + (run.NewRules.Count > 0 ? RulesLost : ""));
+                if (WireSubscribed(run.Player))
+                    WireState(run.Player);   // its "sorting" is over
                 ListChanged(run.Player);
             }
             var chain = new ActionChain();

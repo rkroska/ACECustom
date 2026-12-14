@@ -405,6 +405,8 @@ namespace ACE.Server.WorldObjects
             }
             if (strongbox != null || wo is not Creature && !wo.Stuck)
                 LastExaminedItem = objectGuid;
+            if (strongbox != null)
+                VaultManager.OnExamine(this, strongbox);
 
             // Tier 11+ gear in MY pack / worn (owner 2026-10-05): bring its wield gates up to the current tier row before it is
             // shown, so the appraisal never lists an old requirement. Own items only - this player's thread owns them.

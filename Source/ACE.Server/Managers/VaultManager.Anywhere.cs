@@ -20,7 +20,7 @@ namespace ACE.Server.Managers
     {
         /// <summary>Plain /storage, a Quartermaster, a click on the storage slot: the plugin's window; without the plugin, where to click
         /// (the retail client shows a loot window only for something its player opened).</summary>
-        public static void OpenStorage(Player player)
+        public static void OpenStorage(Player player, bool packClicked = false)
         {
             if (!CanUseVault(player, out var why))
             {
@@ -34,9 +34,11 @@ namespace ACE.Server.Managers
                     : "Your storage pack shows beside your inventory after you log out and in again.");
                 return;
             }
-            WireSend(player, "[[VSO]]");   // the plugin opens its window (APPEND-ONLY tag, 2026-12-09)
+            // the plugin opens its window (APPEND-ONLY tag, 2026-12-09); "pack" = the slot was clicked: a plugin may leave its window closed then
+            WireSend(player, packClicked ? "[[VSO]]pack" : "[[VSO]]");
             WireState(player);
-            WireAsk(player, null);
+            if (!packClicked)   // clicks come often, and the plugin was told of every change: no need for all the items again
+                WireAsk(player, null);
         }
 
         private static readonly Dictionary<uint, double> LastDirectByAccount = new();
@@ -320,6 +322,8 @@ namespace ACE.Server.Managers
 
             item.EmoteManager.OnPickup(player);
             item.NotifyOfEvent(RegenerationType.PickUp);
+            if (!WireSubscribed(player))   // /storage get without a plugin: nothing else on screen says it worked
+                Say(player, $"{item.Name} is back in your packs.");
         }
 
         private static void DirectPut(Player player, uint guid, VaultPage page)

@@ -73,6 +73,9 @@ namespace ACE.Server.WorldObjects
         /// <summary>What a Plain client (VaultManager.StorageSlot) was told this open strongbox is: a chest in the world. Null = not that client.</summary>
         public Container Chest;
 
+        /// <summary>The first item a Plain client's loot window shows (VaultManager.ShowPart).</summary>
+        public int ShownFrom;
+
         /// <summary>Whether this player may use this page at all (its account / its character).</summary>
         public bool BelongsTo(Player player)
         {
@@ -153,6 +156,8 @@ namespace ACE.Server.WorldObjects
             {
                 if (addedItem.Container == this && !addedItem.IsDestroyed && addedItem.ChangesDetected && !addedItem.SaveInProgress)
                     addedItem.SaveBiotaToDatabase();
+                if (ShownFrom > 0)   // the client was told its place in the strongbox, not in the part it shows
+                    VaultManager.ShowPart(this);
             }));
         }
 

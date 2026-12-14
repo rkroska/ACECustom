@@ -1045,6 +1045,7 @@ namespace ACE.Server.WorldObjects
             }
 
             // Account Vault: the storage slot and the strongboxes it lists are no items and no packs of the player's
+            containerGuid = VaultManager.LootPack(this, itemGuid, containerGuid, placement);
             if (VaultManager.OnDrag(this, itemGuid, containerGuid, placement))
             {
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, itemGuid));
@@ -1844,7 +1845,7 @@ namespace ACE.Server.WorldObjects
             //log.Debug($"[SAVE DEBUG] DoHandleActionPutItemInContainer calling TryAddToInventory for {item.Name} (0x{item.Guid}) | Target container={(container is Player targetPlayer ? $"Player {targetPlayer.Name}" : $"{container?.Name ?? "null"} (0x{(container?.Guid.Full ?? 0):X8})")} | BurdenCheck={burdenCheck} | Placement={placement}");
 #endif
 
-            if (!container.TryAddToInventory(item, placement, true, burdenCheck))
+            if (!container.TryAddToInventory(item, VaultManager.PlaceInBox(this, container.Guid.Full, placement), true, burdenCheck))   // Account Vault: PlaceInBox
             {
                 Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, $"Unable to put {item.Name} into container")); // Custom error message
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
@@ -2827,6 +2828,8 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
+            containerId = VaultManager.LootPack(this, stackId, containerId, placementPosition);   // Account Vault
+            placementPosition = VaultManager.PlaceInBox(this, containerId, placementPosition);
             var stack = FindObject(new ObjectGuid(stackId), SearchLocations.LocationsICanMove, out var stackFoundInContainer, out var stackRootOwner, out _);
             var container = FindObject(new ObjectGuid(containerId), SearchLocations.MyInventory | SearchLocations.Landblock | SearchLocations.LastUsedContainer, out _, out var containerRootOwner, out _) as Container;
 

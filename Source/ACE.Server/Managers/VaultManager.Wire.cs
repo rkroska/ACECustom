@@ -38,7 +38,7 @@ namespace ACE.Server.Managers
     ///   [[VSL]]looks=key~name~icon~category;...   (the Quartermasters' shop in order; "bound" = the Bound Storage Pack)
     ///   [[VSC]]all | [[VSC]]box=kind~number      (something changed: read it again)
     ///   [[VSE]]text                               (a wire verb was refused - the reason; also said in chat)
-    ///   [[VSO]]                                   (open the plugin's window - plain /storage, a click on the storage slot)
+    ///   [[VSO]] | [[VSO]]pack                     (open the plugin's window - plain /storage | a click on the storage slot)
     ///
     /// Verbs: hello [plain] (state + looks + everything, and change notices from now on; plain = StorageSlot.Plain), all, state, looks, box &lt;k&gt; &lt;n&gt;,
     /// take &lt;guid&gt;, put &lt;guid&gt; &lt;k&gt; &lt;n&gt;, move &lt;guid&gt; &lt;fromK&gt; &lt;fromN&gt; &lt;toK&gt; &lt;toN&gt;, order &lt;k&gt; n1,n2,...,
@@ -614,13 +614,14 @@ namespace ACE.Server.Managers
                 list.Left.RemoveAt(0);
             }
             var chain = new ActionChain();   // before the send: an error there does not stop the list
-            chain.AddDelaySeconds(Math.Max(0.1, line.Length / WireCharsPerSecond));
+            chain.AddDelaySeconds(Math.Max(0.1, line.Length / (player.PlainStorageSlot ? PlainCharsPerSecond : WireCharsPerSecond)));
             chain.AddAction(WorldManager.ActionQueue, ActionType.Vault_Page, () => WirePace(player));
             chain.EnqueueChain();
             WireSend(player, line);
         }
 
         private const double WireCharsPerSecond = 60000;   // about 135 packets
+        private const double PlainCharsPerSecond = 40000;   // AC:Unreal gives its Lua plugins 32,000 twice a second at best, and drops what waits too long (12-14)
 
         // ---- moving ----------------------------------------------------------------------------------------------------------
 
