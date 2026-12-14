@@ -229,6 +229,9 @@ namespace ACE.Server.Network.Handlers
                     else
                         log.Debug($"client {loginRequest.Account} connected with non matching password so booting");
 
+                    // for the owner's Connection History only (the session itself stays unauthenticated)
+                    session.RefusedAccountId = account.AccountId;
+                    session.RefusedAccountName = account.AccountName;
                     session.Terminate(SessionTerminationReason.NotAuthorizedPasswordMismatch, new GameMessageBootAccount(" because the password entered for this account was not correct"));
 
                     // TO-DO: temporary lockout of account preventing brute force password discovery

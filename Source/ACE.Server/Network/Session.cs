@@ -35,6 +35,29 @@ namespace ACE.Server.Network
 
         public SessionState State { get; set; }
 
+        /// <summary>
+        /// True once the client answered the server's connect request (the three-way handshake finished). Connection History
+        /// uses it to tell "this port can connect" from "logins on this port never finish".
+        /// </summary>
+        public bool HandshakeCompleted { get => Volatile.Read(ref handshakeCompletedFlag) != 0; set => Volatile.Write(ref handshakeCompletedFlag, value ? 1 : 0); }
+        private int handshakeCompletedFlag;
+
+        /// <summary>When the handshake completed (Connection History: was this connection up during another's failures).</summary>
+        public DateTime? HandshakeCompletedUtc
+        {
+            // written by the network thread, read by portal requests: one atomic value, never a half-written date
+            get { var ticks = Volatile.Read(ref handshakeCompletedTicks); return ticks == 0 ? null : new DateTime(ticks, DateTimeKind.Utc); }
+            set { Volatile.Write(ref handshakeCompletedTicks, value.HasValue ? value.Value.ToUniversalTime().Ticks : 0); }
+        }
+        private long handshakeCompletedTicks;
+
+        /// <summary>
+        /// A login refused for a wrong password never gets SetAccount, so its session-end row would carry no account and the
+        /// owner's Connection History could never show it. AuthenticationHandler notes the account here for that record only.
+        /// </summary>
+        public uint RefusedAccountId { get; set; }
+        public string RefusedAccountName { get; set; }
+
         public uint AccountId { get; private set; }
 
         public string Account { get; private set; }
@@ -257,11 +280,20 @@ namespace ACE.Server.Network
         /// </summary>
         public string LastCharacterName { get; private set; }
 
+        /// <summary>True once any character entered the world in this session; never cleared (back at character select included).</summary>
+        public bool EnteredWorld { get; private set; }
+
+        private readonly LogoutRecordGuard logoutRecord = new LogoutRecordGuard();
+
         public void SetPlayer(Player player)
         {
             Player = player;
             if (player != null)
+            {
+                logoutRecord.Reset();
                 LastCharacterName = player.Name;
+                EnteredWorld = true;
+            }
         }
 
 
@@ -272,13 +304,20 @@ namespace ACE.Server.Network
         {
             if (Player == null) return;
 
-            // Log character logout to char_tracker table
-            CharacterTracker.LogCharacterLogout(Player);
+            // Log character logout to char_tracker table, once per login: this method is reached again on every
+            // tick while the logout is pending (session drop, portal-stuck kick), and each call queued a DB write.
+            if (logoutRecord.TryClaim())
+                CharacterTracker.LogCharacterLogout(Player);
 
             // Character database objects are not cached. Each session gets a new character entity and dbContext from ShardDatabase.
             // To ensure the latest version of the character is saved before any new logins pull these records again, we queue a save here if necessary, at the instant logoff is requested.
             if (Player.CharacterChangesDetected)
                 Player.SaveCharacterToDatabase(true);
+
+            // A delayed PK logout is already queued: asking again only resends the "Beginning delayed player killer logoff" chat
+            // and re-runs the logout start hooks. A forced logoff still goes through.
+            if (Player.PKLogout && !forceImmediate)
+                return;
 
             if (logOffRequestTime == DateTime.MinValue)
             {
@@ -364,8 +403,10 @@ namespace ACE.Server.Network
                     log.Debug($"Session {Network?.ClientId}\\{EndPoint} dropped. Account: {Account}, Player: {Player?.Name}{reas}");
 
                 // why it ended, in plain words, for the player's Connection History page on the portal
-                ConnectionHistory.RecordSessionEnd(AccountId, Account, Player?.Name ?? LastCharacterName, EndPoint?.Address?.ToString(),
-                    reason.ToString(), PendingTermination.ExtraReason);
+                var historyAccountId = AccountId != 0 ? AccountId : RefusedAccountId;
+                var historyAccount = AccountId != 0 ? Account : RefusedAccountName;
+                ConnectionHistory.RecordSessionEnd(historyAccountId, historyAccount, Player?.Name ?? LastCharacterName, EndPoint?.Address?.ToString(),
+                    reason.ToString(), PendingTermination.ExtraReason, EndPoint?.Port, HandshakeCompleted, EnteredWorld);
             }
 
             if (Player != null)

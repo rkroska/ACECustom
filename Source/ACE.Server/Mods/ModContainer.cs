@@ -57,6 +57,21 @@ namespace ACE.Server.Mods
         private volatile bool _cleanupFailed;
         // Set once any Dispose throws.  A later Dispose may do nothing, so success then proves nothing was removed
         private bool _disposeFailed;
+
+        /// <summary>True once this instance's Stop/Dispose failed; the container then refuses to enable another instance.</summary>
+        public bool DisposeFailed => _disposeFailed;
+
+        /// <summary>Why the last Enable or Restart left the mod disabled without trying to start it; null when it was not refused.</summary>
+        public string EnableRefusal { get; private set; }
+
+        private void Refuse(string reason, bool error = false)
+        {
+            EnableRefusal = reason;
+            if (error)
+                log.Error(reason);
+            else
+                log.Info(reason);
+        }
         private WeakReference _releasedAssembly;
         private volatile bool _isUnloaded;
 
@@ -111,9 +126,10 @@ namespace ACE.Server.Mods
 
         private void EnableLocked()
         {
+            EnableRefusal = null;
             if (IsUnloaded)
             {
-                log.Info($"Not enabling dropped mod container: {FolderName}");
+                Refuse($"Not enabling dropped mod container: {FolderName}");
                 return;
             }
             if (Status == ModStatus.Active)
@@ -121,9 +137,15 @@ namespace ACE.Server.Mods
                 log.Info($"Mod is already enabled: {Meta.Name}");
                 return;
             }
+            // A failed Dispose may have left handlers installed; a second instance would run beside them
+            if (_disposeFailed)
+            {
+                Refuse($"Not enabling {FolderName}: its previous instance failed to dispose. Restart the server.", true);
+                return;
+            }
             if (Status == ModStatus.LoadFailure)
             {
-                log.Info($"Unable to activate mod that failed to load: {Meta.Name}");
+                Refuse($"Unable to activate mod that failed to load: {Meta.Name}");
                 return;
             }
 
@@ -174,24 +196,43 @@ namespace ACE.Server.Mods
         /// </summary>
         public void Disable() => WithLock("disable", DisableLocked);
 
+        // The container lock is re-entrant.  A mod whose Stop throws can call back into ModManager.DisableModByPath
+        // (ACE.Shared BasicMod does), which lands here while Status is still Active and would recurse until the
+        // stack overflows.  A disable already in progress on this thread ignores further ones.
+        private bool _disabling;
+
         private void DisableLocked()
         {
+            // A mod may call back into Disable from its own Stop; that is not a failure.  Only a Dispose that
+            // throws raises the re-enable barrier (DisposeInstance)
+            if (_disabling)
+                return;
             if (Status != ModStatus.Active)
                 return;
 
-            log.Info($"{FolderName} shutting down @ {DateTime.Now}");
-
-            this.UnregisterAllCommands();
-
+            _disabling = true;
             try
             {
-                DisposeInstance();
+                log.Info($"{FolderName} shutting down @ {DateTime.Now}");
+
+                this.UnregisterAllCommands();
+
+                try
+                {
+                    DisposeInstance();
+                }
+                catch (Exception ex)
+                {
+                    // A mod whose Stop throws is still disabled; it must not stay Active or be disposed twice
+                    ModManager.Log($"Failed to dispose {FolderName}: {ex}", ModManager.LogLevel.Error);
+                    Instance = null;
+                }
+                Status = ModStatus.Inactive;
             }
-            catch (TypeInitializationException ex)
+            finally
             {
-                ModManager.Log($"Failed to dispose {FolderName}: {ex.Message}", ModManager.LogLevel.Error);
+                _disabling = false;
             }
-            Status = ModStatus.Inactive;
         }
 
         private void DisposeInstance()

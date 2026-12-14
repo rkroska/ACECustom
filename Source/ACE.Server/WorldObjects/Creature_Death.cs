@@ -101,7 +101,8 @@ namespace ACE.Server.WorldObjects
             // Pet maturity credit is independent of XP: it only cares who did the damage.
             PetDevice.CreditMaturityKills(this);
 
-            if (!IsOnNoDeathXPLandblock)
+            // Tiered Colosseum copies reuse the no-XP arena landblocks but do pay for kills; the retail Colosseum does not.
+            if (!IsOnNoDeathXPLandblock || ACE.Server.Managers.TieredDungeons.TieredDungeonRegistry.TierAt(Location) != 0)
                 OnDeath_GrantXP();
 
             // Bounty (owner 2026-09-23): an item every N kills in a zone or dungeon that has one - credited to the top
@@ -109,7 +110,7 @@ namespace ACE.Server.WorldObjects
             BountyManager.OnCreatureKilled(this);
 
             // Item bounties (owner 2026-11-10): the top damager's bounties going (slots #1-#4) count a T11+ kill in
-            // exactly their tier, or a kill in their bounty region below T11 (Valley of Death / Thaelaryn Island) - see ItemBounties.
+            // their tier or any higher one, or a kill in their bounty region below T11 (Valley of Death / Thaelaryn Island) - see ItemBounties.
             ItemBounties.OnCreatureKilled(this);
 
             // Tier rewards (owner 2026-10-24): Prestige Coins for the top damager of a T11+ Zone Control kill. Bounties pay none.
@@ -118,6 +119,9 @@ namespace ACE.Server.WorldObjects
 
             // Triune earning (owner 2026-11-01): Triune Weave per own-tier T15+ kill, weekly floor / ceiling bands per tier.
             ACE.Server.Managers.ZoneControl.TriuneEarning.OnCreatureKilled(this);
+
+            // Tiered dungeons (owner 2026-11-11): who fought in a tier copy room, for room credit. Nothing outside a copy.
+            ACE.Server.Managers.TieredDungeons.TieredDungeonRuns.OnMonsterDied(this);
 
             return GetDeathMessage(lastDamager, damageType, criticalHit);
         }
@@ -369,6 +373,10 @@ namespace ACE.Server.WorldObjects
             // and every fellowship share comes out of the reduced award.
             if (luminanceAward.HasValue)
                 luminanceAward = CloneZones.ScaleLuminance(luminanceAward.Value, Location);
+
+            // Owner ruling 2026-12-07: Tiered Colosseum kills pay XP only, whatever lum_award the zone has or inherits.
+            if (ACE.Server.Managers.TieredDungeons.TieredDungeonRegistry.TierAt(Location) != 0)
+                luminanceAward = null;
 
             // One EarnXP / EarnLuminance per player: combine direct hits + all of that player's combat pets.
             // Avoids duplicate fellowship splits and matches "your kill bonuses apply to the full credit you earned on the mob."
@@ -1111,7 +1119,9 @@ namespace ACE.Server.WorldObjects
 
             corpse.RemoveProperty(PropertyInt.Value);
 
-            if (CanGenerateRare && killer != null)
+            // tiered dungeons: a tier copy pays Prestige Coins only. Its monsters carry the zone's level (1100), which would
+            // otherwise make every one of a run's ~540 kills eligible for the retail rare roll.
+            if (CanGenerateRare && killer != null && ACE.Server.Managers.TieredDungeons.TieredDungeonRegistry.TierAt(Location) == 0)
                 corpse.TryGenerateRare(killer);
 
             corpse.InitPhysicsObj(Location.Variation);
@@ -1521,7 +1531,7 @@ namespace ACE.Server.WorldObjects
                     // weapon traits (owner 2026-11-28): the killer's Fortunate / Unlucky multiplier on the 1-in-bag_odds
                     // chance, as read at the kill (Die) - 1 when nobody's weapon changes it
                     WorldObject essence = null;
-                    try { essence = GearEssences.TryRollDrop(zoneLoot, killer?.Name, this, Volatile.Read(ref killerBagChanceMult)); }
+                    try { essence = GearEssences.TryRollDrop(zoneLoot, killer?.Name, this, Volatile.Read(ref killerBagChanceMult), effectiveTreasure.Tier); }
                     catch (Exception ex) { log.Error($"[ZONELOOT] SALVAGE BAG: roll failed for {Name} ({WeenieClassId}): {ex}"); }
                     if (essence != null)
                     {

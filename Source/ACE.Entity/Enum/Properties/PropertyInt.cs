@@ -1004,6 +1004,20 @@ namespace ACE.Entity.Enum.Properties
         [AssessmentProperty]
         ZcRareGateTier = 51101,
 
+        /// <summary>T11+ RARES, bags on rares (owner 2026-12-11): how many salvage bags have been used on this rare. A rare
+        /// takes at most rare_bag_max_uses (default 2), and only the bags that swap properties (GearEssences). Absent = none.</summary>
+        // [AssessmentProperty]: sent in appraisal so a loot rule can see how many bag uses a rare has left
+        [AssessmentProperty]
+        ZcRareBagUses = 51102,
+
+        /// <summary>T11+ RARES, exchange (owner 2026-12-11): on a commission item, the slot it makes (ZoneRareExchange.CommissionSlot).
+        /// Set by the world SQL, never on gear. Server-only.</summary>
+        ZcRareCommissionSlot = 51103,
+
+        /// <summary>T11+ RARES, exchange: on a commission item, the rare it makes, as (int)ZoneRareTier (1 Pristine, 2 Ascendant).
+        /// Deliberately not ZcRare, so a commission is never read as a rare itself. Server-only.</summary>
+        ZcRareCommissionTier = 51104,
+
         // Blacksmithing properties live at 52000+ in every property type (renumbered 2026-10-05: the first numbers,
         // taken next to the newest ones in use, collided with properties added on master the same week).
         /// <summary>Blacksmithing dye (2026-09-28 prototype): a full 0x04 DAT palette id painted over a weapon
@@ -1060,7 +1074,7 @@ namespace ACE.Entity.Enum.Properties
         // terms carry [AssessmentProperty], so a loot rule or plugin can read a bounty without parsing its name; the
         // weenie-only tuning values (57706-57710) do not - a mystery bounty's kill range must never reach appraisal.
 
-        /// <summary>Item bounty: the ONE tier (Zone Control variation, 11-25) whose kills count. Unset on the weenie = the
+        /// <summary>Item bounty: the tier (Zone Control variation, 11-25) whose kills - and every higher tier's - count. Unset on the weenie = the
         /// bounty takes the tier of the kill it drops from (or the one /bounty make gives it). Ignored for a region bounty
         /// (PropertyString.ItemBountyRegion).</summary>
         [AssessmentProperty]
@@ -1154,6 +1168,10 @@ namespace ACE.Entity.Enum.Properties
         /// <summary>Account Vault (2026-12-13): on the account's first strongbox, the order /storage sort gives (VaultManager.TierOrder; none = by kind).
         /// Server-only. 50715, free in EVERY Property enum.</summary>
         VaultSortOrder = 50715,
+        /// <summary>Item bounties, on the CHARACTER (owner 2026-12-05): the version of the login fold that has run for this
+        /// character (ItemBounties.FoldVersion). Below it - unset - the bounties the character carries with the same terms are
+        /// folded into stacks at its next login, once (ItemBounties.FoldAtLoad). 57715, free in EVERY Property enum.</summary>
+        ItemBountyStacksFolded = 57715,
     }
 
     public static class PropertyIntExtensions

@@ -706,6 +706,15 @@ namespace ACE.Server.WorldObjects
             }
 
 
+            // the Bounty Hunters Charm (2026-12-13): its level is the player's, from the coins put in, and counts anywhere
+            if (abilityId == CharmAbilityRegistry.BountyHuntersAbilityId)
+            {
+                if (!activating)
+                    return "Bounty Hunters Charm deactivated. Item bounties you start now ask for their full kills.";
+                var discountLevel = player?.GetCharmLevel(abilityId) ?? level;
+                return $"Bounty Hunters Charm activated (level {discountLevel}). {CharmSettingsManager.BountyHunters.PlayerText(discountLevel)}";
+            }
+
             var name = CharmAbilityRegistry.GetDisplayName(abilityId) ?? "Ability";
             // a levelled charm (1-100) says what it does at its level, from the live settings
             // the tier cap (2026-10-25): a levelled charm above this zone's cap says it works at the cap, and describes that

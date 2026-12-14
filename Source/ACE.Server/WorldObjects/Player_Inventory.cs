@@ -1397,8 +1397,10 @@ namespace ACE.Server.WorldObjects
                             }
                         }
 
-                        // Earned augmentation gems (AugGems): the player's own earned gem with no room left crumbles here
-                        if (itemFoundOnCorpse && ACE.Server.Managers.ZoneControl.AugGems.CrumbleOnPickup(this, item, itemRootOwner))
+                        // Earned augmentation gems (AugGems): the player's own earned gem with no room left crumbles here, and
+                        // anyone else's goes to its earner instead of into this pack
+                        if (itemFoundOnCorpse && (ACE.Server.Managers.ZoneControl.AugGems.CrumbleOnPickup(this, item, itemRootOwner)
+                            || ACE.Server.Managers.ZoneControl.AugGems.SendHomeOnPickup(this, item, itemRootOwner)))
                         {
                             EnqueuePickupDone(pickupMotion);
                             return;
@@ -3022,8 +3024,10 @@ namespace ACE.Server.WorldObjects
                         }
 
                         // Earned augmentation gems (AugGems): part of a corpse stack checks the pickup room as the whole stack does -
-                        // the player's own earned gems with no room left crumble here (CodeRabbit #662)
-                        if (stackRootOwner is Corpse && ACE.Server.Managers.ZoneControl.AugGems.CrumbleOnPickup(this, stack, stackRootOwner))
+                        // the player's own earned gems with no room left crumble here (CodeRabbit #662), and anyone else's whole
+                        // stack goes to its earner instead of into this pack
+                        if (stackRootOwner is Corpse && (ACE.Server.Managers.ZoneControl.AugGems.CrumbleOnPickup(this, stack, stackRootOwner)
+                            || ACE.Server.Managers.ZoneControl.AugGems.SendHomeOnPickup(this, stack, stackRootOwner)))
                         {
                             EnqueuePickupDone(pickupMotion);
                             return;
@@ -3047,6 +3051,8 @@ namespace ACE.Server.WorldObjects
                         ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, newStack);
                         // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
                         ItemBounties.CopyTerms(stack, newStack);
+                        // a Bag of Vengeance keeps its species when split (stacks since 2026-12-12): the weenie names none
+                        ACE.Server.Entity.GearEssences.CopyVengeanceSpecies(stack, newStack);
 
                         newStack.SetStackSize(amount);
 
@@ -3085,6 +3091,8 @@ namespace ACE.Server.WorldObjects
                 ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, newStack);
                 // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
                 ItemBounties.CopyTerms(stack, newStack);
+                // a Bag of Vengeance keeps its species when split (stacks since 2026-12-12): the weenie names none
+                ACE.Server.Entity.GearEssences.CopyVengeanceSpecies(stack, newStack);
 
                 newStack.SetStackSize(amount);
 
@@ -3323,6 +3331,8 @@ namespace ACE.Server.WorldObjects
                 ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, newStack);
                 // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
                 ItemBounties.CopyTerms(stack, newStack);
+                // a Bag of Vengeance keeps its species when split (stacks since 2026-12-12): the weenie names none
+                ACE.Server.Entity.GearEssences.CopyVengeanceSpecies(stack, newStack);
 
                 newStack.SetStackSize(amount);
 
@@ -3542,6 +3552,8 @@ namespace ACE.Server.WorldObjects
                         ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, newStack);
                         // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
                         ItemBounties.CopyTerms(stack, newStack);
+                        // a Bag of Vengeance keeps its species when split (stacks since 2026-12-12): the weenie names none
+                        ACE.Server.Entity.GearEssences.CopyVengeanceSpecies(stack, newStack);
 
                         newStack.SetStackSize(amount);
 
@@ -3610,6 +3622,8 @@ namespace ACE.Server.WorldObjects
                 ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, newStack);
                 // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
                 ItemBounties.CopyTerms(stack, newStack);
+                // a Bag of Vengeance keeps its species when split (stacks since 2026-12-12): the weenie names none
+                ACE.Server.Entity.GearEssences.CopyVengeanceSpecies(stack, newStack);
 
                 newStack.SetStackSize(amount);
 
@@ -3821,6 +3835,43 @@ namespace ACE.Server.WorldObjects
                 // the same terms with no room left: refused below, as for any full stack
             }
 
+            // Bags of Vengeance stack (owner 2026-12-12) with ONE species per stack: a merge keeps the target's, so a bag only
+            // joins the same species (GearEssences.VengeanceStacksMatch). As for bounties, a loot or ground pickup the target
+            // can't take goes to a carried stack that can, else into a pack as a stack of its own; any other merge is refused
+            if (!(sourceStackRootOwner is Vendor) && amount > 0 && amount <= sourceStack.StackSize
+                && (ACE.Server.Entity.GearEssences.IsVengeanceBag(sourceStack) || ACE.Server.Entity.GearEssences.IsVengeanceBag(targetStack)))
+            {
+                ACE.Server.Entity.GearEssences.MakeVengeanceStackable(sourceStack);
+                ACE.Server.Entity.GearEssences.MakeVengeanceStackable(targetStack);
+
+                if (!ACE.Server.Entity.GearEssences.VengeanceStacksMatch(sourceStack, targetStack)
+                    || (targetStack.StackSize ?? 1) + amount > (targetStack.MaxStackSize ?? 1))
+                {
+                    if (sourceStackRootOwner != this && targetStackRootOwner == this)
+                    {
+                        var matchingBags = ACE.Server.Entity.GearEssences.FindVengeanceStackFor(this, sourceStack, amount);
+                        if (matchingBags != null)
+                            targetStack = matchingBags;
+                        else
+                        {
+                            var intoPack = PackForLootedBounty(targetStack);
+                            if (amount >= sourceStack.StackSize)
+                                HandleActionPutItemInContainer(mergeFromGuid, intoPack.Guid.Full);
+                            else
+                                HandleActionStackableSplitToContainer(mergeFromGuid, intoPack.Guid.Full, 0, amount);
+                            return;
+                        }
+                    }
+                    else if (!ACE.Server.Entity.GearEssences.VengeanceStacksMatch(sourceStack, targetStack))
+                    {
+                        Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, "Those Bags of Vengeance name different monsters, so they can't share a stack."));
+                        Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, mergeFromGuid, WeenieError.YouCannotMergeDifferentStacks));
+                        return;
+                    }
+                    // the same species with no room left: refused below, as for any full stack
+                }
+            }
+
             if (targetStack.StackSize == null || targetStack.StackSize == 0 || targetStack.StackSize == targetStack.MaxStackSize)
             {
                 log.WarnFormat("Player 0x{0:X8}:{1} tried to merge invalid target item 0x{2:X8}:{3}.", Guid.Full, Name, targetStack.Guid.Full, targetStack.Name);
@@ -3943,8 +3994,10 @@ namespace ACE.Server.WorldObjects
                         }
 
                         // Earned augmentation gems (stacks of 1,000, AugGems): a loot click that tops up a carried stack checks the
-                        // pickup room too - the player's own earned gem with no room left crumbles here, as on a plain pickup
-                        if (sourceStackRootOwner is Corpse && ACE.Server.Managers.ZoneControl.AugGems.CrumbleOnPickup(this, sourceStack, sourceStackRootOwner))
+                        // pickup room too - the player's own earned gem with no room left crumbles here, as on a plain pickup, and
+                        // anyone else's goes to its earner instead of into this pack
+                        if (sourceStackRootOwner is Corpse && (ACE.Server.Managers.ZoneControl.AugGems.CrumbleOnPickup(this, sourceStack, sourceStackRootOwner)
+                            || ACE.Server.Managers.ZoneControl.AugGems.SendHomeOnPickup(this, sourceStack, sourceStackRootOwner)))
                         {
                             EnqueuePickupDone(pickupMotion);
                             return;
@@ -4100,6 +4153,13 @@ namespace ACE.Server.WorldObjects
             if (sourceStack == null || targetStack == null || sourceStack == targetStack)   // (a stack merged with itself was used up, and gone)
             {
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, previousSourceStackCheck.Guid.Full, WeenieError.None));
+                return false;
+            }
+
+            // a stack never merges into itself: consuming the whole source would destroy the stack it is being added to
+            if (ReferenceEquals(sourceStack, targetStack) || sourceStack.Guid == targetStack.Guid)
+            {
+                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, previousSourceStackCheck.Guid.Full));
                 return false;
             }
 
@@ -4494,11 +4554,31 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
+            // Earned augmentation gems are bound to their earner (owner 2026-12-05, AugGems.Protect): no NPC takes one - not the
+            // Town Crier, a collector, a community goal, a forge smith or a Give emote - nor a pack holding one, whose contents
+            // would go with it
+            if (ACE.Server.Managers.ZoneControl.AugGems.HoldsEarnedGem(item))
+            {
+                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
+                SendTransientError(ACE.Server.Managers.ZoneControl.AugGems.NoGiveLine(
+                    ACE.Server.Managers.ZoneControl.AugGems.IsEarnedGem(item) ? null : (item.Name ?? "pack")));
+                return;
+            }
+
             // Blacksmithing: a forge smith never takes the weapon. It notes it as the main weapon, or offers the forge.
             if (target.GetProperty(PropertyBool.ForgeSmith) == true)
             {
                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
                 ACE.Server.Entity.ForgeService.HandleGive(this, target, item);
+                return;
+            }
+
+            // T11+ rares exchange (2026-12-11): the Sunforger never takes the item. A rare is offered for break-down, Filings for
+            // smelting, a commission for redemption, each in a popup (ZoneRareExchange.HandleGive).
+            if (target.GetProperty(PropertyBool.RareSunforger) == true)
+            {
+                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
+                ACE.Server.Managers.ZoneControl.ZoneRareExchange.HandleGive(this, target, item);
                 return;
             }
 
@@ -4749,6 +4829,8 @@ namespace ACE.Server.WorldObjects
                 ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(item, newStack);
                 // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
                 ItemBounties.CopyTerms(item, newStack);
+                // a Bag of Vengeance keeps its species when split (stacks since 2026-12-12): the weenie names none
+                ACE.Server.Entity.GearEssences.CopyVengeanceSpecies(item, newStack);
 
                 newStack.SetStackSize(amount);
 
@@ -5029,6 +5111,55 @@ namespace ACE.Server.WorldObjects
         }
 
         /// <summary>
+        /// Like <see cref="GiveFromEmote"/> (tops up carried stacks, then makes new ones) but returns the units actually
+        /// delivered and leaves the "gives you" line to the caller, who has something to settle on the result.
+        /// </summary>
+        public int GiveCountedReward(WorldObject giver, uint weenieClassId, int amount)
+        {
+            var toMerge = ServerConfig.emote_give_merge_stacks.Value
+                ? Math.Min(amount, GetCarriedStacksWithRoom(weenieClassId).Sum(s => (s.MaxStackSize ?? 1) - (s.StackSize ?? 1)))
+                : 0;
+            var given = 0;
+
+            void CreateNew(int count)
+            {
+                while (count > 0)
+                {
+                    var item = WorldObjectFactory.CreateNewWorldObject(weenieClassId);
+                    if (item == null)
+                        return;
+
+                    var units = 1;
+                    if (item is Stackable)
+                    {
+                        units = Math.Min(count, item.MaxStackSize ?? 1);
+                        item.SetStackSize(units);
+                    }
+
+                    if (!TryCreateForGive(giver, item, announce: false))
+                    {
+                        item.Destroy();
+                        return;
+                    }
+                    count -= units;
+                    given += units;
+                }
+            }
+
+            CreateNew(amount - toMerge);
+            if (toMerge > 0 && given == amount - toMerge)
+            {
+                var merged = GiveIntoCarriedStacks(weenieClassId, toMerge);
+                given += merged;
+                CreateNew(toMerge - merged);
+            }
+
+            if (given > 0)
+                EnqueueBroadcast(new GameMessageSound(Guid, Sound.ReceiveItem));
+            return given;
+        }
+
+        /// <summary>
         /// Stacks of this wcid the player carries (main pack first, then side packs in pack-bar order)
         /// that are not full and that a reward may top up. Equipped items are not included. Never:
         /// - an item type that expires (Lifespan): new units would expire with the older stack;
@@ -5043,6 +5174,10 @@ namespace ACE.Server.WorldObjects
         {
             // earned augmentation gems carry an earner and tier stamp per stack (AugGems): a reward never tops one up
             if (ACE.Server.Managers.ZoneControl.AugGems.ForGem(weenieClassId) != null)
+                return new List<WorldObject>();
+
+            // a Bag of Vengeance made from the weenie names no species: it never tops up a carried stack of one that does
+            if (weenieClassId == ACE.Server.Entity.GearEssences.HuntWcid)
                 return new List<WorldObject>();
 
             var weenie = DatabaseManager.World.GetCachedWeenie(weenieClassId);

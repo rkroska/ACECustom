@@ -165,6 +165,7 @@ namespace ACE.Server.Managers
             // staff kill rates: with everyone logged off no more kills can land, so write the [KILLRATE] lines the minute timer
             // has not reached yet (a restart on the hour) and the running hour, marked partial
             ZoneControl.KillRateTracker.FlushAtShutdown();
+            ZoneControl.LumRateTracker.Flush();
 
             WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.WorldManager_DisconnectAllSessions, () =>
             {
@@ -231,6 +232,7 @@ namespace ACE.Server.Managers
 
             // write the queued "Server shutting down" session ends before the process exits
             ConnectionHistory.Shutdown();
+            ACE.Server.Network.StunResponder.Stop();
 
             // everything is saved: tell Discord this was planned before the process goes away
             ServerStatusAnnouncer.AnnounceOfflinePlanned();

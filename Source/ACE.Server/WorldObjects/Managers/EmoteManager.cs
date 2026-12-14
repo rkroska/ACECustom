@@ -20,6 +20,7 @@ using ACE.Server.Entity.Actions;
 using ACE.Server.Factories;
 using ACE.Server.Factories.Enum;
 using ACE.Server.Managers;
+using ACE.Server.Managers.TieredDungeons;
 using ACE.Server.Network;
 using ACE.Server.Network.GameEvent.Events;
 using ACE.Server.Network.GameMessages.Messages;
@@ -257,18 +258,30 @@ namespace ACE.Server.WorldObjects.Managers
 
         /// <summary>
         /// Checked both when the gem is used and again inside the confirmation callback (before any
-        /// luminance is spent), because the count can change between prompt and confirm.
+        /// luminance is spent), because the count can change between prompt and confirm. Refuses a buy past the cap, and
+        /// (owner 2026-12-05) a buy of an aug the player still carries earned gems for: the gems go first.
         /// </summary>
         private static bool CheckAugmentationCap(Player player, string school, long currentCount, int augCount)
         {
             var cap = AugmentationCaps[school];
             // one stat (owner 2026-11-22): the count already holds everything earned from kills and gems, so luminance buys
             // stop at the cap however the count got there - and nothing ever lowers a count above it
-            if (currentCount + augCount <= cap)
-                return true;
+            if (currentCount + augCount > cap)
+            {
+                player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You cannot use this gem: adding {augCount} would take you past the {school} augmentation cap of {cap:N0}. You currently have {currentCount:N0}.", ChatMessageType.Broadcast));
+                return false;
+            }
 
-            player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You cannot use this gem: adding {augCount} would take you past the {school} augmentation cap of {cap:N0}. You currently have {currentCount:N0}.", ChatMessageType.Broadcast));
-            return false;
+            // earned gems first: the T11-T14 pool valued each carried gem at the slot it fills as if used, so a buy made under them
+            // would push them up into dearer slots (AugGems.UseGemsFirstLine)
+            var gemsFirst = ACE.Server.Managers.ZoneControl.AugGems.UseGemsFirstLine(player, school);
+            if (gemsFirst != null)
+            {
+                player.Session.Network.EnqueueSend(new GameMessageSystemChat(gemsFirst, ChatMessageType.Broadcast));
+                return false;
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -409,6 +422,11 @@ namespace ACE.Server.WorldObjects.Managers
         {
             // pyreal ledger: items given or taken and bank stats changed by this emote are labeled with the emoter
             using var ledgerScope = PyrealLedger.BeginFor(PyrealLedger.SrcEmote, WorldObject);
+
+            // Tiered dungeons: an object acting inside a tier copy reads and writes that tier's own quest flags and
+            // events ("Name~v11"). Derived from THIS object's location on every action (delayed actions re-enter
+            // here), and cleared again for an object outside a tier copy. No effect on retail objects.
+            using var tierScope = TieredDungeonRegistry.EnterScope(WorldObject);
 
             var player = targetObject as Player;
             var creature = WorldObject as Creature;
@@ -1631,7 +1649,17 @@ namespace ACE.Server.WorldObjects.Managers
                     {
                         if (WorldObject.CurrentLandblock != null)
                             WorldObject.CurrentLandblock.EmitSignal(WorldObject, emote.Message);
+
+                        // tiered dungeons: a tier copy's room coordinator announcing its last wave credits the room
+                        TieredDungeonRuns.OnLocalSignal(WorldObject, emote.Message);
                     }
+                    break;
+
+                case EmoteType.AwardTieredDungeonPay:
+
+                    // tiered dungeons: the tier Arbitrator's reward. Does nothing outside a tier copy.
+                    if (player != null)
+                        TieredDungeonRuns.Pay(WorldObject, player);
                     break;
 
                 case EmoteType.LockFellow:
@@ -2645,8 +2673,15 @@ namespace ACE.Server.WorldObjects.Managers
                                 var variation = emote.Stat;
                                 var destination = new Position(emote.ObjCellId.Value, emote.OriginX.Value, emote.OriginY.Value, emote.OriginZ.Value, emote.AnglesX.Value, emote.AnglesY.Value, emote.AnglesZ.Value, emote.AnglesW.Value, false, variation);
 
-                                WorldObject.AdjustDungeon(destination);
-                                WorldManager.ThreadSafeTeleport(player, destination);
+                                // tiered dungeons: a teleport inside a tier copy stays in that tier; refused when that tier's
+                                // copy has been closed meanwhile (its lobby falls back to the retail lobby, so this is rare)
+                                if (TieredDungeonRegistry.KeepTier(player.Location, destination))
+                                {
+                                    WorldObject.AdjustDungeon(destination);
+                                    WorldManager.ThreadSafeTeleport(player, destination);
+                                }
+                                else
+                                    player.Session.Network.EnqueueSend(new GameMessageSystemChat("This arena is closed at the moment.", ChatMessageType.Broadcast));
                             }
                             else // position is relative to WorldObject's current location
                             {
@@ -2935,6 +2970,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentCreatureCount = (player.LuminanceAugmentCreatureCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.AugGems.NoteHeldSoon(player);   // off-thread pay reads see the new count (CodeRabbit #665)
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Creature casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Creature spell effects. Are you sure?");
@@ -3040,6 +3076,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentItemCount = (player.LuminanceAugmentItemCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.AugGems.NoteHeldSoon(player);   // off-thread pay reads see the new count (CodeRabbit #665)
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Item casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Item spell effects. Are you sure?");
@@ -3146,6 +3183,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentLifeCount = (player.LuminanceAugmentLifeCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.AugGems.NoteHeldSoon(player);   // off-thread pay reads see the new count (CodeRabbit #665)
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Life casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Life spell effects. Are you sure?");
@@ -3252,6 +3290,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentWarCount = (player.LuminanceAugmentWarCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.AugGems.NoteHeldSoon(player);   // off-thread pay reads see the new count (CodeRabbit #665)
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your War casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your War spell effects. Are you sure?");
@@ -3357,6 +3396,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentVoidCount = (player.LuminanceAugmentVoidCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.AugGems.NoteHeldSoon(player);   // off-thread pay reads see the new count (CodeRabbit #665)
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Void casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Void spell effects. Are you sure?");
@@ -3462,6 +3502,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentMeleeCount = (player.LuminanceAugmentMeleeCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.AugGems.NoteHeldSoon(player);   // off-thread pay reads see the new count (CodeRabbit #665)
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Melee casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Melee spell effects. Are you sure?");
@@ -3567,6 +3608,7 @@ namespace ACE.Server.WorldObjects.Managers
 
                                             // Apply the augmentations
                                             player.LuminanceAugmentMissileCount = (player.LuminanceAugmentMissileCount ?? 0) + augCount; // fresh read: rewards / school gems can land while the box is open
+                                            ACE.Server.Managers.ZoneControl.AugGems.NoteHeldSoon(player);   // off-thread pay reads see the new count (CodeRabbit #665)
 
                                             player.Session.Network.EnqueueSend(new GameMessageSystemChat($"You have successfully increased your Missile casting abilities by {augCount}.", ChatMessageType.Broadcast));
                                         }), $"You are about to spend {totalCost:N0} luminance to add {augCount} points to your Missile spell effects. Are you sure?");
@@ -5443,6 +5485,9 @@ namespace ACE.Server.WorldObjects.Managers
         /// </summary>
         public void OnQuest(Creature initiator)
         {
+            // tiered dungeons: a portal inside a tier copy stamps the tier's own flag (see ExecuteEmote)
+            using var tierScope = TieredDungeonRegistry.EnterScope(WorldObject);
+
             var questName = WorldObject.Quest;
 
             var hasQuest = initiator.QuestManager.HasQuest(questName);

@@ -9,7 +9,7 @@ channel and SQL imports) can now:
   time or many at once, so players stop contacting devs who are no longer active;
 - let **admins** give or take away any other role from the web portal too.
 
-Everything is managed on the portal page **Server Management > Discord Roles** (`/discord-roles`).
+Everything is managed on the portal page **Staff Tools > Players > Discord Roles** (`/discord-roles`).
 
 ## Who can use the page
 

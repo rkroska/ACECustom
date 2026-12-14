@@ -475,8 +475,8 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void Held_Gem_Lines_Say_What_Happened()
         {
-            Assert.AreEqual("3 augmentation gems could not reach you (your pack was full and there was nowhere to drop them). The server is holding them for you; held gems are given a few seconds after you log in.",
-                AugGems.OwedHeldLine(3, "your pack was full and there was nowhere to drop them"));
+            Assert.AreEqual("3 augmentation gems could not reach you (your pack had no room for them). The server is holding them for you; held gems are given a few seconds after you log in.",
+                AugGems.OwedHeldLine(3, "your pack had no room for them"));
             Assert.AreEqual("1 augmentation gem could not reach you (the gem could not be made). The server is holding it for you; held gems are given a few seconds after you log in.",
                 AugGems.OwedHeldLine(1, "the gem could not be made"));
             Assert.AreEqual("The server gave you the 1,250 augmentation gems it held for you.", AugGems.OwedPaidLine(1250));
@@ -509,6 +509,226 @@ namespace ACE.Server.Tests
                 Assert.AreEqual("Creature 6,499 of 6,500 (+1 in your gems: full)", TriuneEarning.SoFarWithGems("Creature", 6_499, 6_500, 6_500));
                 Assert.AreEqual("Item 4,500 (full)", TriuneEarning.SoFar("Item", 4_500, 4_500));
             });
+        }
+
+        // ---- held gems count as used: pay and luminance buys (owner 2026-12-05) ------------------------------------------------
+
+        [TestMethod]
+        public void Held_Gems_Read_Off_The_Players_Thread_Never_Claim_More_Than_They_Can_Give()
+        {
+            var piles = new[] { (5000L, 250L) };   // 250 T12 Creature gems: they end at 5,000
+
+            // read just now on the player's thread: from the count now
+            Assert.AreEqual(4750L, AugGems.HeldReach(4500, 4500, piles, exact: true));
+            Assert.AreEqual(4850L, AugGems.HeldReach(4600, 4500, piles, exact: true));
+
+            // as last read (4,500 then): never above what the gems can really reach now
+            Assert.AreEqual(4750L, AugGems.HeldReach(4500, 4500, piles, exact: false), "nothing changed since");
+            Assert.AreEqual(4750L, AugGems.HeldReach(4600, 4500, piles, exact: false), "100 bought since: the gems now reach 4,850 - 4,750 is never more");
+            Assert.AreEqual(4750L, AugGems.HeldReach(4750, 4500, piles, exact: false), "all 250 used since: they are in the count, not counted twice");
+            Assert.AreEqual(4900L, AugGems.HeldReach(4900, 4500, piles, exact: false), "the count alone is higher");
+            Assert.AreEqual(5000L, AugGems.HeldReach(4995, 4990, new[] { (5000L, 20L) }, exact: false), "never past the gems' own end");
+            Assert.AreEqual(4600L, AugGems.HeldReach(4600, 4600, new (long, long)[0], exact: false), "no gems: the count");
+        }
+
+        [TestMethod]
+        public void Gems_The_Server_Holds_Reach_From_The_Count_Now_Off_The_Players_Thread()
+        {
+            // CodeRabbit #665: the packs were last read at Creature 6,300, a luminance buy took it to 6,499 since, and the server
+            // holds 50 T15 Creature gems (they end at 6,500). Read off the player's thread, the held gems still reach 6,500 - T16
+            var none = new (long, long)[0];
+            var held = new[] { (6500L, 50L) };
+            Assert.AreEqual(6500L, AugGems.HeldReach(6499, 6300, none, held, exact: false));
+            Assert.AreEqual(6350L, AugGems.HeldReach(6300, 6300, none, held, exact: false), "nothing bought since: as before");
+
+            // never more than they give: carried gems only add to the held ones
+            Assert.AreEqual(6500L, AugGems.HeldReach(6499, 6300, new[] { (6500L, 10L) }, held, exact: false));
+            Assert.AreEqual(6500L, AugGems.HeldReach(6499, 6499, new[] { (6500L, 10L) }, held, exact: true));
+
+            // the four-argument form is the one with nothing held
+            var carried = new[] { (5000L, 250L) };
+            Assert.AreEqual(AugGems.HeldReach(4600, 4500, carried, exact: false), AugGems.HeldReach(4600, 4500, carried, none, exact: false));
+            Assert.AreEqual(4750L, AugGems.HeldReach(4600, 4500, carried, none, exact: false));
+        }
+
+        [TestMethod]
+        public void A_Luminance_Buy_Under_Carried_Gems_Says_Use_Them_First()
+        {
+            ItemBountiesTests.InCulture("de-DE", () =>
+            {
+                Assert.AreEqual("You carry 1,250 Gems of Creature Augmentation that can still raise your Creature augmentations. Use them first (/usegems), then buy more with luminance.",
+                    AugGems.GemsFirstLine(AugGems.Kinds[0], 1250));
+                Assert.AreEqual("You carry 1 Gem of War Augmentation that can still raise your War augmentations. Use it first (/usegems), then buy more with luminance.",
+                    AugGems.GemsFirstLine(AugGems.Kinds[3], 1));
+            });
+            foreach (var k in AugGems.Kinds)
+            {
+                AssertAscii(AugGems.GemsFirstLine(k, 1));
+                AssertAscii(AugGems.GemsFirstLine(k, 250));
+            }
+        }
+
+        [TestMethod]
+        public void The_Pay_Tier_Line_Shows_Only_When_Held_Gems_Lift_The_Tier()
+        {
+            Assert.AreEqual("Your augmentation gems make you T16 for coins, kill tasks, bounties and rare odds. Use them (/usegems) to fight T16 monsters.",
+                AugGems.PayTierLine(15, 16));
+            Assert.IsNull(AugGems.PayTierLine(15, 15), "no lift: nothing to say");
+            Assert.IsNull(AugGems.PayTierLine(0, 0));
+            AssertAscii(AugGems.PayTierLine(11, 12));
+        }
+
+        // ---- bound to the earner (owner 2026-12-05: sticky attuned, bonded, never sold, trashed, given or destroyed) -----------
+
+        private static uint nextGuid = 0xF0006600;
+
+        private const uint Earner = 0x50000001;
+
+        /// <summary>A gem as the factory makes it from its weenie (no DB): attuned and bonded as the gem SQL authors them unless
+        /// told otherwise, and stamped as MakeGems stamps it when <paramref name="earner"/> is given.</summary>
+        private static WorldObject MakeGem(uint wcid, uint earner = 0, int tier = 15, int? attuned = 1, int? bonded = 1)
+        {
+            var w = new Weenie
+            {
+                WeenieClassId = wcid, ClassName = "testgem" + wcid, WeenieType = WeenieType.Gem,
+                PropertiesInt = new Dictionary<PropertyInt, int>(),
+                PropertiesString = new Dictionary<PropertyString, string> { [PropertyString.Name] = "Test Gem" },
+            };
+            if (attuned.HasValue)
+                w.PropertiesInt[PropertyInt.Attuned] = attuned.Value;
+            if (bonded.HasValue)
+                w.PropertiesInt[PropertyInt.Bonded] = bonded.Value;
+            var gem = ACE.Server.Factories.WorldObjectFactory.CreateWorldObject(w, new ACE.Entity.ObjectGuid(nextGuid++));
+            if (earner != 0)
+            {
+                gem.AllowedActivator = earner;
+                gem.SetProperty(PropertyInt.EarnedGemTier, tier);
+                gem.SetProperty(PropertyString.LongDesc, "Earned by Aerin Vale.");
+            }
+            return gem;
+        }
+
+        private static Container MakePack()
+        {
+            var w = new Weenie
+            {
+                WeenieClassId = 136, ClassName = "testpack", WeenieType = WeenieType.Container,
+                PropertiesInt = new Dictionary<PropertyInt, int>(),
+                PropertiesString = new Dictionary<PropertyString, string> { [PropertyString.Name] = "Pack" },
+            };
+            return new Container(w, new ACE.Entity.ObjectGuid(nextGuid++));
+        }
+
+        [TestMethod]
+        public void An_Earned_Gem_Is_Bound_To_Its_Earner_And_A_Retired_One_Is_Not()
+        {
+            var gem = MakeGem(AugGems.CreatureGemWcid, Earner);
+            Assert.IsInstanceOfType<Gem>(gem);
+            Assert.IsTrue(AugGems.IsEarnedGem(gem));
+            Assert.IsTrue(AugGems.Protect(gem));
+            Assert.AreEqual(AttunedStatus.Sticky, gem.Attuned);
+            Assert.AreEqual(BondedStatus.Bonded, gem.Bonded);
+            Assert.IsFalse(gem.IsSellable);
+            Assert.IsTrue(gem.IsAttunedOrContainsAttuned, "no drop, ground split, give, trade, chest or house storage");
+            Assert.IsTrue(gem.IsStickyAttunedOrContainsStickyAttuned, "no Town Crier or other accept-everything NPC");
+            Assert.IsFalse(AugGems.Protect(gem), "a second pass changes nothing");
+
+            // every bond that could lose it on death is raised; a Sticky bond is kept
+            var slippery = MakeGem(777700052, Earner, 16, attuned: null, bonded: -1);
+            Assert.IsTrue(AugGems.Protect(slippery));
+            Assert.AreEqual(AttunedStatus.Sticky, slippery.Attuned);
+            Assert.AreEqual(BondedStatus.Bonded, slippery.Bonded);
+            var stickyBond = MakeGem(777700057, Earner, 16, attuned: 2, bonded: 2);
+            Assert.IsTrue(AugGems.Protect(stickyBond), "only not-sellable was missing");
+            Assert.AreEqual(BondedStatus.Sticky, stickyBond.Bonded);
+            Assert.IsFalse(stickyBond.IsSellable);
+
+            // a retired (unstamped) gem keeps its weenie's rules, so it can still be cleared out
+            var retired = MakeGem(AugGems.CreatureGemWcid);
+            Assert.IsFalse(AugGems.IsEarnedGem(retired));
+            Assert.IsFalse(AugGems.Protect(retired));
+            Assert.AreEqual(AttunedStatus.Attuned, retired.Attuned);
+            Assert.IsTrue(retired.IsSellable);
+
+            // the luminance NPC's 1x gem is not an earned gem, whatever it carries
+            var npcGem = MakeGem(300005, Earner);
+            Assert.IsFalse(AugGems.IsEarnedGem(npcGem));
+            Assert.IsFalse(AugGems.Protect(npcGem));
+            Assert.IsTrue(npcGem.IsSellable);
+        }
+
+        [TestMethod]
+        public void Every_Gem_The_Server_Makes_Or_Meets_Is_Bound()
+        {
+            // met: the login pass, a merge, a stack found for a pickup (MakeStackable)
+            var met = MakeGem(AugGems.LifeGemWcid, Earner, attuned: 0, bonded: 0);
+            AugGems.MakeStackable(met);
+            Assert.AreEqual((ushort)AugGems.MaxStack, met.MaxStackSize);
+            Assert.AreEqual(AttunedStatus.Sticky, met.Attuned);
+            Assert.AreEqual(BondedStatus.Bonded, met.Bonded);
+            Assert.IsFalse(met.IsSellable);
+
+            // a split: the new stack comes from the weenie and is stamped only after MakeStackable ran - bound all the same
+            var split = MakeGem(AugGems.LifeGemWcid, attuned: 0, bonded: 0);
+            AugGems.CopyStamp(met, split);
+            Assert.AreEqual(AugGems.Stamp(met), AugGems.Stamp(split));
+            Assert.AreEqual("Earned by Aerin Vale.", split.GetProperty(PropertyString.LongDesc));
+            Assert.AreEqual(AttunedStatus.Sticky, split.Attuned);
+            Assert.AreEqual(BondedStatus.Bonded, split.Bonded);
+            Assert.IsFalse(split.IsSellable);
+
+            // a retired gem splits into one just like it: not bound
+            var retired = MakeGem(AugGems.LifeGemWcid, attuned: 0, bonded: 0);
+            var retiredSplit = MakeGem(AugGems.LifeGemWcid, attuned: 0, bonded: 0);
+            AugGems.CopyStamp(retired, retiredSplit);
+            Assert.IsNull(AugGems.Stamp(retiredSplit));
+            Assert.AreEqual(AttunedStatus.Normal, retiredSplit.Attuned);
+            Assert.IsTrue(retiredSplit.IsSellable);
+        }
+
+        [TestMethod]
+        public void No_Npc_Or_Vendor_Takes_An_Earned_Gem_Or_A_Pack_Holding_One()
+        {
+            var gem = MakeGem(AugGems.ItemGemWcid, Earner);
+            Assert.IsTrue(AugGems.HoldsEarnedGem(gem));
+            Assert.IsFalse(AugGems.HoldsEarnedGem(MakeGem(AugGems.ItemGemWcid)), "a retired gem");
+            Assert.IsFalse(AugGems.HoldsEarnedGem(null));
+
+            var pack = MakePack();
+            Assert.IsFalse(AugGems.HoldsEarnedGem(pack), "an empty pack");
+            var retired = MakeGem(AugGems.ItemGemWcid);
+            pack.Inventory.Add(retired.Guid, retired);
+            Assert.IsFalse(AugGems.HoldsEarnedGem(pack), "only a retired gem inside");
+            pack.Inventory.Add(gem.Guid, gem);
+            Assert.IsTrue(AugGems.HoldsEarnedGem(pack), "the pack's contents would go with it");
+
+            Assert.AreEqual("Augmentation gems are bound to the one who earned them. Use them with /usegems.", AugGems.NoGiveLine(null));
+            Assert.AreEqual("Take the augmentation gems out of the Pack first - they are bound to you.", AugGems.NoGiveLine("Pack"));
+            AssertAscii(AugGems.NoGiveLine(null));
+            AssertAscii(AugGems.NoGiveLine("Pack\u2014of\u00e9"));
+        }
+
+        [TestMethod]
+        public void Someone_Elses_Gem_Taken_Off_A_Corpse_Goes_To_Its_Earner_And_Says_So()
+        {
+            Assert.AreEqual("Aerin Vale", AugGems.EarnerNameFrom("Earned by Aerin Vale."));
+            Assert.AreEqual("Brannoc", AugGems.EarnerNameFrom("Earned by Brannoc"));
+            Assert.IsNull(AugGems.EarnerNameFrom(null));
+            Assert.IsNull(AugGems.EarnerNameFrom("Killed by a drudge."));
+            Assert.IsNull(AugGems.EarnerNameFrom("Earned by ."));
+
+            ItemBountiesTests.InCulture("de-DE", () =>
+            {
+                Assert.AreEqual("That augmentation gem was earned by Brannoc, so it went to them.", AugGems.SentHomeLine(1, "Brannoc"));
+                Assert.AreEqual("Those 1,250 augmentation gems were earned by Brannoc, so they went to them.", AugGems.SentHomeLine(1250, "Brannoc"));
+                Assert.AreEqual("Those 2 augmentation gems were earned by someone else, so they went to them.", AugGems.SentHomeLine(2, null));
+            });
+            AssertAscii(AugGems.SentHomeLine(1, "Br\u00e4nnoc\r"));
+
+            // what the earner is told when such gems, or gems nobody looted before the corpse went, reach them
+            AssertAscii(AugGems.TakenForYouLine);
+            AssertAscii(AugGems.LeftInCorpseLine);
+            Assert.AreNotEqual(AugGems.KillGemsLine, AugGems.LeftInCorpseLine);
         }
     }
 }

@@ -1,6 +1,6 @@
 import { KeyboardEvent as ReactKeyboardEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowRight, ChevronRight, Compass, ExternalLink, MessageCircle, Search, Sparkles, Terminal, X } from 'lucide-react'
+import { AlertTriangle, ArrowRight, ChevronRight, Compass, MessageCircle, Rocket, Search, Sparkles, Terminal, X } from 'lucide-react'
 import { cn } from '../../utils/cn'
 import { useBeyondRetail, BeyondRetailData } from './beyondRetailApi'
 import { CATEGORIES, CategoryId, LOOPS, STAGES, StageId, SYSTEMS, SystemCard, featureOn } from './systems'
@@ -109,6 +109,7 @@ function Hero({ data, onExplore }: { data: BeyondRetailData | null; onExplore: (
           <button onClick={onExplore} className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-sm font-black shadow-lg shadow-violet-600/20 cursor-pointer">
             <Compass className="w-4 h-4" /> Explore every system
           </button>
+          <CtaButton href={SERVER_LINKS.howToConnectUrl} icon={<Rocket className="w-4 h-4" />} label="How to play" subtle />
           <CtaButton href={SERVER_LINKS.discordUrl} icon={<MessageCircle className="w-4 h-4" />} label="Join the Discord" subtle />
           <Link to="/patch-notes" className="inline-flex items-center gap-1.5 px-3 py-2.5 text-sm font-black text-neutral-400 hover:text-white">
             Latest patch notes <ArrowRight className="w-4 h-4" />
@@ -463,7 +464,7 @@ function CallToAction() {
       <p className="text-neutral-300 max-w-2xl mx-auto">Join the community, grab the client and start a character. Your first quest already counts toward your account bonus.</p>
       <div className="flex flex-wrap justify-center gap-3">
         <CtaButton href={SERVER_LINKS.discordUrl} icon={<MessageCircle className="w-4 h-4" />} label="Join the Discord" />
-        <CtaButton href={SERVER_LINKS.howToConnectUrl} icon={<ExternalLink className="w-4 h-4" />} label="How to connect" subtle />
+        <CtaButton href={SERVER_LINKS.howToConnectUrl} icon={<Rocket className="w-4 h-4" />} label="How to play" subtle />
       </div>
     </section>
   )
@@ -473,6 +474,10 @@ function CtaButton({ href, icon, label, subtle }: { href: string; icon: ReactNod
   const base = 'inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-black'
   if (!href) {
     return <span className={cn(base, 'border border-dashed border-neutral-700 text-neutral-500 cursor-not-allowed')} title="Link coming soon">{icon}{label} <span className="text-[10px] font-bold">(soon)</span></span>
+  }
+  // A page of this portal ("#/..."): stay in this tab.
+  if (href.startsWith('#/')) {
+    return <Link to={href.slice(1)} className={cn(base, subtle ? 'bg-neutral-800 hover:bg-neutral-700 text-white' : 'bg-violet-600 hover:bg-violet-500 text-white shadow-lg shadow-violet-600/20')}>{icon}{label}</Link>
   }
   return (
     <a href={href} target="_blank" rel="noopener noreferrer" className={cn(base, subtle ? 'bg-neutral-800 hover:bg-neutral-700 text-white' : 'bg-violet-600 hover:bg-violet-500 text-white shadow-lg shadow-violet-600/20')}>

@@ -14,6 +14,12 @@ using ACE.Server.Managers.ZoneControl;
 using ACE.Server.Network.GameMessages.Messages;
 using ACE.Server.WorldObjects;
 
+using DbBiota = ACE.Database.Models.Shard.Biota;
+using OfflinePlayer = ACE.Server.Entity.OfflinePlayer;
+using PossessedBiotas = ACE.Database.Entity.PossessedBiotas;
+using StackFold = ACE.Database.Entity.StackFold;
+using StackFoldSource = ACE.Database.Entity.StackFoldSource;
+
 namespace ACE.Server.Managers
 {
     /// <summary>
@@ -25,13 +31,16 @@ namespace ACE.Server.Managers
     /// items as they like and picks which ones are going.
     ///
     /// STACKS (owner 2026-12-04): bounty items stack to 1,000 in a pack, one set of terms per stack - bounties with another
-    /// kill count or tier keep a stack of their own ("Stacks of 1,000" below).
+    /// kill count or tier keep a stack of their own ("Stacks of 1,000" below). Every bounty weenie on live is a CraftTool
+    /// (found 2026-12-05, when only Generic ones stacked), so a bounty keeps the class of a weenie type that already is a
+    /// Stackable; and the bounties a character carries are folded into stacks in the database at its first login with this
+    /// build, before it is made from them (FoldAtLoad, "The login fold" below).
     ///
     /// REWORK 2026-11-12 (players found the jewelry confusing, and wanted no commands to remember): a bounty used to be used
     /// ON a ring or bracelet to fill an R1, R2, B1 or B2 slot, but the jewelry was only a stand-in - which ring, whether it
     /// was worn, ring vs bracelet never mattered, yet players took the bounty to live on that ring. Now:
     ///   - the BOUNTY LEDGER (item_bounty_ledger_wcid, its own section below) is the one thing players use: a bounty used on
-    ///     it starts (at once in its own tier or region, or a town; in another tier or region the first use says where its
+    ///     it starts (at once in its own tier or region, or a town; below its tier or in another region (or where the tier dip leaves its kills nothing) the first use says where its
     ///     kills count and a second use confirms); double-clicked, it opens as a book with a page per bounty and its progress;
     ///     appraised, it lists them. Nothing is stored on it, and one is handed over whenever a player with bounties has none;
     ///   - a bounty used on anything else (the player, a ring) shows its terms and how to start it. With ledgers off, or for
@@ -47,12 +56,13 @@ namespace ACE.Server.Managers
     ///     is /bounty abandon (remove), which forfeits it;
     ///   - slot numbers never shift: #2 stays #2 when #1 completes; a new bounty takes the lowest free slot;
     ///   - only the character's OWN kills count (the kill's top damager, a pet's kill for its owner - the bounty rule), and
-    ///     only kills in EXACTLY the bounty's tier; a Species bounty only its creature type. The tier dip applies;
+    ///     only kills in the bounty's tier OR HIGHER (owner 2026-12-07: a T15 bounty still finishes after its player moves up
+    ///     to T16; it used to be exactly its tier); a Species bounty only its creature type. The tier dip applies;
     ///   - completion pays automatically, into the pack; a full pack holds the reward (BountyManager's held rewards);
     ///   - every confirmation is the same thing done again within item_bounty_confirm_seconds - never a popup (custom
     ///     clients may not show popups) and never a code to type. Abandoning: /bounty abandon &lt;#&gt; says what it would forfeit,
     ///     and the same command again does it, only while the same bounty is in the slot, so a typo or an old command alone
-    ///     never forfeits one. Starting one on the ledger is deliberate (two clicks); in another tier or region, and for any
+    ///     never forfeits one. Starting one on the ledger is deliberate (two clicks); below its tier or in another region, and for any
     ///     other start, it takes a second use.
     ///
     /// REGION bounties (owner 2026-11-10): a bounty whose weenie names a region (PropertyString.ItemBountyRegion: "vod"
@@ -159,8 +169,16 @@ namespace ACE.Server.Managers
             var other => other.ToUpperInvariant(),
         };
 
-        /// <summary>Where a bounty's kills count: "Tier 15" / "Valley of Death".</summary>
+        /// <summary>The bounty's place: "Tier 15" / "Valley of Death".</summary>
         internal static string PlaceName(Slot s) => s.IsRegion ? RegionName(s.Region) : $"Tier {s.Tier}";
+
+        /// <summary>Where a bounty's kills count, for players: "Tier 15 or higher" (just "Tier 25" at the top) / "Valley of Death".</summary>
+        internal static string CountsIn(Slot s) => s.IsRegion ? RegionName(s.Region)
+            : s.Tier >= MinTier ? TierOrHigher($"Tier {s.Tier}", s.Tier) : $"Tier {s.Tier}";   // a broken tier-0 slot counts nowhere
+
+        /// <summary>"Tier 15" -> "Tier 15 or higher": a tier bounty's kills count in its tier and every tier above it; the top
+        /// tier has none above, and a tier that isn't known yet (0, "the tier it dropped in") always gets the words.</summary>
+        internal static string TierOrHigher(string place, int tier) => tier >= MaxTier ? place : place + " or higher";
 
         /// <summary>The same, short: "T15" / "VoD".</summary>
         internal static string PlaceShort(Slot s) => s.IsRegion ? RegionShort(s.Region) : $"T{s.Tier}";
@@ -412,7 +430,7 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
-        /// Whether a kill counts toward a slot: a tier bounty, a kill in exactly its tier (<paramref name="killTier"/>, 0 for
+        /// Whether a kill counts toward a slot: a tier bounty, a kill in its tier or any higher one (<paramref name="killTier"/>, 0 for
         /// no T11+ zone); a region bounty, a kill in its region (<paramref name="killRegion"/>, a BountyRegions key or null);
         /// and for a Species bounty, its creature type. The tier dip and who made the kill are checked by the caller.
         /// </summary>
@@ -421,7 +439,7 @@ namespace ACE.Server.Managers
             if (s == null) return false;
             var here = s.IsRegion
                 ? killRegion != null && string.Equals(killRegion, s.Region, StringComparison.OrdinalIgnoreCase)
-                : killTier >= MinTier && killTier == s.Tier;
+                : killTier >= MinTier && s.Tier >= MinTier && killTier >= s.Tier;
             if (!here) return false;
             if (s.Kind == KindSpecies) return creatureType.HasValue && creatureType.Value == s.Target;
             return s.Kind == KindSweep;
@@ -546,6 +564,10 @@ namespace ACE.Server.Managers
         /// 0 or less counts as unset, as everywhere else.
         /// </summary>
         public static void OnNewItem(WorldObject wo, ACE.Entity.Models.Weenie weenie = null)
+            => OnNewItem(wo, weenie, ZoneControlManager.BountyKillsFor);
+
+        /// <summary><see cref="OnNewItem(WorldObject, ACE.Entity.Models.Weenie)"/> with the kill count override lookup given (tests).</summary>
+        internal static void OnNewItem(WorldObject wo, ACE.Entity.Models.Weenie weenie, Func<uint, BountyKillRange> killsFor)
         {
             try
             {
@@ -554,6 +576,14 @@ namespace ACE.Server.Managers
                 if (weenie != null && (props == null || !(props.ContainsKey(PropertyInt.ItemBountyKills)
                         || props.ContainsKey(PropertyInt.ItemBountyKillsMin) || props.ContainsKey(PropertyInt.ItemBountyKillsMax))))
                     return;
+
+                // a kill count set on the portal Bounties page (2026-12-06) replaces the weenie's own for items made from now on
+                var set = killsFor?.Invoke(wo.WeenieClassId);
+                if (set != null)
+                {
+                    wo.SetProperty(PropertyInt.ItemBountyKillsMin, set.Min);
+                    wo.SetProperty(PropertyInt.ItemBountyKillsMax, set.Max);
+                }
 
                 var min = wo.GetProperty(PropertyInt.ItemBountyKillsMin) ?? 0;
                 var max = wo.GetProperty(PropertyInt.ItemBountyKillsMax) ?? 0;
@@ -588,7 +618,7 @@ namespace ACE.Server.Managers
         internal static string Describe(Slot t, int? max = null)
         {
             var what = t.Kind == KindSpecies ? t.TargetName : "creatures";
-            var place = PlaceName(t);
+            var place = CountsIn(t);
             var task = KillsHidden(t)
                 ? $"Kill a mystery number of {what} in {place}: the number is revealed when you start the bounty."
                 : $"Kill {t.Kills:N0} {what} in {place}.";
@@ -654,10 +684,15 @@ namespace ACE.Server.Managers
         //
         // Every bounty item stacks to MaxStack in a pack. A bounty's terms live on the item - a kill count rolled when it was
         // made, the tier of the kill it dropped from - so a stack holds bounties with ONE set of terms:
-        //   - made as a Stackable (WorldObjectFactory, StacksAsBounty): bounties are authored as plain Generic items, which ACE
-        //     can't split or merge, so the factory makes them as Stackable with MaxStackSize at least MaxStack (MakeStackable) -
-        //     new ones and the ones loaded from the database (packs, corpses, chests). No world SQL to import. A bounty with a
-        //     Unique carry limit keeps its weenie's stack size (StacksToMax), since a merge skips the carry-limit check;
+        //   - made as a stack (WorldObjectFactory, StacksAsBounty, NewStack) with MaxStackSize at least MaxStack (MakeStackable)
+        //     - new ones and the ones loaded from the database (packs, corpses, chests). A bounty authored as a plain Generic
+        //     item, which ACE can't split or merge, is made as a Stackable; one whose weenie type already is a Stackable keeps
+        //     its class: CraftTool - every bounty weenie on live, found 2026-12-05 after the first version covered only
+        //     Generic and they all stayed stacks of 1 - Gem or Stackable. No world SQL to import. A bounty with a Unique carry
+        //     limit keeps its weenie's stack size (StacksToMax), since a merge skips the carry-limit check;
+        //   - at a character's first login with this build, the bounties it carries with the same terms are folded into
+        //     stacks in the database (FoldAtLoad, item_bounty_restack_at_login): the ones carried from before they stacked
+        //     were each a stack of 1;
         //   - a merge only joins the same terms (StacksMatch), since it keeps the target's: a hard bounty merged into an easy
         //     stack would become easy. A loot or ground pickup the client aims at a stack by wcid alone goes to a carried
         //     stack that matches (FindStackFor), else into a pack with a free slot as a stack of its own; two stacks with
@@ -705,11 +740,13 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
-        /// True when WorldObjectFactory makes this weenie or biota as a Stackable bounty: a bounty that is a plain item - Generic,
-        /// as bounties are authored, or Stackable. A bounty of any other weenie type keeps its own class and doesn't stack.
+        /// True when WorldObjectFactory makes this weenie or biota as a bounty stack (NewStack): a bounty that is a plain item -
+        /// Generic, which is made as a Stackable, or a weenie type whose class already is one: CraftTool (every bounty weenie on
+        /// live, found 2026-12-05), Gem or Stackable. A bounty of any other weenie type keeps its own class and doesn't stack.
         /// </summary>
         public static bool StacksAsBounty(ACE.Entity.Models.IWeenie weenie)
-            => weenie != null && (weenie.WeenieType == WeenieType.Generic || weenie.WeenieType == WeenieType.Stackable) && IsBountyWeenie(weenie);
+            => weenie != null && (weenie.WeenieType is WeenieType.Generic or WeenieType.Stackable or WeenieType.CraftTool or WeenieType.Gem)
+                && IsBountyWeenie(weenie);
 
         /// <summary>
         /// True when bounties made from this weenie stack to at least MaxStack (MakeStackable): one made as a Stackable
@@ -731,6 +768,35 @@ namespace ACE.Server.Managers
             if (wo is Stackable && (wo.MaxStackSize ?? 1) < MaxStack && wo.Unique == null && IsBountyItem(wo))
                 wo.MaxStackSize = (ushort)MaxStack;
             return wo;
+        }
+
+        /// <summary>
+        /// The bounty stack WorldObjectFactory makes for a weenie that StacksAsBounty: an object of its own class when that
+        /// class already is a Stackable (CraftTool, Gem, Stackable), else a Stackable (Generic, which ACE can't split or
+        /// merge), with the bounty stack limit (MakeStackable). Keeping the class changes nothing else for a bounty: every use
+        /// of one goes to HandleUse before any type's own use (Player_Use).
+        /// </summary>
+        public static WorldObject NewStack(ACE.Entity.Models.Weenie weenie, ACE.Entity.ObjectGuid guid)
+        {
+            Stackable stack = weenie.WeenieType switch
+            {
+                WeenieType.CraftTool => new CraftTool(weenie, guid),
+                WeenieType.Gem => new Gem(weenie, guid),
+                _ => new Stackable(weenie, guid),
+            };
+            return MakeStackable(stack);
+        }
+
+        /// <summary>NewStack for a bounty loaded from the database: its biota keeps the weenie type it was made with.</summary>
+        public static WorldObject NewStack(ACE.Entity.Models.Biota biota)
+        {
+            Stackable stack = biota.WeenieType switch
+            {
+                WeenieType.CraftTool => new CraftTool(biota),
+                WeenieType.Gem => new Gem(biota),
+                _ => new Stackable(biota),
+            };
+            return MakeStackable(stack);
         }
 
         /// <summary>
@@ -886,15 +952,15 @@ namespace ACE.Server.Managers
             => s == null ? $"#{key}: empty" : $"#{key}: {ProgressText(s)} in {PlaceShort(s)} -> {RewardText(s)}";
 
         /// <summary>
-        /// "kill 1,000 creatures in Tier 15" / "kill a mystery number of Banderlings in Valley of Death (revealed when it
+        /// "kill 1,000 creatures in Tier 15 or higher" / "kill a mystery number of Banderlings in Valley of Death (revealed when it
         /// starts)": the task of a bounty not started yet, for the line a first double-click shows.
         /// </summary>
         internal static string TaskText(Slot t)
         {
             var what = t.Kind == KindSpecies ? t.TargetName : "creatures";
             return KillsHidden(t)
-                ? $"kill a mystery number of {what} in {PlaceName(t)} (revealed when it starts)"
-                : $"kill {t.Kills:N0} {what} in {PlaceName(t)}";
+                ? $"kill a mystery number of {what} in {CountsIn(t)} (revealed when it starts)"
+                : $"kill {t.Kills:N0} {what} in {CountsIn(t)}";
         }
 
         // ── Starting (Player_Use: a bounty item double-clicked, or used on anything) ──
@@ -919,7 +985,7 @@ namespace ACE.Server.Managers
         ///     the ring start judged it) the first use says where its kills count, and a second use on the ledger within
         ///     item_bounty_confirm_seconds starts it: a click where the ring start asked for a typed /bounty confirm code;
         ///   - on anything else (the player, a ring as before the rework, a book) it shows the bounty and how to start it, and
-        ///     hands the player a ledger if they have none. In another tier or region that preview carries the warning, so
+        ///     hands the player a ledger if they have none. Below its tier or in another region (or where the tier dip leaves nothing) that preview carries the warning, so
         ///     the next use on the ledger starts it without asking again.
         /// TWO USES start it everywhere else: with ledgers off, for a plain double-click (a bounty whose ItemUseable the
         /// client still has from before the ledger), and when no ledger could be handed over (a full pack, its weenie
@@ -983,7 +1049,7 @@ namespace ACE.Server.Managers
                         return;
                     }
 
-                    // on anything else (themselves, a ring): what it is, and how to start it. In another tier or region the
+                    // on anything else (themselves, a ring): what it is, and how to start it. Below its tier or in another region the
                     // preview's note is the warning, so it arms the bounty: the next use on the ledger starts it.
                     if (ledger != null)
                     {
@@ -1066,8 +1132,39 @@ namespace ACE.Server.Managers
         private static void Preview(Player player, WorldObject item, Slot terms, string note)
         {
             Tell(player, $"{item.Name} - {TaskText(terms)} -> {RewardText(terms)}. Only your own kills there count.");
+            var discount = DiscountNote(player, terms);
+            if (discount != null)
+                Tell(player, discount);
             if (note != null)
                 Tell(player, note);
+        }
+
+        /// <summary>
+        /// What the Bounty Hunters Charm would do to this bounty if it were started now (Commit takes it off then), or that
+        /// the charm is switched off while it has levels; null when it has nothing to say.
+        /// </summary>
+        private static string DiscountNote(Player player, Slot terms)
+        {
+            var bp = player.BountyHuntersDiscountBasisPoints(out var level);
+            if (bp > 0)
+            {
+                var pct = CharmSettingsManager.BountyHuntersBlock.PercentText(bp);
+                if (KillsHidden(terms))
+                    return $"Your Bounty Hunters Charm (level {level}) takes {pct} off the mystery count when it is rolled.";
+                var after = CharmSettingsManager.BountyHuntersBlock.DiscountedKills(terms.Kills, bp);
+                return after < terms.Kills
+                    ? $"Your Bounty Hunters Charm (level {level}) takes {pct} off: started now, it asks for {after:N0} {(terms.Kind == KindSpecies ? terms.TargetName : "kills")} instead of {terms.Kills:N0}."
+                    : null;
+            }
+
+            // levels put in but the charm switched off: say so before the bounty starts at its full count
+            var block = CharmSettingsManager.BountyHunters;
+            if (!block.Enabled || player.HasBountyHuntersCharm)
+                return null;
+            var own = player.GetCharmLevel(CharmAbilityRegistry.BountyHuntersAbilityId);
+            return own > 0
+                ? $"Your Bounty Hunters Charm is switched off. Switch it on before you start this bounty to take {CharmSettingsManager.BountyHuntersBlock.PercentText(block.DiscountBasisPointsAt(own))} off its kills."
+                : null;
         }
 
         /// <summary>
@@ -1120,9 +1217,11 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
-        /// "Note: you are in Tier 14 - only kills in Tier 15 count for this bounty." when the player stands in a place that
-        /// counts for bounties (a T11+ tier, or a bounty region) other than the bounty's; null there, or anywhere else (a town).
-        /// It only informs: a bounty started in town or another tier counts as soon as the player hunts in its place.
+        /// "Note: you are in Tier 14 - only kills in Tier 15 or higher count for this bounty." when the player stands in a place
+        /// that counts for bounties (a T11+ tier, or a bounty region) where the bounty's kills don't count; null where they do,
+        /// or anywhere else (a town). In a tier where they would count but the tier dip leaves nothing (a bounty well below the
+        /// player's own tier, which CanTake allows since 2026-12-07 because a higher tier still counts), it says so.
+        /// It only informs: a bounty started in town or a lower tier counts as soon as the player hunts in its place.
         /// </summary>
         private static string StandingNote(Player player, Slot terms)
         {
@@ -1132,34 +1231,42 @@ namespace ACE.Server.Managers
                 return null;
             var counts = terms.IsRegion
                 ? standRegion != null && string.Equals(standRegion, terms.Region, StringComparison.OrdinalIgnoreCase)
-                : standRegion == null && standTier == terms.Tier;
-            return counts ? null : $"Note: you are in {here} - only kills in {PlaceName(terms)} count for this bounty.";
+                : standRegion == null && standTier >= terms.Tier;
+            if (!counts)
+                return $"Note: you are in {here} - only kills in {CountsIn(terms)} count for this bounty.";
+            if (!terms.IsRegion && !(TierRewardScale.CreditFor(player, standTier) > 0))
+                return $"Note: you are in {here}, too far below your tier for kills here to count (/tierdip). Kills in a higher tier count for this bounty.";
+            return null;
         }
 
         /// <summary>
-        /// Whether this player could ever progress the bounty: they can hit its tier, and the tier dip leaves credit. A region
-        /// bounty always can (owner 2026-11-10: no gate and no dip below T11 - every kill there counts in full).
+        /// Whether this player could ever progress the bounty: they can hit its tier, and the tier dip leaves credit where they
+        /// would hunt it. Kills in its tier or any higher one count (owner 2026-12-07), so that is the highest enabled tier
+        /// they can fight, never below the bounty's. The dip never cuts a kill at or above the player's own tier, so a bounty
+        /// below their tier is not refused any more - and with the hit gate off they can always hunt in their own tier, so
+        /// the dip refuses nothing then. A region bounty always can (owner 2026-11-10: no gate and no dip below T11 - every
+        /// kill there counts in full).
         /// </summary>
         private static bool CanTake(Player player, Slot terms, out string why)
         {
             why = null;
-            if (terms.IsRegion)
+            if (terms.IsRegion || !ServerConfig.zc_tier_hit_gate_enabled.Value)
                 return true;
 
-            if (ServerConfig.zc_tier_hit_gate_enabled.Value)
+            var canFight = TierHitGate.PlayerTier(player);
+            if (canFight < terms.Tier)
             {
-                var canFight = TierHitGate.PlayerTier(player);
-                if (canFight < terms.Tier)
-                {
-                    why = $"You can't fight Tier {terms.Tier} monsters yet" + (canFight >= MinTier ? $" (you can fight up to Tier {canFight})" : "")
-                        + ". Keep the bounty or trade it.";
-                    return false;
-                }
+                why = $"You can't fight Tier {terms.Tier} monsters yet" + (canFight >= MinTier ? $" (you can fight up to Tier {canFight})" : "")
+                    + ". Keep the bounty or trade it.";
+                return false;
             }
+            var huntTier = Math.Max(terms.Tier, Math.Min(ZoneRare.OwnTier(canFight, ZoneControlManager.EnabledZoneTiers), MaxTier));
 
-            if (!(TierRewardScale.CreditFor(player, terms.Tier) > 0))
+            // credit only grows with the kill's tier, so no credit at huntTier means none anywhere this bounty counts
+            if (!(TierRewardScale.CreditFor(player, huntTier) > 0))
             {
-                why = $"Tier {terms.Tier} kills are too far below your tier to count (/tierdip). Keep the bounty or trade it.";
+                why = (huntTier > terms.Tier ? $"Kills in Tier {terms.Tier} to Tier {huntTier}" : $"Tier {terms.Tier} kills")
+                    + " are too far below your tier to count (/tierdip). Keep the bounty or trade it.";
                 return false;
             }
             return true;
@@ -1207,6 +1314,14 @@ namespace ACE.Server.Managers
                 terms.Kills = RollKills(lo, hi, NextUnit());
             }
 
+            // the Bounty Hunters Charm (2026-12-13): fewer kills, worked out once, here - the one place a bounty starts - after
+            // any mystery roll, from the charm's level now (anywhere: no tier rule, no zone cap). The slot keeps only the count
+            // asked for, so the ledger, /bounty and the kill credit all go by it; the reward is unchanged.
+            var fullKills = terms.Kills;
+            var discountBp = player.BountyHuntersDiscountBasisPoints(out var discountLevel);
+            terms.Kills = CharmSettingsManager.BountyHuntersBlock.DiscountedKills(fullKills, discountBp);
+            var discounted = terms.Kills < fullKills;
+
             if (!player.TryConsumeFromInventoryWithNetworking(item, 1))
             {
                 Tell(player, $"The {item.Name} could not be used. Nothing was started.");
@@ -1220,25 +1335,40 @@ namespace ACE.Server.Managers
             SaveSlots(player, slots);
             player.SavePlayerToDatabase();
 
-            Tell(player, $"Bounty #{key} started: {(revealed ? "the mystery count is " : "")}{terms.Kills:N0} {(terms.Kind == KindSpecies ? terms.TargetName : "kills")} in {PlaceName(terms)} -> {RewardText(terms)}. "
+            Tell(player, $"Bounty #{key} started: {(revealed ? "the mystery count is " : "")}{terms.Kills:N0} {(terms.Kind == KindSpecies ? terms.TargetName : "kills")} in {CountsIn(terms)} -> {RewardText(terms)}. "
+                + (discounted ? $"Your Bounty Hunters Charm took {CharmSettingsManager.BountyHuntersBlock.PercentText(discountBp)} off ({fullKills:N0} -> {terms.Kills:N0}). " : "")
                 + $"{slots.Count} of {max} bounties going; {(LedgersOn ? "double-click your Bounty Ledger to see your progress." : "/bounty shows your progress.")}");
             var note = StandingNote(player, terms);
             if (note != null)
                 Tell(player, note);
-            log.Info($"[ItemBounty] start {player.Name} #{key} {PlaceShort(terms)} kind={terms.Kind} target={terms.Target} kills={terms.Kills}{(revealed ? " (mystery count)" : "")} "
+            log.Info($"[ItemBounty] start {player.Name} #{key} {PlaceShort(terms)} kind={terms.Kind} target={terms.Target} kills={terms.Kills}{(revealed ? " (mystery count)" : "")}{(discounted ? $" (bounty hunters level {discountLevel}, {discountBp} bp, full {fullKills})" : "")} "
                 + (terms.IsMysteryReward ? $"reward=mystery(table {terms.RewardTableName})" : $"reward={terms.RewardWcid}x{terms.RewardAmount}") + $" \"{terms.Name}\"");
         }
 
         /// <summary>
-        /// A hidden kill count's band: the bounty weenie's current ItemBountyKillsMin / Max (world cache), else the band the
-        /// item carried. A missing end takes the other one's value; with no range at all, the fixed count the item carries.
+        /// A hidden kill count's band: the portal override, else the bounty weenie's current ItemBountyKillsMin / Max (world
+        /// cache) taken as one pair, else the weenie's live fixed count, else the band the item carried. A missing end takes the other one's value; with no range at all, the fixed count the item carries.
         /// </summary>
         private static (int Lo, int Hi) CurrentKillBand(Slot terms)
         {
+            var set = ZoneControlManager.BountyKillsFor(terms.BountyWcid);
+            if (set != null)
+                return (set.Min, set.Max);   // the portal's kill count comes first (2026-12-06)
             var w = terms.BountyWcid != 0 ? ACE.Database.DatabaseManager.World.GetCachedWeenie(terms.BountyWcid) : null;
-            int Live(PropertyInt p, int carried) => w?.PropertiesInt != null && w.PropertiesInt.TryGetValue(p, out var v) && v > 0 ? v : carried;
-            var min = Live(PropertyInt.ItemBountyKillsMin, terms.KillsMin);
-            var max = Live(PropertyInt.ItemBountyKillsMax, terms.KillsMax);
+            int Live(PropertyInt p) => w?.PropertiesInt != null && w.PropertiesInt.TryGetValue(p, out var v) && v > 0 ? v : 0;
+            // the weenie's live range as one pair; the item's carried band only when the weenie has none (a cleared
+            // portal override's bounds must not mix with a one-ended weenie range)
+            var min = Live(PropertyInt.ItemBountyKillsMin);
+            var max = Live(PropertyInt.ItemBountyKillsMax);
+            if (min <= 0 && max <= 0)
+            {
+                // a weenie with only a fixed count: that count, not bounds an override (since cleared) stamped on the item
+                var fixedLive = Live(PropertyInt.ItemBountyKills);
+                if (fixedLive > 0)
+                    return (fixedLive, fixedLive);
+                min = terms.KillsMin;
+                max = terms.KillsMax;
+            }
             if (min <= 0 && max <= 0)
                 return (terms.Kills, terms.Kills);   // no range anywhere: the count the weenie carries, kept hidden until now
             return (min > 0 ? min : max, max > 0 ? max : min);
@@ -1752,7 +1882,7 @@ namespace ACE.Server.Managers
 
         /// <summary>
         /// The confirmation window in seconds (item_bounty_confirm_seconds, held to 10..600): for typing /bounty abandon again,
-        /// and for the second use that starts a bounty (on the ledger in another tier or region, or without one).
+        /// and for the second use that starts a bounty (on the ledger below its tier or in another region, or without one).
         /// </summary>
         private static int ConfirmSeconds => (int)Math.Clamp(ServerConfig.item_bounty_confirm_seconds.Value, 10, 600);
 
@@ -2311,6 +2441,9 @@ namespace ACE.Server.Managers
             public int KillsMin { get; init; }
             public int KillsMax { get; init; }
             public bool HiddenKills { get; init; }
+            /// <summary>The kill count set on the portal Bounties page for new items (0 = none: the weenie's own).</summary>
+            public int KillsSetMin { get; init; }
+            public int KillsSetMax { get; init; }
             public string Region { get; init; }
             /// <summary>ItemBountyTier when it is a fixed tier (11-25), else 0: the bounty takes the tier it drops in.</summary>
             public int FixedTier { get; init; }
@@ -2353,8 +2486,8 @@ namespace ACE.Server.Managers
             var what = kind == KindSpecies ? (string.IsNullOrWhiteSpace(targetName) ? "creatures of one type" : targetName.Trim()) : "creatures";
             region = (region ?? "").Trim().ToLowerInvariant();
             var place = region.Length > 0 ? RegionName(region)
-                : fixedTier >= MinTier && fixedTier <= MaxTier ? $"Tier {fixedTier}"
-                : "the tier it dropped in";
+                : fixedTier >= MinTier && fixedTier <= MaxTier ? TierOrHigher($"Tier {fixedTier}", fixedTier)
+                : TierOrHigher("the tier it dropped in", 0);
 
             int lo = killsMin > 0 ? killsMin : killsMax, hi = killsMax > 0 ? killsMax : killsMin;
             if (lo > hi) (lo, hi) = (hi, lo);
@@ -2415,6 +2548,7 @@ namespace ACE.Server.Managers
                 var region = (Str(PropertyString.ItemBountyRegion) ?? "").Trim().ToLowerInvariant();
                 var tierProp = Int(PropertyInt.ItemBountyTier);
                 var fixedTier = region.Length == 0 && tierProp >= MinTier && tierProp <= MaxTier ? tierProp : 0;
+                var killSet = ZoneControlManager.BountyKillsFor(id);
 
                 list.Add(new WeenieHealth
                 {
@@ -2439,10 +2573,15 @@ namespace ACE.Server.Managers
                     KillsMin = Math.Max(0, Int(PropertyInt.ItemBountyKillsMin)),
                     KillsMax = Math.Max(0, Int(PropertyInt.ItemBountyKillsMax)),
                     HiddenKills = hiddenKills,
+                    KillsSetMin = killSet?.Min ?? 0,
+                    KillsSetMax = killSet?.Max ?? 0,
                     Region = region.Length > 0 ? region : null,
                     FixedTier = fixedTier,
-                    Task = w == null ? null : CatalogTask(kind, targetName, Int(PropertyInt.ItemBountyKills), Int(PropertyInt.ItemBountyKillsMin),
-                        Int(PropertyInt.ItemBountyKillsMax), hiddenKills, region, fixedTier),
+                    // the task new items get: the portal's kill count when one is set, else the weenie's own
+                    Task = w == null ? null : killSet != null
+                        ? CatalogTask(kind, targetName, killSet.Min, killSet.Min, killSet.Max, hiddenKills, region, fixedTier)
+                        : CatalogTask(kind, targetName, Int(PropertyInt.ItemBountyKills), Int(PropertyInt.ItemBountyKillsMin),
+                            Int(PropertyInt.ItemBountyKillsMax), hiddenKills, region, fixedTier),
                 });
             }
             var readAt = snapshot.ReadAt;
@@ -2860,7 +2999,7 @@ namespace ACE.Server.Managers
         // player can get rid of it - no drop, trade, give (not even to an NPC that takes anything), sale, container outside
         // the pack, salvage or mana drain, and it stays through death (its weenie is item_bounty_ledger_wcid; 0 = no ledgers):
         //   - a bounty used ON it starts: double-click the bounty, then click the ledger (HandleUse) - at once in its own tier
-        //     or region or a town; standing in another tier or region, after a second use on the ledger;
+        //     or region or a town; standing below its tier or in another region, after a second use on the ledger;
         //   - double-clicked, it opens as a book: a summary page, then one page per bounty with a progress bar - written from
         //     the reader's slots every time it opens, as the Monster-Dex does, never stored on the item (OpenLedger); one chat
         //     line sums it up as well, for a client that draws no book;
@@ -3026,7 +3165,7 @@ namespace ACE.Server.Managers
             var sb = new StringBuilder();
             sb.Append(s.Name).Append('\n').Append(Rule);
             sb.Append("Kill: ").Append(s.Kind == KindSpecies ? s.TargetName : "any creature").Append('\n');
-            sb.Append("Where: ").Append(PlaceName(s)).Append('\n');
+            sb.Append("Where: ").Append(CountsIn(s)).Append('\n');
             sb.Append("Progress: ").Append(ProgressText(s)).Append('\n');
             sb.Append(ProgressBar(s)).Append(' ').Append(Percent(s).ToString(CultureInfo.InvariantCulture)).Append("%\n");
             sb.Append("Reward: ").Append(s.IsMysteryReward ? "a mystery, revealed when it is done" : RewardText(s)).Append('\n');
@@ -3036,8 +3175,8 @@ namespace ACE.Server.Managers
                 sb.Append("Done! Its mystery reward is paid as soon as the admins set it up.\n");
             sb.Append(Rule);
             sb.Append(s.IsRegion
-                ? $"Only your own kills in {PlaceName(s)} count, each one in full.\n"
-                : $"Only your own kills in {PlaceName(s)} count (the tier dip applies).\n");
+                ? $"Only your own kills in {CountsIn(s)} count, each one in full.\n"
+                : $"Only your own kills in {CountsIn(s)} count (the tier dip applies).\n");
             sb.Append($"\nTo abandon it (forfeits it):\n/bounty abandon {key}");
             return sb.ToString();
         }
@@ -3178,13 +3317,15 @@ namespace ACE.Server.Managers
 
         /// <summary>
         /// Login (Player.PlayerEnterWorld), BEFORE SendSelf sends the character and its pack to the client: the bounties a
-        /// player carries are given the ItemUseable of the current mode (NormalizeHeldBounties), the Bounty Tracker's stored
-        /// display is brought to the current format (RefreshStoredDisplay), and a player with bounties - going, or in the pack -
-        /// but no Bounty Ledger is given one (GiveLedgerAtLogin).
+        /// player carries are given the ItemUseable of the current mode (NormalizeHeldBounties), a character whose bounties
+        /// went through the login fold (FoldAtLoad, before it was made) is marked done and told what was folded
+        /// (NoteLoginFold), the Bounty Tracker's stored display is brought to the current format (RefreshStoredDisplay), and a
+        /// player with bounties - going, or in the pack - but no Bounty Ledger is given one (GiveLedgerAtLogin).
         /// </summary>
         public static void OnLogin(Player player)
         {
             var held = NormalizeHeldBounties(player);
+            NoteLoginFold(player);
             RefreshStoredDisplay(player);
             GiveLedgerAtLogin(player, held);
         }
@@ -3268,6 +3409,390 @@ namespace ACE.Server.Managers
             }
             return held;
         }
+
+        // -- The login fold (owner 2026-12-05) --------------------------------
+        //
+        // The bounties carried from before they stacked were each a stack of 1 - every CraftTool bounty until 2026-12-05. At a
+        // character's first login with this build, its bounties with the very same terms are folded into stacks IN THE
+        // DATABASE, before the character is made from its possessions (FoldAtLoad, from WorldManager.PlayerEnterWorld):
+        //   - planned from the rows just read (HeldStacks, PlanFold) by the rules a merge keeps: a bounty joins the first stack
+        //     before it, in the order the client shows the pack, with the same terms (TermsKey) and room for all of it;
+        //   - written in ONE transaction on the save queue (ShardDatabase.FoldStacks), after every save queued before it: each
+        //     target's size, burden and value set and the stacks folded into it deleted - only if every one is still as it was
+        //     read, else nothing changes;
+        //   - the character then made from its possessions read again, so what it carries is what the database holds (a fold
+        //     that committed is read up to FoldRereads times, then the login fails; the next one reads the folded stacks);
+        //   - marked done on the character at OnLogin (ItemBountyStacksFolded = FoldVersion), so it never runs again for it,
+        //     and the player told what was folded a few seconds later. Off with item_bounty_restack_at_login.
+
+        /// <summary>The login fold's version: a character whose ItemBountyStacksFolded is below it is folded at its next login.</summary>
+        internal const int FoldVersion = 1;
+
+        /// <summary>What a login fold did, for OnLogin: how many stacks were folded into how many (0 and 0: nothing to fold).</summary>
+        internal readonly record struct LoginFold(int Stacks, int Into);
+
+        /// <summary>What a login attempt's fold did, for that character.</summary>
+        private sealed record LoginNote(uint CharacterId, LoginFold Fold);
+
+        /// <summary>
+        /// FoldAtLoad's results by login attempt - the session that asked to enter - until that attempt's OnLogin takes its own
+        /// (TakeLoginFold), so one login never takes another's (CodeRabbit on PR #668). Held weakly: an attempt that never gets
+        /// in leaves nothing behind.
+        /// </summary>
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, LoginNote> loginFolds = new();
+
+        /// <summary>A bounty stack a character carries, as read from the database at login (HeldStacks): all a fold needs.</summary>
+        internal sealed record HeldStack(uint Id, uint Container, string Terms, int Size, int Limit, int UnitBurden, int UnitValue);
+
+        /// <summary>
+        /// Login, as the character's possessions come from the database and before the character is made from them
+        /// (WorldManager.PlayerEnterWorld): the bounties it carries with the very same terms are folded into stacks - once per
+        /// character (its ItemBountyStacksFolded below FoldVersion), when item_bounty_restack_at_login is on.
+        /// <paramref name="loginAttempt"/> is the session that asked to enter: its OnLogin takes what was done. Exactly one of
+        /// <paramref name="enterWorld"/> (with what the character is to be made from) and <paramref name="failLogin"/> is called,
+        /// once: the login fails only when, after a fold that committed, the possessions can't be read again.
+        /// </summary>
+        public static void FoldAtLoad(uint characterId, string name, object loginAttempt, OfflinePlayer offlinePlayer, PossessedBiotas possessed,
+            Action<PossessedBiotas> enterWorld, Action failLogin)
+        {
+            var due = false;
+            try
+            {
+                due = ServerConfig.item_bounty_restack_at_login.Value
+                    && (offlinePlayer?.GetProperty(PropertyInt.ItemBountyStacksFolded) ?? 0) < FoldVersion;
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[ItemBounty] fold at login for {name}: {ex}");
+            }
+
+            FoldAtLoad(due, characterId, name, loginAttempt, possessed,
+                (folds, done) => ACE.Database.DatabaseManager.Shard.FoldStacks(characterId, folds, done),
+                reread => ACE.Database.DatabaseManager.Shard.TryGetPossessedBiotasInParallel(characterId, reread),
+                enterWorld, failLogin);
+        }
+
+        /// <summary>How many times FoldAtLoad reads the possessions after a fold that committed before it fails the login.</summary>
+        internal const int FoldRereads = 3;
+
+        /// <summary>
+        /// FoldAtLoad with its database calls passed in. When <paramref name="due"/>, the fold planned from
+        /// <paramref name="possessed"/> goes to <paramref name="fold"/> (FoldStacks, on the save queue), and the character is
+        /// then made from what <paramref name="reread"/> reads (null: the read failed) - the database as it is now, folded or
+        /// not. A fold that committed is read up to FoldRereads times, and what was read before it is never used: if no read
+        /// comes back, <paramref name="failLogin"/> (the player logs in again, and that login reads the folded stacks). A fold
+        /// that didn't commit changed nothing, so a failed read falls back to <paramref name="possessed"/>. Not due, or nothing
+        /// to fold: the character is made from <paramref name="possessed"/> as it was read. Exactly one of
+        /// <paramref name="enterWorld"/> and <paramref name="failLogin"/> is called, once. Tested.
+        /// </summary>
+        internal static void FoldAtLoad(bool due, uint characterId, string name, object loginAttempt, PossessedBiotas possessed,
+            Action<IReadOnlyList<StackFold>, Action<bool>> fold, Action<Action<PossessedBiotas>> reread,
+            Action<PossessedBiotas> enterWorld, Action failLogin)
+        {
+            var finished = 0;
+            void Enter(PossessedBiotas biotas)
+            {
+                if (Interlocked.Exchange(ref finished, 1) == 0)
+                    enterWorld(biotas);
+            }
+            void Fail()
+            {
+                if (Interlocked.Exchange(ref finished, 1) == 0)
+                    failLogin?.Invoke();
+            }
+            void Note(LoginFold done)
+            {
+                if (loginAttempt != null)
+                    loginFolds.AddOrUpdate(loginAttempt, new LoginNote(characterId, done));
+            }
+
+            List<StackFold> folds;
+            try
+            {
+                if (loginAttempt != null)
+                    loginFolds.Remove(loginAttempt);   // nothing left from an earlier try of this attempt
+                if (!due)
+                {
+                    Enter(possessed);
+                    return;
+                }
+
+                folds = PlanFold(HeldStacks(characterId, possessed?.Inventory));
+                if (folds.Count == 0)
+                {
+                    Note(new LoginFold(0, 0));   // done: nothing to fold
+                    Enter(possessed);
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[ItemBounty] fold at login for {name}: {ex}");
+                Enter(possessed);
+                return;
+            }
+
+            // the character made from the possessions read again; a fold that committed is read up to FoldRereads times
+            void ReadAgain(bool committed, int tries)
+            {
+                void Got(PossessedBiotas fresh)
+                {
+                    if (fresh != null)
+                        Enter(fresh);
+                    else if (!committed)
+                    {
+                        log.Error($"[ItemBounty] fold at login for {name}: reading the possessions again failed; the fold changed nothing, so the first read is used");
+                        Enter(possessed);
+                    }
+                    else if (tries + 1 < FoldRereads)
+                    {
+                        log.Warn($"[ItemBounty] fold at login for {name}: reading the possessions again after the fold failed; trying again");
+                        ReadAgain(true, tries + 1);
+                    }
+                    else
+                    {
+                        log.Error($"[ItemBounty] fold at login for {name}: the possessions could not be read again after the fold; the login fails, and the next one reads the folded stacks");
+                        Fail();
+                    }
+                }
+
+                try
+                {
+                    reread(Got);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[ItemBounty] fold at login for {name}: {ex}");
+                    Got(null);
+                }
+            }
+
+            try
+            {
+                fold(folds, committed =>
+                {
+                    try
+                    {
+                        if (committed)
+                        {
+                            var stacks = folds.Count + folds.Sum(f => f.Sources.Count);
+                            Note(new LoginFold(stacks, folds.Count));
+                            log.Info($"[ItemBounty] login {name}: {stacks} bounty stacks with the same terms folded into {folds.Count}");
+                            foreach (var f in folds)
+                                log.Info($"[ItemBounty] login {name}: stack 0x{f.TargetId:X8} grew from {f.TargetSize} to {f.NewSize}; deleted "
+                                    + string.Join(", ", f.Sources.Select(s => $"0x{s.Id:X8} ({s.Size})")));
+                        }
+                        else
+                            log.Warn($"[ItemBounty] login {name}: the bounty fold did not commit; nothing changed, it runs again at the next login");
+                    }
+                    catch (Exception ex)
+                    {
+                        log.Error($"[ItemBounty] fold at login for {name}: {ex}");
+                    }
+
+                    ReadAgain(committed, 0);
+                });
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[ItemBounty] fold at login for {name}: the fold could not be queued; nothing changed: {ex}");
+                Enter(possessed);
+            }
+        }
+
+        /// <summary>
+        /// The bounty stacks a fold may join among <paramref name="inventory"/> - a character's possessions as read at login, not
+        /// what it wields - in the order the client shows them: the main pack's by slot, then each side pack's by slot, the
+        /// packs in the order they sit. Only in the character's own packs, only what FoldsAsBounty takes, and not a broken
+        /// stack of 0 (the merge rules refuse one). A stack's limit is the one it loads with (MakeStackable), and its burden and
+        /// value per bounty the ones Stackable.SetEphemeralValues gives it, which a merge uses (SetStackSize). Pure, tested.
+        /// </summary>
+        internal static List<HeldStack> HeldStacks(uint characterId, IEnumerable<DbBiota> inventory)
+        {
+            if (inventory == null)
+                return new List<HeldStack>();
+
+            var items = inventory.Where(b => b != null).ToList();
+
+            // the side packs in the order they sit: 1, 2, ... (the main pack is 0)
+            var packs = new Dictionary<uint, int>();
+            foreach (var pack in items.Where(b => b.WeenieType == (int)WeenieType.Container && DbIid(b, PropertyInstanceId.Container) == characterId)
+                .OrderBy(b => DbInt(b, PropertyInt.PlacementPosition) ?? 0).ThenBy(b => b.Id))
+                packs.TryAdd(pack.Id, packs.Count + 1);
+
+            var held = new List<(int Pack, int Slot, HeldStack Stack)>();
+            foreach (var b in items)
+            {
+                if (!FoldsAsBounty(b))
+                    continue;
+
+                var container = DbIid(b, PropertyInstanceId.Container) ?? 0;
+                var pack = 0;
+                if (container != characterId && !packs.TryGetValue(container, out pack))
+                    continue;   // not in the character's own packs
+
+                var size = DbInt(b, PropertyInt.StackSize) ?? 1;
+                if (size < 1)
+                    continue;
+
+                var burden = DbInt(b, PropertyInt.EncumbranceVal) ?? 0;
+                var value = DbInt(b, PropertyInt.Value) ?? 0;
+                held.Add((pack, DbInt(b, PropertyInt.PlacementPosition) ?? 0, new HeldStack(b.Id, container, TermsKey(b), size,
+                    Math.Max(DbInt(b, PropertyInt.MaxStackSize) ?? 1, MaxStack),
+                    DbInt(b, PropertyInt.StackUnitEncumbrance) ?? (size > 1 ? burden / size : burden),
+                    DbInt(b, PropertyInt.StackUnitValue) ?? (size > 1 ? value / size : value))));
+            }
+
+            return held.OrderBy(h => h.Pack).ThenBy(h => h.Slot).ThenBy(h => h.Stack.Id).Select(h => h.Stack).ToList();
+        }
+
+        /// <summary>
+        /// HeldStacks: a bounty the server makes a bounty stack from (StacksAsBounty: a bounty of a plain item type, read off its
+        /// rows as IsBountyWeenie reads a biota) that a merge may join - no Unique carry limit (a merge skips the carry-limit
+        /// check), and no expiry, neither a Lifespan nor an ItemExpirationTimestamp (IsLifespanSpent reads either): a fold would
+        /// put the ones joining on the target's clock, or take theirs away. Tested against StacksAsBounty.
+        /// </summary>
+        internal static bool FoldsAsBounty(DbBiota b)
+            => b != null && (WeenieType)b.WeenieType is WeenieType.Generic or WeenieType.Stackable or WeenieType.CraftTool or WeenieType.Gem
+                && ((DbInt(b, PropertyInt.ItemBountyKills) ?? 0) > 0 || (DbInt(b, PropertyInt.ItemBountyKillsMin) ?? 0) > 0
+                    || (DbInt(b, PropertyInt.ItemBountyKillsMax) ?? 0) > 0)
+                && DbInt(b, PropertyInt.Unique) == null && DbInt(b, PropertyInt.Lifespan) == null
+                && DbInt(b, PropertyInt.ItemExpirationTimestamp) == null;
+
+        /// <summary>
+        /// A bounty's terms as one string, read off its database rows as the item it loads as reads them - its weenie, then
+        /// every TermInts and TermStrings value, a missing one apart from any value and each text with its length - so two
+        /// bounties have the same key exactly when StacksMatch matches them (tested). PlanFold groups by it.
+        /// </summary>
+        internal static string TermsKey(DbBiota b)
+        {
+            var sb = new StringBuilder();
+            sb.Append(b.WeenieClassId.ToString(CultureInfo.InvariantCulture));
+            foreach (var p in TermInts)
+            {
+                var value = DbInt(b, p);
+                sb.Append('|').Append(value.HasValue ? value.Value.ToString(CultureInfo.InvariantCulture) : "-");
+            }
+            foreach (var p in TermStrings)
+            {
+                var value = DbString(b, p);
+                sb.Append('|');
+                if (value == null)
+                    sb.Append('-');
+                else
+                    sb.Append(value.Length.ToString(CultureInfo.InvariantCulture)).Append(':').Append(value);
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// Which carried stacks fold into which (FoldAtLoad): going through <paramref name="carried"/> in order (HeldStacks), a
+        /// stack joins the first stack before it with the very same terms (TermsKey) and room for all of it - a stack that
+        /// doesn't fit whole joins none - else later ones may join it. Returns a fold per stack that others join, in the order
+        /// those came, with what it becomes: the size of them all, and the burden and value of that many bounties (as
+        /// SetStackSize gives a merged stack). Pure, tested.
+        /// </summary>
+        internal static List<StackFold> PlanFold(IEnumerable<HeldStack> carried)
+        {
+            var folds = new List<StackFold>();
+            if (carried == null)
+                return folds;
+
+            var alikeByTerms = new Dictionary<string, List<HeldStack>>(StringComparer.Ordinal);
+            var sizes = new Dictionary<uint, long>();   // each target's size once the ones joining it have
+            var sourcesOf = new Dictionary<uint, List<HeldStack>>();
+            var targets = new List<HeldStack>();
+            var seen = new HashSet<uint>();
+            foreach (var item in carried)
+            {
+                if (item == null || item.Terms == null || item.Size < 1 || item.Limit <= 1 || !seen.Add(item.Id))
+                    continue;
+
+                if (!alikeByTerms.TryGetValue(item.Terms, out var alike))
+                    alikeByTerms[item.Terms] = alike = new List<HeldStack>();
+                var target = alike.FirstOrDefault(t => sizes[t.Id] + item.Size <= t.Limit);
+                if (target != null)
+                {
+                    sourcesOf[target.Id].Add(item);
+                    sizes[target.Id] += item.Size;
+                }
+                else
+                {
+                    alike.Add(item);
+                    targets.Add(item);
+                    sizes[item.Id] = item.Size;
+                    sourcesOf[item.Id] = new List<HeldStack>();
+                }
+            }
+
+            foreach (var target in targets)
+            {
+                var sources = sourcesOf[target.Id];
+                if (sources.Count == 0)
+                    continue;
+
+                var size = (int)sizes[target.Id];
+                folds.Add(new StackFold(target.Id, target.Container, target.Size, size, Times(target.UnitBurden, size),
+                    Times(target.UnitValue, size), sources.Select(s => new StackFoldSource(s.Id, s.Container, s.Size)).ToList()));
+            }
+            return folds;
+        }
+
+        /// <summary>PlanFold: an amount per bounty times a stack size, kept within an int.</summary>
+        private static int Times(int perBounty, int size)
+            => (int)Math.Clamp((long)perBounty * size, int.MinValue, int.MaxValue);
+
+        /// <summary>
+        /// What FoldAtLoad did in <paramref name="loginAttempt"/> for <paramref name="characterId"/>, taken: false when that
+        /// attempt didn't fold or check it - or did so for another character.
+        /// </summary>
+        internal static bool TakeLoginFold(object loginAttempt, uint characterId, out LoginFold fold)
+        {
+            fold = default;
+            if (loginAttempt == null || !loginFolds.TryGetValue(loginAttempt, out var note))
+                return false;
+
+            loginFolds.Remove(loginAttempt);
+            if (note.CharacterId != characterId)
+                return false;
+
+            fold = note.Fold;
+            return true;
+        }
+
+        /// <summary>
+        /// Login (OnLogin): after FoldAtLoad, the character is marked done (ItemBountyStacksFolded = FoldVersion, saved with
+        /// it), so its bounties are never folded again, and a player whose bounties were folded is told so a few seconds later,
+        /// once the client has settled.
+        /// </summary>
+        private static void NoteLoginFold(Player player)
+        {
+            try
+            {
+                if (player == null || !TakeLoginFold(player.Session, player.Guid.Full, out var fold))
+                    return;
+
+                player.SetProperty(PropertyInt.ItemBountyStacksFolded, FoldVersion);
+                if (fold.Into <= 0)
+                    return;
+
+                var chain = new ActionChain();
+                chain.AddDelaySeconds(5);
+                chain.AddAction(player, ActionType.ItemBounty_LoginNote, () =>
+                    Tell(player, $"Your bounties with the same terms now share stacks: {fold.Stacks:N0} stacks became {fold.Into:N0}."));
+                chain.EnqueueChain();
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[ItemBounty] NoteLoginFold: {ex}");
+            }
+        }
+
+        private static int? DbInt(DbBiota b, PropertyInt p) => ACE.Database.Models.Shard.BiotaExtensions.GetProperty(b, p);
+
+        private static uint? DbIid(DbBiota b, PropertyInstanceId p) => ACE.Database.Models.Shard.BiotaExtensions.GetProperty(b, p);
+
+        private static string DbString(DbBiota b, PropertyString p) => ACE.Database.Models.Shard.BiotaExtensions.GetProperty(b, p);
 
         // ── Storage ──────────────────────────────────────────────────────────
 

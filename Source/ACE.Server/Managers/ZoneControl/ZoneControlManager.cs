@@ -129,7 +129,7 @@ namespace ACE.Server.Managers.ZoneControl
         // The hot combat/effect resolve paths read this immutable snapshot with NO lock. It is rebuilt (copy-on-write)
         // under _lock on every mutation and atomically swapped in. Readers may briefly observe the previous snapshot
         // after an edit (same eventual-consistency the ~2s plugin sync already has) — never a torn/partial state.
-        private sealed class ZoneRef
+        internal sealed class ZoneRef
         {
             public string Name;
             public int Variation;
@@ -228,6 +228,10 @@ namespace ACE.Server.Managers.ZoneControl
             /// ignored: it was never live.)</summary>
             public Dictionary<uint, BountyPlaceWeights> BountyPlaceWeights { get; set; } = new();
 
+            /// <summary>ITEM BOUNTY KILL COUNTS (2026-12-06): per bounty weenie (WCID), the kill count new items get instead of the
+            /// weenie's own - see <see cref="BountyKillRange"/>. Absent = the weenie's own count.</summary>
+            public Dictionary<uint, BountyKillRange> BountyKills { get; set; } = new();
+
             /// <summary>ALLOWED PROCS (owner 2026-10-06): proc spell ids that T11+ monsters do NOT force-resist even from gear below
             /// T11 (TierHitGate.IsLowTierCast). Edited with /zonecontrol procallow and the plugin. Absent / empty = none allowed.</summary>
             public List<uint> AllowedProcSpells { get; set; } = new();
@@ -296,6 +300,10 @@ namespace ACE.Server.Managers.ZoneControl
         // (a bounty drop roll), which is never changed once published.
         private static readonly Dictionary<uint, BountyPlaceWeights> _bountyPlaceWeights = new();
         private static volatile IReadOnlyDictionary<uint, BountyPlaceWeights> _bountyPlaceWeightSnapshot = new Dictionary<uint, BountyPlaceWeights>();
+
+        // item bounty kill count overrides, by bounty WCID. Guarded by _lock; read through the volatile copy (every new bounty item).
+        private static readonly Dictionary<uint, BountyKillRange> _bountyKills = new();
+        private static volatile IReadOnlyDictionary<uint, BountyKillRange> _bountyKillSnapshot = new Dictionary<uint, BountyKillRange>();
 
         // allowed proc spell ids. Guarded by _lock; read through the volatile copy (every proc on a T11+ monster from old gear).
         private static readonly HashSet<uint> _procAllow = new();
@@ -463,6 +471,8 @@ namespace ACE.Server.Managers.ZoneControl
                     entry.Sanitize(IsBountyPlaceKey);   // an unknown place (a hand edit) is dropped, weights held to the cap
                     if (!entry.IsEmpty) placeWeights[kv.Key] = entry;
                 }
+            var killCounts = ValidBountyKills(store.BountyKills, BountyManager.MaxKills,
+                (wcid, r) => log.Warn($"[ZoneControl] bounty kill count for {wcid} is out of range ({r.Min}-{r.Max}) - dropped (the next save removes it)"));
             var procAllow = new HashSet<uint>((store.AllowedProcSpells ?? new List<uint>()).Where(id => id != 0));
 
             // ── commit: from here on nothing can throw ──
@@ -491,6 +501,9 @@ namespace ACE.Server.Managers.ZoneControl
             _bountyPlaceWeights.Clear();
             foreach (var kv in placeWeights) _bountyPlaceWeights[kv.Key] = kv.Value;
             _bountyPlaceWeightSnapshot = CloneBountyPlaceWeights();
+            _bountyKills.Clear();
+            foreach (var kv in killCounts) _bountyKills[kv.Key] = kv.Value;
+            _bountyKillSnapshot = CloneBountyKills();
             _procAllow.Clear();
             foreach (var id in procAllow) _procAllow.Add(id);
             _procAllowSnapshot = new HashSet<uint>(_procAllow);
@@ -676,6 +689,7 @@ namespace ACE.Server.Managers.ZoneControl
             RegionBounties = new Dictionary<string, BountyConfig>(_regionBounties),
             BountyRewardTables = new Dictionary<string, BountyRewardTable>(_bountyRewardTables),
             BountyPlaceWeights = _bountyPlaceWeights.ToDictionary(kv => kv.Key, kv => kv.Value.Clone()),
+            BountyKills = _bountyKills.ToDictionary(kv => kv.Key, kv => kv.Value.Clone()),
             AllowedProcSpells = _procAllow.OrderBy(x => x).ToList(),
         };
 
@@ -2475,6 +2489,8 @@ namespace ACE.Server.Managers.ZoneControl
             m *= attacker.GetZcCurseDamageDealtMod(profile);
             // monster archetypes (2026-10-20): a rolled bow user's missile hits / caster's spell hits get their own dial
             m *= attacker.ZcArchetypeDamageMult(profile, kind);
+            // tiered dungeons (owner 2026-11-11): later rooms of a tier copy hit harder (x1 everywhere else)
+            m *= ACE.Server.Managers.TieredDungeons.TieredDungeonRegistry.RoomDamageMult(attacker);
             return (float)m;
         }
 
@@ -2868,6 +2884,43 @@ namespace ACE.Server.Managers.ZoneControl
         internal static string RegionKey(ushort landblock, int effectiveVariation)
             => effectiveVariation >= VariationManager.EndgameMinVariation ? null : RegionOfLandblock(landblock);
 
+        /// <summary>
+        /// Whether a kill at <paramref name="variation"/> can roll a tier bounty at all. A kill's profile comes from the enabled
+        /// zone that governs it (the Default is already merged into it), so only those zones count - each rank, and each
+        /// per-monster bucket - and a Default alone, overridden to zero everywhere, drops nothing.
+        /// </summary>
+        public static bool TierBountyCanDrop(int variation)
+        {
+            EnsureInitialized();
+            return TierBountyCanDrop(variation, _snapshot.ByLandblock.Values);
+        }
+
+        /// <summary>
+        /// The gate over the enabled zones of each landblock (the test seam). Only the zone that WINS a landblock counts (fewest
+        /// landblocks, as FindZoneRef picks it), a zone's Default alone never counts, and a per-monster bucket of a monster the
+        /// zone exempts is skipped (that monster is ungoverned).
+        /// </summary>
+        internal static bool TierBountyCanDrop(int variation, IEnumerable<IEnumerable<ZoneRef>> zonesByLandblock)
+        {
+            var winners = new HashSet<ZoneRef>();
+            foreach (var list in zonesByLandblock)
+            {
+                ZoneRef best = null;
+                foreach (var z in list)
+                    if (z.Variation == variation && (best == null || z.LandblockCount < best.LandblockCount))
+                        best = z;
+                if (best != null)
+                    winners.Add(best);
+            }
+            return AnyBountyOdds(winners.SelectMany(z => (z.ByRank ?? Array.Empty<EvaluatedProfile>())
+                .Concat((z.Wcid ?? new Dictionary<uint, EvaluatedProfile[]>()).Where(kv => z.ExemptWcids == null || !z.ExemptWcids.Contains(kv.Key))
+                    .SelectMany(kv => kv.Value))));
+        }
+
+        /// <summary>True when any of the profiles has item bounty odds of 1 in N kills or better (N at least 1).</summary>
+        internal static bool AnyBountyOdds(IEnumerable<EvaluatedProfile> profiles)
+            => profiles.Any(p => p != null && ZoneStatResolver.OddsToInt(p.Get(ZoneStat.BountyOdds, 0.0)) > 0);
+
         /// <summary>ITEM BOUNTIES: a region's item bounty drop odds (1 in N kills; 0 = none drop), from the snapshot.</summary>
         public static int RegionItemBountyOdds(string key)
             => key != null && _regionBountySnapshot.TryGetValue(key, out var cfg) ? cfg.ItemBountyOdds : 0;
@@ -3022,6 +3075,99 @@ namespace ACE.Server.Managers.ZoneControl
                 return current.Clone();
             }
         }
+
+        /// <summary>
+        /// ITEM BOUNTIES: every bounty's kill count override, as last saved - deep copies, never changed once published. Lock-free
+        /// (every new bounty item reads it).
+        /// </summary>
+        public static IReadOnlyDictionary<uint, BountyKillRange> BountyKillSnapshot()
+        {
+            EnsureInitialized();
+            return _bountyKillSnapshot;
+        }
+
+        /// <summary>One bounty's kill count override, or null when it uses its weenie's own count.</summary>
+        public static BountyKillRange BountyKillsFor(uint wcid)
+            => wcid != 0 && BountyKillSnapshot().TryGetValue(wcid, out var r) ? r : null;
+
+        /// <summary>
+        /// Sets (<paramref name="range"/>) or clears (null) one bounty's kill count override and saves the store, which logs it
+        /// as part "bounty:kills" (so History can revert it). <paramref name="expected"/> is the override the editor saw (null =
+        /// none): checked under the lock, so two people saving at once can't both pass. <paramref name="conflict"/> = refused for
+        /// that. Returns the refusal, or null when saved.
+        /// </summary>
+        public static string EditBountyKills(uint wcid, BountyKillRange range, BountyKillRange expected, out bool conflict)
+        {
+            EnsureInitialized();
+            lock (_lock)
+            {
+                var refused = ApplyBountyKillEdit(_bountyKills, wcid, range, expected, BountyManager.MaxKills, Save, out conflict);
+                // published only once stored: new items made while the save runs (or after it fails) keep the old count
+                if (refused == null) _bountyKillSnapshot = CloneBountyKills();
+                return refused;
+            }
+        }
+
+        /// <summary>
+        /// The stored kill count overrides that are still usable: a zero id, a missing range or one outside 1..
+        /// <paramref name="maxKills"/> (a hand edit, or a lower cap since) is dropped and reported to <paramref name="dropped"/>.
+        /// Deep copies.
+        /// </summary>
+        internal static Dictionary<uint, BountyKillRange> ValidBountyKills(IDictionary<uint, BountyKillRange> stored, int maxKills,
+            Action<uint, BountyKillRange> dropped = null)
+        {
+            var valid = new Dictionary<uint, BountyKillRange>();
+            if (stored == null) return valid;
+            foreach (var kv in stored)
+            {
+                if (kv.Key == 0 || kv.Value == null) continue;
+                if (kv.Value.IsValid(maxKills)) valid[kv.Key] = kv.Value.Clone();
+                else dropped?.Invoke(kv.Key, kv.Value);
+            }
+            return valid;
+        }
+
+        /// <summary>
+        /// The body of <see cref="EditBountyKills"/> on <paramref name="kills"/> (call under _lock): checks the editor saw the
+        /// current override, sets or clears it, then runs <paramref name="save"/>. A save that throws puts the override back as
+        /// it was and rethrows (left in memory, a retry would be refused as "already its kill count" and never reach the DB).
+        /// Returns the refusal, or null when changed and saved.
+        /// </summary>
+        internal static string ApplyBountyKillEdit(Dictionary<uint, BountyKillRange> kills, uint wcid, BountyKillRange range,
+            BountyKillRange expected, int maxKills, Action save, out bool conflict)
+        {
+            var before = kills.TryGetValue(wcid, out var have) ? have.Clone() : null;
+            conflict = before?.Min != expected?.Min || before?.Max != expected?.Max;
+            if (conflict)
+                return "Someone changed this bounty's kill count since the page loaded. Nothing was changed; the page shows the current count.";
+            if (range != null && !range.IsValid(maxKills))
+                return $"Kills: 1 to {maxKills:N0}, the lowest no more than the highest.";
+            if (range == null)
+            {
+                if (before == null) return "That bounty already uses its own kill count.";
+                kills.Remove(wcid);
+            }
+            else
+            {
+                if (before != null && before.Min == range.Min && before.Max == range.Max) return "That is already its kill count.";
+                kills[wcid] = range.Clone();
+            }
+            try
+            {
+                save();
+            }
+            catch
+            {
+                if (before == null) kills.Remove(wcid);
+                else kills[wcid] = before;
+                throw;
+            }
+            return null;
+        }
+
+        /// <summary>A deep copy of the kill count overrides for the volatile snapshot. Call under _lock (or while loading).</summary>
+        private static IReadOnlyDictionary<uint, BountyKillRange> CloneBountyKills()
+            => _bountyKills.ToDictionary(kv => kv.Key, kv => kv.Value.Clone());
 
         /// <summary>A deep copy of the per-place weights for the volatile snapshot. Call under _lock (or while loading).</summary>
         private static IReadOnlyDictionary<uint, BountyPlaceWeights> CloneBountyPlaceWeights()

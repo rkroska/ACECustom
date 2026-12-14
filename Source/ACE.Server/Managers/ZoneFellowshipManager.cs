@@ -30,8 +30,9 @@ namespace ACE.Server.Managers
     /// Dungeon = its landblock on its layer. The most specific area (fewest landblocks) wins where two cover a spot.
     ///
     /// Each area holds one fellowship the server keeps, a normal Fellowship marked with ZoneKey ("af:<area>"):
-    ///   - created by the first /autofellow player to arrive (its first leader); a leader who leaves passes it on at random
-    ///     (Fellowship.AssignNewLeader); forgotten once empty; named by the area's FellowName, else the area's name;
+    ///   - created when the first /autofellow player arrives; LED BY THE SERVER, never a player (owner 2026-12-06): its leader id
+    ///     is set by Fellowship.NewAreaFellowship, so nobody inherits the lead and nobody is told "X is now the leader";
+    ///     forgotten once empty; named by the area's FellowName, else the area's name;
     ///   - nobody disbands, dismisses, locks, opens or recruits into it (Player_Fellowship refusals; Disband = Quit);
     ///   - loot is never shared in it (strangers do not loot each other's kills);
     ///   - kill XP: fellows standing in the same area share in full, any layer, any landblock (Fellowship.GetDistanceScalar,
@@ -403,22 +404,16 @@ namespace ACE.Server.Managers
 
                 if (live)
                 {
-                    // the leader left on a path outside this lock (logout, /fship leave, enlightenment) while the list still held others -
-                    // nobody would ever lead it again (review 2026-11-06): the joiner leads
-                    var leaderless = !fellowship.FellowshipMembers.ContainsKey(fellowship.FellowshipLeaderGuid);
-                    if (leaderless)
-                        fellowship.FellowshipLeaderGuid = player.Guid.Full;
+                    // the server leads it: a joiner never takes the shown-leader slot or any leader power
                     fellowship.AddZoneMember(player);
-                    if (leaderless)
-                        foreach (var m in fellowship.GetFellowshipMembers().Values)
-                            if (m != player && m.Fellowship == fellowship) m.Session?.Network.EnqueueSend(new GameEventFellowshipFullUpdate(m.Session));
                 }
                 else
                 {
                     // Open = true (live 2026-11-11): an area fellowship IS open to everyone in the area. Reported as closed, add-ons
                     // that keep their fellowship open asked to open it again and again and got a refusal line each time (chat spam).
                     // Invites stay refused on their own (FellowshipRecruit, AddFellowshipMember), whatever Open says.
-                    fellowship = new Fellowship(player, name, true) { ZoneKey = key, ShareLoot = false, Open = true };
+                    // the server leads (owner 2026-12-06); the first player only fills the client's shown-leader slot, with no powers
+                    fellowship = Fellowship.NewAreaFellowship(player, name, key);
                     _fellowships[key] = fellowship;
                     player.Fellowship = fellowship;
                     player.Session.Network.EnqueueSend(new GameEventFellowshipFullUpdate(player.Session));

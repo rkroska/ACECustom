@@ -1215,6 +1215,10 @@ namespace ACE.Server.WorldObjects
                     if (!ItemBounties.StacksMatch(sourceItem, destinationItem))
                         continue;
 
+                    // a Bag of Vengeance holds one species per stack (stacks since 2026-12-12)
+                    if (!ACE.Server.Entity.GearEssences.VengeanceStacksMatch(sourceItem, destinationItem))
+                        continue;
+
                     var amount = Math.Min(sourceItem.StackSize ?? 0, (destinationItem.MaxStackSize - destinationItem.StackSize) ?? 0);
 
                     sourceItem.SetStackSize(sourceItem.StackSize - amount);

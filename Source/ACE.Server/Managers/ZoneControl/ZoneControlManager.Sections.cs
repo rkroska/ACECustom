@@ -67,6 +67,7 @@ namespace ACE.Server.Managers.ZoneControl
             (nameof(Store.RegionBounties), "bounty:regions", "Region bounties"),
             (nameof(Store.BountyRewardTables), "bounty:tables", "Bounty reward tables"),
             (nameof(Store.BountyPlaceWeights), "bounty:weights", "Item bounty drop weights"),
+            (nameof(Store.BountyKills), "bounty:kills", "Item bounty kill counts"),
             (nameof(Store.AllowedProcSpells), "procallow", "Allowed procs"),
         };
 

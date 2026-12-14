@@ -142,5 +142,21 @@ namespace ACE.Server.Tests
             Assert.IsTrue(ConnectionHistory.ShouldStoreIpOnly(seen, "67.48.98.74", "NotAuthorizedAccountNotFound", t0.AddMinutes(1), window), "a different kind is its own event");
             Assert.IsTrue(ConnectionHistory.ShouldStoreIpOnly(seen, "1.2.3.4", "BadHandshake", t0.AddMinutes(1), window), "a different IP is its own event");
         }
+    
+
+        [TestMethod]
+        public void ShouldStoreIpOnly_IsAtomicUnderConcurrency()
+        {
+            // many sessions failing at the same moment for one account and address: exactly one row
+            var seen = new ConcurrentDictionary<string, DateTime>();
+            var now = new DateTime(2026, 12, 5, 12, 0, 0, DateTimeKind.Utc);
+            var stored = 0;
+            System.Threading.Tasks.Parallel.For(0, 200, _ =>
+            {
+                if (ConnectionHistory.ShouldStoreIpOnly(seen, "acct:7:1.2.3.4", "NotAuthorizedPasswordMismatch", now, TimeSpan.FromMinutes(1)))
+                    System.Threading.Interlocked.Increment(ref stored);
+            });
+            Assert.AreEqual(1, stored);
+        }
     }
 }

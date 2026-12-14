@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace ACE.Server.WorldObjects
 {
@@ -53,6 +54,11 @@ namespace ACE.Server.WorldObjects
         public const int ShieldArcAbilityId        = 35;
         /// <summary>Universal Quiver (2026-11-11): an empty ammo slot fires the matching prismatic ammo for any bow, crossbow or atlatl.</summary>
         public const int UniversalQuiverAbilityId  = 36;
+        /// <summary>Bounty Hunters Charm (2026-12-13): every item bounty started while it is on asks for fewer kills - level
+        /// 0-100, a small cut at first that ramps up to half the kills at level 100, levelled with Charm Infusion Gems
+        /// (CharmSettingsManager.BountyHunters). Not a combat charm: no T11+ rule and no zone cap, its level counts in full
+        /// everywhere.</summary>
+        public const int BountyHuntersAbilityId   = 37;
 
         private static readonly Dictionary<int, AbilityEntry> Registry = new()
         {
@@ -77,6 +83,7 @@ namespace ACE.Server.WorldObjects
             { ArmorBreakerAbilityId,    new AbilityEntry(p => p.HasArmorBreakerCharm,   (p, v) => p.HasArmorBreakerCharm   = v, "Armor Breaker")        },
             { ShieldArcAbilityId,       new AbilityEntry(p => p.HasShieldArcCharm,      (p, v) => p.HasShieldArcCharm      = v, "Shield Arc")           },
             { UniversalQuiverAbilityId, new AbilityEntry(p => p.HasUniversalQuiverCharm, (p, v) => p.HasUniversalQuiverCharm = v, "Universal Quiver")     },
+            { BountyHuntersAbilityId,  new AbilityEntry(p => p.HasBountyHuntersCharm,  (p, v) => p.HasBountyHuntersCharm  = v, "Bounty Hunters")      },
         };
 
         /// <summary>The charm level (1-100) the player's active charm of this ability has, 0 when it is not active.</summary>
@@ -107,7 +114,13 @@ namespace ACE.Server.WorldObjects
             if (zp != null)
                 return zp.Has(ACE.Server.Managers.ZoneScaling.ZoneStat.CharmLevelCap)
                     ? CapFromSetting(zp.Get(ACE.Server.Managers.ZoneScaling.ZoneStat.CharmLevelCap)) : null;
-            // a single dictionary read of the saved tier row (no profile rebuild on the combat path)
+            return TierCharmLevelCap(tier);
+        }
+
+        /// <summary>The levelled-charm cap on a tier's own Default row, null when there is none (the T11+ guide lists it per
+        /// tier). A single dictionary read of the saved tier row (no profile rebuild on the combat path).</summary>
+        public static int? TierCharmLevelCap(int tier)
+        {
             var tierRow = ACE.Server.Managers.ZoneControl.ZoneControlManager.GetAnchoredDefaultProfile(tier);
             return tierRow?.Stats != null && tierRow.Stats.TryGetValue(ACE.Server.Managers.ZoneScaling.ZoneStat.CharmLevelCap, out var curve) && curve != null
                 ? CapFromSetting(curve.Base) : null;
@@ -124,6 +137,9 @@ namespace ACE.Server.WorldObjects
         /// <summary>A charm level held to a cap (null = none); never below 1, never above the charm's own level.</summary>
         public static int CapLevel(int level, int? cap) =>
             cap.HasValue ? Math.Max(1, Math.Min(level, cap.Value)) : level;
+
+        /// <summary>Every charm item WCID that grants the ability (the T11+ guide looks up who sells them).</summary>
+        public static IEnumerable<uint> WcidsFor(int abilityId) => WCIDToAbilityId.Where(kv => kv.Value == abilityId).Select(kv => kv.Key);
 
         /// <summary>Returns all registered ability IDs. Prefer this over hardcoded numeric ranges.</summary>
         public static IEnumerable<int> RegisteredIds => Registry.Keys;
@@ -164,6 +180,8 @@ namespace ACE.Server.WorldObjects
             { 777700040, ShieldArcAbilityId },
             // Universal Quiver Charm (docs/WCID_ALLOCATION_7878.md)
             { 78780032, UniversalQuiverAbilityId },
+            // Bounty Hunters Charm (docs/WCID_ALLOCATION_7878.md)
+            { 78780033, BountyHuntersAbilityId },
         };
 
         /// <summary>

@@ -340,6 +340,14 @@ namespace ACE.Server.WorldObjects
 
             if (CurrentAttack != CombatType.Missile)
             {
+                // a melee monster that cannot come round to its target stops its run (monster_melee_turn_in_reach); the StartTurn
+                // below then turns it in place before it runs again
+                if (StopCirclingRun(targetDist))
+                    circleHalts++;
+
+                if (CurrentAttack == CombatType.Melee)
+                    WatchForCircling(targetDist);
+
                 if (targetDist > MaxRange || (!IsFacing(AttackTarget) && !IsSelfCast()))
                 {
                     // turn / move towards
@@ -365,6 +373,7 @@ namespace ACE.Server.WorldObjects
                     if (AttackReady())
                     {
                         combatPetAction = "Attack";
+                        circleWatchStart = 0;
                         Attack();
                     }
                     else
@@ -394,6 +403,7 @@ namespace ACE.Server.WorldObjects
                     if (AttackReady())
                     {
                         combatPetAction = "MissileAttack";
+                        circleWatchStart = 0;   // a bow attack is not idle time: back to melee, the circling watch starts again
                         Attack();
                     }
                     else

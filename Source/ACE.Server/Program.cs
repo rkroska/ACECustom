@@ -364,6 +364,7 @@ namespace ACE.Server
             // after PropertyManager: connection_history_enabled must be the stored value, not the code default
             log.Info("Initializing Connection History...");
             ConnectionHistory.Initialize();
+            ACE.Server.Network.StunResponder.Start();
 
             log.Info("Ensuring enlightenment tier database table...");
             EnlightenmentTierManager.EnsureTableCreated();
@@ -456,6 +457,8 @@ namespace ACE.Server
 
             log.Info("Initializing WorldManager...");
             WorldManager.Initialize();
+
+            ACE.Server.Managers.ZoneControl.LumRateTracker.Start();
 
             log.Info("Initializing EventManager...");
             EventManager.Initialize();

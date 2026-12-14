@@ -3,7 +3,7 @@
  * ACE.Server), so what the editor shows is what the menu will list after saving.
  */
 import { ModMenuArea, groupByHeading, headingKey } from './modPages'
-import { ADMIN_HEADINGS, builtInAdminHeading } from './portalRoutes'
+import { builtInHeading, builtInHeadings } from './portalRoutes'
 
 export const MAX_HEADING_LENGTH = 40
 const MAX_ORDER = 10000
@@ -41,8 +41,11 @@ export interface LayoutResponse {
   pages: LayoutPage[]
 }
 
+// A portal heading is always written the portal's way, so an old or differently cased name cannot make a second one.
+const currentHeading = (p: LayoutPage): LayoutPage => ({ ...p, heading: builtInHeading(p.area, p.heading) ?? p.heading })
+
 export const draftFrom = (r: LayoutResponse): Draft => ({
-  pages: r.pages,
+  pages: r.pages.map(currentHeading),
   headings: { player: r.playerHeadings, admin: r.adminHeadings },
   resetAll: false,
 })
@@ -65,11 +68,11 @@ export function arrange(draft: Draft, area: ModMenuArea): [string, LayoutPage[]]
   const groups = groupByHeading(draft.pages.filter(p => p.area === area), p => p.heading).map(([name, pages]) => {
     const inModOrder = [...pages].sort(byMod)
     const at = rank(name)
-    const builtIn = area === 'admin' ? builtInAdminHeading(name) : undefined
+    const builtIn = builtInHeading(area, name)
     return {
       name: builtIn ?? (at < 0 ? inModOrder[0].heading : saved[at]),
-      // The portal's own Admin Tools headings keep their places, ahead of added ones.
-      fixed: builtIn ? ADMIN_HEADINGS.indexOf(builtIn) : ADMIN_HEADINGS.length,
+      // The portal's own headings keep their places, ahead of added ones.
+      fixed: builtIn ? builtInHeadings(area).indexOf(builtIn) : builtInHeadings(area).length,
       at: at < 0 ? Number.MAX_SAFE_INTEGER : at,
       first: inModOrder[0],
       pages: [...inModOrder].sort((a, b) => (a.placedOrder ?? Number.MAX_SAFE_INTEGER) - (b.placedOrder ?? Number.MAX_SAFE_INTEGER)),
@@ -79,9 +82,9 @@ export function arrange(draft: Draft, area: ModMenuArea): [string, LayoutPage[]]
   return groups.map(g => [g.name, g.pages])
 }
 
-/** Headings an admin can pick in an area: the ones in use, and the portal's own under Admin Tools. */
+/** Headings an admin can pick in an area: the portal's own, and the ones in use. */
 export function headingChoices(draft: Draft, area: ModMenuArea): string[] {
-  const names = [...(area === 'admin' ? ADMIN_HEADINGS : []), ...arrange(draft, area).map(([name]) => name)]
+  const names = [...builtInHeadings(area), ...arrange(draft, area).map(([name]) => name)]
   return names.filter((name, i) => names.findIndex(n => same(n, name)) === i)
 }
 
@@ -91,7 +94,8 @@ export function movePage(draft: Draft, id: string, area: ModMenuArea, typed: str
   const page = draft.pages.find(p => p.id === id)
   if (!page || !heading) return draft
   // An existing heading keeps its spelling.
-  const name = headingChoices(draft, area).find(h => same(h, heading)) ?? heading
+  // An old portal heading name goes to the heading it is listed under.
+  const name = builtInHeading(area, heading) ?? headingChoices(draft, area).find(h => same(h, heading)) ?? heading
   if (page.area === area && same(page.heading, name)) return draft
   // The pages already placed there, in the order the menu lists them.
   const placed = (arrange(draft, area).find(([h]) => same(h, name))?.[1] ?? [])
@@ -141,7 +145,7 @@ export function shiftPage(draft: Draft, id: string, by: -1 | 1): Draft {
   }
 }
 
-/** Whether a heading may move that way: the portal's own Admin Tools headings don't move, nor go past. */
+/** Whether a heading may move that way: the portal's own headings don't move, nor go past. */
 export function canShiftHeading(draft: Draft, area: ModMenuArea, name: string, by: -1 | 1): boolean {
   const movable = movableHeadings(draft, area)
   const at = movable.findIndex(h => same(h, name))
@@ -151,7 +155,7 @@ export function canShiftHeading(draft: Draft, area: ModMenuArea, name: string, b
 const movableHeadings = (draft: Draft, area: ModMenuArea) =>
   arrange(draft, area)
     .map(([name]) => name)
-    .filter(name => area === 'player' || !builtInAdminHeading(name))
+    .filter(name => !builtInHeading(area, name))
 
 export function shiftHeading(draft: Draft, area: ModMenuArea, name: string, by: -1 | 1): Draft {
   if (!canShiftHeading(draft, area, name, by)) return draft
@@ -164,7 +168,8 @@ export function shiftHeading(draft: Draft, area: ModMenuArea, name: string, by: 
   return { ...draft, headings: { ...draft.headings, [area]: [...order, ...hidden].slice(0, MAX_HEADINGS) } }
 }
 
-const asRegistered = (p: LayoutPage): LayoutPage => ({ ...p, area: 'player', heading: p.modHeading, placedOrder: null })
+const asRegistered = (p: LayoutPage): LayoutPage =>
+  currentHeading({ ...p, area: 'player', heading: p.modHeading, placedOrder: null })
 
 export const resetPage = (draft: Draft, id: string): Draft => ({
   ...draft,
@@ -182,7 +187,13 @@ const placementOf = (p: LayoutPage) =>
 
 /** What to send to the server: only what differs from what was loaded. Null when nothing does. */
 export function changeFrom(saved: LayoutResponse, draft: Draft) {
-  const before = new Map(saved.pages.map(p => [p.id, JSON.stringify(placementOf(p))]))
+  // A saved old heading name counts as a change, so saving writes the current one and the menu orders as shown here.
+  // A difference of case alone does not.
+  const stored = (p: LayoutPage) => {
+    const now = currentHeading(p)
+    return same(now.heading, p.heading) ? now : p
+  }
+  const before = new Map(saved.pages.map(p => [p.id, JSON.stringify(placementOf(stored(p)))]))
   const pages: Record<string, ReturnType<typeof placementOf>> = {}
   for (const page of draft.pages) {
     const placement = placementOf(page)

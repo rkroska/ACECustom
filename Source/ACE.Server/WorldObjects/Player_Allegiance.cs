@@ -490,8 +490,9 @@ namespace ACE.Server.WorldObjects
                     Session.Network.EnqueueSend(new GameMessageSystemChat($"Your Vassals have produced experience points for you.\nTaking your skills as a leader into account, you gain {AllegianceXPCached:N0} xp.", ChatMessageType.Broadcast));
                     AddAllegianceXP();
                 }
-                // bank lock (/banklock): luminance is banked, so it waits in the cache until the bank is unlocked
-                if (AllegianceLumCached != 0 && !IsBankLocked)
+                // bank lock (/banklock): luminance is banked, so it waits in the cache until the bank is unlocked; above the
+                // luminance bank cap (zc_lum_bank_max_tier) it waits the same way, so don't say it was gained
+                if (AllegianceLumCached != 0 && !IsBankLocked && !ACE.Server.Managers.ZoneControl.LumBankRule.BlocksBanking(this))
                 {
                     Session.Network.EnqueueSend(new GameMessageSystemChat($"Your Vassals have produced luminance points for you.\nTaking your skills as a leader int account, you gain {AllegianceLumCached:N0} luminance.", ChatMessageType.Broadcast));
                     AddAllegianceLum();
@@ -554,7 +555,8 @@ namespace ACE.Server.WorldObjects
         public void AddAllegianceLum()
         {
             // bank lock (/banklock): luminance is banked, and a locked bank takes nothing in - keep it in the cache until unlocked
-            if (AllegianceLumCached == 0 || IsBankLocked)
+            // luminance bank cap (zc_lum_bank_max_tier): above the cap the pass-up waits in the cache the same way, until the player can bank
+            if (AllegianceLumCached == 0 || IsBankLocked || ACE.Server.Managers.ZoneControl.LumBankRule.BlocksBanking(this))
             {
                 return;
             }

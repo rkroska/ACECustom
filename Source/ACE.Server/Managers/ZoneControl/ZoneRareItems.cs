@@ -342,7 +342,7 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>The numbers one kill's rare roll runs on - also what `/zcrare tier` prints.</summary>
         public sealed class Odds
         {
-            public int PlayerTier;                  // TierHitGate.RewardTier: the tier they can hit and enter
+            public int PlayerTier;                  // TierHitGate.PayTier: the tier they can hit and enter, their own gems counted as used
             public int OwnTier;                     // the highest enabled zone tier at or below PlayerTier
             public int KillTier;                    // the tier the loot is generated at
             public double Scale;                    // BelowTierScale
@@ -356,7 +356,8 @@ namespace ACE.Server.Managers.ZoneControl
         {
             var o = new Odds
             {
-                PlayerTier = TierHitGate.RewardTier(player),
+                // held gems count for pay (owner 2026-12-05): holding the gems that finish a tier does not keep full odds there
+                PlayerTier = TierHitGate.PayTier(player),
                 KillTier = killTier,
                 PristineOneIn = ServerConfig.zc_rare_pristine_odds.Value,
                 AscendantOneIn = ServerConfig.zc_rare_ascendant_odds.Value,
@@ -416,7 +417,8 @@ namespace ACE.Server.Managers.ZoneControl
         /// own tier (the highest tier they qualify for that has an enabled zone) against the tier the loot drops at.
         ///
         /// Runs on the landblock thread of the dying monster and touches nothing shared: it only reads live settings,
-        /// the published zone snapshot and the finder's aug counters. The caller wraps it in try / catch - a rare roll
+        /// the published zone snapshot, the finder's aug counters and their earned gems (AugGems.HeldCounts reads the packs
+        /// only when this thread owns the finder, else their last reading). The caller wraps it in try / catch - a rare roll
         /// must never cost a corpse.
         ///
         /// ASCENDANT replaces the picked piece inside <paramref name="items"/> with one of the same kind generated at

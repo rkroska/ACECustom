@@ -11,6 +11,8 @@ import LookupTables from './components/LookupTables'
 import ServerParams from './components/ServerParams'
 
 import ZoneControl from './components/ZoneControl'
+import Bounties from './components/Bounties'
+import TieredColosseum from './components/TieredColosseum'
 
 import ServerEvents from './components/ServerEvents'
 
@@ -19,6 +21,9 @@ import ItemSearch from './components/ItemSearch'
 import StampSearch from './components/StampSearch'
 
 import LoginPage from './components/LoginPage'
+import Dashboard from './components/dashboard/Dashboard'
+import ReportPage from './components/feedback/ReportPage'
+import FeedbackManage from './components/feedback/FeedbackManage'
 
 import CharacterList from './components/CharacterList'
 
@@ -26,6 +31,7 @@ import CharacterDetail from './components/CharacterDetail'
 
 import Leaderboards from './components/Leaderboards'
 import ConnectionHistory from './components/ConnectionHistory'
+import BagTester from './components/bag-tester/BagTester'
 
 import { useAuthStore } from './store/useAuthStore'
 
@@ -34,11 +40,14 @@ import PlayerList from './components/PlayerList'
 import CombatCalculator from './components/CombatCalculator'
 import PetBreedingCalculator from './components/PetBreedingCalculator'
 import PetGuide from './components/pet-guide/PetGuide'
+import RecipeGuide from './components/recipe-guide/RecipeGuide'
 import DressingRoomGuide from './components/dressing-room/DressingRoomGuide'
+import TierGuide from './components/t11-guide/TierGuide'
 import Bonuses from './components/Bonuses'
 import BonusesPublic from './components/BonusesPublic'
 import BeyondRetail from './components/beyond-retail/BeyondRetail'
 import BeyondRetailPublicShell from './components/beyond-retail/BeyondRetailPublicShell'
+import HowToPlay from './components/how-to-play/HowToPlay'
 
 import QuestBuilder from './components/quest-builder/QuestBuilder'
 
@@ -50,16 +59,16 @@ import PyrealLedger from './components/PyrealLedger'
 import Economy from './components/Economy'
 import KillRates from './components/KillRates'
 import DiscordRoles from './components/DiscordRoles'
+import PlayerReports from './components/PlayerReports'
 import CorpseFinder from './components/CorpseFinder'
 import PetNameApprovals from './components/admin/PetNameApprovals'
 
 import MainLayout from './layouts/MainLayout'
+import { isPublicPatchNotesPath } from './utils/patchNotesPaths'
 
 import ProtectedRoute from './components/common/ProtectedRoute'
 
 import ModPageFrame from './components/common/ModPageFrame'
-
-import PatchNotesPublicShell from './components/patch-notes/PatchNotesPublicShell'
 
 import PatchNotesList from './components/patch-notes/PatchNotesList'
 
@@ -71,8 +80,6 @@ import PlayerTools from './components/player-tools/PlayerTools'
 import PlayerToolView from './components/player-tools/PlayerToolView'
 import PlayerToolsManage from './components/player-tools/PlayerToolsManage'
 
-import { isPublicPatchNotesPath } from './utils/patchNotesPaths'
-
 import { FileCode, Terminal, Activity } from 'lucide-react'
 
 
@@ -83,9 +90,6 @@ function App() {
 
   const location = useLocation()
 
-  const publicPatchNotes = isPublicPatchNotesPath(location.pathname)
-
-  
 
   useEffect(() => {
 
@@ -115,31 +119,8 @@ function App() {
 
 
 
-  if (!isAuthenticated && publicPatchNotes) {
-
-    return (
-
-      <PatchNotesPublicShell>
-
-        <Routes>
-
-          <Route path="/patch-notes" element={<PatchNotesList />} />
-
-          <Route path="/patch-notes/:slug" element={<PatchNoteDetail />} />
-
-          <Route path="*" element={<Navigate to="/patch-notes" replace />} />
-
-        </Routes>
-
-      </PatchNotesPublicShell>
-
-    )
-
-  }
-
-
-
-  const normalizedPath = location.pathname.replace(/\/+$/, '') || '/';
+  // Lower case: the router matches paths whatever their case, so the guest checks below must too.
+  const normalizedPath = (location.pathname.replace(/\/+$/, '') || '/').toLowerCase();
 
   const isPetGuidePath = normalizedPath === '/pets' || normalizedPath.startsWith('/pets/');
 
@@ -158,10 +139,21 @@ function App() {
   // Pages from server mods: guests see the public ones (the server only lists what this login may see).
   const isModPagePath = normalizedPath.startsWith('/mod/');
 
-  if (!isAuthenticated && (isModPagePath || normalizedPath === '/map' || normalizedPath === '/pet-breeding' || normalizedPath === '/dressing-room' || normalizedPath === '/active-bonuses' || isPetGuidePath || isPlayerToolsPath)) {
+  const isRecipesPath = normalizedPath === '/recipes' || normalizedPath.startsWith('/recipes/');
+  const isPatchNotesPath = isPublicPatchNotesPath(normalizedPath);
+
+  const isGuestPage = ['/how-to-play', '/map', '/pet-breeding', '/dressing-room', '/t11', '/active-bonuses'].includes(normalizedPath);
+
+  if (!isAuthenticated && (isGuestPage || isRecipesPath || isPatchNotesPath || isModPagePath || isPetGuidePath || isPlayerToolsPath)) {
     return (
       <MainLayout>
         <Routes>
+          <Route path="/how-to-play" element={<HowToPlay />} />
+          <Route path="/patch-notes" element={<PatchNotesList />} />
+          <Route path="/patch-notes/:slug" element={<PatchNoteDetail />} />
+          <Route path="/patch-notes/*" element={<Navigate to="/patch-notes" replace />} />
+          <Route path="/recipes/:wcid?" element={<RecipeGuide />} />
+          <Route path="/recipes/*" element={<Navigate to="/recipes" replace />} />
           <Route path="/map" element={
             <div className="w-full h-full bg-neutral-950"><WorldViewer /></div>
           } />
@@ -170,6 +162,7 @@ function App() {
           <Route path="/tools" element={<PlayerTools />} />
           <Route path="/tools/:id" element={<PlayerToolView />} />
           <Route path="/dressing-room" element={<DressingRoomGuide />} />
+          <Route path="/t11" element={<TierGuide />} />
           <Route path="/active-bonuses" element={<BonusesPublic />} />
           <Route path="/mod/:mod/:key" element={<ModPageFrame />} />
           <Route path="*" element={<Navigate to="/map" replace />} />
@@ -190,7 +183,7 @@ function App() {
 
       <Routes>
 
-        <Route path="/" element={<Navigate to="/characters" replace />} />
+        <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="/mod/:mod/:key" element={<ModPageFrame />} />
 
 
@@ -206,6 +199,16 @@ function App() {
         <Route path="/patch-notes/:slug" element={<PatchNoteDetail />} />
 
 
+
+        <Route path="/dashboard" element={<Dashboard />} />
+
+        <Route path="/feedback" element={<ReportPage />} />
+
+        <Route path="/feedback/manage" element={
+          <ProtectedRoute pageKey="feedback-admin">
+            <FeedbackManage />
+          </ProtectedRoute>
+        } />
 
         <Route path="/characters" element={
 
@@ -244,6 +247,12 @@ function App() {
         <Route path="/connection-history" element={
           <ProtectedRoute pageKey="connection-history">
             <ConnectionHistory />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/bag-tester" element={
+          <ProtectedRoute pageKey="bag-tester">
+            <BagTester />
           </ProtectedRoute>
         } />
 
@@ -367,6 +376,14 @@ function App() {
 
 
 
+        <Route path="/bounties" element={<ProtectedRoute pageKey="bounties"><Bounties /></ProtectedRoute>} />
+        <Route path="/bounties/:tab" element={<ProtectedRoute pageKey="bounties"><Bounties /></ProtectedRoute>} />
+        <Route path="/tiered-colosseum" element={
+          <ProtectedRoute pageKey="tiered-colosseum">
+            <TieredColosseum />
+          </ProtectedRoute>
+        } />
+
         <Route path="/zone-control" element={
 
           <ProtectedRoute pageKey="zone-control">
@@ -462,6 +479,10 @@ function App() {
         } />
 
         <Route path="/beyond-retail" element={<BeyondRetail />} />
+        <Route path="/how-to-play" element={<HowToPlay />} />
+
+        <Route path="/t11" element={<TierGuide />} />
+        <Route path="/recipes/:wcid?" element={<RecipeGuide />} />
 
         <Route path="/dressing-room" element={
           <ProtectedRoute pageKey="dressing-room">
@@ -509,6 +530,12 @@ function App() {
           </ProtectedRoute>
         } />
 
+        <Route path="/player-reports" element={
+          <ProtectedRoute pageKey="player-reports">
+            <PlayerReports />
+          </ProtectedRoute>
+        } />
+
 
 
         <Route path="/menu-layout" element={
@@ -539,7 +566,7 @@ function App() {
 
         } />
 
-        <Route path="*" element={<Navigate to="/characters" replace />} />
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
 
       </Routes>
 

@@ -331,8 +331,10 @@ namespace ACE.Server.Managers
                 patron.AllegianceLumCached += passupAmount;
                 var onlinePatron = PlayerManager.GetOnlinePlayer(patron.Guid);
                 onlinePatron?.AddAllegianceLum();
-                // call recursively
-                DoPassXP(patronNode, passupAmount, false, luminance);
+                // call recursively - except past a patron above the luminance bank cap (zc_lum_bank_max_tier): they pass none up,
+                // and what they were passed waits in their own cache until they can bank
+                if (!ACE.Server.Managers.ZoneControl.LumBankRule.BlocksBanking(patron))
+                    DoPassXP(patronNode, passupAmount, false, luminance);
             }
 
             if (passupAmount > 0 && luminance == false)
