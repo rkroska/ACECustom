@@ -10,10 +10,10 @@ namespace ACE.Server.Managers
 {
     /// <summary>
     /// Strongbox looks (owner 11-14: "Need several different bag styles inside the vault. So players can easily identify which bag/chest
-    /// holds what type of gear. Need a way for them to change the bag / chest type"). A look is an icon: the strongbox's token in the
-    /// Ledger and the open strongbox's own icon wear it. /storage style lists them, /storage style 3 quiver picks one, /storage style 3
-    /// auto goes back to the plain chest. 11-14: ADMIN ONLY - players get a look by buying its Storage Pack. Retail icons only.
-    /// The green chest (a new strongbox) and the purple tome (Sort) are kept for the Ledger's own lines.
+    /// holds what type of gear. Need a way for them to change the bag / chest type"). A look is an icon: the strongbox wears it in
+    /// the storage slot and in the plugin's window. /storage style lists them, /storage style 3 quiver picks one, /storage style 3
+    /// auto goes back to the plain chest. 11-14: ADMIN ONLY - players get a look by buying its Storage Pack. It also says what /storage
+    /// sort puts in the strongbox; a picture of the player's own (/storage copy look, VaultManager.Looks) covers the icon only.
     /// </summary>
     public static partial class VaultManager
     {
@@ -331,32 +331,9 @@ namespace ACE.Server.Managers
         public static StoreStyle FindStyle(string key) =>
             Styles.FirstOrDefault(s => s.Key.Equals(key, StringComparison.OrdinalIgnoreCase) || s.Name.Equals(key, StringComparison.OrdinalIgnoreCase));
 
-        /// <summary>The icon a strongbox wears: its look (bought with its Storage Pack), else the plain Storage Chest. (A look from the
-        /// box's name was dropped 11-14: the look is what the player bought - "What they buy is what they get".)</summary>
-        public static uint StyleIcon(int? picked, string label) => StyleOf(picked).Icon;
-
-        public static uint StyleIcon(VaultPage page) =>
-            StyleIcon(page.GetProperty(PropertyInt.VaultPageStyle), page.GetProperty(PropertyString.VaultPageLabel));
-
-        /// <summary>/storage style 3 quiver | b1 gold | 3 auto. The strongbox is made if it does not exist yet (as /storage name).</summary>
+        /// <summary>/storage style 3 quiver | b1 gold | 3 auto. The strongbox is made if it does not exist yet (as /storage rename).</summary>
         public static void StylePage(Player player, PageKind kind, int number, string key)
         {
-            if (!CanUseVault(player, out var why))
-            {
-                Say(player, why);
-                return;
-            }
-            if (CabinetHoldsBoxes(player.Account.AccountId, out var holder))
-            {
-                Say(player, $"Your strongboxes are in {holder}. Close it first.");
-                return;
-            }
-            var max = kind == PageKind.Account ? ServerConfig.vault_max_pages.Value : ServerConfig.vault_max_attuned_pages.Value;
-            if (number < 1 || number > max)
-            {
-                Say(player, kind == PageKind.Account ? $"You have strongboxes 1 to {max}." : $"You have Bound Strongboxes 1 to {max}.");
-                return;
-            }
             var auto = key.Equals("auto", StringComparison.OrdinalIgnoreCase);
             var style = auto ? null : FindStyle(key);
             if (!auto && style == null)
@@ -364,34 +341,56 @@ namespace ACE.Server.Managers
                 Say(player, $"There is no look called '{key}'. Say /storage style to see them.");
                 return;
             }
-            var accountId = player.Account.AccountId;
-            LookupPage(player, kind, number, (pageId, biota) =>
+            ChangeLook(player, kind, number, page =>
             {
-                if (player.Session == null)
-                    return;
-                var page = ResolvePage(player, kind, accountId, number, pageId, biota);
-                if (page == null)
-                    return;
                 if (auto)
                     page.RemoveProperty(PropertyInt.VaultPageStyle);
                 else
                     page.SetProperty(PropertyInt.VaultPageStyle, Styles.ToList().IndexOf(style) + 1);
-                page.IconId = StyleIcon(page);   // an open strongbox shows it the next time it is opened
-                page.SaveBiotaToDatabase();
+                SetLook(page, null);   // a picture of the player's own would hide the new look
+            }, page => $"{PageName(page)} now looks like {(auto ? "the plain Storage Chest (General)" : $"a {style.Name} ({CategoryOf(style)})")}.");
+        }
+
+        /// <summary>/storage style and /storage copy look: changes a strongbox's picture, saves it and shows it.</summary>
+        private static void ChangeLook(Player player, PageKind kind, int number, Action<VaultPage> change, Func<VaultPage, string> done)
+        {
+            if (!CanUseVault(player, out var why))
+            {
+                Say(player, why);
+                return;
+            }
+            // (a strongbox that exists always opens; a new one is decided by Limits.NewPageAllowed / a Storage Pack - review 12-11)
+            if (number < 1 || number > MaxBoxNumber)
+            {
+                Say(player, $"There is no {(kind == PageKind.Account ? "Strongbox" : "Bound Strongbox")} {number}. /storage boxes lists yours.");
+                return;
+            }
+            var accountId = player.Account.AccountId;
+            LookupPage(player, kind, number, (pageId, biota) =>
+            {
+                if (Gone(player))
+                    return;
+                if (IsSorting(accountId))   // begun since it was asked
+                {
+                    Say(player, "Your strongboxes are being sorted - try again when they are done.");
+                    return;
+                }
+                var page = ResolvePage(player, kind, accountId, number, pageId, biota);
+                if (page == null)
+                    return;
+                change(page);
+                SaveChangedItems(page, 20);
                 lock (Sync)
-                    if (!IsOpenPageLocked(page))
-                        ClosedAt[page.Biota.Id] = Time.GetUnixTime();   // a page loaded only for this leaves memory like a closed one
-                var shown = auto ? "the plain Storage Chest (General)" : $"a {style.Name} ({CategoryOf(style)})";
-                Say(player, $"{PageName(page)} now looks like {shown}. Open the Ledger again to see it.");
+                    KeepLoadedLocked(page);   // a page loaded only for this leaves memory like a closed one
+                Say(player, done(page));
+                ListChanged(player);
             });
         }
 
         /// <summary>/storage style with nothing after it: the looks there are.</summary>
         public static void ListStyles(Player player)
         {
-            // one line per group - one line of all of them is too long for chat
-            foreach (var group in Styles.GroupBy(s => s.Group))
-                Say(player, $"{group.Key}: " + string.Join(", ", group.Select(s => s.Key)) + ".");
+            ListLooks(player);
             Say(player, "Admin: /storage style <box> <look> (Bound: b1) gives a strongbox a look and its sort category; /storage style <box> auto = the plain chest (General).");
         }
     }

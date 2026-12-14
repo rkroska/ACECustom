@@ -12,34 +12,31 @@ using ACE.Server.WorldObjects;
 namespace ACE.Server.Managers
 {
     /// <summary>
-    /// The Storage plugin anywhere (owner 2026-12-09: "If Unreal can do the storage via a plugin button on screen / command to open
-    /// straight to the vault without dropping a chest / npc or anything. Make that happen."). With vault_plugin_anywhere on, a client
-    /// that said "/storage wire hello" (the AC:Unreal Storage plugin does; any client can type it) needs no Vault or Quartermaster near
-    /// for plain /storage (the plugin's window) and the wire take / put / move - those move the item straight between the player's
-    /// packs and the strongbox held in server memory, no chest is set down. Every other storage command still needs the Vault.
+    /// Moves straight between the player's packs and a strongbox held in server memory (owner 2026-12-09: "open straight to the vault
+    /// without dropping a chest / npc or anything"): the storage plugin's take / put and /storage get. No window is open for them.
     /// A move is refused whenever the drag path would refuse it (busy, dying, trading, a PK fight) and runs the drag path's checks.
     /// </summary>
     public static partial class VaultManager
     {
-        private static bool PluginAnywhere(Player player) => ServerConfig.vault_plugin_anywhere.Value && WireSubscribed(player);
-
-        /// <summary>Plain /storage: the plugin's window when the plugin may be used anywhere, else the Vault's list / the Ledger.</summary>
+        /// <summary>Plain /storage, a Quartermaster, a click on the storage slot: the plugin's window; without the plugin, where to click
+        /// (the retail client shows a loot window only for something its player opened).</summary>
         public static void OpenStorage(Player player)
         {
-            if (!PluginAnywhere(player))
-            {
-                OpenIndex(player);
-                return;
-            }
-            if (!CanUseVault(player, out var why, needButler: false))
+            if (!CanUseVault(player, out var why))
             {
                 Say(player, why);
                 return;
             }
+            if (!WireSubscribed(player))
+            {
+                Say(player, player.StorageSlot != null
+                    ? "Your storage is the last pack beside your inventory: click it to see your strongboxes, then double-click one to open it."
+                    : "Your storage pack shows beside your inventory after you log out and in again.");
+                return;
+            }
             WireSend(player, "[[VSO]]");   // the plugin opens its window (APPEND-ONLY tag, 2026-12-09)
             WireState(player);
-            if (WireReadAllowed(player))
-                WireItems(player, null);
+            WireAsk(player, null);
         }
 
         private static readonly Dictionary<uint, double> LastDirectByAccount = new();
@@ -65,6 +62,16 @@ namespace ACE.Server.Managers
         /// (a take could land in a pack offered in the trade), a recent player fight, portal space.</summary>
         private static bool DirectMoveAllowed(Player player)
         {
+            var why = WhyNoDirectMove(player);
+            if (why == null)
+                return true;
+            WireRefuse(player, why);
+            return false;
+        }
+
+        /// <summary>Why storage may not be used right now, or null (a direct move, a strongbox's window).</summary>
+        private static string WhyNoDirectMove(Player player)
+        {
             string why = null;
             if (player.IsDead || player.suicideInProgress)
                 why = "Not while you are dying.";
@@ -76,10 +83,7 @@ namespace ACE.Server.Managers
                 why = "Not so soon after a fight with another player.";
             else if (player.Teleporting)
                 why = "Wait until you have arrived.";
-            if (why == null)
-                return true;
-            WireRefuse(player, why);
-            return false;
+            return why;
         }
 
         /// <summary>One item between the player's packs and box N, in memory: the box is loaded (never set down), the item moves through
@@ -96,16 +100,11 @@ namespace ACE.Server.Managers
                 return;
             }
             var accountId = player.Account.AccountId;
-            if (CabinetHoldsBoxes(accountId, out var holder))
-            {
-                WireRefuse(player, $"Your strongboxes are in {holder}. Close it first.");
-                return;
-            }
             lock (Sync)
             {
-                if (OpenByAccount.TryGetValue(accountId, out var open) && open.Viewer != 0 && open.Viewer != player.Guid.Full)
+                if (OpenByAccount.TryGetValue(accountId, out var open) && OpenElsewhere(player, open, out var other))
                 {
-                    WireRefuse(player, $"Your storage is open on {PlayerManager.GetOnlinePlayer(open.Viewer)?.Name ?? "another character"}. Close it there first.");
+                    WireRefuse(player, other);
                     return;
                 }
                 if (!WireMoving.Add(accountId))
@@ -122,7 +121,6 @@ namespace ACE.Server.Managers
 
             try
             {
-                CloseIndex(player);
                 VaultPage mineOpen;
                 lock (Sync)
                     OpenByAccount.TryGetValue(accountId, out mineOpen);
@@ -138,11 +136,11 @@ namespace ACE.Server.Managers
             }
 
             var kind = bound ? PageKind.Attuned : PageKind.Account;
-            LookupPage(player, kind, number, (pageId, biota) =>
+            LookupPage(player, kind, number, failed: Done, then: (pageId, biota) =>
             {
                 try
                 {
-                    if (player.Session == null)
+                    if (Gone(player))
                     {
                         Done();
                         return;
@@ -178,7 +176,7 @@ namespace ACE.Server.Managers
             var waiting = false;
             try
             {
-                if (player.Session == null || player.CurrentLandblock == null)
+                if (Gone(player) || player.CurrentLandblock == null)
                     return;
                 if (!IsLiveCopy(page))
                 {
@@ -189,6 +187,7 @@ namespace ACE.Server.Managers
                 {
                     if (Time.GetUnixTime() > deadline)
                     {
+                        ForgetUnloaded(page);
                         WireRefuse(player, "Your strongbox took too long to load - nothing was moved.");
                         return;
                     }
@@ -199,15 +198,20 @@ namespace ACE.Server.Managers
                     waiting = true;
                     return;
                 }
-                // checked again now: the setting, the plugin's bye, a fight or a trade may have come while the box loaded
-                if (!ServerConfig.vault_enabled.Value || !PluginAnywhere(player))
+                // checked again now: the setting, a fight or a trade may have come while the box loaded
+                if (!ServerConfig.vault_enabled.Value)
                 {
-                    WireRefuse(player, "Storage moves from here are switched off - nothing was moved.");
+                    WireRefuse(player, "Storage is closed right now - nothing was moved.");
+                    return;
+                }
+                if (IsSorting(player.Account.AccountId))
+                {
+                    WireRefuse(player, "Your strongboxes are being sorted - try it again when they are done.");
                     return;
                 }
                 if (!DirectMoveAllowed(player))
                     return;
-                if (IsOpenPage(page) || page.Container != null)
+                if (IsOpenPage(page))
                 {
                     WireRefuse(player, "Close the open strongbox first, then try it again.");
                     return;
@@ -254,6 +258,15 @@ namespace ACE.Server.Managers
             return true;
         }
 
+        /// <summary>/storage get: one item back into the packs.</summary>
+        public static void GetItem(Player player, ItemRow row)
+        {
+            if (!CanUseVault(player, out var why))
+                Say(player, why);
+            else if (DirectGapOk(player))
+                DirectMove(player, row.Guid, true, row.Page.Attuned, row.Page.Number);
+        }
+
         private static void DirectTake(Player player, uint guid, VaultPage page)
         {
             var key = new ObjectGuid(guid);
@@ -297,15 +310,16 @@ namespace ACE.Server.Managers
                 return;
             }
 
+            // saved first: a log or an emote that throws must not leave the move unwritten (review 12-11)
+            SaveItem(item);
+            SaveChangedItems(page, 20);
             PyrealLedger.OnItemMoved(player, item, units, page, player);
             ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(player, item);
             try { TransferLogger.LogChestWithdrawal(player, item, page); }
             catch (Exception e) { log.Error($"[VAULT] transfer log (direct take) for {player.Name} failed: {e.Message}"); }
+
             item.EmoteManager.OnPickup(player);
             item.NotifyOfEvent(RegenerationType.PickUp);
-
-            item.SaveBiotaToDatabase();
-            page.SaveBiotaToDatabase();
         }
 
         private static void DirectPut(Player player, uint guid, VaultPage page)
@@ -316,14 +330,19 @@ namespace ACE.Server.Managers
                 WireRefuse(player, "You are not carrying that item (worn items have to come off first).");
                 return;
             }
-            if (item is Container)
+            if (item is Container || item.UseBackpackSlot)
             {
-                WireRefuse(player, $"Packs cannot go into storage - store what is in {item.Name} instead.");
+                WireRefuse(player, WhyNotPack(item) + ".");
                 return;
             }
             if (item.Stuck || !item.Guid.IsDynamic())
             {
                 WireRefuse(player, $"{item.Name} cannot be stored.");
+                return;
+            }
+            if (WhyNotStored(item) is string excluded)
+            {
+                WireRefuse(player, $"{excluded}.");
                 return;
             }
             if (item.IsAttunedOrContainsAttuned && !(page.IsAttunedPage && page.VaultCharacter == player.Guid.Full))
@@ -352,13 +371,14 @@ namespace ACE.Server.Managers
                 WireRefuse(player, $"{PageName(page)} would not take {item.Name} - nothing was moved.");
                 return;
             }
+            // written whatever the item's save flag says: a flag the player's batch save left on it, now that it has left the packs, would
+            // stop every later save, and its row would go on naming the packs (review 12-11). Then the box and whatever is still unwritten.
+            SaveItem(item);
+            SaveChangedItems(page, 20);
             PyrealLedger.OnItemMoved(player, item, units, player, page);
             ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(player, item);
             try { TransferLogger.LogChestDeposit(player, item, page); }
             catch (Exception e) { log.Error($"[VAULT] transfer log (direct put) for {player.Name} failed: {e.Message}"); }
-
-            item.SaveBiotaToDatabase();
-            page.SaveBiotaToDatabase();
         }
     }
 }

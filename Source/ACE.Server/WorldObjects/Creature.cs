@@ -368,9 +368,9 @@ namespace ACE.Server.WorldObjects
             if (worldObject is Player dressingRoomPlayer && GetProperty(PropertyBool.DressingRoomAttendant) == true)
                 DressingRoom.HandleUse(dressingRoomPlayer, this);
 
-            // Account Vault: the storage NPC opens the player's storage index (one token per page).
+            // Account Vault: the storage NPC opens the plugin's window, or tells where the storage slot is.
             if (worldObject is Player vaultPlayer && GetProperty(PropertyBool.VaultButler) == true)
-                VaultManager.UseQuartermaster(vaultPlayer, this);
+                VaultManager.OpenStorage(vaultPlayer);
         }
 
         public override void OnCollideObject(WorldObject target)

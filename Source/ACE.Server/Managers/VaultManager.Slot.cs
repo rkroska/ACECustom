@@ -1,0 +1,586 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+using ACE.Common;
+using ACE.Database;
+using ACE.Entity;
+using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
+using ACE.Server.Entity.Actions;
+using ACE.Server.Factories;
+using ACE.Server.Network.GameEvent.Events;
+using ACE.Server.Network.GameMessages;
+using ACE.Server.Network.GameMessages.Messages;
+using ACE.Server.WorldObjects;
+
+using Biota = ACE.Database.Models.Shard.Biota;
+
+namespace ACE.Server.Managers
+{
+    /// <summary>
+    /// The storage slot (owner 2026-12-12: "the last pack slot, should show a pack in that slot. But when clicked on, it either: A. Opens
+    /// the storage plugin, or B. Opens the storage in a loot window ... We are just using this 9th bag slot as the conduit to getting to
+    /// our new system" - "No more opening on the ground ever").
+    ///
+    /// From login every client is told of one more pack slot than the server counts (Player.ClientContainerCapacity), and of a pack named
+    /// "Storage" in it. Only the client believes in that pack: it is never in Player.Inventory, takes no real pack slot and holds nothing.
+    /// - With the storage plugin, a click on it also opens the plugin's window ([[VSO]]): the client asks the server about the mana of
+    ///   whatever is clicked (QueryItemMana), which is how the click is seen here.
+    /// - With or without it, the client lists the player's strongboxes as icons, sent as the pack's contents (Bound ones first). A double-click on
+    ///   one is a Use: its items are sent and the client shows them in its loot window, with nothing on the ground. The window's close
+    ///   button is a second Use. Items are dragged with the normal handlers, which find the strongbox through Player.OpenStrongbox.
+    ///
+    /// What the retail client needs for that (measured 12-12): a strongbox it lists has no container (else it counts as carried), and a
+    /// use radius larger than any distance (the client closes a loot window whose object is out of reach, and it has no place at all).
+    /// </summary>
+    public static partial class VaultManager
+    {
+        public const uint SlotWcid = 777730006;
+
+        /// <summary>One strongbox icon in the slot. A free first strongbox nobody opened yet has no row: it is made, with this guid, on
+        /// its first open.</summary>
+        internal sealed class SlotBox
+        {
+            public Container Shown;    // only the client knows it; it wears the strongbox's guid
+            public PageKind Kind;
+            public int Number;
+            public bool IsNew;
+            public uint Guid => Shown.Guid.Full;
+        }
+
+        /// <summary>What a player's client was told about its storage slot (Player.StorageSlot).</summary>
+        public sealed class StorageSlot
+        {
+            internal readonly Container Icon;
+            /// <summary>In the order shown. Replaced as a whole on the world queue, so any thread may read it.</summary>
+            internal volatile SlotBox[] Boxes = Array.Empty<SlotBox>();
+            internal int Reads;        // the newest list read wins
+            internal double NextRefresh;   // under the slot's lock: at most one list in 0.5 s, the last one asked for always comes
+            internal bool RefreshTimer;
+            internal uint NewBoundGuid, NewAccountGuid;
+            internal PendingLook Look;   // /storage copy look: the picture the next double-clicked strongbox gets
+            internal uint HeldItem;      // OverStorageWindow
+            internal double HeldUntil;
+
+            internal StorageSlot(Container icon) { Icon = icon; }
+
+            internal SlotBox Find(uint guid) => Boxes.FirstOrDefault(b => b.Guid == guid);
+        }
+
+        /// <summary>Asked once, before the client is told about the character: does this login get the slot?</summary>
+        public static bool SlotAvailable(Player player)
+        {
+            if (!ServerConfig.vault_enabled.Value || player.IsOlthoiPlayer || player.Account == null)
+                return false;
+            if (DatabaseManager.World.GetCachedWeenie(SlotWcid)?.WeenieType == WeenieType.Container && DatabaseManager.World.GetCachedWeenie(VaultPageWcid) != null)
+                return true;
+            log.Warn($"[VAULT] weenie {SlotWcid} or {VaultPageWcid} is missing - no storage slot for {player.Name}");
+            return false;
+        }
+
+        /// <summary>Login, after the character's own packs were sent: the slot, then its strongboxes.</summary>
+        public static void SendSlot(Player player)
+        {
+            if (!player.HasStorageSlot || player.StorageSlot != null)
+                return;
+            if (WorldObjectFactory.CreateNewWorldObject(SlotWcid) is not Container icon)
+                return;
+            icon.ContainerId = player.Guid.Full;
+            icon.PlacementPosition = PlaceAfterPacks(player);
+            icon.ItemCapacity = SlotSize;
+            player.StorageSlot = new StorageSlot(icon);
+            player.Session.Network.EnqueueSend(
+                new GameMessageCreateObject(icon),
+                new GameEventItemServerSaysContainId(player.Session, icon, player),
+                new GameEventViewContents(player.Session, icon.Guid, Array.Empty<ObjectGuid>()));
+            RefreshSlot(player);
+        }
+
+        /// <summary>The squares the client draws in the slot: 21 rows of 6, more than the strongboxes an account may hold - the retail client
+        /// hides whatever does not fit. Above 127 it hides nothing, but draws as many squares as the pack shown before had (measured 12-12).
+        /// Told once, at login: a pack updated later jumps to the top of the column.</summary>
+        private static byte SlotSize => MaxPages <= 126 ? (byte)126 : (byte)255;
+
+        /// <summary>The place below the player's own packs.</summary>
+        private static int PlaceAfterPacks(Player player) => (player.ContainerCapacity ?? 0) - player.GetFreeContainerSlots();
+
+        /// <summary>The client was just told of a pack that came to the player or was moved: the slot goes back below all of them (owner
+        /// 12-12: "lock to always be bottom"). The client would leave it above a pack dropped on the last place.</summary>
+        public static void KeepSlotLast(Player player, WorldObject moved, Container container)
+        {
+            var slot = player.StorageSlot;
+            if (slot == null || container != player || !moved.UseBackpackSlot)
+                return;
+            slot.Icon.PlacementPosition = PlaceAfterPacks(player);
+            player.Session.Network.EnqueueSend(new GameEventItemServerSaysContainId(player.Session, slot.Icon, player));
+        }
+
+        /// <summary>Strongboxes added, renamed, reordered, sorted or given a look: the plugin and the slot show it.</summary>
+        private static void ListChanged(Player player)
+        {
+            WireChangedAll(player);
+            RefreshSlot(player);
+        }
+
+        /// <summary>Sends the slot's strongbox icons again (only what changed). With the plugin too (owner 12-13: "sometimes they may want to
+        /// use the storage without the use of the plugin").</summary>
+        private static void RefreshSlot(Player player)
+        {
+            var slot = player?.StorageSlot;
+            if (slot == null || player.Account == null)
+                return;
+            lock (slot)
+            {
+                if (slot.RefreshTimer)
+                    return;
+                var wait = slot.NextRefresh - Time.GetUnixTime();
+                if (wait > 0)
+                {
+                    slot.RefreshTimer = true;
+                    var chain = new ActionChain();
+                    chain.AddDelaySeconds(Math.Min(wait, 1));
+                    chain.AddAction(WorldManager.ActionQueue, ActionType.Vault_Page, () =>
+                    {
+                        lock (slot)
+                        {
+                            slot.RefreshTimer = false;
+                            slot.NextRefresh = 0;
+                        }
+                        if (!Gone(player))
+                            RefreshSlot(player);
+                    });
+                    chain.EnqueueChain();
+                    return;
+                }
+                slot.NextRefresh = Time.GetUnixTime() + 0.5;
+            }
+            var read = Interlocked.Increment(ref slot.Reads);
+            var accountId = player.Account.AccountId;
+            var characterId = player.Guid.Full;
+            Task.Run(() =>
+            {
+                List<PageRow> pages;
+                try { pages = Pages(accountId, characterId); }
+                catch (Exception e)
+                {
+                    log.Error($"[VAULT] strongbox list for {player.Name}'s storage slot failed: {e}");
+                    // the slot keeps what it shows; at login that is nothing, so it is read again
+                    var chain = new ActionChain();
+                    chain.AddDelaySeconds(10);
+                    chain.AddAction(WorldManager.ActionQueue, ActionType.Vault_Page, () =>
+                    {
+                        if (read == Volatile.Read(ref slot.Reads) && !Gone(player))
+                            RefreshSlot(player);
+                    });
+                    chain.EnqueueChain();
+                    return;
+                }
+                WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () => ShowBoxes(player, slot, read, pages)));
+            });
+        }
+
+        private static void ShowBoxes(Player player, StorageSlot slot, int read, List<PageRow> pages)
+        {
+            if (read != Volatile.Read(ref slot.Reads) || Gone(player))
+                return;
+            var messages = new List<OutboundGameMessage>();
+            var boxes = new List<SlotBox>();
+            foreach (var kind in new[] { PageKind.Attuned, PageKind.Account })
+            {
+                var mine = pages.Where(p => p.Attuned == (kind == PageKind.Attuned)).OrderBy(ListOrder).ThenBy(p => p.Number).ToList();
+                // what its text tells the player to type: its name, unless another strongbox has the same one
+                string Called(PageRow p)
+                {
+                    var label = LabelOf(p);
+                    return string.IsNullOrEmpty(label) || pages.Count(o => string.Equals(LabelOf(o), label, StringComparison.OrdinalIgnoreCase)) > 1
+                        ? PageName(p.Attuned, p.Number, null) : label.Contains(' ') ? $"\"{label}\"" : label;
+                }
+                foreach (var p in mine)
+                {
+                    VaultPage loaded;
+                    lock (Sync)
+                        Instances.TryGetValue(p.Id, out loaded);   // a name or look just given may not be in the database yet
+                    boxes.Add(Box(p.Id, kind, p.Number, false, Called(p), loaded != null ? loaded.GetProperty(PropertyString.VaultPageRule) : p.Rule,
+                        loaded != null ? PageName(loaded) : PageName(p.Attuned, p.Number, p.Label),
+                        loaded != null ? LookOf(loaded) : LookOf(p)));
+                }
+                if (mine.Count == 0)
+                {
+                    // the free first one, made when it is first opened - with the guid the client was told
+                    ref var guid = ref (kind == PageKind.Attuned ? ref slot.NewBoundGuid : ref slot.NewAccountGuid);
+                    if (guid == 0)
+                        guid = GuidManager.NewDynamicGuid().Full;
+                    boxes.Add(Box(guid, kind, 1, true, PageName(kind == PageKind.Attuned, 1, null), null, PageName(kind == PageKind.Attuned, 1, null), new BoxLook(StyleOf(null).Icon)));
+                }
+            }
+            foreach (var old in slot.Boxes)
+                if (boxes.All(b => b.Guid != old.Guid))
+                    messages.Add(new GameMessageDeleteObject(old.Shown));
+            slot.Boxes = boxes.ToArray();
+            messages.Add(new GameEventViewContents(player.Session, slot.Icon.Guid, boxes.Select(b => b.Shown.Guid).ToList()));
+            player.Session.Network.EnqueueSend(messages.ToArray());
+
+            SlotBox Box(uint guid, PageKind kind, int number, bool isNew, string called, string rule, string name, BoxLook look)
+            {
+                var shown = slot.Find(guid)?.Shown;
+                var known = shown != null;
+                if (!known)
+                {
+                    shown = new Container(DatabaseManager.World.GetCachedWeenie(VaultPageWcid), new ObjectGuid(guid))
+                    {
+                        // 255 = "no limit" to the retail client: it reads the size as a signed byte, -1 = none, and 128-254 as negative = "completely
+                        // full" whatever is inside (12-13, 250 refused every drag). The server keeps the real limit (VaultPage.PageItems)
+                        ItemCapacity = 255,
+                        ContainerCapacity = 0,
+                        UseRadius = 1000000f,   // it has no place: the client must never find it too far away
+                        EncumbranceVal = 0
+                    };
+                }
+                // read when the player examines it, so a new name is in it at once
+                shown.LongDesc = "Double-click to open it. Drag items into or out of its window.\n\n"
+                    + $"To rename it, type /storage rename {called} \"new name\".\n"
+                    + $"To move it in the list, type /storage move {called} followed by a place (1 = first).\n"
+                    + "To change its picture, examine any item, type /storage copy look, then double-click this strongbox."
+                    + (kind == PageKind.Attuned ? "" : string.IsNullOrEmpty(rule)
+                        ? $"\nTo choose what /storage sort puts in it, type for example /storage rule {called} t16 bows."
+                        : $"\n\n/storage sort puts in it: {rule}");
+                // an open strongbox gets its new name or look when it closes (Retire): the client closes the window of one that is updated
+                if (!known || ((shown.Name != name || !look.IsOn(shown)) && player.OpenStrongbox?.Guid.Full != guid))
+                {
+                    shown.Name = name;
+                    look.PutOn(shown);
+                    messages.Add(known ? new GameMessageUpdateObject(shown) : new GameMessageCreateObject(shown));
+                }
+                return new SlotBox { Shown = shown, Kind = kind, Number = number, IsNew = isNew };
+            }
+        }
+
+        /// <summary>The name its player gave it, from the copy in memory first (a name just given may not be in the database yet).</summary>
+        private static string LabelOf(PageRow p)
+        {
+            VaultPage loaded;
+            lock (Sync)
+                Instances.TryGetValue(p.Id, out loaded);
+            return loaded != null ? loaded.GetProperty(PropertyString.VaultPageLabel) : p.Label;
+        }
+
+        // ---- what the client asks about the slot -----------------------------------------------------------------------------
+
+        /// <summary>Player.HandleActionQueryItemMana: the slot was clicked. True = the guid is the slot.</summary>
+        public static bool OnSelect(Player player, uint guid)
+        {
+            var slot = player.StorageSlot;
+            if (slot == null || guid != slot.Icon.Guid.Full)
+                return false;
+            if (WireSubscribed(player))
+                OpenStorage(player);
+            return true;
+        }
+
+        /// <summary>Player.HandleActionUseItem: the slot (the hand button, a quick slot) or a strongbox in it. True = handled, the use is
+        /// answered from here - always, or the client stays busy until a relog.</summary>
+        public static bool OnUse(Player player, uint guid)
+        {
+            var slot = player.StorageSlot;
+            if (slot == null)
+                return false;
+            if (guid == slot.Icon.Guid.Full)
+            {
+                OpenStorage(player);
+                player.SendUseDoneEvent();
+                return true;
+            }
+            var box = slot.Find(guid);
+            if (box == null && player.OpenStrongbox?.Guid.Full != guid)
+                return false;
+            WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () => UseBox(player, box, guid)));
+            return true;
+        }
+
+        /// <summary>Player.HandleActionPutItemInContainer, before anything is looked up. True = not a move of an item: the slot and its
+        /// strongboxes stay where they are, and the slot itself holds nothing.
+        /// The caller tells the client that its item stays.</summary>
+        public static bool OnDrag(Player player, uint itemGuid, uint containerGuid, int placement)
+        {
+            var slot = player.StorageSlot;
+            if (slot == null)
+                return false;
+            if (itemGuid == slot.Icon.Guid.Full || slot.Find(itemGuid) != null)
+                return true;
+            if (containerGuid == slot.Icon.Guid.Full)
+            {
+                player.SendTransientError("Double-click a strongbox, then drag items into its window");
+                return true;
+            }
+            var target = slot.Find(containerGuid);
+            if (target != null && player.OpenStrongbox?.Guid.Full != containerGuid)
+            {
+                player.SendTransientError($"Double-click {target.Shown.Name} to open it first");
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>An item dragged from the game's own inventory onto the storage plugin's window is let go over whatever lies under that
+        /// window too: the ground, an NPC, another pack. So the plugin says which item is over its window (/storage wire hold), and the
+        /// game's own move of it is not done: the plugin asks for the right one. True = the client was told that its item stays.</summary>
+        public static bool OverStorageWindow(Player player, uint itemGuid)
+        {
+            if (!IsHeld(player, itemGuid))
+                return false;
+            player.Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(player.Session, itemGuid));
+            return true;
+        }
+
+        /// <summary>The same for the trade window, which wants an answer of its own.</summary>
+        public static bool IsHeld(Player player, uint itemGuid) =>
+            player.StorageSlot is StorageSlot slot && itemGuid != 0 && slot.HeldItem == itemGuid && Time.GetUnixTime() <= slot.HeldUntil;
+
+        private static void EndHold(Player player)
+        {
+            if (player.StorageSlot is StorageSlot slot)
+                slot.HeldItem = 0;
+        }
+
+        /// <summary>The slot or one of its strongboxes, for an appraisal (Player.HandleActionIdentifyObject); null for anything else.</summary>
+        public static WorldObject SlotObject(Player player, uint guid)
+        {
+            var slot = player.StorageSlot;
+            if (slot == null)
+                return null;
+            return guid == slot.Icon.Guid.Full ? slot.Icon : slot.Find(guid)?.Shown;
+        }
+
+        /// <summary>An item to be used, given or dropped that is not the player's: in the open strongbox, or the slot itself. The player is
+        /// told. True = it was one of those.</summary>
+        public static bool TellInStorage(Player player, uint guid)
+        {
+            if (SlotObject(player, guid) is WorldObject shown)
+            {
+                player.SendTransientError($"{shown.Name} stays in your storage slot");
+                return true;
+            }
+            var page = player.OpenStrongbox;
+            if (page == null || !page.Inventory.TryGetValue(new ObjectGuid(guid), out var item))
+                return false;
+            player.SendTransientError($"{item.Name} is in {page.Name} - drag it into your own pack first");
+            return true;
+        }
+
+        // ---- a strongbox in the loot window ----------------------------------------------------------------------------------
+
+        /// <summary>Why a strongbox may not be open right now, or null.</summary>
+        private static string WhyNotOpen(Player player) =>
+            WhyNoDirectMove(player) ?? (player.CombatMode != CombatMode.NonCombat ? "Go to peace mode first - strongboxes stay closed during combat." : null);
+
+        private static void UseBox(Player player, SlotBox box, uint guid)
+        {
+            if (Gone(player))
+                return;
+            // the loot window's close button sends the same Use again
+            var shown = player.OpenStrongbox;
+            if (shown != null && shown.Guid.Full == guid)
+            {
+                ClosePage(shown, player);
+                player.SendUseDoneEvent();
+                return;
+            }
+            if (box != null && TakeLook(player) is PendingLook picked)
+            {
+                ChangeLook(player, box.Kind, box.Number, page => SetLook(page, picked.Look), page => $"{PageName(page)} now has {picked.What}.");
+                player.SendUseDoneEvent();
+                return;
+            }
+            var why = box == null ? "Your strongboxes changed - try it again." : null;
+            if (why != null || !CanUseVault(player, out why) || (why = WhyNotOpen(player)) != null)
+            {
+                Say(player, why);
+                player.SendUseDoneEvent();
+                return;
+            }
+            var accountId = player.Account.AccountId;
+            var now = Time.GetUnixTime();
+            lock (Sync)
+            {
+                if (OpenByAccount.TryGetValue(accountId, out var open) && open.PendingViewer == player && open.Guid.Full == guid)
+                    why = "";   // already on its way: that open answers
+                else if (LastOpenByAccount.TryGetValue(accountId, out var last) && now - last < 0.25)
+                    why = "One strongbox at a time - a moment.";
+                else
+                    LastOpenByAccount[accountId] = now;
+            }
+            if (why != null)
+            {
+                if (why.Length > 0)
+                    Say(player, why);
+                player.SendUseDoneEvent();
+                return;
+            }
+            LookupPage(player, box.Kind, box.Number, failed: () => player.SendUseDoneEvent(),
+                then: (pageId, biota) => OpenBox(player, box, accountId, pageId, biota));
+        }
+
+        private static void OpenBox(Player player, SlotBox box, uint accountId, uint? pageId, Biota biota)
+        {
+            if (Gone(player))
+                return;
+            var opening = false;
+            try
+            {
+                // a sort or a plugin move that began while the strongbox was looked up: it moves items with no word to an open window
+                bool moving;
+                VaultPage previous;
+                lock (Sync)
+                {
+                    moving = WireMoving.Contains(accountId);
+                    OpenByAccount.TryGetValue(accountId, out previous);
+                }
+                if (moving || IsSorting(accountId))
+                {
+                    Say(player, "Your strongboxes are busy - try again in a moment.");
+                    return;
+                }
+                if (OpenElsewhere(player, previous, out var other))
+                {
+                    Say(player, other);
+                    return;
+                }
+                if (previous != null)
+                    ClosePage(previous, player);   // one open strongbox per account
+
+                var page = ResolvePage(player, box.Kind, accountId, box.Number, pageId, biota, newGuid: box.IsNew ? box.Guid : 0);
+                if (page == null)
+                    return;   // told why
+                if (page.Guid.Full != box.Guid)
+                {
+                    // the free first strongbox was made another way meanwhile: the slot still showed the one never made
+                    lock (Sync)
+                        KeepLoadedLocked(page);
+                    RefreshSlot(player);
+                    Say(player, "Your strongboxes changed - double-click it again.");
+                    return;
+                }
+                page.Name = PageName(page);
+                page.IconId = LookOf(page).Icon;
+                page.PendingViewer = player;
+                lock (Sync)
+                {
+                    OpenByAccount[accountId] = page;
+                    ClosedAt.Remove(page.Biota.Id);
+                }
+                opening = true;
+                if (box.IsNew)
+                    RefreshSlot(player);
+                if (page.InventoryLoaded)
+                {
+                    ShowBox(page);
+                    return;
+                }
+                // its items are on their way (OnPageLoaded shows it); never a client left waiting for an answer that does not come
+                var chain = new ActionChain();
+                chain.AddDelaySeconds(30);
+                chain.AddAction(WorldManager.ActionQueue, ActionType.Vault_Page, () =>
+                {
+                    if (page.PendingViewer != player || page.InventoryLoaded)
+                        return;
+                    log.Error($"[VAULT] page 0x{page.Biota.Id:X8} of {player.Name} did not load its items in 30 s");
+                    if (!Gone(player))
+                        Say(player, $"{page.Name} took too long to load - try it again.");
+                    ClosePage(page, null);
+                    ForgetUnloaded(page);
+                });
+                chain.EnqueueChain();
+            }
+            finally
+            {
+                if (!opening)
+                    player.SendUseDoneEvent();
+            }
+        }
+
+        /// <summary>The strongbox's items are loaded: its window opens (OpenBox, OnPageLoaded).</summary>
+        private static void ShowBox(VaultPage page)
+        {
+            var player = page.PendingViewer;
+            if (player == null || page.IsOpen)
+                return;
+            var why = Gone(player) || player.CurrentLandblock == null ? "" : WhyNotOpen(player);
+            if (why != null)
+            {
+                if (why.Length > 0)
+                    Say(player, why);
+                ClosePage(page, null);   // -> Retire answers the use
+                return;
+            }
+
+            // a chest the player still has open closes (as Container.ActOnUse does)
+            if (player.LastOpenedContainerId != ObjectGuid.Invalid
+                && player.CurrentLandblock.GetObject(player.LastOpenedContainerId) is Container chest && chest.IsOpen && chest.Viewer == player.Guid.Full)
+                chest.Close(player);
+
+            page.PendingViewer = null;
+            page.IsOpen = true;
+            page.Viewer = player.Guid.Full;
+            page.ShownTo = player;
+            player.OpenStrongbox = page;
+
+            var messages = new List<OutboundGameMessage>();
+            foreach (var item in page.Inventory.Values)
+                messages.Add(new GameMessageCreateObject(item));
+            messages.Add(new GameEventViewContents(player.Session, page));
+            messages.Add(new GameEventUseDone(player.Session));
+            player.Session.Network.EnqueueSend(messages.ToArray());
+
+            log.Info($"[VAULT] {player.Name} opened {(page.IsAttunedPage ? "attuned" : $"account {page.VaultAccount}")} page {page.VaultPageNumber} (0x{page.Biota.Id:X8}), {page.Inventory.Count} item(s)");
+            WatchBox(page, player);
+        }
+
+        /// <summary>An open strongbox stays open until its player closes it or opens another - through a portal too, but not into combat, a
+        /// player fight or death, and not past a logout.</summary>
+        private static void WatchBox(VaultPage page, Player player)
+        {
+            var chain = new ActionChain();
+            chain.AddDelaySeconds(1);
+            chain.AddAction(WorldManager.ActionQueue, ActionType.Vault_Page, () =>
+            {
+                if (page.ShownTo != player || !page.IsOpen)
+                    return;
+                if (Gone(player))
+                {
+                    ClosePage(page, null);
+                    return;
+                }
+                string why = null;
+                if (!ServerConfig.vault_enabled.Value)
+                    why = "storage is closed right now";
+                else if (player.IsDead || player.suicideInProgress)
+                    why = "you are dying";
+                else if (player.PKTimerActive)
+                    why = "you are in a fight with another player";
+                else if (player.CombatMode != CombatMode.NonCombat)
+                    why = "you went into combat mode";
+                if (why == null)
+                {
+                    WatchBox(page, player);
+                    return;
+                }
+                ClosePage(page, player);
+                Say(player, $"{page.Name} closed ({why}).");
+            });
+            chain.EnqueueChain();
+        }
+
+        /// <summary>The client closed the loot window, or opened something else (Player.HandleActionNoLongerViewingContents).</summary>
+        public static void OnWindowClosed(Player player, uint guid)
+        {
+            WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
+            {
+                if (player.OpenStrongbox is VaultPage page && page.Guid.Full == guid)
+                    ClosePage(page, player);
+            }));
+        }
+    }
+}

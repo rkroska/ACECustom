@@ -47,6 +47,7 @@ namespace ACE.Server.WorldObjects
 
             if (sourceItem == null)
             {
+                VaultManager.TellInStorage(this, sourceObjectGuid);
                 //log.Warn($"{Name}.HandleActionUseWithTarget({sourceObjectGuid:X8}, {targetObjectGuid:X8}): couldn't find {sourceObjectGuid:X8}");
                 SendUseDoneEvent();
                 return;
@@ -57,6 +58,7 @@ namespace ACE.Server.WorldObjects
 
             if (target == null)
             {
+                VaultManager.TellInStorage(this, targetObjectGuid);
                 if (PlayerManager.GetOnlinePlayer(targetObjectGuid) is Player otherOnline && otherOnline != this)
                     LogPrestigePlayerInteractionDiagnostics("HandleActionUseWithTarget", targetObjectGuid, otherOnline, null);
 
@@ -684,13 +686,14 @@ namespace ACE.Server.WorldObjects
 
             StopExistingMoveToChains();
 
+            // Account Vault: the storage slot or a strongbox it lists (VaultManager answers the use)
+            if (VaultManager.OnUse(this, itemGuid))
+                return;
+
             var item = FindObject(itemGuid, SearchLocations.MyInventory | SearchLocations.MyEquippedItems | SearchLocations.Landblock);
 
-            // Account Vault: a double-clicked page token in the open storage index opens that page (only tokens are looked up there)
-            var pageToken = item ?? FindObject(itemGuid, SearchLocations.LastUsedContainer);
-            if (VaultManager.IsPageToken(pageToken))
+            if (item == null && VaultManager.TellInStorage(this, itemGuid))
             {
-                VaultManager.OnTokenTaken(this, pageToken);
                 SendUseDoneEvent();
                 return;
             }
@@ -788,18 +791,15 @@ namespace ACE.Server.WorldObjects
         {
             var container = CurrentLandblock?.GetObject(objectGuid) as Container;
 
-            // Account Vault: the client closing a Ledger or strongbox (12-09: the retail client never showed the Ledger)
-            if (container is VaultIndex || container is VaultPage)
-                log.Info($"[VAULT] {Name}'s client closed {container.Name} 0x{objectGuid:X8} (viewer {(container.Viewer == Guid.Full ? "self" : $"0x{container.Viewer:X8}")}, open {container.IsOpen})");
+            // Account Vault: a strongbox is no object of the landblock
+            if (OpenStrongbox?.Guid.Full == objectGuid)
+            {
+                VaultManager.OnWindowClosed(this, objectGuid);
+                return;
+            }
 
             if (container != null && container.Viewer == Guid.Full)
-            {
                 container.Close(this);
-
-                // Account Vault: closing a strongbox by hand goes back to the Quartermaster's Ledger (owner 11-13)
-                if (container is VaultPage)
-                    VaultManager.BackToLedger(this);
-            }
         }
 
         public Pet CurrentActivePet { get; set; }

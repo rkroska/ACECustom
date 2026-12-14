@@ -1137,8 +1137,8 @@ namespace ACE.Entity.Enum.Properties
         /// in EVERY Property enum.</summary>
         ItemBountyLedgerQuest = 57714,
 
-        /// <summary>Account Vault (2026-10-28): on a Vault Page, its page number (account pages 1..vault_max_pages, attuned
-        /// pages 1..vault_max_attuned_pages). Server-only - not an assessment property. 50700-50703 free in every enum, branch and DB.</summary>
+        /// <summary>Account Vault (2026-10-28): on a Vault Page, its page number (counted per account, and per character
+        /// for attuned pages). Server-only - not an assessment property. 50700-50703 free in every enum, branch and DB.</summary>
         VaultPageNumber = 50702,
 
         /// <summary>Account Vault (2026-11-14): on a Vault Page, the look its owner picked (/storage style; VaultManager.Styles index + 1).
@@ -1148,9 +1148,12 @@ namespace ACE.Entity.Enum.Properties
         /// <summary>Account Vault (2026-11-14): on a Storage Pack WEENIE, the look the strongbox it adds wears (VaultManager.Styles index + 1).
         /// Using the pack adds a strongbox (VaultManager.UsePack). Server-only.</summary>
         VaultPackStyle = 50707,
-        /// <summary>Account Vault (2026-11-15): a strongbox's place in the Ledger, set by dragging its line (VaultManager.MoveToken).
-        /// None = after the placed ones, by number. Server-only.</summary>
+        /// <summary>Account Vault (2026-11-15): a strongbox's place in its player's list, set by dragging it in the storage plugin
+        /// (VaultManager.SaveOrder). None = after the placed ones, by number. Server-only.</summary>
         VaultPageOrder = 50709,
+        /// <summary>Account Vault (2026-12-13): on the account's first strongbox, the order /storage sort gives (VaultManager.TierOrder; none = by kind).
+        /// Server-only. 50715, free in EVERY Property enum.</summary>
+        VaultSortOrder = 50715,
     }
 
     public static class PropertyIntExtensions

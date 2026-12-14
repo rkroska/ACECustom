@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using ACE.Common;
@@ -13,16 +14,51 @@ using ACE.Server.WorldObjects;
 namespace ACE.Server.Managers
 {
     /// <summary>
-    /// /storage sort (owner 10-28: "Full sort command", retail first): every item in the account's strongboxes is re-filed by
-    /// category. Since 11-14 BY LOOK: a strongbox's look (its Storage Pack) is its category; items go to boxes of their kind, the rest
-    /// to General (plain) boxes; the sort never makes or names a strongbox. A strongbox the player named themselves is left out (its
-    /// items stay); Bound Strongboxes are not touched. Items move container to container on the server: each item is one row whose container changes, so a crash
-    /// mid-sort leaves every item in exactly one strongbox.
+    /// /storage sort (owner 10-28: "Full sort command", retail first): every item in the account's strongboxes is re-filed. A strongbox the
+    /// player gave a rule ("t16 bows", VaultManager.SortRules) takes what fits it; the rest goes BY LOOK (11-14): a strongbox's look (its
+    /// Storage Pack) is its category, and what has no box of its kind goes to the General (plain) ones. The sort never makes or names
+    /// a strongbox. A strongbox the player named themselves and gave no rule is left out (its items stay); Bound Strongboxes are not touched.
+    ///
+    /// One sort at a time on the whole server, the others wait in line (owner 12-13: 200 players, "any type of que or limits"):
+    ///  1. the strongboxes load a few at a time, and wait until nothing of theirs is unwritten;
+    ///  2. a worker works out where everything goes - nothing is touched, the world runs on;
+    ///  3. one short step on the world queue puts every item in its place: its container changes from one strongbox to the other, and is
+    ///     never nothing in between;
+    ///  4. the database takes all the new places in one transaction, or none. A server that stops at any moment has every item in exactly one
+    ///     strongbox: where it was, or where it belongs. Refused by the database = everything goes back in memory too.
+    /// The account's storage is closed from 1 to 4, so nothing can be taken out of a strongbox before its new place is written.
     /// </summary>
     public static partial class VaultManager
     {
         private static readonly HashSet<uint> SortingAccounts = new();
         private static readonly Dictionary<uint, double> LastSortByAccount = new();
+
+        private sealed class SortRun
+        {
+            public Player Player;
+            public uint AccountId;
+            public string Name;
+            public readonly List<VaultPage> Pages = new();
+            /// <summary>What was in each strongbox when the plan was made, in its order.</summary>
+            public Dictionary<VaultPage, List<WorldObject>> Before;
+            public double Began;
+            public double GoneSince;
+            public TierOrder? NewOrder;   // /storage sort high | low | kind: the account's order from now on
+            public readonly Dictionary<int, SortRule> NewRules = new();   // the plugin's: strongbox number -> its rule from now on, null = none
+            public bool Writing;   // the new places are on their way to the database: never given up on
+
+            public void Take(Dictionary<int, SortRule> rules)
+            {
+                foreach (var (number, rule) in rules ?? new Dictionary<int, SortRule>())
+                    NewRules[number] = rule;
+            }
+        }
+
+        private static readonly LinkedList<SortRun> SortLine = new();
+        private static SortRun sortRunning;
+        private const double SortGivesUpSeconds = 180;
+        private const string RulesLost = " Your new rules were not saved.";
+        private const int SortLoadsAtOnce = 4;
 
         public static bool IsSorting(uint accountId)
         {
@@ -30,227 +66,499 @@ namespace ACE.Server.Managers
                 return SortingAccounts.Contains(accountId);
         }
 
-        /// <summary>/storage sort, the Ledger's "Sort my strongboxes".</summary>
-        public static void Sort(Player player)
+        /// <summary>/storage sort, the plugin's Sort. <paramref name="order"/> = the order in the strongboxes from now on, null = as before.
+        /// <paramref name="rules"/> = new rules, saved when the sort is done (null for one = it has none any more).</summary>
+        public static void Sort(Player player, TierOrder? order = null, Dictionary<int, SortRule> rules = null)
         {
+            void Refuse(string text)
+            {
+                if (rules?.Count > 0)
+                    WireRefuse(player, text + RulesLost);
+                else
+                    Say(player, text);
+            }
             if (!CanUseVault(player, out var why))
             {
-                Say(player, why);
+                Refuse(why);
+                return;
+            }
+            if (!ServerConfig.vault_sort_enabled.Value)
+            {
+                Refuse("Sorting is switched off right now.");
                 return;
             }
             var accountId = player.Account.AccountId;
-            if (CabinetHoldsBoxes(accountId, out var holder))
+            var now = Time.GetUnixTime();
+            var refused = false;
+            string answer;
+            lock (Sync)
             {
-                Say(player, $"Your strongboxes are in {holder}. Close it first, then sort.");
+                if (OpenByAccount.TryGetValue(accountId, out var open) && OpenElsewhere(player, open, out answer))
+                {
+                    refused = true;   // (answer says where it is open)
+                }
+                else if (SortLine.FirstOrDefault(r => r.AccountId == accountId) is SortRun waiting)
+                {
+                    waiting.NewOrder = order ?? waiting.NewOrder;
+                    waiting.Take(rules);
+                    waiting.Player = player;   // logged in again since, or another character of the account
+                    waiting.Name = player.Name;
+                    var place = SortLine.TakeWhile(r => r != waiting).Count() + 1;
+                    answer = place == 1 ? "Your sort is next." : $"Your sort is already waiting: number {place} in line.";
+                }
+                else
+                {
+                    var wait = LastSortByAccount.TryGetValue(accountId, out var last) ? last + ServerConfig.vault_sort_cooldown_minutes.Value * 60 - now : 0;
+                    if (wait > 0)
+                    {
+                        refused = true;
+                        var minutes = (int)Math.Ceiling(wait / 60);
+                        answer = $"You sorted a moment ago. You can sort again in {minutes} minute{(minutes == 1 ? "" : "s")}.";
+                    }
+                    else
+                    {
+                        var ahead = SortLine.Count + (sortRunning != null ? 1 : 0);
+                        var run = new SortRun { Player = player, AccountId = accountId, Name = player.Name, NewOrder = order };
+                        run.Take(rules);
+                        SortLine.AddLast(run);
+                        answer = ahead == 0 ? null : $"The Quartermaster is sorting for {ahead} other player{(ahead == 1 ? "" : "s")} first. You can go on using your strongboxes - they close when it is your turn.";
+                    }
+                }
+            }
+            if (refused)
+            {
+                Refuse(answer);
                 return;
             }
-            var now = Time.GetUnixTime();
-            lock (Sync)
+            if (answer != null)
+                Say(player, answer);
+            WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, NextSort));
+        }
+
+        /// <summary>World queue: starts the next waiting sort if none runs.</summary>
+        private static void NextSort()
+        {
+            while (true)
             {
-                if (OpenByAccount.TryGetValue(accountId, out var open) && open.Viewer != 0 && open.Viewer != player.Guid.Full)
+                SortRun run;
+                string refused = null;
+                lock (Sync)
                 {
-                    Say(player, $"Your storage is open on {PlayerManager.GetOnlinePlayer(open.Viewer)?.Name ?? "another character"}. Close it there first.");
-                    return;
+                    if (sortRunning != null || SortLine.First == null)
+                        return;
+                    // one whose player is off keeps its place for two minutes (a relog: TakeOver)
+                    var now = Time.GetUnixTime();
+                    foreach (var off in SortLine.Where(r => Gone(r.Player)).ToList())
+                        if (off.GoneSince == 0)
+                            off.GoneSince = now;
+                        else if (now - off.GoneSince > 120)
+                            SortLine.Remove(off);
+                    run = SortLine.FirstOrDefault(r => !Gone(r.Player));
+                    if (run == null)
+                        return;
+                    SortLine.Remove(run);
+                    if (OpenByAccount.TryGetValue(run.AccountId, out var open) && OpenElsewhere(run.Player, open, out var other))
+                        refused = other + " Then sort again.";
+                    else if (!ServerConfig.vault_enabled.Value || !ServerConfig.vault_sort_enabled.Value)
+                        refused = "Sorting is switched off right now.";
+                    else
+                    {
+                        sortRunning = run;
+                        run.Began = Time.GetUnixTime();
+                        SortingAccounts.Add(run.AccountId);
+                        LastSortByAccount[run.AccountId] = run.Began;
+                    }
                 }
-                var wait = LastSortByAccount.TryGetValue(accountId, out var last) ? last + ServerConfig.vault_sort_cooldown_minutes.Value * 60 - now : 0;
-                if (wait > 0)
+                if (refused != null)
                 {
-                    var minutes = (int)Math.Ceiling(wait / 60);
-                    Say(player, $"The Quartermaster sorted your strongboxes a moment ago. You can sort again in {minutes} minute{(minutes == 1 ? "" : "s")}.");
-                    return;
+                    Say(run.Player, refused + (run.NewRules.Count > 0 ? RulesLost : ""));
+                    continue;
                 }
-                SortingAccounts.Add(accountId);
-                LastSortByAccount[accountId] = now;
+                BeginSort(run);
+                return;
             }
+        }
 
-            // the strongbox (and Ledger) this player has open close first - nothing is open while the sort runs
-            CloseIndex(player);
-            VaultPage mineOpen;
-            lock (Sync)
-                OpenByAccount.TryGetValue(accountId, out mineOpen);
-            if (mineOpen != null)
-                ClosePage(mineOpen, player);
-
-            Say(player, "The Quartermaster is sorting your strongboxes...");
-            var characterId = player.Guid.Full;
-
-            Task.Run(() =>
+        /// <summary>One step of a sort on the world queue. A step that throws, or one that comes after the sort was given up, ends it: the
+        /// line always moves on.</summary>
+        private static void SortStep(SortRun run, double delay, Action step)
+        {
+            void Guarded()
             {
-                List<PageRow> rows;
-                var biotas = new Dictionary<uint, ACE.Database.Models.Shard.Biota>();
+                if (sortRunning != run)
+                    return;
                 try
                 {
-                    rows = Pages(accountId, characterId).Where(r => !r.Attuned).ToList();
-                    foreach (var r in rows)
+                    if (!run.Writing && Time.GetUnixTime() - run.Began > SortGivesUpSeconds)
                     {
-                        bool inMemory;
-                        lock (Sync)
-                            inMemory = Instances.ContainsKey(r.Id);
-                        if (!inMemory)
-                            biotas[r.Id] = DatabaseManager.Shard.BaseDatabase.GetBiota(r.Id);
+                        log.Error($"[VAULT] sort for {run.Name} took longer than {SortGivesUpSeconds} s before it moved anything - given up");
+                        EndSort(run, "Your strongboxes took too long to load, so nothing was moved. Try again in a moment.");
+                        return;
                     }
+                    step();
                 }
                 catch (Exception e)
                 {
-                    log.Error($"[VAULT] sort lookup for {player.Name} failed: {e}");
-                    EndSort(player, accountId, "The sort could not start. Nothing was moved.");
-                    return;
+                    log.Error($"[VAULT] sort for {run.Name} failed: {e}");
+                    EndSort(run, "The sort stopped - please tell a GM.");
                 }
-                WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () => LoadForSort(player, accountId, rows, biotas)));
+            }
+            if (delay <= 0)
+            {
+                WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, Guarded));
+                return;
+            }
+            var chain = new ActionChain();
+            chain.AddDelaySeconds(delay);
+            chain.AddAction(WorldManager.ActionQueue, ActionType.Vault_Page, Guarded);
+            chain.EnqueueChain();
+        }
+
+        /// <summary>Work for a sort off the world thread; a failure ends the sort with nothing moved.</summary>
+        private static void SortWork(SortRun run, Action work)
+        {
+            Task.Run(() =>
+            {
+                try
+                {
+                    work();
+                }
+                catch (Exception e)
+                {
+                    log.Error($"[VAULT] sort for {run.Name} failed before anything moved: {e}");
+                    SortStep(run, 0, () => EndSort(run, "The sort could not be done. Nothing was moved."));
+                }
             });
         }
 
-        private static void EndSort(Player player, uint accountId, string message)
+        /// <summary>World queue. <paramref name="message"/> = why it did not sort (a minute's cooldown then: the next try would load it all again); null = it did.
+        /// <paramref name="wait"/>: the cooldown stays, the next try would hold up the line just as long.</summary>
+        private static void EndSort(SortRun run, string message, bool wait = false)
         {
             lock (Sync)
-                SortingAccounts.Remove(accountId);
-            if (message != null && player.Session != null)
-                Say(player, message);
-            WireChangedAll(player);   // the storage plugin reads everything again
-        }
-
-        private static void LoadForSort(Player player, uint accountId, List<PageRow> rows, Dictionary<uint, ACE.Database.Models.Shard.Biota> biotas)
-        {
-            var pages = new List<VaultPage>();
-            foreach (var r in rows)
             {
-                var page = ResolvePage(player, PageKind.Account, accountId, r.Number, r.Id, biotas.GetValueOrDefault(r.Id));
-                if (page == null)
-                {
-                    EndSort(player, accountId, "A strongbox could not be opened, so nothing was moved. Please tell a GM.");
-                    return;
-                }
-                lock (Sync)
-                    KeepLoadedLocked(page);   // loaded for the sort: leaves memory like a closed strongbox
-                pages.Add(page);
+                SortingAccounts.Remove(run.AccountId);
+                var cooldown = ServerConfig.vault_sort_cooldown_minutes.Value * 60;
+                if (message != null && !wait && cooldown > 60)
+                    LastSortByAccount[run.AccountId] = Time.GetUnixTime() - cooldown + 60;
+                foreach (var p in run.Pages)
+                    KeepLoadedLocked(p, KeepSortedPageSeconds);
+                if (sortRunning == run)
+                    sortRunning = null;
             }
-            WaitForItems(player, accountId, pages, Time.GetUnixTime() + 60);
+            if (!Gone(run.Player))
+            {
+                if (message != null)
+                    Say(run.Player, message + (run.NewRules.Count > 0 ? RulesLost : ""));
+                ListChanged(run.Player);
+            }
+            var chain = new ActionChain();
+            chain.AddDelaySeconds(1);   // other saves and reads get their turn
+            chain.AddAction(WorldManager.ActionQueue, ActionType.Vault_Page, NextSort);
+            chain.EnqueueChain();
         }
 
-        /// <summary>A strongbox made from its row loads its items in the background: the sort starts when every one is in.</summary>
-        private static void WaitForItems(Player player, uint accountId, List<VaultPage> pages, double deadline)
+        // ---- 1. load ---------------------------------------------------------------------------------------------------------
+
+        private static void BeginSort(SortRun run)
         {
-            if (pages.All(p => p.InventoryLoaded))
+            SortStep(run, 0, () =>
             {
-                try
+                // the strongbox this player has open closes first - nothing is open while the sort runs
+                VaultPage mineOpen;
+                lock (Sync)
+                    OpenByAccount.TryGetValue(run.AccountId, out mineOpen);
+                if (mineOpen != null)
+                    ClosePage(mineOpen, run.Player);
+
+                Say(run.Player, "The Quartermaster is sorting your strongboxes...");
+                WireState(run.Player);
+                var characterId = run.Player.Guid.Full;
+                SortWork(run, () =>
                 {
-                    SortNow(player, accountId, pages);
-                }
-                catch (Exception e)
+                    var rows = Pages(run.AccountId, characterId).Where(r => !r.Attuned).ToList();
+                    SortStep(run, 0, () => LoadForSort(run, rows, 0));
+                });
+            });
+        }
+
+        /// <summary>A few strongboxes at a time: 100 at once held the world for 0.2 s and every processor for 0.4 s (12-13).</summary>
+        private static void LoadForSort(SortRun run, List<PageRow> rows, int next)
+        {
+            if (next >= rows.Count)
+            {
+                // everything in them is written before the plan is made: the database then has one whole state to go from
+                foreach (var p in run.Pages.Where(p => p.Inventory.Values.Prepend(p).Any(Unwritten)))
+                    SaveChangedItems(p, 20);
+                WaitForWrites(run, Time.GetUnixTime() + 30);
+                return;
+            }
+            SortWork(run, () =>
+            {
+                var group = rows.Skip(next).Take(SortLoadsAtOnce).ToList();
+                var biotas = new Dictionary<uint, ACE.Database.Models.Shard.Biota>();
+                foreach (var r in group)
+                    if (!StaysInMemory(r.Id))
+                        biotas[r.Id] = DatabaseManager.Shard.BaseDatabase.GetBiota(r.Id);
+                SortStep(run, 0, () =>
                 {
-                    log.Error($"[VAULT] sort for {player.Name} failed: {e}");
-                    EndSort(player, accountId, "The sort stopped part way. Every item is still in one of your strongboxes - please tell a GM.");
-                }
+                    var loading = new List<VaultPage>();
+                    foreach (var r in group)
+                    {
+                        var page = ResolvePage(run.Player, PageKind.Account, run.AccountId, r.Number, r.Id, biotas.GetValueOrDefault(r.Id));
+                        if (page == null)
+                        {
+                            EndSort(run, "A strongbox could not be opened, so nothing was moved. Please tell a GM.");
+                            return;
+                        }
+                        lock (Sync)
+                            KeepLoadedLocked(page);
+                        loading.Add(page);
+                    }
+                    WaitForItems(run, loading, Time.GetUnixTime() + 30, () => LoadForSort(run, rows, next + SortLoadsAtOnce));
+                });
+            });
+        }
+
+        /// <summary>A strongbox made from its row loads its items in the background.</summary>
+        private static void WaitForItems(SortRun run, List<VaultPage> loading, double deadline, Action then)
+        {
+            if (loading.All(p => p.InventoryLoaded))
+            {
+                run.Pages.AddRange(loading);
+                then();
                 return;
             }
             if (Time.GetUnixTime() > deadline)
             {
-                EndSort(player, accountId, "Your strongboxes took too long to load, so nothing was moved. Try again in a moment.");
+                foreach (var p in loading)
+                    ForgetUnloaded(p);
+                EndSort(run, "Your strongboxes took too long to load, so nothing was moved. Try again in a moment.");
                 return;
             }
-            var chain = new ActionChain();
-            chain.AddDelaySeconds(0.5);
-            chain.AddAction(WorldManager.ActionQueue, ActionType.Vault_Page, () => WaitForItems(player, accountId, pages, deadline));
-            chain.EnqueueChain();
+            SortStep(run, 0.1, () => WaitForItems(run, loading, deadline, then));
         }
 
-        private static void SortNow(Player player, uint accountId, List<VaultPage> pages)
+        private static void WaitForWrites(SortRun run, double deadline)
         {
-            // a strongbox the player named stays as it is; the rest (unnamed, or named by an earlier sort) are re-filed
-            bool PlayerNamed(VaultPage p) => !string.IsNullOrEmpty(p.GetProperty(PropertyString.VaultPageLabel)) && p.GetProperty(PropertyBool.VaultPageAutoLabel) != true;
-            var kept = pages.Where(PlayerNamed).ToList();
-            var sortable = pages.Where(p => !PlayerNamed(p)).OrderBy(p => p.VaultPageNumber).ToList();
-
-            // 1. everything out (in memory only: until an item is saved, its row still names its old strongbox)
-            var from = new Dictionary<WorldObject, VaultPage>();
-            foreach (var p in sortable)
+            if (!run.Pages.Any(p => p.Inventory.Values.Prepend(p).Any(Unwritten)))
             {
-                p.BulkMove = true;
-                foreach (var guid in p.Inventory.Keys.ToList())
-                    if (p.TryRemoveFromInventory(guid, out var item))
-                        from[item] = p;
-            }
-
-            // 2. by LOOK (owner 11-14: "What they buy is what they get. This can also make it easier for the auto sort"): every item goes to
-            // a strongbox whose look's category is its kind, in strongbox order; what has no such box (or no room in it) goes to the
-            // General ones (plain chests and bags); what still has no room goes back where it was, or into any strongbox with room. The
-            // sort never makes a strongbox and never names one (a name an earlier sort gave is taken off).
-            var groups = from.Keys.GroupBy(i => Classify(i).Name).OrderBy(g => g.Min(i => Classify(i).Order))
-                .Select(g => (Name: g.Key, Items: g.OrderBy(i => i, ItemOrder.Instance).ToList())).ToList();
-            foreach (var p in sortable)
-            {
-                p.BulkMove = true;
-                if (p.GetProperty(PropertyBool.VaultPageAutoLabel) == true)
+                run.Before = run.Pages.ToDictionary(p => p, p => p.Inventory.Values.OrderBy(i => i.PlacementPosition ?? 0).ToList());
+                SortWork(run, () =>
                 {
-                    p.RemoveProperty(PropertyString.VaultPageLabel);
-                    p.RemoveProperty(PropertyBool.VaultPageAutoLabel);
-                }
+                    var plan = PlanSort(run);
+                    SortStep(run, 0, () => ApplySort(run, plan));
+                });
+                return;
             }
-            var placedIn = sortable.ToDictionary(p => p, p => 0);
+            if (Time.GetUnixTime() > deadline)
+            {
+                EndSort(run, "Your strongboxes are still being saved, so nothing was moved. Try again later - and tell a GM if it happens again.", wait: true);
+                return;
+            }
+            SortStep(run, 0.5, () => WaitForWrites(run, deadline));
+        }
+
+        // ---- 2. plan ---------------------------------------------------------------------------------------------------------
+
+        private sealed class SortPlan
+        {
+            public readonly Dictionary<VaultPage, List<WorldObject>> After = new();
+            public readonly Dictionary<string, int> NoBox = new();   // kind -> items in a plain chest: no strongbox of their own kind
+            public readonly Dictionary<string, int> FullBox = new();   // ... or it was full
+            public readonly Dictionary<string, int> NoChest = new();   // ... and there is no plain chest either
+            public int Sorted, Misfiled, Kept;
+        }
+
+        /// <summary>Where everything goes (worker thread; reads only - the account's storage is closed, nobody else changes these items).</summary>
+        private static SortPlan PlanSort(SortRun run)
+        {
+            var plan = new SortPlan();
+            var rules = run.Pages.ToDictionary(p => p, p => run.NewRules.TryGetValue(p.VaultPageNumber, out var changed) ? changed : RuleOf(p));
+            // a strongbox the player named stays as it is, unless they also said what goes in it - as does one whose rule this server cannot read
+            bool LeftAlone(VaultPage p) => rules[p] == null && ((!run.NewRules.ContainsKey(p.VaultPageNumber) && !string.IsNullOrEmpty(p.GetProperty(PropertyString.VaultPageRule)))
+                || (!string.IsNullOrEmpty(p.GetProperty(PropertyString.VaultPageLabel)) && p.GetProperty(PropertyBool.VaultPageAutoLabel) != true));
+            var boxes = run.Pages.Where(p => !LeftAlone(p)).OrderBy(p => p.VaultPageNumber).ToList();
+            plan.Kept = run.Pages.Count - boxes.Count;
+            var order = run.NewOrder ?? OrderOf(run.Pages);
+            var from = new Dictionary<WorldObject, VaultPage>();
+            foreach (var p in boxes)
+            {
+                // (a pack or focus cannot be put in one; should one be there, it stays where it is)
+                plan.After[p] = run.Before[p].Where(i => i.UseBackpackSlot).ToList();
+                foreach (var item in run.Before[p].Where(i => !i.UseBackpackSlot))
+                    from[item] = p;
+            }
+            plan.Sorted = from.Count;
+
             bool Put(VaultPage page, WorldObject item)
             {
-                if (placedIn[page] >= VaultPage.PageItems || !page.TryAddToInventory(item, placedIn[page]))
+                var inIt = plan.After[page];
+                if (inIt.Count >= VaultPage.PageItems)
                     return false;
-                placedIn[page]++;
+                inIt.Add(item);
                 return true;
             }
-            var general = sortable.Where(p => CategoryOf(p) == General).ToList();
-            var noBox = new Dictionary<string, int>();          // kind -> items that found no box of their own kind
+
+            // the strongboxes with a rule: the one that asks for the most comes first ("t16 acid bows" before "bows")
+            var ruled = boxes.Where(p => rules[p] != null).OrderByDescending(p => rules[p].Asks).ThenBy(p => p.VaultPageNumber).ToList();
+            var byLook = boxes.Where(p => rules[p] == null).GroupBy(CategoryOf).ToDictionary(g => g.Key, g => g.ToList());
+            var general = byLook.GetValueOrDefault(General) ?? new List<VaultPage>();
+            var kinds = from.Keys.ToDictionary(i => i, Classify);
             var leftover = new List<WorldObject>();
-            foreach (var g in groups)
+            // "kind": what it is comes first; "high" / "low": its tier
+            IEnumerable<WorldObject> InOrder(IEnumerable<WorldObject> items, TierOrder by) => by == TierOrder.ByKind
+                ? items.OrderBy(i => kinds[i].Order).ThenBy(i => i, ItemOrder.For(by))
+                : items.OrderBy(i => ZoneControl.ZoneCraftGate.TierOf(i) * (by == TierOrder.HighFirst ? -1 : 1)).ThenBy(i => kinds[i].Order).ThenBy(i => i, ItemOrder.For(by));
+            foreach (var item in InOrder(from.Keys, order))
             {
-                var own = sortable.Where(p => CategoryOf(p) == g.Name).ToList();
-                foreach (var item in g.Items)
+                var kind = kinds[item].Name;
+                var asking = ruled.Where(p => rules[p].Fits(item, kind)).ToList();
+                if (asking.Any(p => Put(p, item)))
+                    continue;
+                if (byLook.TryGetValue(kind, out var own) && own.Any(p => Put(p, item)))
+                    continue;
+                if (general.Count == 0 && asking.Count == 0 && own == null)
                 {
-                    if (own.Any(p => Put(p, item)))
-                        continue;
-                    if (g.Name != "Other" && g.Name != "Weapons")
-                        noBox[g.Name] = noBox.GetValueOrDefault(g.Name) + 1;
-                    if (!general.Any(p => Put(p, item)))
-                        leftover.Add(item);
+                    leftover.Add(item);
+                    plan.NoChest[kind] = plan.NoChest.GetValueOrDefault(kind) + 1;
                 }
+                else if (!general.Any(p => Put(p, item)))
+                {
+                    leftover.Add(item);
+                    plan.Misfiled++;
+                }
+                else if (asking.Count > 0 || own != null)
+                    plan.FullBox[kind] = plan.FullBox.GetValueOrDefault(kind) + 1;
+                else if (kind != "Other" && kind != "Weapons")
+                    plan.NoBox[kind] = plan.NoBox.GetValueOrDefault(kind) + 1;
             }
-            // nothing is ever lost: back where it was, else any strongbox with room (they all fitted before the sort)
-            var misfiled = 0;
+            // nothing is ever lost: back where it was, else any strongbox with room, else where it was whatever its size (more than 250 items in
+            // one come only from before this sort: they fitted there)
             foreach (var item in leftover)
             {
-                var back = from.GetValueOrDefault(item);
-                if (back != null && Put(back, item))
-                {
-                    misfiled++;
-                    continue;
-                }
-                if (sortable.Any(p => Put(p, item)))
-                {
-                    misfiled++;
-                    continue;
-                }
-                log.Error($"[VAULT] sort for {player.Name}: {item.Name} 0x{item.Guid.Full:X8} found no strongbox - its saved row still names 0x{back?.Biota.Id ?? 0:X8}");
+                if (!Put(from[item], item) && !boxes.Any(p => Put(p, item)))
+                    plan.After[from[item]].Add(item);
             }
-
-            // 3. everything is saved once
-            foreach (var item in from.Keys)
-                item.SaveBiotaToDatabase();
-            foreach (var p in sortable)
+            // each strongbox in its own order
+            foreach (var p in boxes)
             {
-                p.BulkMove = false;
-                p.SaveBiotaToDatabase();
+                var inIt = InOrder(plan.After[p].Where(i => !i.UseBackpackSlot), rules[p]?.Order ?? order).ToList();
+                plan.After[p] = plan.After[p].Where(i => i.UseBackpackSlot).Concat(inIt).ToList();
             }
+            return plan;
+        }
 
-            var used = placedIn.Where(kv => kv.Value > 0).OrderBy(kv => kv.Key.VaultPageNumber).ToList();
-            log.Info($"[VAULT] {player.Name} sorted account {accountId}: {from.Count} item(s) into {used.Count} strongbox(es), {misfiled} without a box of their kind or room, {kept.Count} named one(s) left as they were");
-            EndSort(player, accountId, null);
-            if (player.Session == null)
+        // ---- 3. move, 4. write -----------------------------------------------------------------------------------------------
+
+        /// <summary>World queue: checks that the strongboxes are as they were when the plan was made, then puts everything in its place.</summary>
+        private static void ApplySort(SortRun run, SortPlan plan)
+        {
+            foreach (var (page, items) in run.Before)
+            {
+                if (!IsLiveCopy(page) || IsOpenPage(page) || page.Inventory.Count != items.Count || Unwritten(page)
+                    || items.Any(i => i.IsDestroyed || i.Container != page || Unwritten(i) || !page.Inventory.ContainsKey(i.Guid)))
+                {
+                    EndSort(run, "Your strongboxes changed meanwhile, so nothing was moved. Sort again in a minute.");
+                    return;
+                }
+            }
+            // the same items, each once: the plan may move them, never drop, add or double one
+            var planned = new HashSet<uint>();
+            foreach (var item in plan.After.Values.SelectMany(i => i))
+                if (!planned.Add(item.Guid.Full))
+                    throw new InvalidOperationException($"the plan has {item.Name} 0x{item.Guid.Full:X8} twice");
+            var before = plan.After.Keys.SelectMany(p => run.Before[p]).Select(i => i.Guid.Full).ToHashSet();
+            if (!planned.SetEquals(before))
+                throw new InvalidOperationException($"the plan has {planned.Count} items, the strongboxes {before.Count}");
+
+            var moves = new List<(uint item, uint container, int place)>();
+            var moved = new List<WorldObject>();
+            foreach (var (page, items) in plan.After)
+                for (var slot = 0; slot < items.Count; slot++)
+                    if (items[slot].Container != page || items[slot].PlacementPosition != slot)
+                    {
+                        moved.Add(items[slot]);
+                        if (!items[slot].SuppressShardPersistence)
+                            moves.Add((items[slot].Guid.Full, page.Biota.Id, slot));
+                    }
+            log.Info($"[VAULT] sort for {run.Name}, account {run.AccountId}: {plan.Sorted} item(s) in {plan.After.Count} strongbox(es), {moves.Count} to move, {plan.Misfiled} without room where they belong, "
+                + $"{plan.Kept} named one(s) left as they were, {Time.GetUnixTime() - run.Began:N1} s so far");
+
+            void Back()
+            {
+                foreach (var page in plan.After.Keys)
+                    page.SetContentsForSort(run.Before[page]);
+                // whatever the database did: the rows say where everything is again
+                foreach (var item in moved)
+                    item.ChangesDetected = true;
+                foreach (var page in plan.After.Keys)
+                    SaveChangedItems(page, 20);
+            }
+            try
+            {
+                foreach (var (page, items) in plan.After)
+                    page.SetContentsForSort(items);
+                foreach (var page in plan.After.Keys.Where(p => p.GetProperty(PropertyBool.VaultPageAutoLabel) == true))
+                {
+                    page.RemoveProperty(PropertyString.VaultPageLabel);   // a name an earlier sort gave (none since 11-14)
+                    page.RemoveProperty(PropertyBool.VaultPageAutoLabel);
+                }
+                if (moves.Count > 0)
+                {
+                    foreach (var item in moved)
+                        item.ChangesDetected = false;   // written here, all of them in one transaction
+                    run.Writing = true;
+                    DatabaseManager.Shard.MoveItems(moves, written => SortStep(run, 0, () =>
+                    {
+                        if (written)
+                        {
+                            SortDone(run, plan);
+                            return;
+                        }
+                        Back();
+                        EndSort(run, "The sort could not be saved, so everything is back where it was. Try again later.");
+                    }), $"Vault sort : {Interlocked.Increment(ref saveTogetherSequence)}");
+                }
+            }
+            catch
+            {
+                Back();
+                throw;
+            }
+            if (moves.Count == 0)
+                SortDone(run, plan);
+        }
+
+        private static void SortDone(SortRun run, SortPlan plan)
+        {
+            log.Info($"[VAULT] sort for {run.Name}, account {run.AccountId}: done and written after {Time.GetUnixTime() - run.Began:N1} s");
+            var player = run.Player;
+            if (run.NewOrder is TierOrder order)
+                run.Pages.MinBy(p => p.VaultPageNumber)?.SetProperty(PropertyInt.VaultSortOrder, (int)order);
+            foreach (var page in run.Pages)
+                if (run.NewRules.TryGetValue(page.VaultPageNumber, out var rule))
+                    SetRuleText(page, rule);
+            EndSort(run, null);
+            foreach (var page in run.Pages)
+                SaveChangedItems(page, 20);   // its own row, if its name, its rule or the order changed
+            if (Gone(player))
                 return;
-            Say(player, $"Sorted {from.Count} item{(from.Count == 1 ? "" : "s")} into {used.Count} strongbox{(used.Count == 1 ? "" : "es")}" +
-                (kept.Count > 0 ? $"; {kept.Count} you named stayed as they were." : "."));
-            foreach (var u in used)
-                Say(player, $"{PageName(u.Key)} ({CategoryOf(u.Key)}): {u.Value} item{(u.Value == 1 ? "" : "s")}");
-            if (noBox.Count > 0)
-                Say(player, "No strongbox of their own kind for: " + string.Join(", ", noBox.Select(kv => $"{kv.Value} {kv.Key}"))
-                    + " - they went to a plain chest. A Quartermaster's Storage Pack of that kind gives them their own.");
-            if (misfiled > 0)
-                Say(player, $"{misfiled} item{(misfiled == 1 ? "" : "s")} had no room in a fitting strongbox and stayed where there was room.");
+            var used = plan.After.Where(kv => kv.Value.Count > 0).OrderBy(kv => kv.Key.VaultPageNumber).ToList();
+            Say(player, $"Sorted {plan.Sorted} item{(plan.Sorted == 1 ? "" : "s")} into {used.Count} strongbox{(used.Count == 1 ? "" : "es")}" +
+                (plan.Kept > 0 ? $"; {plan.Kept} you named stayed as they were." : "."));
+            foreach (var (page, items) in used)
+                Say(player, $"{PageName(page)} ({RuleOf(page)?.Text ?? CategoryOf(page)}): {items.Count} item{(items.Count == 1 ? "" : "s")}");
+            if (plan.FullBox.Count > 0)
+                Say(player, "The strongbox they belong in is full: " + string.Join(", ", plan.FullBox.Select(kv => $"{kv.Value} {kv.Key}")) + " - they went to a plain chest.");
+            if (plan.NoBox.Count > 0)
+                Say(player, "No strongbox of their own kind for: " + string.Join(", ", plan.NoBox.Select(kv => $"{kv.Value} {kv.Key}"))
+                    + " - they went to a plain chest. /storage rule <box> <what> gives them their own, or a Quartermaster's Storage Pack of that kind.");
+            if (plan.NoChest.Count > 0)
+                Say(player, "None of your strongboxes takes: " + string.Join(", ", plan.NoChest.Select(kv => $"{kv.Value} {kv.Key}"))
+                    + " - they stayed where there was room. One strongbox without a rule and without a look of its own takes everything else.");
+            if (plan.Misfiled > 0)
+                Say(player, $"{plan.Misfiled} item{(plan.Misfiled == 1 ? "" : "s")} had no room where {(plan.Misfiled == 1 ? "it belongs" : "they belong")} and went where there was room.");
         }
 
         // ---- the categories (retail-readable names, up to 24 characters with a number) ----------------------------------------
@@ -296,19 +604,28 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>Salvage Bags (live 10-26): by WCID, as the client's loot filter knows them.</summary>
-        private static bool IsSalvageBag(WorldObject wo) => IsSalvageBagWcid(wo.WeenieClassId);
-
         private static bool IsSalvageBagWcid(uint wcid) =>
             (wcid >= 78780310 && wcid <= 78780319) || wcid == 78780323 || wcid == 78780324;
 
-        /// <summary>Inside a category: weapons by element, armor by slot, then the highest tier first, then the name.</summary>
+        /// <summary>The order inside a strongbox (owner 12-13: "either lowest tier first or highest tier first (users choice)").</summary>
+        public enum TierOrder { ByKind = 0, HighFirst = 1, LowFirst = 2 }
+
+        /// <summary>Inside a kind: weapons by element, armor by slot, then the highest tier first. HighFirst / LowFirst: the tier
+        /// before those. Then the name.</summary>
         private sealed class ItemOrder : IComparer<WorldObject>
         {
-            public static readonly ItemOrder Instance = new();
+            private static readonly ItemOrder[] All = { new(TierOrder.ByKind), new(TierOrder.HighFirst), new(TierOrder.LowFirst) };
+            public static ItemOrder For(TierOrder order) => All[(int)order];
+
+            private readonly TierOrder order;
+            private ItemOrder(TierOrder order) { this.order = order; }
 
             public int Compare(WorldObject a, WorldObject b)
             {
                 int c;
+                var tiers = ZoneControl.ZoneCraftGate.TierOf(b).CompareTo(ZoneControl.ZoneCraftGate.TierOf(a));   // the highest first
+                if (order == TierOrder.HighFirst && tiers != 0) return tiers;
+                if (order == TierOrder.LowFirst && tiers != 0) return -tiers;
                 if ((a.ItemType & ItemType.WeaponOrCaster) != 0)
                 {
                     if ((c = ((int)a.W_DamageType).CompareTo((int)b.W_DamageType)) != 0) return c;
@@ -317,7 +634,7 @@ namespace ACE.Server.Managers
                 {
                     if ((c = ((uint)(a.ValidLocations ?? 0)).CompareTo((uint)(b.ValidLocations ?? 0))) != 0) return c;
                 }
-                if ((c = (b.GetProperty(PropertyInt.ZcTier) ?? 0).CompareTo(a.GetProperty(PropertyInt.ZcTier) ?? 0)) != 0) return c;
+                if (tiers != 0) return tiers;
                 if ((c = string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase)) != 0) return c;
                 return a.Guid.Full.CompareTo(b.Guid.Full);
             }

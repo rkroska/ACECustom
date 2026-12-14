@@ -504,8 +504,8 @@ namespace ACE.Entity.Enum.Properties
         /// deeds branch, and outside the loot property block (58000-58999). Server-only - not an assessment property.</summary>
         ZcSlashPierceToSlash = 59000,
 
-        /// <summary>Account Vault (2026-10-28): on an NPC WEENIE, marks a Vault Butler. Using it opens the player's Account
-        /// Vault (page 1). Server-only - not an assessment property.</summary>
+        /// <summary>Account Vault (2026-10-28): on an NPC WEENIE, marks a Vault Butler. Using it opens the storage plugin's
+        /// window, or tells where the storage slot is. Server-only - not an assessment property.</summary>
         VaultButler = 50703,
 
         /// <summary>Account Vault (2026-10-28): on a strongbox, its name (PropertyString.VaultPageLabel) was given by /storage sort, not

@@ -62,12 +62,16 @@ namespace ACE.Server.Managers
 
             Task.Run(() =>
             {
-                List<PageRow> pages;
-                try { pages = Pages(accountId, characterId); }
+                try { ReadBoxes(); }
                 catch (Exception e)
                 {
                     log.Error($"[VAULT] storage pack lookup for {player.Name} failed: {e}");
                     Done();
+                    WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
+                    {
+                        if (!Gone(player))
+                            Say(player, "Your storage could not be read - the pack was not used. Try it again.");
+                    }));
                     return;
                 }
                 WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
@@ -75,21 +79,30 @@ namespace ACE.Server.Managers
                     try
                     {
                         // still carried? (sold, dropped or used up while the lookup ran)
-                        if (player.Session == null || pack.IsDestroyed || player.FindObject(packGuid, Player.SearchLocations.MyInventory) == null)
+                        if (Gone(player) || pack.IsDestroyed || player.FindObject(packGuid, Player.SearchLocations.MyInventory) == null)
                             return;
 
                         var kind = bound ? PageKind.Attuned : PageKind.Account;
-                        var have = pages.Where(p => p.Attuned == bound).Select(p => p.Number).ToHashSet();
-                        // review 11-16 #3: a box the last pack made may not be in the database yet - its copy in memory counts too
-                        lock (Sync)
-                            foreach (var inMemory in Instances.Values)
-                                if (inMemory.IsAttunedPage == bound && (bound ? inMemory.VaultCharacter == characterId : inMemory.VaultAccount == accountId))
-                                    have.Add(inMemory.VaultPageNumber);
-                        var number = Enumerable.Range(1, (int)ServerConfig.vault_max_pages.Value).FirstOrDefault(n => !have.Contains(n));
+                        var have = BoxesOf(kind, bound ? characterId : accountId).Select(b => b.Number).ToHashSet();
+                        // a player with no storage yet keeps the free first strongbox: the pack they paid for adds the second
+                        var freeFirst = have.Count == 0;
+                        if (freeFirst)
+                            have.Add(1);
+                        var maxPages = MaxPages;
+                        var number = Enumerable.Range(1, maxPages).FirstOrDefault(n => !have.Contains(n));
                         if (number == 0)
                         {
-                            Say(player, $"Your account has all {ServerConfig.vault_max_pages.Value} strongboxes it can hold (Bound Strongboxes count too).");
+                            Say(player, $"Your account has all {maxPages} strongboxes it can hold (Bound Strongboxes count too).");
                             return;
+                        }
+
+                        if (freeFirst)
+                        {
+                            var first = ResolvePage(player, kind, accountId, 1, null, null);
+                            if (first == null)
+                                return;   // told why, pack kept
+                            lock (Sync)
+                                KeepLoadedLocked(first);
                         }
 
                         // the gate (Limits: the account's total) - granted, as this pack pays for it; refused = told why, pack kept
@@ -99,20 +112,22 @@ namespace ACE.Server.Managers
 
                         if (styleNo > 0)
                             page.SetProperty(PropertyInt.VaultPageStyle, styleNo);
-                        page.IconId = StyleIcon(page);
-                        page.SaveBiotaToDatabase();
+                        page.IconId = LookOf(page).Icon;
+                        SaveChangedItems(page, 20);
                         lock (Sync)
                             KeepLoadedLocked(page);   // made, not opened: leaves memory like a closed one
 
                         if (!player.TryConsumeFromInventoryWithNetworking(pack, 1))
                             log.Warn($"[VAULT] {player.Name}: {pack.Name} 0x{packGuid:X8} added {kind} strongbox {number} but could not be used up");
 
-                        WireChangedAll(player);   // the storage plugin shows the new box
+                        ListChanged(player);   // the storage slot and the plugin show the new box
                         var style = StyleOf(styleNo);
                         log.Info($"[VAULT] {player.Name} used {pack.Name} 0x{packGuid:X8}: {(bound ? "attuned" : $"account {accountId}")} page {number} = 0x{page.Biota.Id:X8}, look {style.Key}");
-                        Say(player, bound
-                            ? $"Bound Strongbox {number} is yours - it wears the {style.Name} look. Attuned items keep to Bound Strongboxes."
-                            : $"Strongbox {number} is yours - it wears the {style.Name} look, and /storage sort fills it with {(CategoryOf(style) == General ? "anything that has no strongbox of its own kind" : CategoryOf(style))}.");
+                        Say(player, (bound
+                            ? $"Bound Strongbox {number} is yours ({style.Name} look). Attuned items keep to Bound Strongboxes."
+                            : $"Strongbox {number} is yours ({style.Name} look). /storage sort fills it with {(CategoryOf(style) == General ? "anything that has no strongbox of its own kind" : CategoryOf(style))}.")
+                            + " It is in the storage pack beside your inventory."
+                            + (freeFirst ? $" Your free {(bound ? "Bound Strongbox 1" : "Strongbox 1")} is ready too." : ""));
                     }
                     finally
                     {

@@ -115,11 +115,9 @@ namespace ACE.Server.Factories
                 case WeenieType.SlumLord:
                     return new SlumLord(weenie, guid);
                 case WeenieType.Storage:
-                    // Account Vault: the Vault Page weenie is a Storage weenie that VaultManager places and takes away
+                    // Account Vault: the Vault Page weenie is a Storage weenie only VaultManager makes
                     if (weenie.WeenieClassId == VaultManager.VaultPageWcid)
                         return new VaultPage(weenie, guid);
-                    if (weenie.WeenieClassId == VaultManager.IndexWcid)
-                        return new VaultIndex(weenie, guid);
                     return new Storage(weenie, guid);
                 case WeenieType.Hook:
                     return new Hook(weenie, guid);

@@ -251,6 +251,50 @@ namespace ACE.Database
             }, "SaveBiotasInParallel " + sourceTrace));
         }
 
+        /// <summary>Account Vault: ShardDatabase.SaveBiotasTogether in turn with the other saves. The callback always runs: a save that
+        /// throws reports false (nothing was written). <paramref name="what"/> is asked when its turn comes: what has to be written together may
+        /// have grown since. <paramref name="key"/> must be one of a kind: a waiting task with the same key is replaced.</summary>
+        public void SaveBiotasTogether(Func<(IReadOnlyList<(ACE.Entity.Models.Biota biota, ReaderWriterLockSlim rwLock)> biotas, IReadOnlyList<uint> removed, long version)> what, Action<bool> callback, string key)
+        {
+            _uniqueQueue.Enqueue(new Task((x) =>
+            {
+                bool result;
+                try
+                {
+                    result = BaseDatabase.SaveBiotasTogether(what);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[DATABASE] SaveBiotasTogether {key} failed, nothing of it was written: {ex}");
+                    result = false;
+                }
+
+                callback?.Invoke(result);
+            }, "SaveBiotasTogether " + key));
+        }
+
+        /// <summary>Account Vault: ShardDatabase.MoveItems in turn with the other saves. The callback always runs, false = nothing
+        /// was written.</summary>
+        public void MoveItems(IReadOnlyList<(uint item, uint container, int place)> moves, Action<bool> callback, string key)
+        {
+            _uniqueQueue.Enqueue(new Task((x) =>
+            {
+                bool result;
+                try
+                {
+                    BaseDatabase.MoveItems(moves);
+                    result = true;
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[DATABASE] MoveItems {key} failed, nothing of it was written: {ex}");
+                    result = false;
+                }
+
+                callback?.Invoke(result);
+            }, "MoveItems " + key));
+        }
+
         public void RemoveBiota(uint id, Action<bool> callback)
         {
             _uniqueQueue.Enqueue(new Task((x) =>

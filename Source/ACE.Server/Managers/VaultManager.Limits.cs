@@ -1,7 +1,5 @@
-using System.Linq;
+using System;
 
-using ACE.Database.Models.Shard;
-using ACE.Entity.Enum.Properties;
 using ACE.Server.WorldObjects;
 
 namespace ACE.Server.Managers
@@ -14,27 +12,28 @@ namespace ACE.Server.Managers
     /// </summary>
     public static partial class VaultManager
     {
-        /// <summary>The account's strongboxes plus every one of its characters' Bound Strongboxes (database).</summary>
-        public static int TotalBoxes(uint accountId)
-        {
-            using var ctx = new ShardDbContext();
-            var account = ctx.BiotaPropertiesInt64.Count(r => r.Type == (ushort)PropertyInt64.VaultAccount && r.Value == accountId);
-            var characters = ctx.Character.Where(c => c.AccountId == accountId && !c.IsDeleted).Select(c => (ulong)c.Id).ToList();
-            var bound = ctx.BiotaPropertiesIID.Count(r => r.Type == (ushort)PropertyInstanceId.VaultCharacter && characters.Contains(r.Value));
-            return account + bound;
-        }
+        /// <summary>vault_max_pages as the code uses it: 1 to 255 (the storage slot lists at most 255; a negative value threw in
+        /// UsePack, review 12-11).</summary>
+        public static int MaxPages => (int)Math.Clamp(ServerConfig.vault_max_pages.Value, 1L, MaxBoxNumber);
 
-        /// <summary>May this strongbox be made now? <paramref name="granted"/> = a Storage Pack is being used. Runs on the world queue
-        /// (a few small queries, only when a strongbox would be made).</summary>
+        /// <summary>The highest strongbox number there can be. A strongbox that EXISTS always opens, whatever vault_max_pages says now;
+        /// a new one is made only by NewPageAllowed (the free first one) and by a Storage Pack (numbers 1 to MaxPages).</summary>
+        public const int MaxBoxNumber = 255;
+
+        /// <summary>May this strongbox be made now? <paramref name="granted"/> = a Storage Pack is being used. World queue; from
+        /// the list in memory (VaultManager.Boxes).</summary>
         private static bool NewPageAllowed(Player player, PageKind kind, uint accountId, int number, bool granted, out string why)
         {
             why = null;
-            var mine = Pages(accountId, player.Guid.Full);
-            var ofKind = mine.Count(p => p.Attuned == (kind == PageKind.Attuned));
+            if (!BoxesKnown)
+            {
+                why = "Your storage could not be read - try it again in a moment.";
+                return false;
+            }
             if (!granted)
             {
                 // the free one: Strongbox 1 for an account with none, Bound Strongbox 1 for a character with none
-                if (ofKind == 0 && number == 1)
+                if (number == 1 && BoxesOf(kind, kind == PageKind.Account ? accountId : player.Guid.Full).Count == 0)
                     return CheckTotal(accountId, out why);
                 why = kind == PageKind.Attuned
                     ? $"Bound Strongbox {number} is not yours yet. A Quartermaster sells Bound Storage Packs - each one adds a Bound Strongbox."
@@ -47,7 +46,7 @@ namespace ACE.Server.Managers
         private static bool CheckTotal(uint accountId, out string why)
         {
             why = null;
-            var max = (int)ServerConfig.vault_max_pages.Value;
+            var max = MaxPages;
             if (TotalBoxes(accountId) < max)
                 return true;
             why = $"Your account has all {max} strongboxes it can hold (Bound Strongboxes count too).";

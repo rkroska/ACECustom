@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using ACE.Entity;
 using ACE.Entity.Enum.Properties;
 using ACE.Entity.Models;
@@ -9,14 +11,14 @@ using ACE.Server.Managers;
 namespace ACE.Server.WorldObjects
 {
     /// <summary>
-    /// Account Vault (owner 2026-10-28): one page of a player's vault - a Storage chest of 100 items that lives in the shard and
-    /// is placed in the world only while its owner has it open (VaultManager). An account page (VaultAccount) holds any
-    /// character's items of that account except attuned ones; an attuned page (VaultCharacter) holds one character's items,
-    /// attuned included. A page is never destroyed: closing it saves it and takes it out of the world.
+    /// Account Vault (owner 2026-10-28): one page of a player's vault - a strongbox of 250 items that lives in the shard and is never
+    /// placed in the world: its owner opens it from the storage slot in their packs (VaultManager.Slot). An account page (VaultAccount)
+    /// holds any character's items of that account except attuned ones; an attuned page (VaultCharacter) holds one character's items,
+    /// attuned included. A page is never destroyed.
     /// </summary>
     public class VaultPage : Storage
     {
-        public const int PageItems = 100;
+        public const int PageItems = 250;   // owner 12-13 (was 100); ItemCapacity is one byte: 255 is the most. The client is told "no limit" (VaultManager.Slot)
 
         /// <summary>A new page, taking its values from the Vault Page weenie.</summary>
         public VaultPage(Weenie weenie, ObjectGuid guid) : base(weenie, guid)
@@ -25,39 +27,18 @@ namespace ACE.Server.WorldObjects
             VaultManager.Track(this);
         }
 
-        /// <summary>A page restored from the database (by VaultManager, or by a landblock after a crash left it placed).</summary>
+        /// <summary>A page restored from the database.</summary>
         public VaultPage(Biota biota) : base(biota)
         {
             SetEphemeralValues();
             VaultManager.Track(this);
-
-            // A page is only ever placed while open; one saved with a Location was open when the server stopped. The landblock that
-            // spawned it does not know it - VaultManager takes it back out of the world (it is reused if its owner opens it first).
-            if (Location != null)
-            {
-                var chain = new ActionChain();
-                chain.AddDelaySeconds(10);
-                chain.AddAction(this, ActionType.Vault_Page, () => VaultManager.RetireStray(this));
-                chain.EnqueueChain();
-            }
         }
 
         private void SetEphemeralValues()
         {
-            // owner 10-28 ("Wrong Vault"): a strongbox always wears the Strongbox weenie's current look - a saved strongbox keeps the
-            // model it was made with otherwise (a new look in the weenie reaches only new strongboxes)
-            // (Weenie is set only on a new object - one loaded from its row reads the cached weenie)
-            var weenie = Weenie ?? Database.DatabaseManager.World.GetCachedWeenie(WeenieClassId);
-            foreach (var look in new[] { PropertyDataId.Setup, PropertyDataId.MotionTable, PropertyDataId.SoundTable, PropertyDataId.Icon })
-                if (weenie?.PropertiesDID != null && weenie.PropertiesDID.TryGetValue(look, out var id) && GetProperty(look) != id)
-                    SetProperty(look, id);
-
             ItemCapacity = PageItems;
-            ContainerCapacity = 0;   // no packs in a page: opening a chest sends every item of its packs too
-
-            // 2026-10-28 TEST: a placed page is a dynamic object, and those rot (5 min, counted while open and saved with the page);
-            // a rotted page was destroyed WITH its items the next time it stood in the world unopened. A page never rots.
-            TimeToRot = -1;
+            ContainerCapacity = 0;
+            TimeToRot = -1;   // never rots: a rotted page was destroyed WITH its items (2026-10-28 TEST, when pages stood in the world)
         }
 
         public long? VaultAccount
@@ -80,11 +61,11 @@ namespace ACE.Server.WorldObjects
 
         public bool IsAttunedPage => (VaultCharacter ?? 0) != 0;
 
-        /// <summary>The player who asked for this page while its items were still loading.</summary>
+        /// <summary>The player who asked for this page while its items are still loading.</summary>
         public Player PendingViewer;
 
-        /// <summary>Last item moved in or out (or the open) - VaultManager closes a page left idle.</summary>
-        public double LastActivity;
+        /// <summary>The player whose client shows this page in its loot window (Player.OpenStrongbox is this page).</summary>
+        public Player ShownTo;
 
         /// <summary>Whether this player may use this page at all (its account / its character).</summary>
         public bool BelongsTo(Player player)
@@ -100,40 +81,7 @@ namespace ACE.Server.WorldObjects
 
         public override ActivationResult CheckUseRequirements(WorldObject activator)
         {
-            // Pages are opened by VaultManager (/storage, the Quartermaster). A click on a placed page is for its viewer only.
-            if (activator is Player player && IsOpen && Viewer == player.Guid.Full)
-                return new ActivationResult(true);
-
-            return new ActivationResult(false);
-        }
-
-        public override void ActOnUse(WorldObject wo)
-        {
-            // retail shows a chest the server opened only once the player double-clicks it (12-09, VaultManager.DressBox); its
-            // window's close button sends a Use too (12-10): the first Use shows it, the next one closes it
-            if (wo is Player player && IsOpen && Viewer == player.Guid.Full)
-            {
-                if (ClientShown)
-                {
-                    Close(player);
-                    VaultManager.BackToLedger(player);   // as the client's own close does (Player_Use, owner 11-13)
-                }
-                else
-                {
-                    ClientShown = true;
-                    VaultManager.ShowAgain(this, player);
-                }
-            }
-        }
-
-        /// <summary>The client has shown this open strongbox's window (a Use while open shows it once, then closes it).</summary>
-        public bool ClientShown;
-
-        /// <summary>VaultManager.DressBox: out of the world and changing model - the next EnterWorld builds physics for the new one.</summary>
-        public void ResetPhysics()
-        {
-            if (CurrentLandblock == null)
-                PhysicsObj = null;
+            return new ActivationResult(false);   // opened by VaultManager only (a use of its icon in the storage slot)
         }
 
         protected override void OnInitialInventoryLoadCompleted()
@@ -143,46 +91,63 @@ namespace ACE.Server.WorldObjects
             VaultManager.OnPageLoaded(this);
         }
 
-        /// <summary>/storage sort moves every item at once: no save and no log line per item - the sort saves each strongbox once.</summary>
+        /// <summary>A plugin's move from one strongbox to another: no save and no log line here, the mover does both.</summary>
         public bool BulkMove;
+
+        /// <summary>/storage sort: these items, in this order, are what is in the strongbox now. An item that was in another one changes its
+        /// container to this one directly (it never names none), and only what changed is touched. The sort gives every strongbox its
+        /// new contents in one go - between two calls an item can be missing from, or still be listed in, the other one.</summary>
+        public void SetContentsForSort(List<WorldObject> items)
+        {
+            Inventory.Clear();
+            for (var slot = 0; slot < items.Count; slot++)
+            {
+                var item = items[slot];
+                if (item.Container is VaultPage from && from != this)
+                {
+                    from.EncumbranceVal -= item.EncumbranceVal ?? 0;
+                    from.Value -= item.Value ?? 0;
+                    EncumbranceVal += item.EncumbranceVal ?? 0;
+                    Value += item.Value ?? 0;
+                    item.OwnerId = Guid.Full;
+                    item.ContainerId = Biota.Id;
+                    item.Container = this;
+                }
+                if (item.PlacementPosition != slot)
+                    item.PlacementPosition = slot;
+                Inventory[item.Guid] = item;
+            }
+        }
+
+        // the items' places, written for the whole strongbox at once (VaultManager.PlacesChanged)
+        internal bool PlacesUnsaved, PlacesTimer;
+        internal int PlacesSaving;
+
+        /// <summary>Its place alone does not make an item "changed": that would save up to 249 items for every one taken.</summary>
+        protected override void ShiftPlace(WorldObject item, int by)
+        {
+            var changed = item.ChangesDetected;
+            base.ShiftPlace(item, by);
+            item.ChangesDetected = changed;
+            VaultManager.PlacesChanged(this);
+        }
 
         protected override void OnAddItem(WorldObject addedItem)
         {
             if (BulkMove)
                 return;
             base.OnAddItem(addedItem);
-            LastActivity = Common.Time.GetUnixTime();
             VaultManager.LogMove(this, addedItem, true);
 
-            // a strongbox that is a side pack of the summoned Vault (vault_summon_style 2): an item dragged here from ANOTHER strongbox came
-            // from a stuck container, which the move does not save (Player_Inventory saves only moves out of non-stuck ones). Saved on
-            // the world queue once the move is done: a split that rolls back has taken the new stack out again by then (review 12-10)
-            if (Container is VaultCabinet)
-                WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
-                {
-                    if (addedItem.Container == this && !addedItem.IsDestroyed)
-                        addedItem.SaveBiotaToDatabase();
-                }));
-        }
-
-        // a strongbox that is a side pack of the summoned Vault (vault_summon_style 2): its own row is never saved meanwhile - the Vault
-        // is not saved and its guid is handed out again after a restart, so a row naming it could be claimed by an unrelated container
-        // (a saved corpse) later. Items moved meanwhile save themselves (they name the strongbox); the Vault letting go saves the box.
-        public override void SaveBiotaToDatabase(bool enqueueSave = true)
-        {
-            if (Container is VaultCabinet)
-                return;
-            base.SaveBiotaToDatabase(enqueueSave);
-        }
-
-        public override void SaveBiotaToDatabase(bool enqueueSave, Action<bool> onCompleted)
-        {
-            if (Container is VaultCabinet)
+            // An item that arrives with changes nobody writes: a stack SPLIT into the strongbox (the split saves only the stack it took
+            // from; the new one waited for the box to close, and a crash before that lost it - review 12-11). Saved on the world queue
+            // once the move is done: a split that rolls back has taken the new stack out again by then, and a whole item the move saved
+            // itself has nothing left to write (review 12-10)
+            WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
             {
-                onCompleted?.Invoke(false);   // not saved: a caller waiting on the save must not read it as done
-                return;
-            }
-            base.SaveBiotaToDatabase(enqueueSave, onCompleted);
+                if (addedItem.Container == this && !addedItem.IsDestroyed && addedItem.ChangesDetected && !addedItem.SaveInProgress)
+                    addedItem.SaveBiotaToDatabase();
+            }));
         }
 
         protected override void OnRemoveItem(WorldObject removedItem)
@@ -190,7 +155,6 @@ namespace ACE.Server.WorldObjects
             if (BulkMove)
                 return;
             base.OnRemoveItem(removedItem);
-            LastActivity = Common.Time.GetUnixTime();
             VaultManager.LogMove(this, removedItem, false);
         }
 
@@ -203,8 +167,7 @@ namespace ACE.Server.WorldObjects
 
         public override void FinishClose(Player player)
         {
-            ClientShown = false;
-            base.FinishClose(player);
+            base.FinishClose(player);   // the client closes its loot window
 
             VaultManager.OnPageClosed(this, player);
         }

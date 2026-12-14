@@ -19,38 +19,47 @@ namespace ACE.Server.Managers
 {
     /// <summary>
     /// The storage plugin's wire (owner 11-15 overnight: "a full GUI and plugin for Account Vault" in AC:Unreal - see everything and
-    /// search it, move items in / out, manage boxes, buy packs; browse anywhere, moves only near the Vault). "/storage wire &lt;verb&gt;"
+    /// search it, move items in / out, manage boxes, buy packs; browse and move anywhere). "/storage wire &lt;verb&gt;"
     /// in; "[[VS...]]" machine lines out (the client plugin eats every line that starts "[[VS"). Long lines go out as
     /// "[[VS+]]seq/i/n|piece" (600 chars a piece, the Zone Control measure). APPEND-ONLY: new fields go at the END of a row, new
     /// keys anywhere; a plugin ignores what it does not know. Names never contain | ~ ; = (sanitized to spaces).
     ///
-    ///   [[VSS]]v=1|near=0/1|anywhere=0/1|range=10|max=50|items=100|total=N|sorting=0/1|open=a~3|coin=1|mmd=1|admin=0/1
-    ///   [[VSB]]boxes=kind~number~label~style~order~count~category~icon;...|gen=N   (kind a = strongbox, b = Bound; the Ledger's order)
-    ///   [[VSI]]box=kind~number|items=guid~name~stack~tier~itemtype~icon~overlay~underlay~uieffects~category~attuned;...|gen=N
+    ///   [[VSS]]v=1|near=0/1|anywhere=0/1|range=10|max=50|items=250|total=N|sorting=0/1|open=a~3|coin=1|mmd=1|admin=0/1|cansort=0/1|wait=N|hold=1
+    ///   (wait = seconds until the account may sort again)
+    ///   [[VSB]]boxes=kind~number~label~style~order~count~category~icon~rule;...|gen=N|sort=kind/high/low   (kind a = strongbox, b = Bound;
+    ///   the list's order; rule = what /storage sort puts in it, sort = the order inside a strongbox whose rule names none)
+    ///   [[VSI]]box=kind~number|items=guid~name~stack~tier~itemtype~icon~overlay~underlay~uieffects~category~attuned~damage~slots;...|gen=N
+    ///   (damage = DamageType, slots = EquipMask, both hex, empty = none)
+    ///   [[VSR]]words=word~group~category,category~slots~damage;...   (every word a rule takes; no group = a second word for the same thing)
     ///   gen = when the read was taken (rises per read): a plugin keeps the newest per box and drops an older line that arrives late
     ///   (an "all" goes out one box per 0.1 s - a box read after a move can overtake it).
     ///   [[VSL]]looks=key~name~icon~category;...   (the Quartermasters' shop in order; "bound" = the Bound Storage Pack)
     ///   [[VSC]]all | [[VSC]]box=kind~number      (something changed: read it again)
     ///   [[VSE]]text                               (a wire verb was refused - the reason; also said in chat)
-    ///   [[VSO]]                                   (open the plugin's window - plain /storage with vault_plugin_anywhere, 12-09)
+    ///   [[VSO]]                                   (open the plugin's window - plain /storage, a click on the storage slot)
     ///
     /// Verbs: hello (state + looks + everything, and change notices from now on), all, state, looks, box &lt;k&gt; &lt;n&gt;,
-    /// take &lt;guid&gt;, put &lt;guid&gt; &lt;k&gt; &lt;n&gt;, move &lt;guid&gt; &lt;fromK&gt; &lt;fromN&gt; &lt;toK&gt; &lt;toN&gt;, order &lt;k&gt; n1,n2,..., bye.
-    /// Reading works anywhere; take / put / move need the Vault within range (CanUseVault), as every storage move does - unless
-    /// vault_plugin_anywhere is on: then they move items straight to / from the strongbox in memory (VaultManager.Anywhere).
+    /// take &lt;guid&gt;, put &lt;guid&gt; &lt;k&gt; &lt;n&gt;, move &lt;guid&gt; &lt;fromK&gt; &lt;fromN&gt; &lt;toK&gt; &lt;toN&gt;, order &lt;k&gt; n1,n2,...,
+    /// hold &lt;guid or 0&gt; (a game drag over the plugin's window: OverStorageWindow), sort [high|low|kind] [ ; &lt;n&gt; &lt;rule or clear&gt;] ..., bye.
+    /// Everything works anywhere: take / put move items straight to / from the strongbox in memory (VaultManager.Anywhere). near= and
+    /// anywhere= are 1 since 12-12 (they said whether a Vault was in range).
     /// </summary>
     public static partial class VaultManager
     {
         private const int WireChunk = 600;
+        private const double HoldSeconds = 30;   // the plugin says it again while the item stays over its window
         private static int wireSeq;
         private static readonly Dictionary<uint, Session> WireSubs = new();   // players whose plugin said hello (on THAT login) hear [[VSC]] notices
-        private static readonly Dictionary<uint, double> WireLastRead = new();  // a whole-account read at most every 1.5 s per player
         private static long wireGen;
 
         private static string W(string s) =>
             (s ?? "").Replace('|', ' ').Replace('~', ' ').Replace(';', ' ').Replace('=', ' ').Replace('\n', ' ').Replace('\r', ' ').Trim();
 
         private static string K(bool bound) => bound ? "b" : "a";
+
+        /// <summary>The plugins' lines: the retail client prints chat types 0 to 31 only, and hands plugins every line first. A retail plugin
+        /// cannot hide them itself - UtilityBelt hides one line per packet, and a hello is answered with a dozen (TEST 12-12).</summary>
+        private const ChatMessageType WireChat = (ChatMessageType)32;
 
         private static void WireSend(Player player, string line)
         {
@@ -59,13 +68,13 @@ namespace ACE.Server.Managers
                 return;
             if (line.Length <= WireChunk)
             {
-                ChatPacket.SendServerMessage(session, line, ChatMessageType.Broadcast);
+                ChatPacket.SendServerMessage(session, line, WireChat);
                 return;
             }
             var seq = Interlocked.Increment(ref wireSeq) & 0xFFFF;
             var n = (line.Length + WireChunk - 1) / WireChunk;
             for (var i = 0; i < n; i++)
-                ChatPacket.SendServerMessage(session, $"[[VS+]]{seq}/{i}/{n}|" + line.Substring(i * WireChunk, Math.Min(WireChunk, line.Length - i * WireChunk)), ChatMessageType.Broadcast);
+                ChatPacket.SendServerMessage(session, $"[[VS+]]{seq}/{i}/{n}|" + line.Substring(i * WireChunk, Math.Min(WireChunk, line.Length - i * WireChunk)), WireChat);
         }
 
         /// <summary>A refused verb: the reason to the plugin ([[VSE]]) - and in chat for a move the player asked for (a refused READ stays
@@ -94,7 +103,7 @@ namespace ACE.Server.Managers
             }
         }
 
-        /// <summary>A box's items changed (a deposit / take through its open chest, a quiet move): its viewer's plugin reads it again.</summary>
+        /// <summary>A box's items changed (a deposit / take through its window, a direct move): its viewer's plugin reads it again.</summary>
         public static void WireChanged(Player player, VaultPage page)
         {
             if (page != null && WireSubscribed(player))
@@ -128,19 +137,27 @@ namespace ACE.Server.Managers
             {
                 case "hello":
                     lock (Sync)
+                    {
+                        // those of players who have left go now: each keeps its session, and with it the character, in memory
+                        foreach (var id in WireSubs.Where(kv => PlayerManager.GetOnlinePlayer(kv.Key)?.Session != kv.Value).Select(kv => kv.Key).ToList())
+                            WireSubs.Remove(id);
+                        foreach (var id in WireAsked.Where(kv => Gone(kv.Value.To)).Select(kv => kv.Key).ToList())
+                            WireAsked.Remove(id);
                         WireSubs[player.Guid.Full] = player.Session;
+                    }
                     WireState(player);
                     WireLooks(player);
-                    if (WireReadAllowed(player))
-                        WireItems(player, null);
+                    WireSend(player, "[[VSR]]words=" + RuleWordRows);
+                    WireAsk(player, null);
+                    EndHold(player);
                     return;
                 case "bye":
                     lock (Sync)
                         WireSubs.Remove(player.Guid.Full);
+                    EndHold(player);
                     return;
                 case "all":
-                    if (WireReadAllowed(player))
-                        WireItems(player, null);
+                    WireAsk(player, null);
                     return;
                 case "state":
                     WireState(player);
@@ -149,8 +166,8 @@ namespace ACE.Server.Managers
                     WireLooks(player);
                     return;
                 case "box":
-                    if (p.Length >= 3 && ParseKind(p[1], out var bb) && int.TryParse(p[2], out var bn))
-                        WireItems(player, (bb, bn));
+                    if (p.Length >= 3 && ParseKind(p[1], out var bb) && int.TryParse(p[2], out var bn) && bn is >= 1 and <= MaxBoxNumber)
+                        WireAsk(player, (bb, bn));
                     return;
                 case "take":
                     if (p.Length >= 2 && ParseGuid(p[1], out var tg))
@@ -160,20 +177,26 @@ namespace ACE.Server.Managers
                     if (p.Length >= 4 && ParseGuid(p[1], out var pg) && ParseKind(p[2], out var pb) && int.TryParse(p[3], out var pn))
                         WirePut(player, pg, pb, pn);
                     return;
+                case "hold":   // this item is dragged over the plugin's window (0 = not any more)
+                    if (p.Length >= 2 && ParseGuid(p[1], out var hg) && player.StorageSlot is StorageSlot held)
+                    {
+                        held.HeldItem = hg;
+                        held.HeldUntil = Time.GetUnixTime() + HoldSeconds;
+                    }
+                    return;
                 case "move":
                     if (p.Length >= 6 && ParseGuid(p[1], out var mg) && ParseKind(p[2], out var fb) && int.TryParse(p[3], out var fn)
                         && ParseKind(p[4], out var tb) && int.TryParse(p[5], out var tn))
                         WireMove(player, mg, fb, fn, tb, tn);
                     return;
+                case "sort":   // rules and the sort in one go: a sort right after /storage rule could start before the rule is saved
+                    WireSort(player, args);
+                    return;
                 case "order":
-                    if (!CanUseVault(player, out var orderWhy, needButler: false))
+                    if (!CanUseVault(player, out var orderWhy))
                     {
                         WireRefuse(player, orderWhy);
-                        return;
-                    }
-                    if (CabinetHoldsBoxes(player.Account.AccountId, out var orderHolder))
-                    {
-                        WireRefuse(player, $"Your strongboxes are in {orderHolder}. Close it first.");
+                        WireChangedAll(player);   // its window shows the new order already
                         return;
                     }
                     if (p.Length >= 3 && ParseKind(p[1], out var ob))
@@ -181,8 +204,11 @@ namespace ACE.Server.Managers
                         var numbers = p[2].Split(',', StringSplitOptions.RemoveEmptyEntries).Select(x => int.TryParse(x, out var v) ? v : 0).Where(v => v > 0).Distinct().ToList();
                         if (numbers.Count > 0)
                         {
-                            log.Info($"[VAULT] {player.Name} plugin order {(ob ? "Bound" : "account")}: {string.Join(",", numbers)}");
-                            SaveOrder(player, ob, numbers, () => WireChangedAll(player));
+                            SaveOrder(player, ob, numbers, () =>
+                            {
+                                log.Info($"[VAULT] {player.Name} plugin order {(ob ? "Bound" : "account")}: {string.Join(",", numbers)}");
+                                ListChanged(player);
+                            });
                         }
                     }
                     return;
@@ -192,29 +218,73 @@ namespace ACE.Server.Managers
             }
         }
 
-        // ---- reading -----------------------------------------------------------------------------------------------------------
-
-        /// <summary>A whole-account read at most every 1.5 s per player (review #7: "all" reads every box from the database).</summary>
-        private static bool WireReadAllowed(Player player)
+        /// <summary>sort [high | low | kind] [; box what] ...   like: sort high ; 3 t16 bows ; 4 clear</summary>
+        private static void WireSort(Player player, string args)
         {
-            var now = Time.GetUnixTime();
-            lock (Sync)
+            var parts = args.Split(" ;");
+            var words = parts[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            TierOrder? order = null;
+            if (words.Length > 1)
             {
-                if (WireLastRead.TryGetValue(player.Guid.Full, out var last) && now - last < 1.5)
-                    return false;
-                WireLastRead[player.Guid.Full] = now;
-                return true;
+                if (words.Length > 2 || !OrderWords.TryGetValue(words[1], out var o))
+                {
+                    WireRefuse(player, "That could not be read, so nothing was sorted.");
+                    return;
+                }
+                order = o;
             }
+            var rules = new Dictionary<int, SortRule>();
+            foreach (var part in parts.Skip(1).Select(x => x.Trim()).Where(x => x.Length > 0))
+            {
+                var space = part.IndexOf(' ');
+                if (space < 0 || !int.TryParse(part.Substring(0, space), out var number) || number is < 1 or > MaxBoxNumber)
+                {
+                    WireRefuse(player, "That could not be read, so nothing was sorted.");
+                    return;
+                }
+                var what = part.Substring(space + 1).Trim();
+                SortRule rule = null;
+                if (!what.Equals("clear", StringComparison.OrdinalIgnoreCase) && (rule = ParseRule(what, out var why)) == null)
+                {
+                    WireRefuse(player, why);
+                    return;
+                }
+                rules[number] = rule;
+            }
+            Sort(player, order, rules);
         }
+
+        // ---- reading -----------------------------------------------------------------------------------------------------------
 
         private static void WireState(Player player)
         {
-            var anywhere = ServerConfig.vault_anywhere.Value || PluginAnywhere(player);
-            var near = anywhere || (player.CurrentLandblock != null && player.Location != null && FindButler(player) != null);
+            if (BoxesKnown)
+            {
+                WireStateSend(player);
+                return;
+            }
+            Task.Run(() =>
+            {
+                try { ReadBoxes(); }
+                catch (Exception e) { log.Error($"[VAULT] the strongboxes could not be read: {e.Message}"); }
+                WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
+                {
+                    if (!Gone(player))
+                        WireStateSend(player);
+                }));
+            });
+        }
+
+        private static void WireStateSend(Player player)
+        {
             string open = "";
+            double wait;
             lock (Sync)
+            {
+                wait = LastSortByAccount.TryGetValue(player.Account.AccountId, out var last) ? last + ServerConfig.vault_sort_cooldown_minutes.Value * 60 - Time.GetUnixTime() : 0;
                 if (OpenByAccount.TryGetValue(player.Account.AccountId, out var page) && page.Viewer == player.Guid.Full && page.IsOpen)
                     open = $"{K(page.IsAttunedPage)}~{page.VaultPageNumber}";
+            }
             static string Price(uint wcid)
             {
                 var w = DatabaseManager.World.GetCachedWeenie(wcid);
@@ -222,15 +292,10 @@ namespace ACE.Server.Managers
                     ? Math.Ceiling(v).ToString(CultureInfo.InvariantCulture) : "";
             }
             var admin = player.Session != null && player.Session.AccessLevel >= AccessLevel.Admin;
-            WireSend(player, $"[[VSS]]v=1|near={(near ? 1 : 0)}|anywhere={(anywhere ? 1 : 0)}|range={ServerConfig.vault_butler_range.Value:0}" +
-                $"|max={ServerConfig.vault_max_pages.Value}|items={VaultPage.PageItems}|total={TotalBoxesSafe(player.Account.AccountId)}" +
-                $"|sorting={(IsSorting(player.Account.AccountId) ? 1 : 0)}|open={open}|coin={Price(777730301)}|mmd={Price(777730302)}|admin={(admin ? 1 : 0)}");
-        }
-
-        private static int TotalBoxesSafe(uint accountId)
-        {
-            try { return TotalBoxes(accountId); }
-            catch { return -1; }
+            WireSend(player, $"[[VSS]]v=1|near=1|anywhere=1|range=0" +
+                $"|max={MaxPages}|items={VaultPage.PageItems}|total={(BoxesKnown ? TotalBoxes(player.Account.AccountId) : -1).ToString(CultureInfo.InvariantCulture)}" +
+                $"|sorting={(IsSorting(player.Account.AccountId) ? 1 : 0)}|open={open}|coin={Price(777730301)}|mmd={Price(777730302)}|admin={(admin ? 1 : 0)}" +
+                $"|cansort={(ServerConfig.vault_sort_enabled.Value ? 1 : 0)}|wait={(int)Math.Clamp(Math.Ceiling(wait), 0, 86400)}|hold={(player.StorageSlot != null ? 1 : 0)}");
         }
 
         private static void WireLooks(Player player)
@@ -252,14 +317,16 @@ namespace ACE.Server.Managers
         }
 
         private sealed record WireItem(uint Guid, string Name, int Stack, int Tier, uint Type, uint Icon, uint Overlay, uint Underlay, uint Fx,
-            string Kind, bool Attuned, uint PageId);
+            string Kind, bool Attuned, uint PageId, uint Damage, uint Slots);
 
         private static string Row(WireItem i) =>
-            $"{i.Guid:X8}~{W(i.Name)}~{i.Stack}~{i.Tier}~{i.Type}~{i.Icon:X8}~{i.Overlay:X8}~{i.Underlay:X8}~{i.Fx}~{W(i.Kind)}~{(i.Attuned ? 1 : 0)}";
+            $"{i.Guid:X8}~{W(i.Name)}~{i.Stack}~{i.Tier}~{i.Type}~{i.Icon:X8}~{i.Overlay:X8}~{i.Underlay:X8}~{i.Fx}~{W(i.Kind)}~{(i.Attuned ? 1 : 0)}~{Hex(i.Damage)}~{Hex(i.Slots)}";
+
+        private static string Hex(uint bits) => bits == 0 ? "" : bits.ToString("X", CultureInfo.InvariantCulture);
 
         private static WireItem FromObject(WorldObject wo, uint pageId) =>
-            new(wo.Guid.Full, wo.Name ?? "?", wo.StackSize ?? 1, wo.GetProperty(PropertyInt.ZcTier) ?? 0, (uint)wo.ItemType, wo.IconId,
-                wo.IconOverlayId ?? 0, wo.IconUnderlayId ?? 0, (uint)(wo.UiEffects ?? 0), Classify(wo).Name, (wo.GetProperty(PropertyInt.Attuned) ?? 0) > 0, pageId);
+            new(wo.Guid.Full, wo.Name ?? "?", wo.StackSize ?? 1, ZoneControl.ZoneCraftGate.TierOf(wo), (uint)wo.ItemType, wo.IconId,
+                wo.IconOverlayId ?? 0, wo.IconUnderlayId ?? 0, (uint)(wo.UiEffects ?? 0), Classify(wo).Name, (wo.GetProperty(PropertyInt.Attuned) ?? 0) > 0, pageId, (uint)wo.W_DamageType, (uint)(wo.ValidLocations ?? 0));
 
         /// <summary>Items of pages not in memory, with what the plugin draws (icon, overlay, underlay, effects) and sorts by (worker thread).</summary>
         private static List<WireItem> WireDatabaseItems(List<PageRow> pages)
@@ -277,7 +344,7 @@ namespace ACE.Server.Managers
             var wcids = ctx.Biota.Where(b => ids.Contains(b.Id)).Select(b => new { b.Id, b.WeenieClassId }).ToDictionary(b => b.Id, b => b.WeenieClassId);
             var names = ctx.BiotaPropertiesString.Where(r => r.Type == (ushort)PropertyString.Name && ids.Contains(r.ObjectId)).ToDictionary(r => r.ObjectId, r => r.Value);
             var intTypes = new[] { (ushort)PropertyInt.ItemType, (ushort)PropertyInt.StackSize, (ushort)PropertyInt.ZcTier, (ushort)PropertyInt.UiEffects,
-                (ushort)PropertyInt.WeaponType, (ushort)PropertyInt.ValidLocations, (ushort)PropertyInt.Attuned };
+                (ushort)PropertyInt.WeaponType, (ushort)PropertyInt.ValidLocations, (ushort)PropertyInt.Attuned, (ushort)PropertyInt.DamageType, (ushort)PropertyInt.WeaponAugScaleTier };
             var ints = ctx.BiotaPropertiesInt.Where(r => intTypes.Contains(r.Type) && ids.Contains(r.ObjectId)).Select(r => new { r.ObjectId, r.Type, r.Value }).ToList()
                 .GroupBy(r => r.ObjectId).ToDictionary(g => g.Key, g => g.ToDictionary(r => r.Type, r => r.Value));
             var didTypes = new[] { (ushort)PropertyDataId.Icon, (ushort)PropertyDataId.IconOverlay, (ushort)PropertyDataId.IconUnderlay };
@@ -292,27 +359,116 @@ namespace ACE.Server.Managers
                 var type = (ItemType)I(PropertyInt.ItemType);
                 var kind = ClassifyParts(type, (WeaponType)I(PropertyInt.WeaponType), iv.ContainsKey((ushort)PropertyInt.ValidLocations) ? (EquipMask)I(PropertyInt.ValidLocations) : null,
                     wcids.GetValueOrDefault(r.ObjectId)).Name;
-                rows.Add(new WireItem(r.ObjectId, names.GetValueOrDefault(r.ObjectId, "?"), I(PropertyInt.StackSize, 1), I(PropertyInt.ZcTier), (uint)type,
+                rows.Add(new WireItem(r.ObjectId, names.GetValueOrDefault(r.ObjectId, "?"), I(PropertyInt.StackSize, 1), Math.Max(I(PropertyInt.ZcTier), I(PropertyInt.WeaponAugScaleTier)), (uint)type,
                     D(PropertyDataId.Icon), D(PropertyDataId.IconOverlay), D(PropertyDataId.IconUnderlay), (uint)I(PropertyInt.UiEffects), kind,
-                    I(PropertyInt.Attuned) > 0, r.Value));
+                    I(PropertyInt.Attuned) > 0, r.Value, (uint)I(PropertyInt.DamageType), (uint)I(PropertyInt.ValidLocations)));
             }
             return rows;
         }
 
-        /// <summary>Every box (and its items) - or one box - as [[VSB]] + [[VSI]] lines. The page list from the database (worker), the
-        /// in-memory pages' items on the world queue, the rest from the database (worker), the lines from the player's queue, one box
-        /// every 0.1 s (a whole account in one burst could hitch the client).</summary>
-        private static void WireItems(Player player, (bool Bound, int Number)? only)
+        /// <summary>What a plugin still waits to read. One read at a time for a player, the next no sooner than 0.25 s after it began (1.5 s for
+        /// everything): a plugin (or a macro) that asks faster gets the newest state a little later, never one read for every time it asked.</summary>
+        private sealed class WireReads
         {
-            if (!CanUseVault(player, out var why, needButler: false))
+            public Player To;
+            public bool All, Running, Timer;
+            public readonly HashSet<(bool Bound, int Number)> Boxes = new();
+            public double Next;
+        }
+
+        private static readonly Dictionary<uint, WireReads> WireAsked = new();
+
+        /// <summary><paramref name="only"/> null = everything.</summary>
+        private static void WireAsk(Player player, (bool Bound, int Number)? only)
+        {
+            lock (Sync)
+            {
+                if (!WireAsked.TryGetValue(player.Guid.Full, out var reads) || reads.To != player)
+                    WireAsked[player.Guid.Full] = reads = new WireReads { To = player };
+                if (only.HasValue)
+                    reads.Boxes.Add(only.Value);
+                else
+                    reads.All = true;
+            }
+            WireReadNext(player);
+        }
+
+        private static void WireReadNext(Player player)
+        {
+            (bool Bound, int Number)? only = null;
+            lock (Sync)
+            {
+                if (!WireAsked.TryGetValue(player.Guid.Full, out var reads) || reads.To != player || reads.Running || reads.Timer || (!reads.All && reads.Boxes.Count == 0))
+                    return;
+                var now = Time.GetUnixTime();
+                if (player.Teleporting && reads.Next <= now)
+                    reads.Next = now + 1;   // in a portal it would be refused, and the plugin not told of the change
+                if (reads.Next > now)
+                {
+                    reads.Timer = true;
+                    var chain = new ActionChain();
+                    chain.AddDelaySeconds(Math.Min(reads.Next - now, 2));
+                    chain.AddAction(WorldManager.ActionQueue, ActionType.Vault_Page, () =>
+                    {
+                        lock (Sync)
+                        {
+                            reads.Timer = false;
+                            reads.Next = 0;
+                        }
+                        if (!Gone(player))
+                            WireReadNext(player);
+                    });
+                    chain.EnqueueChain();
+                    return;
+                }
+                reads.Running = true;
+                if (reads.All)
+                {
+                    reads.All = false;
+                    reads.Boxes.Clear();
+                }
+                else
+                {
+                    only = reads.Boxes.First();
+                    reads.Boxes.Remove(only.Value);
+                }
+                reads.Next = now + (only.HasValue ? 0.25 : 1.5);
+            }
+            WireItems(player, only, () =>
+            {
+                lock (Sync)
+                    if (WireAsked.TryGetValue(player.Guid.Full, out var reads) && reads.To == player)
+                        reads.Running = false;
+                if (!Gone(player))
+                    WireReadNext(player);
+            });
+        }
+
+        /// <summary>Every box (and its items) - or one box - as [[VSB]] + [[VSI]] lines. The box list (worker), what is in the boxes in memory (world
+        /// queue), the rest from the database and the lines themselves (worker), sent at the pace a client can take (WirePace).
+        /// <paramref name="done"/> runs once, however it ends.</summary>
+        private static void WireItems(Player player, (bool Bound, int Number)? only, Action done)
+        {
+            if (!CanUseVault(player, out var why))
             {
                 WireRefuse(player, why, say: false);
+                done();
                 return;
             }
             var accountId = player.Account.AccountId;
             var characterId = player.Guid.Full;
             var gen = Interlocked.Increment(ref wireGen);
-            void Fail(Exception e) => log.Error($"[VAULT] wire read for {player.Name} failed: {e}");
+            void Fail(Exception e)
+            {
+                log.Error($"[VAULT] wire read for {player.Name} failed: {e}");
+                done();
+                WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
+                {
+                    if (!Gone(player))
+                        WireRefuse(player, "Your storage could not be read - try it again.", say: false);
+                }));
+            }
+            bool Asked(PageRow p) => !only.HasValue || (p.Attuned == only.Value.Bound && p.Number == only.Value.Number);
             Task.Run(() =>
             {
                 List<PageRow> pages;
@@ -320,170 +476,201 @@ namespace ACE.Server.Managers
                 catch (Exception e) { Fail(e); return; }
                 WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
                 {
-                    var items = new List<WireItem>();
                     var notLoaded = new List<PageRow>();
-                    foreach (var p in pages)
+                    var countFromDb = new List<PageRow>();
+                    var counts = new Dictionary<uint, int>();   // the box list wants every box's count
+                    List<(PageRow Page, WorldObject[] Items)> inMemory;
+                    try
                     {
-                        if (only.HasValue && (p.Attuned != only.Value.Bound || p.Number != only.Value.Number))
-                            continue;
-                        VaultPage page;
-                        lock (Sync)
-                            Instances.TryGetValue(p.Id, out page);
-                        if (page != null && page.InventoryLoaded)
-                            items.AddRange(page.Inventory.Values.Select(i => FromObject(i, p.Id)));
-                        else
-                            notLoaded.Add(p);
+                        inMemory = MemoryItems(pages.Where(Asked), notLoaded);
+                        foreach (var (p, inIt) in MemoryItems(pages.Where(p => !Asked(p)), countFromDb))
+                            counts[p.Id] = inIt.Length;
                     }
-                    // the box list wants every box's count: a single-box read counts the others from the database (cheap: ids only)
-                    var counts = new Dictionary<uint, int>();
-                    var others = only.HasValue ? pages.Where(p => p.Attuned != only.Value.Bound || p.Number != only.Value.Number).ToList() : new List<PageRow>();
-                    foreach (var p in others)
-                    {
-                        VaultPage page;
-                        lock (Sync)
-                            Instances.TryGetValue(p.Id, out page);
-                        if (page != null && page.InventoryLoaded)
-                            counts[p.Id] = page.Inventory.Count;
-                    }
-                    var countFromDb = others.Where(p => !counts.ContainsKey(p.Id)).Select(p => p.Id).ToList();
+                    catch (Exception e) { Fail(e); return; }
                     Task.Run(() =>
                     {
+                        string boxes;
+                        List<((bool Bound, int Number) Box, string Line)> lines;
                         try
                         {
+                            var items = inMemory.SelectMany(m => m.Items.Select(i => FromObject(i, m.Page.Id))).ToList();
                             items.AddRange(WireDatabaseItems(notLoaded));
                             if (countFromDb.Count > 0)
                             {
+                                var ids = countFromDb.Select(p => p.Id).ToList();
                                 using var ctx = new ShardDbContext();
-                                foreach (var g in ctx.BiotaPropertiesIID.Where(r => r.Type == (ushort)PropertyInstanceId.Container && countFromDb.Contains(r.Value))
-                                    .Select(r => r.Value).ToList().GroupBy(v => v))
-                                    counts[g.Key] = g.Count();
+                                foreach (var g in ctx.BiotaPropertiesIID.Where(r => r.Type == (ushort)PropertyInstanceId.Container && ids.Contains(r.Value))
+                                    .GroupBy(r => r.Value).Select(g => new { g.Key, Count = g.Count() }))
+                                    counts[g.Key] = g.Count;
                             }
+                            foreach (var g in items.GroupBy(i => i.PageId))
+                                counts[g.Key] = g.Count();
+                            (boxes, lines) = WireLines(pages, items, counts, Asked, gen);
                         }
                         catch (Exception e) { Fail(e); return; }
-                        foreach (var g in items.GroupBy(i => i.PageId))
-                            counts[g.Key] = g.Count();
-                        player.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () => WireSendItems(player, pages, items, counts, only, gen)));
+                        done();
+                        WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () => WireSendItems(player, boxes, lines, only.HasValue, gen)));
                     });
                 }));
             });
         }
 
-        private static void WireSendItems(Player player, List<PageRow> pages, List<WireItem> items, Dictionary<uint, int> counts, (bool Bound, int Number)? only, long gen)
+        /// <summary>Worker thread.</summary>
+        private static (string Boxes, List<((bool Bound, int Number) Box, string Line)> Lines) WireLines(List<PageRow> pages, List<WireItem> items, Dictionary<uint, int> counts,
+            Func<PageRow, bool> asked, long gen)
         {
-            if (player.Session == null)
-                return;
-            var ordered = pages.Where(p => p.Attuned).OrderBy(LedgerOrder).ThenBy(p => p.Number)
-                .Concat(pages.Where(p => !p.Attuned).OrderBy(LedgerOrder).ThenBy(p => p.Number)).ToList();
-            var boxRows = ordered.Select(p =>
-            {
-                VaultPage loaded;
-                lock (Sync)
-                    Instances.TryGetValue(p.Id, out loaded);
-                var label = loaded?.GetProperty(PropertyString.VaultPageLabel) ?? p.Label;
-                var style = loaded?.GetProperty(PropertyInt.VaultPageStyle) ?? p.Style;
-                var icon = loaded != null ? StyleIcon(loaded) : StyleIcon(style, label);
-                return $"{K(p.Attuned)}~{p.Number}~{W(label)}~{style ?? 0}~{LedgerOrder(p)}~{counts.GetValueOrDefault(p.Id)}~{W(CategoryOf(StyleOf(style)))}~{icon:X8}";
-            });
-            WireSend(player, "[[VSB]]boxes=" + string.Join(";", boxRows) + $"|gen={gen}");
-
-            var send = only.HasValue ? ordered.Where(p => p.Attuned == only.Value.Bound && p.Number == only.Value.Number).ToList() : ordered;
+            // the free first strongboxes nobody used yet are shown too (the first put makes them), as the storage slot does
+            if (pages.All(p => !p.Attuned))
+                pages.Add(new PageRow(0, 1, true, null));
+            if (pages.All(p => p.Attuned))
+                pages.Add(new PageRow(0, 1, false, null));
+            var ordered = pages.Where(p => p.Attuned).OrderBy(ListOrder).ThenBy(p => p.Number)
+                .Concat(pages.Where(p => !p.Attuned).OrderBy(ListOrder).ThenBy(p => p.Number)).ToList();
+            var boxRows = ordered.Select(p => $"{K(p.Attuned)}~{p.Number}~{W(p.Label)}~{p.Style ?? 0}~{ListOrder(p)}~{counts.GetValueOrDefault(p.Id)}~{W(CategoryOf(StyleOf(p.Style)))}~{LookOf(p).Icon:X8}~{W(p.Rule)}");
+            var sort = OrderOf(pages.Where(p => !p.Attuned).MinBy(p => p.Number)?.SortOrder);
             var byPage = items.GroupBy(i => i.PageId).ToDictionary(g => g.Key, g => g.ToList());
-            var delay = 0.0;
-            foreach (var p in send)
+            var lines = ordered.Where(asked).Select(p => (Box: (p.Attuned, p.Number), Line:
+                $"[[VSI]]box={K(p.Attuned)}~{p.Number}|items=" + string.Join(";", (byPage.GetValueOrDefault(p.Id) ?? new List<WireItem>()).Select(Row)) + $"|gen={gen}")).ToList();
+            return ("[[VSB]]boxes=" + string.Join(";", boxRows) + $"|gen={gen}|sort={OrderWords.First(w => w.Value == sort).Key}", lines);
+        }
+
+        private static void WireSendItems(Player player, string boxes, List<((bool Bound, int Number) Box, string Line)> lines, bool oneBox, long gen)
+        {
+            if (Gone(player))
+                return;
+            WireSend(player, boxes);
+            if (oneBox)
             {
-                var line = $"[[VSI]]box={K(p.Attuned)}~{p.Number}|items=" + string.Join(";", (byPage.GetValueOrDefault(p.Id) ?? new List<WireItem>()).Select(Row)) + $"|gen={gen}";
-                if (delay == 0)
+                lock (Sync)
+                    if (WireOut.TryGetValue(player.Guid.Full, out var list) && list.To == player)
+                        list.Left.RemoveAll(l => lines.Any(n => n.Box == l.Box));   // an older read of this box
+                foreach (var (_, line) in lines)
                     WireSend(player, line);
-                else
-                {
-                    var chain = new ActionChain();
-                    chain.AddDelaySeconds(delay);
-                    chain.AddAction(player, ActionType.Vault_Page, () => WireSend(player, line));
-                    chain.EnqueueChain();
-                }
-                delay += 0.1;
+                return;
             }
-        }
-
-        // ---- moving: every move needs the Vault in range, as /storage get / put do -------------------------------------------
-
-        /// <summary>A stored item back to the player's packs: its box opens and the item comes through the normal move (/storage get).</summary>
-        /// <summary>The plugin may open one box a second (the Ledger's own clicks skip vault_open_gap_seconds the same way).</summary>
-        private static bool WireGapOk(Player player)
-        {
             lock (Sync)
-                if (LastOpenByAccount.TryGetValue(player.Account.AccountId, out var last) && Time.GetUnixTime() - last < 1.0)
-                {
-                    WireRefuse(player, "One moment - the Quartermaster is still fetching the last strongbox.");
-                    return false;
-                }
-            return true;
-        }
-
-        private static void WireTake(Player player, uint guid)
-        {
-            var anywhere = PluginAnywhere(player);
-            if (!CanUseVault(player, out var why, needButler: !anywhere))
             {
-                WireRefuse(player, why);
-                return;
-            }
-            if (anywhere ? !DirectMoveAllowed(player) || !DirectGapOk(player) : !WireGapOk(player))
-                return;
-            Query(player, (pages, items) =>
-            {
-                var row = items.FirstOrDefault(i => i.Guid == guid);
-                if (row == null)
+                if (WireOut.TryGetValue(player.Guid.Full, out var list) && list.To == player)
                 {
-                    WireRefuse(player, "That item is not in your storage any more.");
+                    if (gen < list.Gen)
+                        return;   // an older read that took longer
+                    // asked again while the last list is still on its way: the newer lines take its place, what was not sent yet first
+                    list.Gen = gen;
+                    var waiting = list.Left.Select(l => l.Box).ToHashSet();
+                    list.Left = lines.OrderBy(l => waiting.Contains(l.Box) ? 0 : 1).ToList();
                     return;
                 }
-                if (anywhere)
-                    DirectMove(player, guid, true, row.Page.Attuned, row.Page.Number);   // no chest set down (VaultManager.Anywhere)
-                else
-                    OpenPage(player, row.Page.Attuned ? PageKind.Attuned : PageKind.Account, row.Page.Number, getItem: guid, fromIndex: true);
-            }, needButler: !anywhere);
+                WireOut[player.Guid.Full] = new WireList { To = player, Gen = gen, Left = lines };
+            }
+            WirePace(player);
         }
 
-        /// <summary>An item the player carries into box N: the box opens (if it is not the open one) and the item goes in through
-        /// /storage put's checks (attuned only to the player's own Bound box, no packs, a full box refused).</summary>
-        private static void WirePut(Player player, uint guid, bool bound, int number)
+        /// <summary>The boxes of a full list that still go to a plugin. One list at a time for a player.</summary>
+        private sealed class WireList
         {
-            var anywhere = PluginAnywhere(player);
-            if (!CanUseVault(player, out var why, needButler: !anywhere))
+            public Player To;
+            public long Gen;
+            public List<((bool Bound, int Number) Box, string Line)> Left;
+        }
+
+        private static readonly Dictionary<uint, WireList> WireOut = new();
+
+        /// <summary>The next box of the list, then the one after it once the client had time for this one. 100 full strongboxes sent in
+        /// 10 s turned the retail client's link chain red (4000 packets behind, 1572 asked for again - 12-13). World queue.</summary>
+        private static void WirePace(Player player)
+        {
+            string line;
+            lock (Sync)
+            {
+                if (!WireOut.TryGetValue(player.Guid.Full, out var list) || list.To != player)
+                    return;
+                if (Gone(player) || list.Left.Count == 0)
+                {
+                    WireOut.Remove(player.Guid.Full);
+                    return;
+                }
+                line = list.Left[0].Line;
+                list.Left.RemoveAt(0);
+            }
+            var chain = new ActionChain();   // before the send: an error there does not stop the list
+            chain.AddDelaySeconds(Math.Max(0.1, line.Length / WireCharsPerSecond));
+            chain.AddAction(WorldManager.ActionQueue, ActionType.Vault_Page, () => WirePace(player));
+            chain.EnqueueChain();
+            WireSend(player, line);
+        }
+
+        private const double WireCharsPerSecond = 60000;   // about 135 packets
+
+        // ---- moving ----------------------------------------------------------------------------------------------------------
+
+        /// <summary>A stored item back to the player's packs.</summary>
+        private static void WireTake(Player player, uint guid)
+        {
+            if (!CanUseVault(player, out var why))
             {
                 WireRefuse(player, why);
                 return;
             }
-            var item = player.FindObject(guid, Player.SearchLocations.MyInventory, out _, out _, out var wielded);
-            if (item == null || wielded)
+            if (!DirectMoveAllowed(player) || !DirectGapOk(player))
+                return;
+            if (!LookupBegins(player))
+                return;
+            var accountId = player.Account.AccountId;
+            var characterId = player.Guid.Full;
+            Task.Run(() =>
             {
-                WireRefuse(player, "You are not carrying that item (worn items have to come off first).");
+                List<PageRow> pages;
+                uint inBox;   // the strongbox the database has it in; one in memory is asked first
+                try
+                {
+                    pages = Pages(accountId, characterId);
+                    using var ctx = new ShardDbContext();
+                    inBox = (uint)ctx.BiotaPropertiesIID.Where(r => r.ObjectId == guid && r.Type == (ushort)PropertyInstanceId.Container).Select(r => r.Value).FirstOrDefault();
+                }
+                catch (Exception e)
+                {
+                    LookupEnds(characterId);
+                    log.Error($"[VAULT] item lookup for {player.Name} failed: {e}");
+                    WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
+                    {
+                        if (!Gone(player))
+                            WireRefuse(player, "Your storage could not be read - nothing was moved. Try it again.");
+                    }));
+                    return;
+                }
+                LookupEnds(characterId);
+                WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
+                {
+                    if (Gone(player))
+                        return;
+                    var notLoaded = new List<PageRow>();
+                    PageRow box = null;
+                    lock (Sync)
+                        foreach (var p in pages)
+                            if (!Instances.TryGetValue(p.Id, out var page) || !page.InventoryLoaded)
+                                notLoaded.Add(p);
+                            else if (page.Inventory.ContainsKey(new ObjectGuid(guid)))
+                                box = p;
+                    box ??= notLoaded.FirstOrDefault(p => p.Id == inBox);
+                    if (box == null)
+                        WireRefuse(player, "That item is not in your storage any more.");
+                    else
+                        DirectMove(player, guid, true, box.Attuned, box.Number);
+                }));
+            });
+        }
+
+        /// <summary>An item the player carries into box N (DirectPut checks the item: attuned only to the player's own Bound box, no packs,
+        /// a full box refused).</summary>
+        private static void WirePut(Player player, uint guid, bool bound, int number)
+        {
+            if (!CanUseVault(player, out var why))
+            {
+                WireRefuse(player, why);
                 return;
             }
-            if (item is Container)
-            {
-                WireRefuse(player, $"Packs cannot go into storage - store what is in {item.Name} instead.");
-                return;
-            }
-            if (item.IsAttunedOrContainsAttuned && !bound)
-            {
-                WireRefuse(player, $"{item.Name} is attuned - it can only go in a Bound Strongbox.");
-                return;
-            }
-            if (anywhere)
-            {
-                if (DirectGapOk(player))
-                    DirectMove(player, guid, false, bound, number);   // no chest set down (VaultManager.Anywhere)
-                return;
-            }
-            bool sameBoxOpen;
-            lock (Sync)
-                sameBoxOpen = OpenByAccount.TryGetValue(player.Account.AccountId, out var open) && open.IsOpen && open.Viewer == player.Guid.Full
-                    && open.IsAttunedPage == bound && open.VaultPageNumber == number;
-            if (!sameBoxOpen && !WireGapOk(player))
-                return;
-            OpenPage(player, bound ? PageKind.Attuned : PageKind.Account, number, fromIndex: true, putItem: guid);
+            if (DirectGapOk(player))
+                DirectMove(player, guid, false, bound, number);
         }
 
         private static readonly HashSet<uint> WireMoving = new();   // accounts with a box-to-box move under way
@@ -493,25 +680,20 @@ namespace ACE.Server.Managers
         /// moves, when the item is no longer there, the target is full, or an attuned item would leave the player's Bound boxes.</summary>
         private static void WireMove(Player player, uint guid, bool fromBound, int fromNumber, bool toBound, int toNumber)
         {
-            if (!CanUseVault(player, out var why, needButler: !PluginAnywhere(player)))
+            if (!CanUseVault(player, out var why))
             {
                 WireRefuse(player, why);
                 return;
             }
-            if (fromBound == toBound && fromNumber == toNumber)
+            if ((fromBound == toBound && fromNumber == toNumber) || !DirectGapOk(player))
                 return;
             var accountId = player.Account.AccountId;
-            if (CabinetHoldsBoxes(accountId, out var holder))
-            {
-                WireRefuse(player, $"Your strongboxes are in {holder}. Close it first.");
-                return;
-            }
             var characterId = player.Guid.Full;
             lock (Sync)
             {
-                if (OpenByAccount.TryGetValue(accountId, out var open) && open.Viewer != 0 && open.Viewer != player.Guid.Full)
+                if (OpenByAccount.TryGetValue(accountId, out var open) && OpenElsewhere(player, open, out var other))
                 {
-                    WireRefuse(player, $"Your storage is open on {PlayerManager.GetOnlinePlayer(open.Viewer)?.Name ?? "another character"}. Close it there first.");
+                    WireRefuse(player, other);
                     return;
                 }
                 if (!WireMoving.Add(accountId))
@@ -526,12 +708,22 @@ namespace ACE.Server.Managers
                     WireMoving.Remove(accountId);
             }
 
-            CloseIndex(player);
-            VaultPage mineOpen;
-            lock (Sync)
-                OpenByAccount.TryGetValue(accountId, out mineOpen);
-            if (mineOpen != null)
-                ClosePage(mineOpen, player);
+            try
+            {
+                VaultPage mineOpen;
+                lock (Sync)
+                    OpenByAccount.TryGetValue(accountId, out mineOpen);
+                if (mineOpen != null)
+                    ClosePage(mineOpen, player);
+            }
+            catch (Exception e)
+            {
+                // (an exception here left the account at "One move at a time" until a restart, review 12-11)
+                log.Error($"[VAULT] wire move for {player.Name}: closing the open box failed: {e}");
+                Done();
+                WireRefuse(player, "That move could not be done - nothing was moved.");
+                return;
+            }
 
             Task.Run(() =>
             {
@@ -544,10 +736,7 @@ namespace ACE.Server.Managers
                     toRow = pages.FirstOrDefault(r => r.Attuned == toBound && r.Number == toNumber);
                     foreach (var r in new[] { fromRow, toRow }.Where(r => r != null))
                     {
-                        bool inMemory;
-                        lock (Sync)
-                            inMemory = Instances.ContainsKey(r.Id);
-                        if (!inMemory)
+                        if (!StaysInMemory(r.Id))
                             biotas[r.Id] = DatabaseManager.Shard.BaseDatabase.GetBiota(r.Id);
                     }
                 }
@@ -555,6 +744,8 @@ namespace ACE.Server.Managers
                 {
                     log.Error($"[VAULT] wire move lookup for {player.Name} failed: {e}");
                     Done();
+                    WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
+                        WireRefuse(player, "Your storage could not be read - nothing was moved. Try it again.")));
                     return;
                 }
                 WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
@@ -606,6 +797,8 @@ namespace ACE.Server.Managers
                 {
                     if (Time.GetUnixTime() > deadline)
                     {
+                        ForgetUnloaded(from);
+                        ForgetUnloaded(to);
                         WireRefuse(player, "Your strongboxes took too long to load - nothing was moved.");
                         return;
                     }
@@ -616,8 +809,13 @@ namespace ACE.Server.Managers
                     waiting = true;
                     return;
                 }
+                if (IsSorting(player.Account.AccountId))
+                {
+                    WireRefuse(player, "Your strongboxes are being sorted - move it when they are done.");
+                    return;
+                }
                 var key = new ObjectGuid(guid);
-                if (IsOpenPage(from) || IsOpenPage(to) || from.Container != null || to.Container != null)
+                if (IsOpenPage(from) || IsOpenPage(to))
                 {
                     // opened in the moment between the lookup and now: its chest window would not see a move made here
                     WireRefuse(player, "Close the open strongbox first, then move it again.");
@@ -659,9 +857,9 @@ namespace ACE.Server.Managers
                 {
                     from.BulkMove = to.BulkMove = false;
                 }
-                item.SaveBiotaToDatabase();
-                from.SaveBiotaToDatabase();
-                to.SaveBiotaToDatabase();
+                SaveItem(item);   // whatever else in them cannot be written
+                SaveChangedItems(to, 20);
+                SaveChangedItems(from, 20);
                 log.Info($"[VAULT] {player.Name} moved {item.Name} 0x{guid:X8} x{item.StackSize ?? 1} from {(from.IsAttunedPage ? "attuned" : "account")} page {from.VaultPageNumber} " +
                     $"(0x{from.Biota.Id:X8}) to {(to.IsAttunedPage ? "attuned" : "account")} page {to.VaultPageNumber} (0x{to.Biota.Id:X8}) (plugin)");
                 Say(player, $"{item.Name} moved to {PageName(to)}.");

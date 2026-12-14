@@ -36,6 +36,13 @@ namespace ACE.Server.WorldObjects
 
         public void CreateMoveToChain(WorldObject target, Action<bool> callback, float? useRadius = null, bool rotate = true)
         {
+            // Account Vault: the open strongbox is with the player - nothing to walk to
+            if (target is VaultPage strongbox && strongbox == OpenStrongbox)
+            {
+                callback(true);
+                return;
+            }
+
             if (FastTick)
             {
                 CreateMoveToChain2(target, callback, useRadius, rotate);
