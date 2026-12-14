@@ -22,7 +22,7 @@ namespace ACE.Server.Managers
 
         /// <summary>May this strongbox be made now? <paramref name="granted"/> = a Storage Pack is being used. World queue; from
         /// the list in memory (VaultManager.Boxes).</summary>
-        private static bool NewPageAllowed(Player player, PageKind kind, uint accountId, int number, bool granted, out string why)
+        private static bool NewPageAllowed(uint characterId, PageKind kind, uint accountId, int number, bool granted, out string why)
         {
             why = null;
             if (!BoxesKnown)
@@ -33,7 +33,7 @@ namespace ACE.Server.Managers
             if (!granted)
             {
                 // the free one: Strongbox 1 for an account with none, Personal Strongbox 1 for a character with none
-                if (number == 1 && BoxesOf(kind, kind == PageKind.Account ? accountId : player.Guid.Full).Count == 0)
+                if (number == 1 && BoxesOf(kind, kind == PageKind.Account ? accountId : characterId).Count == 0)
                     return CheckTotal(accountId, out why);
                 why = kind == PageKind.Attuned
                     ? $"Personal Strongbox {number} is not yours yet. A Quartermaster sells Personal Storage Packs - each one adds a Personal Strongbox."

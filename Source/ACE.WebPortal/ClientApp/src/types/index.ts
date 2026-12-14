@@ -102,6 +102,10 @@ export interface StorageBox {
   bound: boolean;
   number: number;
   name: string;
+  /** The name its player gave it. */
+  label?: string | null;
+  /** What a sort puts in it by its look when it has no rule. "General" = what is left over. */
+  category: string;
   ownerGuid: number;
   ownerName?: string | null;
   count: number;
@@ -132,7 +136,34 @@ export interface StorageOverview {
   enabled: boolean;
   boxes: StorageBox[];
   characters: { guid: number; name: string; isOnline: boolean }[];
+  /** The own account: strongboxes can be named. */
+  canRename: boolean;
+  /** ... and items can be moved and sorted here. */
+  canMove: boolean;
 }
+
+export interface StorageMoveAnswer {
+  /** The strongbox they went to, null = packs. */
+  boxId?: number | null;
+  moved: number[];
+  stayed: { guid: number; name?: string | null; why: string }[];
+  stopped?: string | null;
+}
+
+export interface StorageSortState {
+  enabled: boolean;
+  sorting: boolean;
+  /** In the line, 0 = not waiting. */
+  place: number;
+  /** Seconds until the next sort is allowed. */
+  wait: number;
+  /** What the last sort asked for here said. Null = it is not done yet, or there was none. */
+  lines?: string[] | null;
+  order: StorageOrder;
+  words: { word: string; group: string }[];
+}
+
+export type StorageOrder = 'high' | 'low' | 'kind';
 
 export interface ItemDetailsRow {
   label: string;

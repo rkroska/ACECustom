@@ -1,19 +1,24 @@
-import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { DragEvent, FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { Activity, Package, RefreshCw, Search } from 'lucide-react'
+import { Activity, ArrowRightLeft, ArrowUpDown, Package, Pencil, RefreshCw, Search } from 'lucide-react'
 import { api } from '../../services/api'
 import { searchItems } from '../../services/itemSearch'
-import { AccountItemSearchResult, InventoryItem, StorageBox, StorageItem, StorageOverview } from '../../types'
+import { moveItems, MoveResult, PickedItem, Place } from '../../services/storageMoves'
+import { AccountItemSearchResult, InventoryItem, StorageBox, StorageItem, StorageOrder, StorageOverview } from '../../types'
 import { getIconUrl } from '../../utils/icon'
+import { sameRule } from '../../utils/sortRule'
 import StorageItemDetails from './StorageItemDetails'
 import StorageItemRow, { ListedItem } from './StorageItemRow'
-
-/** A place in the list on the left, as the address has it: a strongbox ("b" + id) or a character ("c" + guid). */
-type Place = `b${number}` | `c${number}`
+import StorageMoveDialog from './StorageMoveDialog'
+import StorageNameField from './StorageNameField'
+import StorageResult, { StorageNews } from './StorageResult'
+import StorageSort from './StorageSort'
 
 interface Group {
   title: string | null
   items: ListedItem[]
+  /** Nothing in here can be moved: it is worn. */
+  fixed?: boolean
 }
 
 /** A character's items by where they are: worn, the main pack, then each pack by its name. */
@@ -22,7 +27,7 @@ function groupCarried(items: InventoryItem[], character: number): Group[] {
   const inPack = new Set(packs.map(p => p.guid))
   const loose = items.filter(i => !i.isContainer)
   return [
-    { title: 'Worn', items: loose.filter(i => i.isEquipped) },
+    { title: 'Worn', items: loose.filter(i => i.isEquipped), fixed: true },
     { title: 'Main pack', items: loose.filter(i => !i.isEquipped && !inPack.has(i.containerGuid)) },
     ...packs.map(p => ({ title: p.name, items: loose.filter(i => !i.isEquipped && i.containerGuid === p.guid) })),
   ]
@@ -31,6 +36,8 @@ function groupCarried(items: InventoryItem[], character: number): Group[] {
 const matches = (item: ListedItem, words: string) =>
   !words || item.name.toLowerCase().includes(words) || (item.kind ?? '').toLowerCase().includes(words) || (!!item.attuned && words === 'attuned')
 
+const count = (n: number) => `${n.toLocaleString()} item${n === 1 ? '' : 's'}`
+
 const errorText = (err: unknown) => err instanceof Error ? err.message : 'Something went wrong. Try again.'
 
 const heading = 'px-3 pt-3 pb-1 text-[11px] font-bold text-neutral-400'
@@ -38,7 +45,8 @@ const card = 'bg-neutral-950/50 border border-neutral-800 rounded-xl overflow-hi
 
 /**
  * The strongboxes of an account and the packs of its characters: places on the left, what is in the chosen one in the middle, an item's details
- * on the right. It only looks. `character` = staff looking at the account of that character.
+ * on the right. On the own account strongboxes can be named, and items moved and sorted when the server allows it. `character` = staff looking at the
+ * account of that character: they only look.
  */
 export default function StorageView({ character, className = '' }: { character?: number; className?: string }) {
   const [params, setParams] = useSearchParams()
@@ -47,6 +55,7 @@ export default function StorageView({ character, className = '' }: { character?:
   const [overview, setOverview] = useState<StorageOverview | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [reads, setReads] = useState(0)   // one more = read everything again
+  const [version, setVersion] = useState(0)
   const [content, setContent] = useState<{ place: Place; groups?: Group[]; error?: string } | null>(null)
   const [found, setFound] = useState<{ q: string; result?: AccountItemSearchResult | null; error?: string } | null>(null)
   const [busy, setBusy] = useState(true)
@@ -54,6 +63,17 @@ export default function StorageView({ character, className = '' }: { character?:
   const [filter, setFilter] = useState('')
   const [tooShort, setTooShort] = useState(false)
   const details = useRef<HTMLDivElement>(null)
+  const [naming, setNaming] = useState<number | null>(null)   // the strongbox whose name is being typed
+  const [drag, setDrag] = useState<{ id: number; over: number; after: boolean } | null>(null)   // a strongbox on its way to another place in the list
+  const [movingOn, setMovingOn] = useState(false)             // "Move items" is on: the lists have tick boxes
+  const [picks, setPicks] = useState<PickedItem[]>([])
+  const [choosing, setChoosing] = useState(false)             // the "Move to" window is open
+  const [moving, setMoving] = useState(false)
+  const ordering = useRef(false)                              // a new order is being saved
+  const changing = useRef(false)                              // a second click on the way out of the window is not a second move
+  const [news, setNews] = useState<StorageNews | null>(null)
+  const [drafts, setDrafts] = useState<Record<number, string>>({})   // the Sort view's, see there
+  const [newOrder, setNewOrder] = useState<StorageOrder | null>(null)
 
   const enabled = overview?.enabled === true
   const boxes = overview?.boxes ?? []
@@ -63,6 +83,8 @@ export default function StorageView({ character, className = '' }: { character?:
   const known = places.find(p => p === asked)
   const place = known ?? places[0] ?? null
   const itemGuid = Number(params.get('item') ?? 0)
+  const canMove = overview?.canMove === true
+  const sorting = canMove && params.get('view') === 'sort'
 
   /** Changes the address, which the page follows: Back and a copied link work. Picking an item adds no step to go back through. */
   const go = useCallback((change: Record<string, string | null>, replace = false) => {
@@ -76,15 +98,21 @@ export default function StorageView({ character, className = '' }: { character?:
     }, { replace })
   }, [setParams])
 
-  const readAgain = () => {
+  const readAgain = useCallback(() => {
     setBusy(true)
     setReads(n => n + 1)
-  }
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
     api.get<StorageOverview>(`/api/storage${character ? `?character=${character}` : ''}`, { signal: controller.signal })
-      .then(data => { setOverview(data); setError(null) })
+      .then(data => {
+        setOverview(data)
+        setVersion(n => n + 1)
+        setError(null)
+        const rules = new Map((data?.boxes ?? []).filter(b => !b.bound).map(b => [String(b.number), b.rule ?? '']))
+        setDrafts(d => Object.fromEntries(Object.entries(d).filter(([number, rule]) => rules.has(number) && !sameRule(rule, rules.get(number)!))))   // saved by now
+      })
       .catch(err => { if (!controller.signal.aborted) setError(errorText(err)) })
       .finally(() => { if (!controller.signal.aborted) setBusy(false) })
     return () => controller.abort()
@@ -113,6 +141,14 @@ export default function StorageView({ character, className = '' }: { character?:
     setSeenPlace(place)
     setFilter('')
   }
+  const list = sorting ? 'sort' : searching ? `q${query}` : place
+  const [seenList, setSeenList] = useState(list)
+  if (list !== seenList) {     // what is picked is always in the list on the screen
+    setSeenList(list)
+    setPicks([])
+    setChoosing(false)
+    if (sorting) setNews(null)   // it would lie over the Sort button
+  }
   useEffect(() => {
     if (query.length < 2) return
     let stale = false
@@ -127,10 +163,10 @@ export default function StorageView({ character, className = '' }: { character?:
     const q = words.trim()
     setTooShort(q.length === 1)
     if (q.length === 1) return
-    if (q !== query) go({ q: q || null, item: null })
+    if (q !== query || sorting) go({ q: q || null, item: null, view: null })
     else if (searching) readAgain()
   }
-  const choosePlace = (next: Place) => go({ place: next, item: null, q: null })
+  const choosePlace = (next: Place) => go({ place: next, item: null, q: null, view: null })
   /** The strongboxes are read again too: the search can have found things in one that is newer than this page. */
   const endSearch = () => {
     go({ q: null })
@@ -147,8 +183,8 @@ export default function StorageView({ character, className = '' }: { character?:
     if (!r) return []
     const boxName = new Map((r.stored?.boxes ?? []).map(b => [b.id, b.ownerName ? `${b.name}, ${b.ownerName}` : b.name]))
     return [
-      ...(r.stored?.items ?? []).map(i => ({ item: i as ListedItem, at: `b${i.boxId}` as Place, where: boxName.get(i.boxId) ?? 'Strongbox' })),
-      ...r.matches.map(m => ({ item: m.item as ListedItem, at: `c${m.characterGuid}` as Place, where: `${m.characterName}, ${m.location}` })),
+      ...(r.stored?.items ?? []).map(i => ({ item: i as ListedItem, at: `b${i.boxId}` as Place, where: boxName.get(i.boxId) ?? 'Strongbox', fixed: false })),
+      ...r.matches.map(m => ({ item: m.item as ListedItem, at: `c${m.characterGuid}` as Place, where: `${m.characterName}, ${m.location}`, fixed: m.item.isEquipped || m.item.isContainer })),
     ]
   }, [foundNow])
   const foundTotal = (foundNow?.result?.totalMatches ?? 0) + (foundNow?.result?.stored?.total ?? 0)
@@ -185,22 +221,142 @@ export default function StorageView({ character, className = '' }: { character?:
   const pickedUrl = pickedAt ? `/api/storage/${pickedAt.startsWith('b') ? 'box' : 'character'}/${pickedAt.slice(1)}/item/${itemGuid}` : ''
   const gone = itemGuid > 0 && !searching && !!known && !!shown?.groups   // a copied link, or the item was moved meanwhile
 
-  const placeButton = (key: Place, name: string, picture: ReactNode, under: ReactNode) => {
-    const active = key === place && !searching
+  // ---- changes: the own account only
+
+  const own = boxes.filter(b => !b.bound)
+  const bound = boxes.filter(b => b.bound)
+  const order = [...bound, ...own]   // as the list on the left shows them
+  const saveName = async (b: StorageBox, name: string) => {
+    try {
+      const answer = await api.post<{ id: number }>(`/api/storage/box/${b.id}/name`, { name })
+      if (answer && answer.id !== b.id && place === `b${b.id}`) go({ place: `b${answer.id}` }, true)   // the free first strongbox is a real one now
+      readAgain()
+      return null
+    } catch (err) {
+      return errorText(err)
+    }
+  }
+  const nameNext = (b: StorageBox, step: -1 | 0 | 1) =>
+    setNaming(now => now !== b.id ? now : step === 0 ? null : order[order.findIndex(x => x.id === b.id) + step]?.id ?? null)   // another one was opened meanwhile
+
+  // a strongbox is dragged among its own kind: the account's, or the Personal ones of one character
+  const dragged = boxes.find(b => b.id === drag?.id)
+  const takesDrag = (b: StorageBox) => !!dragged && b.bound === dragged.bound && b.ownerGuid === dragged.ownerGuid
+  const lowerHalf = (e: DragEvent) => {
+    const at = e.currentTarget.getBoundingClientRect()
+    return e.clientY > at.top + at.height / 2
+  }
+  const dragOver = (e: DragEvent, b: StorageBox) => {
+    if (!drag || !takesDrag(b)) return
+    e.preventDefault()
+    const after = lowerHalf(e)
+    if (drag.over !== b.id || drag.after !== after) setDrag({ ...drag, over: b.id, after })
+  }
+  const drop = async (e: DragEvent, onto: StorageBox) => {
+    e.preventDefault()
+    const after = lowerHalf(e)   // where it was let go, not what was drawn last
+    setDrag(null)
+    if (!dragged || !takesDrag(onto) || onto.id === dragged.id || ordering.current) return
+    const group = boxes.filter(takesDrag)
+    const rest = group.filter(b => b.id !== dragged.id)
+    rest.splice(rest.findIndex(b => b.id === onto.id) + (after ? 1 : 0), 0, dragged)
+    if (rest.every((b, n) => b.id === group[n].id)) return
+    ordering.current = true
+    const next = [...rest]
+    setOverview({ ...overview, boxes: boxes.map(b => takesDrag(b) ? next.shift()! : b) })   // at once; the reading after it has the last word
+    try {
+      await api.post('/api/storage/order', { boxes: rest.map(b => b.id) })
+      setNews(n => n?.result ? n : null)   // an earlier order's error; a move's Undo stays
+    } catch (err) {
+      setNews({ text: errorText(err), undo: false })
+    }
+    ordering.current = false
+    readAgain()
+  }
+
+  const online = new Set(characters.filter(c => c.isOnline).map(c => `c${c.guid}`))
+  const canPick = (at: Place, fixed?: boolean) => canMove && movingOn && !fixed && (at.startsWith('b') || online.has(at))
+  const ticked = new Set(picks.map(p => p.guid))
+  const asPick = (i: ListedItem, at: Place): PickedItem => ({ guid: i.guid, name: i.name, at, attuned: !!i.attuned })
+  const tick = (i: ListedItem, at: Place) => setPicks(p => ticked.has(i.guid) ? p.filter(x => x.guid !== i.guid) : [...p, asPick(i, at)])
+  const pickable = searching
+    ? results.filter(r => canPick(r.at, r.fixed)).map(r => asPick(r.item, r.at))
+    : place ? listed.filter(g => canPick(place, g.fixed)).flatMap(g => g.items.map(i => asPick(i, place))) : []
+  const allTicked = pickable.length > 0 && pickable.every(p => ticked.has(p.guid))
+  const tickAll = () => setPicks(p => allTicked ? [] : [...p, ...pickable.filter(x => !ticked.has(x.guid))])
+
+  const placeName = (at: Place) =>
+    at.startsWith('c') ? `the packs of ${characters.find(c => `c${c.guid}` === at)?.name ?? 'a character'}` : boxes.find(b => `b${b.id}` === at)?.name ?? 'the strongbox'
+  const move = async (items: PickedItem[], to: Place) => {
+    if (changing.current) return
+    changing.current = true
+    setChoosing(false)
+    setNews(null)
+    setMoving(true)
+    const result = await moveItems(items, to)
+    changing.current = false
+    setMoving(false)
+    setPicks(p => p.filter(x => !items.some(i => i.guid === x.guid)))
+    setNews({ text: `${count(result.moved.length)} moved to ${placeName(to)}.`, result, undo: result.moved.length > 0 })
+    readAgain()
+  }
+  /** Everything back to where it came from. */
+  const undo = async ({ moved, to }: MoveResult) => {
+    if (changing.current) return
+    changing.current = true
+    setNews(null)
+    setMoving(true)
+    const back: MoveResult = { moved: [], to, stayed: [], stopped: null }
+    for (const from of new Set(moved.map(i => i.at))) {
+      const part = await moveItems(moved.filter(i => i.at === from).map(i => ({ ...i, at: to })), from)
+      back.moved.push(...part.moved)
+      back.stayed.push(...part.stayed)
+      back.stopped = part.stopped ?? back.stopped
+    }
+    changing.current = false
+    setMoving(false)
+    setNews({ text: `${count(back.moved.length)} moved back.`, result: back, undo: false })
+    readAgain()
+  }
+
+  const placeButton = (key: Place, name: string, picture: ReactNode, under: ReactNode, named?: StorageBox) => {
+    const active = key === place && !searching && !sorting
+    const draggable = overview.canRename && naming === null && !!named && named.id !== 0 && boxes.filter(b => b.bound === named.bound && b.ownerGuid === named.ownerGuid).length > 1
+    const line = !drag || drag.over !== named?.id || drag.over === drag.id ? '' : drag.after ? 'shadow-[inset_0_-2px_0_#3b82f6]' : 'shadow-[inset_0_2px_0_#3b82f6]'
+    const look = `group flex items-center border-l-[3px] transition-colors ${active ? 'bg-blue-600/15 border-blue-600' : 'border-transparent hover:bg-white/[0.04]'}`
+    if (named && naming === named.id) {
+      return (
+        <div key={key} className={`${look} gap-2.5 px-2.5 py-1.5`}>
+          {picture}
+          <StorageNameField box={named} onSave={n => saveName(named, n)} onDone={step => nameNext(named, step)} />
+        </div>
+      )
+    }
     return (
-      <button
+      <div
         key={key}
-        type="button"
-        onClick={() => choosePlace(key)}
-        aria-current={active}
-        className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 text-left border-l-[3px] transition-colors ${active ? 'bg-blue-600/15 border-blue-600' : 'border-transparent hover:bg-white/[0.04]'}`}
+        className={`${look} ${line} ${named && drag?.id === named.id ? 'opacity-40' : ''}`}
+        draggable={draggable}
+        onDragStart={e => { if (!named || !draggable) return; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', named.name); setDrag({ id: named.id, over: named.id, after: false }) }}
+        onDragEnter={named && (e => dragOver(e, named))}
+        onDragOver={named && (e => dragOver(e, named))}
+        onDrop={named && (e => drop(e, named))}
+        onDragEnd={() => setDrag(null)}
+        title={draggable ? 'Drag it up or down to change its place' : undefined}
       >
-        {picture}
-        <span className="flex-1 min-w-0">
-          <span className="block truncate text-[13px] font-semibold text-neutral-200" title={name}>{name}</span>
-          {under}
-        </span>
-      </button>
+        <button type="button" onClick={() => choosePlace(key)} onDoubleClick={named && (() => setNaming(named.id))} aria-current={active} className="flex-1 min-w-0 flex items-center gap-2.5 px-2.5 py-1.5 text-left">
+          {picture}
+          <span className="flex-1 min-w-0">
+            <span className="block truncate text-[13px] font-semibold text-neutral-200" title={name}>{name}</span>
+            {under}
+          </span>
+        </button>
+        {named && (
+          <button type="button" onClick={() => setNaming(named.id)} title={`Rename ${name}`} aria-label={`Rename ${name}`} className="shrink-0 p-2 mr-1 rounded-md text-neutral-500 hover:text-white lg:opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
+            <Pencil className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
     )
   }
   const boxButton = (b: StorageBox) => {
@@ -215,15 +371,13 @@ export default function StorageView({ character, className = '' }: { character?:
           <span className={`block h-[3px] rounded ${full ? 'bg-amber-400' : 'bg-blue-600'}`} style={{ width: `${Math.min(100, b.count / b.maxItems * 100)}%` }} />
         </span>
       </>
-    ))
+    ), overview.canRename ? b : undefined)
   }
-  const own = boxes.filter(b => !b.bound)
-  const bound = boxes.filter(b => b.bound)
 
   return (
     <div className={`${className} flex flex-col gap-3 lg:min-h-0`}>
-      <form onSubmit={submit} className="flex items-center gap-2 shrink-0">
-        <div className="relative flex-1 min-w-0">
+      <form onSubmit={submit} className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
+        <div className="relative flex-1 basis-full sm:basis-0 min-w-0">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400" />
           <input
             type="text"
@@ -238,6 +392,16 @@ export default function StorageView({ character, className = '' }: { character?:
         {searching && (
           <button type="button" onClick={endSearch} className="px-3 py-2.5 rounded-xl border border-neutral-800 text-neutral-300 hover:text-white text-[13px]">Clear</button>
         )}
+        {canMove && (
+          <button type="button" onClick={() => { setMovingOn(on => sorting || !on); setPicks([]); if (sorting) go({ view: null }) }} aria-pressed={movingOn && !sorting} className={`flex items-center gap-1.5 px-3 py-2.5 rounded-xl border text-[13px] font-bold ${movingOn && !sorting ? 'bg-blue-600/20 border-blue-600 text-white' : 'border-neutral-800 text-neutral-300 hover:text-white'}`}>
+            <ArrowRightLeft className="w-4 h-4" /> Move items
+          </button>
+        )}
+        {canMove && (
+          <button type="button" onClick={() => go({ view: sorting ? null : 'sort', q: null, item: null })} aria-pressed={sorting} className={`flex items-center gap-1.5 px-3 py-2.5 rounded-xl border text-[13px] font-bold ${sorting ? 'bg-blue-600/20 border-blue-600 text-white' : 'border-neutral-800 text-neutral-300 hover:text-white'}`}>
+            <ArrowUpDown className="w-4 h-4" /> Sort
+          </button>
+        )}
         <button type="button" onClick={readAgain} title="Read it again" aria-label="Read it again" className="p-2.5 rounded-xl border border-neutral-800 text-neutral-400 hover:text-white">
           <RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />
         </button>
@@ -251,7 +415,7 @@ export default function StorageView({ character, className = '' }: { character?:
           <div className="overflow-y-auto custom-scrollbar pb-2">
             {bound.length > 0 && <div className={heading}>Personal Strongboxes</div>}
             {bound.map(boxButton)}
-            {own.length > 0 && <div className={heading}>Strongboxes (whole account)</div>}
+            {own.length > 0 && <div className={heading}>Account Strongboxes</div>}
             {own.map(boxButton)}
             {characters.length > 0 && <div className={heading}>Characters</div>}
             {characters.map(c => placeButton(
@@ -262,26 +426,21 @@ export default function StorageView({ character, className = '' }: { character?:
           </div>
         </nav>
 
+        {sorting ? <StorageSort boxes={own.filter(b => b.id !== 0)} drafts={drafts} setDrafts={setDrafts} newOrder={newOrder} setNewOrder={setNewOrder} version={version} reading={busy} className={`${card} lg:min-h-0 lg:row-span-2 xl:row-span-1 xl:col-span-2`} onSorted={readAgain} /> : (<>
         <div className={`${card} min-h-[200px] lg:min-h-0 max-h-[70vh] lg:max-h-none`}>
-          <div className="flex items-center gap-3 px-3 py-2 border-b border-neutral-800 shrink-0">
+          <div className="flex items-center gap-4 min-h-[52px] px-4 py-2 bg-neutral-800/70 border-b-2 border-neutral-700 shrink-0">
             {searching ? (
-              <div className="flex-1 min-w-0">
-                <h2 className="text-sm font-bold text-white truncate">{!foundNow ? 'Searching' : foundNow.error ? 'Search' : `${foundTotal.toLocaleString()} found`}</h2>
-                <p className="text-[11px] text-neutral-400 truncate">for "{query}"{results.length < foundTotal && `, ${results.length} shown`}</p>
-              </div>
+              <>
+                <h2 className="flex-1 min-w-0 truncate text-[15px] font-bold text-white">Search: {query}</h2>
+                {foundNow && !foundNow.error && <span className="shrink-0 text-[13px] text-neutral-300">{foundTotal.toLocaleString()} found{results.length < foundTotal && `, ${results.length} shown`}</span>}
+              </>
             ) : (
               <>
-                {box && <img src={getIconUrl(box)} alt="" className="w-7 h-7 object-contain shrink-0" />}
-                <div className="flex-1 min-w-0">
-                  <h2 className="text-sm font-bold text-white truncate">{box?.name ?? owner?.name ?? 'Storage'}</h2>
-                  <p className="text-[11px] text-neutral-400 truncate">
-                    {[
-                      shown?.groups && `${total.toLocaleString()} item${total === 1 ? '' : 's'}`,
-                      box?.ownerName && `only for ${box.ownerName}`,
-                      box?.rule && `sort rule: ${box.rule}`,
-                    ].filter(Boolean).join(', ')}
-                  </p>
-                </div>
+                <h2 className="flex-1 min-w-0 truncate text-[15px] font-bold text-white">
+                  {box?.name ?? owner?.name ?? 'Storage'}
+                  {box?.ownerName && <span className="ml-2 text-[13px] font-normal text-neutral-400">{box.ownerName}</span>}
+                </h2>
+                {shown?.groups && <span className="shrink-0 text-[13px] text-neutral-300">{count(total)}</span>}
                 <input
                   type="text"
                   value={filter}
@@ -301,7 +460,8 @@ export default function StorageView({ character, className = '' }: { character?:
                 {foundNow?.result?.storedFailed && <p className="px-3 py-2 text-[13px] text-amber-400">The strongboxes could not be searched. These are only the characters' items.</p>}
                 {foundNow?.result && foundTotal === 0 && !foundNow.result.storedFailed && <p className="p-10 text-center text-[13px] text-neutral-400">No item with that name.</p>}
                 {results.map(r => (
-                  <StorageItemRow key={`${r.at}-${r.item.guid}`} item={r.item} note={r.where} selected={r.item === picked} onClick={() => chooseItem(r.item.guid, r.at)} />
+                  <StorageItemRow key={`${r.at}-${r.item.guid}`} item={r.item} note={r.where} selected={r.item === picked} onClick={() => chooseItem(r.item.guid, r.at)}
+                    ticks={pickable.length > 0} ticked={ticked.has(r.item.guid)} onTick={canPick(r.at, r.fixed) ? () => tick(r.item, r.at) : undefined} />
                 ))}
               </>
             ) : (
@@ -317,12 +477,26 @@ export default function StorageView({ character, className = '' }: { character?:
                 {place && listed.map((g, n) => (
                   <div key={n}>
                     {g.title && <div className={heading}>{g.title} ({g.items.length})</div>}
-                    {g.items.map(i => <StorageItemRow key={i.guid} item={i} selected={i === picked} onClick={() => chooseItem(i.guid, place)} />)}
+                    {g.items.map(i => (
+                      <StorageItemRow key={i.guid} item={i} selected={i === picked} onClick={() => chooseItem(i.guid, place)}
+                        ticks={pickable.length > 0} ticked={ticked.has(i.guid)} onTick={canPick(place, g.fixed) ? () => tick(i, place) : undefined} />
+                    ))}
                   </div>
                 ))}
               </>
             )}
           </div>
+          {canMove && movingOn && (
+            <div className="flex items-center gap-2 px-4 py-2 border-t-2 border-neutral-700 bg-neutral-800/70 shrink-0">
+              <span className="flex-1 min-w-0 truncate text-[13px] font-semibold text-white">
+                {moving ? 'Moving...' : picks.length > 0 ? `${count(picks.length)} picked` : owner && !owner.isOnline && !searching ? 'Log this character in to move its items' : 'Pick the items to move'}
+              </span>
+              {!moving && pickable.length > 0 && (
+                <button type="button" onClick={tickAll} className="px-3 py-1.5 rounded-lg border border-neutral-700 text-[13px] text-neutral-300 hover:text-white">{allTicked ? 'Pick none' : `Pick all ${pickable.length}`}</button>
+              )}
+              <button type="button" onClick={() => setChoosing(true)} disabled={moving || picks.length === 0} className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:bg-neutral-800 disabled:text-neutral-500 text-[13px] font-bold text-white">Move to...</button>
+            </div>
+          )}
         </div>
 
         <div ref={details} className={`${card} min-h-[70vh] lg:min-h-0`}>
@@ -330,7 +504,10 @@ export default function StorageView({ character, className = '' }: { character?:
             <StorageItemDetails item={picked} url={pickedUrl} empty={gone ? 'That item is not in here any more.' : 'Click an item to see its details.'} />
           </div>
         </div>
+        </>)}
       </div>
+      {canMove && <StorageMoveDialog open={choosing && picks.length > 0} items={picks} overview={overview} onPick={to => move(picks, to)} onClose={() => setChoosing(false)} />}
+      {news && <StorageResult news={news} onUndo={() => news.result && undo(news.result)} onClose={() => setNews(null)} />}
     </div>
   )
 }

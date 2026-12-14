@@ -211,15 +211,10 @@ namespace ACE.Server.Managers
             pageId ??= BoxId(kind, accountId, player.Guid.Full, number);   // made since the lookup: a second request must not make a second one
             if (pageId.HasValue)
             {
-                lock (Sync)
-                    Instances.TryGetValue(pageId.Value, out page);
-
-                if (page == null && biota != null)
-                    page = WorldObjectFactory.CreateWorldObject(biota) as VaultPage;
-
+                page = LoadedPage(pageId.Value, biota);
                 if (page == null)
                 {
-                    log.Error($"[VAULT] page 0x{pageId.Value:X8} ({kind} {number}) of {player.Name} could not be loaded");
+                    log.Error($"[VAULT] ({kind} {number} of {player.Name})");
                     Say(player, "That strongbox could not be opened. Please tell a GM.");
                     return null;
                 }
@@ -227,31 +222,19 @@ namespace ACE.Server.Managers
             else
             {
                 // a NEW strongbox: only the free first one, or one a Storage Pack pays for (owner 11-14, VaultManager.Limits)
-                if (!NewPageAllowed(player, kind, accountId, number, granted, out var refused))
+                if (!NewPageAllowed(player.Guid.Full, kind, accountId, number, granted, out var refused))
                 {
                     Say(player, refused);
                     return null;
                 }
-                var weenie = DatabaseManager.World.GetCachedWeenie(VaultPageWcid);
-                if (weenie != null)
-                    page = WorldObjectFactory.CreateWorldObject(weenie, newGuid != 0 ? new ObjectGuid(newGuid) : GuidManager.NewDynamicGuid()) as VaultPage;
+                page = MakePage(player.Guid.Full, kind, accountId, number, newGuid);
                 if (page == null)
                 {
-                    log.Error($"[VAULT] weenie {VaultPageWcid} is missing or not a Storage weenie - the vault cannot make pages");
                     Say(player, "Storage is not set up on this server yet.");
                     return null;
                 }
-                if (kind == PageKind.Account)
-                    page.VaultAccount = accountId;
-                else
-                    page.VaultCharacter = player.Guid.Full;
-                page.VaultPageNumber = number;
-                lock (Sync)
-                    AddBoxLocked(new BoxEntry(page.Biota.Id, kind, kind == PageKind.Account ? accountId : player.Guid.Full, number, accountId));
-                SaveItem(page);   // until it is written, and before anything in it is (WithOtherHalves)
                 if (newGuid == 0)   // the slot lists it under the guid it had made up for it
                     WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () => RefreshSlot(player)));
-                log.Info($"[VAULT] new {(kind == PageKind.Account ? $"account {accountId}" : $"attuned ({player.Name})")} page {number} = 0x{page.Biota.Id:X8}");
             }
 
             if (!page.BelongsTo(player))
@@ -261,6 +244,40 @@ namespace ACE.Server.Managers
                 return null;
             }
 
+            return page;
+        }
+
+        /// <summary>The copy of a strongbox in memory, else one made from its row. Null = neither. World queue.</summary>
+        private static VaultPage LoadedPage(uint pageId, Biota biota)
+        {
+            VaultPage page;
+            lock (Sync)
+                Instances.TryGetValue(pageId, out page);
+            if (page == null && biota != null)
+                page = WorldObjectFactory.CreateWorldObject(biota) as VaultPage;
+            if (page == null)
+                log.Error($"[VAULT] page 0x{pageId:X8} could not be loaded");
+            return page;
+        }
+
+        /// <summary>A new strongbox that NewPageAllowed allowed (world queue). Null = the storage is not set up.</summary>
+        private static VaultPage MakePage(uint characterId, PageKind kind, uint accountId, int number, uint newGuid = 0)
+        {
+            var weenie = DatabaseManager.World.GetCachedWeenie(VaultPageWcid);
+            if (weenie == null || WorldObjectFactory.CreateWorldObject(weenie, newGuid != 0 ? new ObjectGuid(newGuid) : GuidManager.NewDynamicGuid()) is not VaultPage page)
+            {
+                log.Error($"[VAULT] weenie {VaultPageWcid} is missing or not a Storage weenie - the vault cannot make pages");
+                return null;
+            }
+            if (kind == PageKind.Account)
+                page.VaultAccount = accountId;
+            else
+                page.VaultCharacter = characterId;
+            page.VaultPageNumber = number;
+            lock (Sync)
+                AddBoxLocked(new BoxEntry(page.Biota.Id, kind, kind == PageKind.Account ? accountId : characterId, number, accountId));
+            SaveItem(page);   // until it is written, and before anything in it is (WithOtherHalves)
+            log.Info($"[VAULT] new {(kind == PageKind.Account ? $"account {accountId}" : $"attuned (0x{characterId:X8})")} page {number} = 0x{page.Biota.Id:X8}");
             return page;
         }
 
@@ -290,14 +307,9 @@ namespace ACE.Server.Managers
                 return;
             }
             label = (label ?? "").Trim();
-            if (label.Length > MaxLabel || label.Any(c => c < ' ' || c >= '~' || c == '|' || c == '"' || c == ';' || c == '='))
+            if (WhyNotLabel(label) is string bad)
             {
-                Say(player, $"A strongbox name is up to {MaxLabel} plain letters, digits and spaces.");
-                return;
-            }
-            if (TryBoxNumber(label, out _, out _))
-            {
-                Say(player, "A strongbox name cannot look like another strongbox's number (3, p1, Strongbox 3) - commands would take it as that one.");
+                Say(player, bad);
                 return;
             }
             var accountId = player.Account.AccountId;
@@ -313,14 +325,7 @@ namespace ACE.Server.Managers
                 var page = ResolvePage(player, kind, accountId, number, pageId, biota);
                 if (page == null)
                     return;
-                if (label.Length == 0)
-                    page.RemoveProperty(PropertyString.VaultPageLabel);
-                else
-                    page.SetProperty(PropertyString.VaultPageLabel, label);
-                // the player's own name now: /storage sort leaves it (and its items) alone - a sort-given name kept the flag before,
-                // so the next sort took the player's name away (11-14)
-                page.RemoveProperty(PropertyBool.VaultPageAutoLabel);
-                SaveChangedItems(page, 20);
+                SetLabel(page, label);
                 lock (Sync)
                     KeepLoadedLocked(page);   // a page loaded only to name it leaves memory like a closed one
                 ListChanged(player);   // the storage slot and the plugin show the new name
@@ -331,6 +336,27 @@ namespace ACE.Server.Managers
         }
 
         public const int MaxLabel = 24;
+
+        /// <summary>Why this (trimmed) text cannot be a strongbox's name; null = it can. Empty = no name.</summary>
+        internal static string WhyNotLabel(string label)
+        {
+            if (label.Length > MaxLabel || label.Any(c => c < ' ' || c >= '~' || c == '|' || c == '"' || c == ';' || c == '='))
+                return $"A strongbox name is up to {MaxLabel} plain letters, digits and spaces.";
+            return TryBoxNumber(label, out _, out _)
+                ? "A strongbox name cannot look like another strongbox's number (3, p1, Strongbox 3) - commands would take it as that one." : null;
+        }
+
+        private static void SetLabel(VaultPage page, string label)
+        {
+            if (label.Length == 0)
+                page.RemoveProperty(PropertyString.VaultPageLabel);
+            else
+                page.SetProperty(PropertyString.VaultPageLabel, label);
+            // the player's own name now: /storage sort leaves it (and its items) alone - a sort-given name kept the flag before,
+            // so the next sort took the player's name away (11-14)
+            page.RemoveProperty(PropertyBool.VaultPageAutoLabel);
+            SaveChangedItems(page, 20);
+        }
 
         /// <summary>The page's items finished loading (VaultPage.OnInitialInventoryLoadCompleted).</summary>
         public static void OnPageLoaded(VaultPage page)
@@ -524,10 +550,12 @@ namespace ACE.Server.Managers
                 return;
             var viewer = PlayerManager.GetOnlinePlayer(page.Viewer);
             WireChanged(viewer, page);   // the storage plugin re-reads this box
-            var who = viewer?.Name ?? $"0x{page.Viewer:X8}";
-            log.Info($"[VAULT] {who} {(deposit ? "stored" : "took")} {item.Name} 0x{item.Guid.Full:X8} x{item.StackSize ?? 1} " +
-                $"{(deposit ? "on" : "from")} {(page.IsAttunedPage ? "attuned" : $"account {page.VaultAccount}")} page {page.VaultPageNumber} (0x{page.Biota.Id:X8})");
+            LogMove(viewer?.Name ?? $"0x{page.Viewer:X8}", page, item, deposit);
         }
+
+        private static void LogMove(string who, VaultPage page, WorldObject item, bool deposit, string from = "") =>
+            log.Info($"[VAULT] {who} {(deposit ? "stored" : "took")} {item.Name} 0x{item.Guid.Full:X8} x{item.StackSize ?? 1} " +
+                $"{(deposit ? "on" : "from")} {(page.IsAttunedPage ? "attuned" : $"account {page.VaultAccount}")} page {page.VaultPageNumber} (0x{page.Biota.Id:X8}){from}");
 
         // ---- the database side: pages and their items without loading them ---------------------------------------------------
 

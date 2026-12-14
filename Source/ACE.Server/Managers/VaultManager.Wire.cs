@@ -848,54 +848,20 @@ namespace ACE.Server.Managers
                     WireRefuse(player, "Your strongboxes are being sorted - move it when they are done.");
                     return;
                 }
-                var key = new ObjectGuid(guid);
                 if (IsOpenPage(from) || IsOpenPage(to))
                 {
                     // opened in the moment between the lookup and now: its chest window would not see a move made here
                     WireRefuse(player, "Close the open strongbox first, then move it again.");
                     return;
                 }
-                if (!from.Inventory.TryGetValue(key, out var item))
+                if (MoveBetween(guid, from, to, player.Guid.Full, $"{player.Name} (plugin)", out var item) is string why)
                 {
-                    WireRefuse(player, $"That item is no longer in {PageName(from)}.");
+                    WireRefuse(player, why);
                     return;
-                }
-                if (to.Inventory.Count >= VaultPage.PageItems)
-                {
-                    WireRefuse(player, $"{PageName(to)} is full.");
-                    return;
-                }
-                if (item.IsAttunedOrContainsAttuned && !(to.IsAttunedPage && to.VaultCharacter == player.Guid.Full))
-                {
-                    WireRefuse(player, $"{item.Name} is attuned - it can only go in your own Personal Strongbox.");
-                    return;
-                }
-                from.BulkMove = to.BulkMove = true;
-                try
-                {
-                    if (!from.TryRemoveFromInventory(key, out item))
-                    {
-                        WireRefuse(player, $"{PageName(from)} would not let go of that item - nothing was moved.");
-                        return;
-                    }
-                    if (!to.TryAddToInventory(item, to.Inventory.Count))
-                    {
-                        // never lost: straight back where it was
-                        if (!from.TryAddToInventory(item, from.Inventory.Count))
-                            log.Error($"[VAULT] wire move for {player.Name}: {item.Name} 0x{guid:X8} could not go back into 0x{from.Biota.Id:X8} - its saved row still names it");
-                        WireRefuse(player, $"{PageName(to)} would not take {item.Name} - nothing was moved.");
-                        return;
-                    }
-                }
-                finally
-                {
-                    from.BulkMove = to.BulkMove = false;
                 }
                 SaveItem(item);   // whatever else in them cannot be written
                 SaveChangedItems(to, 20);
                 SaveChangedItems(from, 20);
-                log.Info($"[VAULT] {player.Name} moved {item.Name} 0x{guid:X8} x{item.StackSize ?? 1} from {(from.IsAttunedPage ? "attuned" : "account")} page {from.VaultPageNumber} " +
-                    $"(0x{from.Biota.Id:X8}) to {(to.IsAttunedPage ? "attuned" : "account")} page {to.VaultPageNumber} (0x{to.Biota.Id:X8}) (plugin)");
                 Say(player, $"{item.Name} moved to {PageName(to)}.");
                 WireChanged(player, from);
                 WireChanged(player, to);
@@ -910,6 +876,39 @@ namespace ACE.Server.Managers
                 if (!waiting)
                     done();
             }
+        }
+
+        /// <summary>One item from one strongbox in memory into another, both closed. Null = done (the caller writes the item and both strongboxes),
+        /// else why not (nothing moved). An attuned one goes only into a Personal Strongbox of <paramref name="characterId"/>.</summary>
+        private static string MoveBetween(uint guid, VaultPage from, VaultPage to, uint characterId, string who, out WorldObject item)
+        {
+            var key = new ObjectGuid(guid);
+            if (!from.Inventory.TryGetValue(key, out item))
+                return $"That item is no longer in {PageName(from)}.";
+            if (to.Inventory.Count >= VaultPage.PageItems)
+                return $"{PageName(to)} is full.";
+            if (item.IsAttunedOrContainsAttuned && !(to.IsAttunedPage && to.VaultCharacter == characterId))
+                return $"{item.Name} is attuned - it can only go in its own character's Personal Strongbox.";
+            from.BulkMove = to.BulkMove = true;
+            try
+            {
+                if (!from.TryRemoveFromInventory(key, out item))
+                    return $"{PageName(from)} would not let go of that item - nothing was moved.";
+                if (!to.TryAddToInventory(item, to.Inventory.Count))
+                {
+                    // never lost: straight back where it was
+                    if (!from.TryAddToInventory(item, from.Inventory.Count))
+                        log.Error($"[VAULT] move by {who}: {item.Name} 0x{guid:X8} could not go back into 0x{from.Biota.Id:X8} - its saved row still names it");
+                    return $"{PageName(to)} would not take {item.Name}.";
+                }
+            }
+            finally
+            {
+                from.BulkMove = to.BulkMove = false;
+            }
+            log.Info($"[VAULT] {who} moved {item.Name} 0x{guid:X8} x{item.StackSize ?? 1} from {(from.IsAttunedPage ? "attuned" : "account")} page {from.VaultPageNumber} " +
+                $"(0x{from.Biota.Id:X8}) to {(to.IsAttunedPage ? "attuned" : "account")} page {to.VaultPageNumber} (0x{to.Biota.Id:X8})");
+            return null;
         }
     }
 }

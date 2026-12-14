@@ -83,7 +83,14 @@ namespace ACE.Server.Managers
         /// last one is under way, and its row would go on naming the old place), and tried again until it is.</summary>
         public static void SaveItem(WorldObject item) => SaveStacks(item, null);
 
-        private static void SaveStacks(long id, WorldObject[] stacks, uint removed, int tries)
+        /// <summary>Many items that were moved in one go, as SaveItem: a save of its own for each of 250 held up the save queue everybody shares.</summary>
+        private static void SaveItems(IEnumerable<WorldObject> items)
+        {
+            foreach (var chunk in items.Chunk(32))
+                SaveStacks(Interlocked.Increment(ref saveStacksSequence), chunk, 0, 0, true);
+        }
+
+        private static void SaveStacks(long id, WorldObject[] stacks, uint removed, int tries, bool apart = false)
         {
             var items = stacks.Where(i => i != null && !i.IsDestroyed && !i.SuppressShardPersistence).ToArray();
             lock (Sync)
@@ -121,7 +128,19 @@ namespace ACE.Server.Managers
                         + $"{(removed != 0 ? $", used up 0x{removed:X8}" : "")} - tried again");
                     var chain = new ActionChain();
                     chain.AddDelaySeconds(Math.Min(60, 5 * (tries + 1)));
-                    chain.AddAction(WorldManager.ActionQueue, ActionType.Vault_Page, () => SaveStacks(id, items, removed, tries + 1));
+                    chain.AddAction(WorldManager.ActionQueue, ActionType.Vault_Page, () =>
+                    {
+                        if (!apart)
+                        {
+                            SaveStacks(id, items, removed, tries + 1);
+                            return;
+                        }
+                        // moved items (SaveItems), each whole by itself: one that can never be written does not hold up the others
+                        foreach (var item in items)
+                            SaveStacks(Interlocked.Increment(ref saveStacksSequence), new[] { item }, 0, tries + 1);
+                        lock (Sync)
+                            SetWrittenLocked(id);   // after the new entries: no id is free in between
+                    });
                     chain.EnqueueChain();
                 }));
             }, $"Vault stacks : {Interlocked.Increment(ref saveTogetherSequence)}");

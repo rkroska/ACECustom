@@ -271,50 +271,51 @@ namespace ACE.Server.Managers
 
         private static void DirectTake(Player player, uint guid, VaultPage page)
         {
+            if (TakeOut(player, guid, page, out var item) is string why)
+                WireRefuse(player, why);
+            else if (!WireSubscribed(player))   // /storage get without a plugin: nothing else on screen says it worked
+                Say(player, $"{item.Name} is back in your packs.");
+        }
+
+        /// <summary>A stored item into the player's packs. Null = done, else why not (nothing moved). <paramref name="batch"/>: one of many, the
+        /// caller writes them all (SaveItems, SaveChangedItems); it is in there as soon as it has moved.</summary>
+        private static string TakeOut(Player player, uint guid, VaultPage page, out WorldObject item, List<WorldObject> batch = null)
+        {
             var key = new ObjectGuid(guid);
-            if (!page.Inventory.TryGetValue(key, out var item))
-            {
-                WireRefuse(player, $"That item is no longer in {PageName(page)}.");
-                return;
-            }
+            if (!page.Inventory.TryGetValue(key, out item))
+                return $"That item is no longer in {PageName(page)}.";
+            // only the website can ask for this one: in the game nobody opens another character's Personal Strongbox
+            if (item.IsAttunedOrContainsAttuned && page.VaultCharacter is uint owner && owner != player.Guid.Full)
+                return $"{item.Name} is attuned - only the character of this Personal Strongbox can take it.";
             if (PackWithRoom(player) == 0)
-            {
-                WireRefuse(player, "Your packs are full - make room first.");
-                return;
-            }
+                return "Your packs are full - make room first.";
             if (!player.HasEnoughBurdenToAddToInventory(item))
-            {
-                WireRefuse(player, $"You cannot carry {item.Name} - too much burden.");
-                return;
-            }
+                return $"You cannot carry {item.Name} - too much burden.";
             // the pickup checks of the drag path (Player_Inventory: CheckUniques, QuestRestriction)
             if (item.IsUniqueOrContainsUnique && !player.CheckUniques(item))
-            {
-                WireRefuse(player, $"You cannot carry another {item.Name}.");
-                return;
-            }
+                return $"You cannot carry another {item.Name}.";
             if (item.QuestRestriction != null && !player.QuestManager.HasQuest(item.QuestRestriction))
-            {
-                WireRefuse(player, $"{item.Name} needs a quest this character has not done.");
-                return;
-            }
+                return $"{item.Name} needs a quest this character has not done.";
             var units = (long)(item.StackSize ?? 1);
             if (!page.TryRemoveFromInventory(key, out item))
-            {
-                WireRefuse(player, $"{PageName(page)} would not let go of that item - nothing was moved.");
-                return;
-            }
+                return $"{PageName(page)} would not let go of that item - nothing was moved.";
             if (!GiveToPacks(player, item))
             {
                 if (!page.TryAddToInventory(item, page.Inventory.Count))
                     log.Error($"[VAULT] direct take for {player.Name}: {item.Name} 0x{guid:X8} could not go back into 0x{page.Biota.Id:X8} - its saved row still names it");
-                WireRefuse(player, $"{item.Name} would not fit in your packs - nothing was moved.");
-                return;
+                return $"{item.Name} would not fit in your packs.";
             }
 
             // saved first: a log or an emote that throws must not leave the move unwritten (review 12-11)
-            SaveItem(item);
-            SaveChangedItems(page, 20);
+            if (batch != null)
+            {
+                batch.Add(item);
+            }
+            else
+            {
+                SaveItem(item);
+                SaveChangedItems(page, 20);
+            }
             PyrealLedger.OnItemMoved(player, item, units, page, player);
             ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(player, item);
             try { TransferLogger.LogChestWithdrawal(player, item, page); }
@@ -322,67 +323,59 @@ namespace ACE.Server.Managers
 
             item.EmoteManager.OnPickup(player);
             item.NotifyOfEvent(RegenerationType.PickUp);
-            if (!WireSubscribed(player))   // /storage get without a plugin: nothing else on screen says it worked
-                Say(player, $"{item.Name} is back in your packs.");
+            return null;
         }
 
         private static void DirectPut(Player player, uint guid, VaultPage page)
         {
-            var item = player.FindObject(guid, Player.SearchLocations.MyInventory, out _, out _, out var wielded);
+            if (PutIn(player, guid, page, out _) is string why)
+                WireRefuse(player, why);
+        }
+
+        /// <summary>An item the player carries into a strongbox, else as TakeOut.</summary>
+        private static string PutIn(Player player, uint guid, VaultPage page, out WorldObject item, List<WorldObject> batch = null)
+        {
+            item = player.FindObject(guid, Player.SearchLocations.MyInventory, out _, out _, out var wielded);
             if (item == null || wielded)
-            {
-                WireRefuse(player, "You are not carrying that item (worn items have to come off first).");
-                return;
-            }
+                return "You are not carrying that item (worn items have to come off first).";
             if (item is Container || item.UseBackpackSlot)
-            {
-                WireRefuse(player, WhyNotPack(item) + ".");
-                return;
-            }
+                return WhyNotPack(item) + ".";
             if (item.Stuck || !item.Guid.IsDynamic())
-            {
-                WireRefuse(player, $"{item.Name} cannot be stored.");
-                return;
-            }
+                return $"{item.Name} cannot be stored.";
             if (WhyNotStored(item) is string excluded)
-            {
-                WireRefuse(player, $"{excluded}.");
-                return;
-            }
+                return $"{excluded}.";
             if (item.IsAttunedOrContainsAttuned && !(page.IsAttunedPage && page.VaultCharacter == player.Guid.Full))
-            {
-                WireRefuse(player, $"{item.Name} is attuned - it can only go in your own Personal Strongbox.");
-                return;
-            }
+                return $"{item.Name} is attuned - it can only go in its own character's Personal Strongbox.";
             if (page.Inventory.Count >= VaultPage.PageItems)
-            {
-                WireRefuse(player, $"{PageName(page)} is full.");
-                return;
-            }
+                return $"{PageName(page)} is full.";
             var units = (long)(item.StackSize ?? 1);
             // GiveItem: the client drops the item from its packs; encumbrance and coin value are updated there. deferSave: the row is
             // written once, naming the strongbox (or the packs again) - never a row naming nothing
             if (!player.TryRemoveFromInventoryWithNetworking(item.Guid, out item, Player.RemoveFromInventoryAction.GiveItem, deferSave: true))
-            {
-                WireRefuse(player, $"{item?.Name ?? "That item"} could not be taken out of your packs - nothing was moved.");
-                return;
-            }
+                return $"{item?.Name ?? "That item"} could not be taken out of your packs - nothing was moved.";
             if (!page.TryAddToInventory(item, page.Inventory.Count))
             {
                 // never lost: straight back into the packs (its row still names them)
                 if (!GiveToPacks(player, item))
                     log.Error($"[VAULT] direct put for {player.Name}: {item.Name} 0x{guid:X8} could not go back into the packs - its saved row still names them, check it");
-                WireRefuse(player, $"{PageName(page)} would not take {item.Name} - nothing was moved.");
-                return;
+                return $"{PageName(page)} would not take {item.Name}.";
             }
             // written whatever the item's save flag says: a flag the player's batch save left on it, now that it has left the packs, would
             // stop every later save, and its row would go on naming the packs (review 12-11). Then the box and whatever is still unwritten.
-            SaveItem(item);
-            SaveChangedItems(page, 20);
+            if (batch != null)
+            {
+                batch.Add(item);
+            }
+            else
+            {
+                SaveItem(item);
+                SaveChangedItems(page, 20);
+            }
             PyrealLedger.OnItemMoved(player, item, units, player, page);
             ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(player, item);
             try { TransferLogger.LogChestDeposit(player, item, page); }
             catch (Exception e) { log.Error($"[VAULT] transfer log (direct put) for {player.Name} failed: {e.Message}"); }
+            return null;
         }
     }
 }

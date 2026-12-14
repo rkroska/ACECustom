@@ -83,44 +83,55 @@ namespace ACE.Server.Managers
                 }
                 LookupEnds(characterId);
                 var places = order.Select((n, i) => (Page: pages.FirstOrDefault(p => p.Attuned == bound && p.Number == n), Place: i + 1))
-                    .Where(x => x.Page != null).ToList();
-
-                WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
+                    .Where(x => x.Page != null).Select(x => (x.Page.Id, x.Place)).ToList();
+                SavePlaces(places, player.Name, written =>
                 {
-                    var rows = new List<(uint Id, int Place)>();
-                    foreach (var (page, place) in places)
+                    if (Gone(player))
+                        return;
+                    if (written)
                     {
-                        VaultPage loaded;
-                        lock (Sync)
-                            Instances.TryGetValue(page.Id, out loaded);
-                        if (loaded != null && !loaded.IsDestroyed)
-                        {
-                            loaded.SetProperty(PropertyInt.VaultPageOrder, place);
-                            SaveChangedItems(loaded, 20);
-                        }
-                        else
-                            rows.Add((page.Id, place));
+                        after?.Invoke();
+                        return;
                     }
-                    Task.Run(() =>
+                    // never "New order saved" for an order that was not (review 12-11)
+                    Say(player, "The new order could not be saved - try it again.");
+                    WireChangedAll(player);
+                });
+            });
+        }
+
+        /// <summary>Strongboxes to their places in the list: in memory, else to their rows. Then <paramref name="after"/> on the world queue: are they
+        /// written? Any thread.</summary>
+        private static void SavePlaces(List<(uint Id, int Place)> places, string who, Action<bool> after)
+        {
+            WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
+            {
+                var rows = new List<(uint Id, int Place)>();
+                foreach (var (id, place) in places)
+                {
+                    VaultPage loaded;
+                    lock (Sync)
+                        Instances.TryGetValue(id, out loaded);
+                    if (loaded != null && !loaded.IsDestroyed)
                     {
-                        var written = true;
-                        try { WriteOrders(rows); }
-                        catch (Exception e)
-                        {
-                            written = false;
-                            log.Error($"[VAULT] strongbox order save for {player.Name} failed: {e}");
-                        }
-                        WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
-                        {
-                            if (!written)
-                            {
-                                // never "New order saved" for an order that was not (review 12-11)
-                                if (Gone(player))
-                                    return;
-                                Say(player, "The new order could not be saved - try it again.");
-                                WireChangedAll(player);
-                                return;
-                            }
+                        loaded.SetProperty(PropertyInt.VaultPageOrder, place);
+                        SaveChangedItems(loaded, 20);
+                    }
+                    else
+                        rows.Add((id, place));
+                }
+                Task.Run(() =>
+                {
+                    var written = true;
+                    try { WriteOrders(rows); }
+                    catch (Exception e)
+                    {
+                        written = false;
+                        log.Error($"[VAULT] strongbox order save for {who} failed: {e}");
+                    }
+                    WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
+                    {
+                        if (written)
                             foreach (var (id, place) in rows)   // loaded while the rows were written: give the copy in memory its place too
                             {
                                 VaultPage late;
@@ -128,12 +139,10 @@ namespace ACE.Server.Managers
                                     Instances.TryGetValue(id, out late);
                                 late?.SetProperty(PropertyInt.VaultPageOrder, place);
                             }
-                            if (!Gone(player))
-                                after?.Invoke();
-                        }));
-                    });
-                }));
-            });
+                        after(written);
+                    }));
+                });
+            }));
         }
 
         private static void WriteOrders(List<(uint Id, int Place)> rows)

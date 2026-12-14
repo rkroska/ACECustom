@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading.Tasks;
 
@@ -12,13 +13,22 @@ using ACE.Server.Managers;
 namespace ACE.Server.Web.Controllers
 {
     /// <summary>
-    /// The Storage page: the strongboxes of an account, what is in them, and an item's details. Looking only. Everybody sees their own account; staff
-    /// with the Player List page see the account of any character (?character=guid).
+    /// The Storage page: the strongboxes of an account, what is in them, and an item's details. Everybody sees their own account; staff with the Player
+    /// List page see the account of any character (?character=guid). Names, places, moves and the sort: only ever the own account.
     /// </summary>
     public class StorageController : BaseController
     {
         public sealed record CharacterDto(uint Guid, string Name, bool IsOnline);
-        public sealed record OverviewDto(bool Enabled, List<VaultManager.SiteBox> Boxes, List<CharacterDto> Characters);
+        /// <param name="CanRename">it is the own account</param>
+        /// <param name="CanMove">... and moving and sorting on the website are switched on</param>
+        public sealed record OverviewDto(bool Enabled, List<VaultManager.SiteBox> Boxes, List<CharacterDto> Characters, bool CanRename, bool CanMove);
+        public sealed record RenameRequest(string Name);
+        /// <param name="Boxes">the ids of all strongboxes of one kind, first to last</param>
+        public sealed record OrderRequest(List<uint> Boxes);
+        /// <param name="From">as the page names a place: "b" + a strongbox's id, "c" + a character's guid (its packs)</param>
+        public sealed record MoveRequest(string From, string To, List<uint> Items);
+        /// <param name="Rules">strongbox number -> what it takes from now on, empty = no rule any more</param>
+        public sealed record SortRequest(string Order, Dictionary<int, string> Rules);
 
         private const int RequestsPerMinute = 240;   // every click is one; only a script asks for more
         private static readonly ConcurrentDictionary<uint, (DateTime Start, int Count)> requests = new();
@@ -43,7 +53,8 @@ namespace ACE.Server.Web.Controllers
                 var characters = CharactersOf(account);
                 var enabled = ServerConfig.vault_enabled.Value;
                 return new OverviewDto(enabled, enabled ? await VaultManager.SiteBoxes(account, characters) : new(),
-                    characters.Select(c => new CharacterDto(c.Guid, c.Name, PlayerManager.GetOnlinePlayer(c.Guid) != null)).ToList());
+                    characters.Select(c => new CharacterDto(c.Guid, c.Name, PlayerManager.GetOnlinePlayer(c.Guid) != null)).ToList(),
+                    MayChangeStorageOf(account), MayChangeStorageOf(account) && ServerConfig.vault_site_move.Value);
             });
 
         /// <summary>What is in one strongbox.</summary>
@@ -59,7 +70,76 @@ namespace ACE.Server.Web.Controllers
         public Task<IActionResult> GetCarriedItem(uint id, uint guid) =>
             Answer(() => PlayerManager.FindByGuid(id)?.Account?.AccountId, $"item 0x{guid:X8} of character 0x{id:X8}", _ => VaultManager.SiteCarriedItem(id, guid));
 
+        private const int MostBytes = 32 * 1024;
+
+        // ---- changes: the own account only ------------------------------------------------------------------------------------
+
+        /// <summary>A strongbox's new name (0 = the free first strongbox); empty = none.</summary>
+        [HttpPost("box/{id}/name"), RequestSizeLimit(MostBytes)]
+        public Task<IActionResult> Rename(uint id, [FromBody] RenameRequest request) =>
+            Change($"the name of strongbox 0x{id:X8}", account => id == 0 || AccountOfBox(id) == account, async account => new { id = await VaultManager.SiteRename(account, id, request?.Name) });
+
+        /// <summary>The place of the strongboxes in the list, as the plugin's drag.</summary>
+        [HttpPost("order"), RequestSizeLimit(MostBytes)]
+        public Task<IActionResult> Order([FromBody] OrderRequest request) => request?.Boxes is not { Count: > 0 } boxes
+            ? Task.FromResult<IActionResult>(BadRequest(new { message = "There is nothing to put in order." }))
+            : Change("the order of the strongboxes", account => boxes.All(id => AccountOfBox(id) == account), async account =>
+            {
+                await VaultManager.SiteOrder(account, boxes);
+                return new { done = true };
+            });
+
+        /// <summary>Items between two strongboxes, or a strongbox and the packs of a character that is in the game.</summary>
+        [HttpPost("move"), RequestSizeLimit(MostBytes)]
+        public Task<IActionResult> Move([FromBody] MoveRequest request)
+        {
+            if (PlaceOf(request?.From) is not { } from || PlaceOf(request.To) is not { } to || request.Items == null || request.Items.Count is 0 or > VaultManager.SiteMostAtOnce)
+                return Task.FromResult<IActionResult>(BadRequest(new { message = $"Pick 1 to {VaultManager.SiteMostAtOnce} items and a place for them." }));
+            bool Own(uint account, VaultManager.SitePlace place) =>
+                place.IsBox ? place.Id == 0 || AccountOfBox(place.Id) == account : PlayerManager.FindByGuid(place.Id)?.Account?.AccountId == account;
+            return Change($"a move from {request.From} to {request.To}", account => Own(account, from) && Own(account, to), account => VaultManager.SiteMove(account, from, to, request.Items));
+        }
+
+        private static VaultManager.SitePlace? PlaceOf(string text) =>
+            text?.Length > 1 && text[0] is 'b' or 'c' && uint.TryParse(text.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? new VaultManager.SitePlace(text[0] == 'b', id) : null;
+
+        /// <summary>How the account's sort goes, its order, and the words there are for rules.</summary>
+        [HttpGet("sort")]
+        public Task<IActionResult> GetSort() => Change("the state of the sort", _ => true, account => Task.FromResult(VaultManager.SiteSortState(account)));
+
+        [HttpPost("sort"), RequestSizeLimit(MostBytes)]
+        public Task<IActionResult> Sort([FromBody] SortRequest request) =>
+            Change("a sort", _ => true, account => Task.FromResult(VaultManager.SiteAskSort(account, request?.Order, request?.Rules)));
+
         private static uint? AccountOfBox(uint id) => ServerConfig.vault_enabled.Value ? VaultManager.SiteAccountOf(id) : null;
+
+        private bool MayChangeStorageOf(uint account) => CurrentAccountId == account && HasPortalAccess(PortalPages.Storage);
+
+        /// <summary>Only the own account, whatever rights the user has. What the game refuses comes back as a 409 with its reason.</summary>
+        private async Task<IActionResult> Change<T>(string what, Func<uint, bool> own, Func<uint, Task<T>> change) where T : class
+        {
+            if (CurrentAccountId is not uint account)
+                return Unauthorized();
+            if (!Admit(account))
+                return StatusCode(429, new { message = "That is a lot of requests in a minute. Wait a moment and try again." });
+            try
+            {
+                if (!ServerConfig.vault_enabled.Value)   // said as it is: own() finds nothing then
+                    return Conflict(new { message = "Storage is closed right now." });
+                if (!MayChangeStorageOf(account) || !own(account))
+                    return NotFound(new { message = "There is no such storage." });
+                return Ok(await change(account));
+            }
+            catch (VaultManager.SiteRefusedException e)
+            {
+                return Conflict(new { message = e.Message });
+            }
+            catch (Exception e)
+            {
+                Log.Error($"[VAULT] site: {what} for account {account} failed: {e}");
+                return StatusCode(500, new { message = "That could not be done. Look at your storage again before you try it once more." });
+            }
+        }
 
         /// <summary>Checks who asks before anything is read. An account this user may not see and one that does not exist get the same answer.</summary>
         private async Task<IActionResult> Answer<T>(Func<uint?> accountOf, string what, Func<uint, Task<T>> read) where T : class

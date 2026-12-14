@@ -132,6 +132,9 @@ namespace ACE.Server.Managers
             .Select(w => $"{w.Word}~{w.Group}~{string.Join(",", KindWords.GetValueOrDefault(w.Word) ?? Array.Empty<string>())}"
                 + $"~{Hex((uint)SlotWords.GetValueOrDefault(w.Word))}~{Hex((uint)ElementWords.GetValueOrDefault(w.Word))}"));
 
+        /// <summary>The same words for the website. Here, below WordGroups: static fields are set file by file, and in a file before this one it is still null.</summary>
+        private static readonly List<SiteRuleWord> SiteRuleWords = WordGroups.SelectMany(g => g.Words.Select(w => new SiteRuleWord(w, g.Group))).ToList();
+
         private const int MaxRuleLength = 120;
         private const int MaxRuleTier = 99;
         private const int FirstTier = 11;   // items below it carry no tier (ZoneCraftGate.TierOf)

@@ -35,7 +35,8 @@ namespace ACE.Server.Managers
 
         private sealed class SortRun
         {
-            public Player Player;
+            public Player Player;   // null = asked for on the website with no character in the game
+            public SiteSort Site;   // asked for on the website: what it answers there
             public uint AccountId;
             public string Name;
             public readonly List<VaultPage> Pages = new();
@@ -52,6 +53,23 @@ namespace ACE.Server.Managers
                 foreach (var (number, rule) in rules ?? new Dictionary<int, SortRule>())
                     NewRules[number] = rule;
             }
+        }
+
+        /// <summary>A line about this sort, to whoever asked: the player, the website, or both.</summary>
+        private static void SortSay(SortRun run, string text)
+        {
+            if (!Gone(run.Player))
+                Say(run.Player, text);
+            if (run.Site != null)
+                lock (Sync)
+                    run.Site.Lines.Add(text);
+        }
+
+        private static void SortSiteDone(SortRun run)
+        {
+            if (run.Site != null)
+                lock (Sync)
+                    run.Site.Done = true;
         }
 
         private static readonly LinkedList<SortRun> SortLine = new();
@@ -87,13 +105,24 @@ namespace ACE.Server.Managers
                 Refuse("Sorting is switched off right now.");
                 return;
             }
-            var accountId = player.Account.AccountId;
+            var refused = !AskSort(player.Account.AccountId, player, player.Name, null, order, rules, out var answer);
+            if (refused)
+            {
+                Refuse(answer);
+                return;
+            }
+            if (answer != null)
+                Say(player, answer);
+        }
+
+        /// <summary>Into the line. False = not, <paramref name="answer"/> says why. <paramref name="player"/> null = the account has no character in the game.</summary>
+        private static bool AskSort(uint accountId, Player player, string name, SiteSort site, TierOrder? order, Dictionary<int, SortRule> rules, out string answer)
+        {
             var now = Time.GetUnixTime();
             var refused = false;
-            string answer;
             lock (Sync)
             {
-                if (OpenByAccount.TryGetValue(accountId, out var open) && OpenElsewhere(player, open, out answer))
+                if (site == null && OpenByAccount.TryGetValue(accountId, out var open) && OpenElsewhere(player, open, out answer))
                 {
                     refused = true;   // (answer says where it is open)
                 }
@@ -101,8 +130,10 @@ namespace ACE.Server.Managers
                 {
                     waiting.NewOrder = order ?? waiting.NewOrder;
                     waiting.Take(rules);
-                    waiting.Player = player;   // logged in again since, or another character of the account
-                    waiting.Name = player.Name;
+                    waiting.Player = player ?? waiting.Player;   // logged in again since, or another character of the account
+                    waiting.Name = name;
+                    if (site != null)
+                        waiting.Site = site;
                     var place = SortLine.TakeWhile(r => r != waiting).Count() + 1;
                     answer = place == 1 ? "Your sort is next." : $"Your sort is already waiting: number {place} in line.";
                 }
@@ -118,21 +149,16 @@ namespace ACE.Server.Managers
                     else
                     {
                         var ahead = SortLine.Count + (sortRunning != null ? 1 : 0);
-                        var run = new SortRun { Player = player, AccountId = accountId, Name = player.Name, NewOrder = order };
+                        var run = new SortRun { Player = player, Site = site, AccountId = accountId, Name = name, NewOrder = order };
                         run.Take(rules);
                         SortLine.AddLast(run);
                         answer = ahead == 0 ? null : $"The Quartermaster is sorting for {ahead} other player{(ahead == 1 ? "" : "s")} first. You can go on using your strongboxes - they close when it is your turn.";
                     }
                 }
             }
-            if (refused)
-            {
-                Refuse(answer);
-                return;
-            }
-            if (answer != null)
-                Say(player, answer);
-            WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, NextSort));
+            if (!refused)
+                WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, NextSort));
+            return !refused;
         }
 
         /// <summary>World queue: starts the next waiting sort if none runs.</summary>
@@ -148,18 +174,18 @@ namespace ACE.Server.Managers
                         return;
                     // one whose player is off keeps its place for two minutes (a relog: TakeOver)
                     var now = Time.GetUnixTime();
-                    foreach (var off in SortLine.Where(r => Gone(r.Player)).ToList())
+                    foreach (var off in SortLine.Where(r => r.Site == null && Gone(r.Player)).ToList())
                         if (off.GoneSince == 0)
                             off.GoneSince = now;
                         else if (now - off.GoneSince > 120)
                             SortLine.Remove(off);
-                    run = SortLine.FirstOrDefault(r => !Gone(r.Player));
+                    run = SortLine.FirstOrDefault(r => r.Site != null || !Gone(r.Player));
                     if (run == null)
                         return;
                     SortLine.Remove(run);
-                    if (OpenByAccount.TryGetValue(run.AccountId, out var open) && OpenElsewhere(run.Player, open, out var other))
+                    if (run.Site == null && OpenByAccount.TryGetValue(run.AccountId, out var open) && OpenElsewhere(run.Player, open, out var other))
                         refused = other + " Then sort again.";
-                    else if (!ServerConfig.vault_enabled.Value || !ServerConfig.vault_sort_enabled.Value)
+                    else if (!ServerConfig.vault_enabled.Value || !ServerConfig.vault_sort_enabled.Value || (run.Site != null && !ServerConfig.vault_site_move.Value))
                         refused = "Sorting is switched off right now.";
                     else
                     {
@@ -171,7 +197,8 @@ namespace ACE.Server.Managers
                 }
                 if (refused != null)
                 {
-                    Say(run.Player, refused + (run.NewRules.Count > 0 ? RulesLost : ""));
+                    SortSay(run, refused + (run.NewRules.Count > 0 ? RulesLost : ""));
+                    SortSiteDone(run);
                     continue;
                 }
                 BeginSort(run);
@@ -246,10 +273,13 @@ namespace ACE.Server.Managers
                 if (sortRunning == run)
                     sortRunning = null;
             }
+            if (message != null)
+            {
+                SortSay(run, message + (run.NewRules.Count > 0 ? RulesLost : ""));
+                SortSiteDone(run);
+            }
             if (!Gone(run.Player))
             {
-                if (message != null)
-                    Say(run.Player, message + (run.NewRules.Count > 0 ? RulesLost : ""));
                 if (WireSubscribed(run.Player))
                     WireState(run.Player);   // its "sorting" is over
                 ListChanged(run.Player);
@@ -266,19 +296,22 @@ namespace ACE.Server.Managers
         {
             SortStep(run, 0, () =>
             {
-                // the strongbox this player has open closes first - nothing is open while the sort runs
+                // the strongbox the account has open closes first - nothing is open while the sort runs
                 VaultPage mineOpen;
                 lock (Sync)
                     OpenByAccount.TryGetValue(run.AccountId, out mineOpen);
                 if (mineOpen != null)
-                    ClosePage(mineOpen, run.Player);
+                    ClosePage(mineOpen, mineOpen.ShownTo ?? run.Player);
 
-                Say(run.Player, "The Quartermaster is sorting your strongboxes...");
-                WireState(run.Player);
-                var characterId = run.Player.Guid.Full;
+                if (!Gone(run.Player))
+                {
+                    Say(run.Player, "The Quartermaster is sorting your strongboxes...");
+                    WireState(run.Player);
+                }
                 SortWork(run, () =>
                 {
-                    var rows = Pages(run.AccountId, characterId).Where(r => !r.Attuned).ToList();
+                    ReadBoxes();
+                    var rows = Pages(BoxesOf(PageKind.Account, run.AccountId));
                     SortStep(run, 0, () => LoadForSort(run, rows, 0));
                 });
             });
@@ -307,8 +340,8 @@ namespace ACE.Server.Managers
                     var loading = new List<VaultPage>();
                     foreach (var r in group)
                     {
-                        var page = ResolvePage(run.Player, PageKind.Account, run.AccountId, r.Number, r.Id, biotas.GetValueOrDefault(r.Id));
-                        if (page == null)
+                        var page = LoadedPage(r.Id, biotas.GetValueOrDefault(r.Id));
+                        if (page == null || page.VaultAccount != run.AccountId)
                         {
                             EndSort(run, "A strongbox could not be opened, so nothing was moved. Please tell a GM.");
                             return;
@@ -535,7 +568,6 @@ namespace ACE.Server.Managers
         private static void SortDone(SortRun run, SortPlan plan)
         {
             log.Info($"[VAULT] sort for {run.Name}, account {run.AccountId}: done and written after {Time.GetUnixTime() - run.Began:N1} s");
-            var player = run.Player;
             if (run.NewOrder is TierOrder order)
                 run.Pages.MinBy(p => p.VaultPageNumber)?.SetProperty(PropertyInt.VaultSortOrder, (int)order);
             foreach (var page in run.Pages)
@@ -544,23 +576,24 @@ namespace ACE.Server.Managers
             EndSort(run, null);
             foreach (var page in run.Pages)
                 SaveChangedItems(page, 20);   // its own row, if its name, its rule or the order changed
-            if (Gone(player))
+            if (run.Site == null && Gone(run.Player))
                 return;
             var used = plan.After.Where(kv => kv.Value.Count > 0).OrderBy(kv => kv.Key.VaultPageNumber).ToList();
-            Say(player, $"Sorted {plan.Sorted} item{(plan.Sorted == 1 ? "" : "s")} into {used.Count} strongbox{(used.Count == 1 ? "" : "es")}" +
+            SortSay(run, $"Sorted {plan.Sorted} item{(plan.Sorted == 1 ? "" : "s")} into {used.Count} strongbox{(used.Count == 1 ? "" : "es")}" +
                 (plan.Kept > 0 ? $"; {plan.Kept} you named stayed as they were." : "."));
             foreach (var (page, items) in used)
-                Say(player, $"{PageName(page)} ({RuleOf(page)?.Text ?? CategoryOf(page)}): {items.Count} item{(items.Count == 1 ? "" : "s")}");
+                SortSay(run, $"{PageName(page)} ({RuleOf(page)?.Text ?? CategoryOf(page)}): {items.Count} item{(items.Count == 1 ? "" : "s")}");
             if (plan.FullBox.Count > 0)
-                Say(player, "The strongbox they belong in is full: " + string.Join(", ", plan.FullBox.Select(kv => $"{kv.Value} {kv.Key}")) + " - they went to a plain chest.");
+                SortSay(run, "The strongbox they belong in is full: " + string.Join(", ", plan.FullBox.Select(kv => $"{kv.Value} {kv.Key}")) + " - they went to a plain chest.");
             if (plan.NoBox.Count > 0)
-                Say(player, "No strongbox of their own kind for: " + string.Join(", ", plan.NoBox.Select(kv => $"{kv.Value} {kv.Key}"))
+                SortSay(run, "No strongbox of their own kind for: " + string.Join(", ", plan.NoBox.Select(kv => $"{kv.Value} {kv.Key}"))
                     + " - they went to a plain chest. /storage rule <box> <what> gives them their own, or a Quartermaster's Storage Pack of that kind.");
             if (plan.NoChest.Count > 0)
-                Say(player, "None of your strongboxes takes: " + string.Join(", ", plan.NoChest.Select(kv => $"{kv.Value} {kv.Key}"))
+                SortSay(run, "None of your strongboxes takes: " + string.Join(", ", plan.NoChest.Select(kv => $"{kv.Value} {kv.Key}"))
                     + " - they stayed where there was room. One strongbox without a rule and without a look of its own takes everything else.");
             if (plan.Misfiled > 0)
-                Say(player, $"{plan.Misfiled} item{(plan.Misfiled == 1 ? "" : "s")} had no room where {(plan.Misfiled == 1 ? "it belongs" : "they belong")} and went where there was room.");
+                SortSay(run, $"{plan.Misfiled} item{(plan.Misfiled == 1 ? "" : "s")} had no room where {(plan.Misfiled == 1 ? "it belongs" : "they belong")} and went where there was room.");
+            SortSiteDone(run);
         }
 
         // ---- the categories (retail-readable names, up to 24 characters with a number) ----------------------------------------

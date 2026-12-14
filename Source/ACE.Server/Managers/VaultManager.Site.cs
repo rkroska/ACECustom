@@ -20,14 +20,16 @@ namespace ACE.Server.Managers
 {
     /// <summary>
     /// The storage as the website shows it (the Storage page and the item search on the Characters page): reads only, nothing here moves or changes
-    /// anything. Unlike a character in the game the site sees every strongbox of the account: the Personal ones of all its characters too. The callers
-    /// (StorageController, CharacterController) have checked whose account it is. Web request threads; what is in memory is read on the world queue.
+    /// anything (VaultManager.SiteChanges does). Unlike a character in the game the site sees every strongbox of the account: the Personal ones of all
+    /// its characters too. The callers (StorageController, CharacterController) have checked whose account it is. Web request threads; what is in memory is read on the world queue.
     /// </summary>
     public static partial class VaultManager
     {
         /// <param name="Id">0 = the free first strongbox, which is made by the first item put in it</param>
+        /// <param name="Label">the name its player gave it</param>
+        /// <param name="Category">what a sort puts in it by its look when it has no rule</param>
         /// <param name="OwnerGuid">the character of a Personal Strongbox, else 0</param>
-        public sealed record SiteBox(uint Id, bool Bound, int Number, string Name, uint OwnerGuid, string OwnerName, int Count, int MaxItems, string Rule,
+        public sealed record SiteBox(uint Id, bool Bound, int Number, string Name, string Label, string Category, uint OwnerGuid, string OwnerName, int Count, int MaxItems, string Rule,
             uint IconId, uint IconOverlayId, uint IconUnderlayId);
 
         public sealed record SiteItem(uint Guid, uint BoxId, string Name, uint Wcid, int StackSize, string Kind, bool Attuned, uint ItemType, uint UiEffects,
@@ -82,7 +84,7 @@ namespace ACE.Server.Managers
         private static SiteBox ToSite((PageRow Page, uint Owner, string OwnerName) p, int count)
         {
             var look = LookOf(p.Page);
-            return new SiteBox(p.Page.Id, p.Page.Attuned, p.Page.Number, PageName(p.Page.Attuned, p.Page.Number, LabelOf(p.Page)), p.Owner, p.OwnerName, count, VaultPage.PageItems,
+            return new SiteBox(p.Page.Id, p.Page.Attuned, p.Page.Number, PageName(p.Page.Attuned, p.Page.Number, LabelOf(p.Page)), LabelOf(p.Page), CategoryOf(StyleOf(p.Page.Style)), p.Owner, p.OwnerName, count, VaultPage.PageItems,
                 p.Page.Rule, look.Icon, look.Overlay, look.Underlay);
         }
 
