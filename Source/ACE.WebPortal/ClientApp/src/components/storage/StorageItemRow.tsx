@@ -1,5 +1,5 @@
 import { InventoryItem } from '../../types'
-import { getIconUrl, getIconBgClass } from '../../utils/icon'
+import { getIconUrl, getPlainIconBgClass } from '../../utils/icon'
 import { RowDrag } from './useRowDrag'
 
 /** What a row draws: both a stored item and one a character carries have it. */
@@ -42,7 +42,7 @@ export default function StorageItemRow({ item, selected, onClick, note, ticked, 
     <div {...drag} className={`${drag?.className ?? ''} flex items-center border-b border-white/[0.03] transition-colors ${ticked ? 'bg-blue-600/25' : selected ? 'bg-blue-600/15' : 'hover:bg-white/[0.04]'}`}>
       {ticks && (onTick ? <TickBox ticked={!!ticked} label={`Pick ${item.name}`} onClick={onTick} /> : <span className="w-8 -mr-1 shrink-0" />)}
       <button type="button" onClick={onClick} aria-current={selected} className="flex-1 min-w-0 flex items-center gap-2.5 px-3 py-1 text-left">
-        <span className={`p-0.5 shrink-0 ${getIconBgClass(item)}`}>
+        <span className={`p-0.5 shrink-0 ${getPlainIconBgClass(item)}`}>
           {item.iconId ? <img src={getIconUrl(item)} alt="" draggable={false} className="w-7 h-7 object-contain" loading="lazy" /> : <span className="block w-7 h-7" />}
         </span>
         <span className="flex-1 min-w-0 truncate text-[13px] text-neutral-200" title={item.name}>

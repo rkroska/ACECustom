@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useState } from 'react'
 import { Activity } from 'lucide-react'
 import { api } from '../../services/api'
 import { ItemDetails, ItemDetailsRow } from '../../types'
-import { getIconUrl, getIconBgClass } from '../../utils/icon'
+import { getIconUrl, getPlainIconBgClass } from '../../utils/icon'
 import { ListedItem } from './StorageItemRow'
 
 interface StorageItemDetailsProps {
@@ -59,7 +59,7 @@ export default function StorageItemDetails({ item, url, empty }: StorageItemDeta
   return (
     <div className="p-4 space-y-4">
       <div className="flex items-center gap-3">
-        <span className={`p-1 shrink-0 ${getIconBgClass(item)}`}>
+        <span className={`p-1 shrink-0 ${getPlainIconBgClass(item)}`}>
           {item.iconId ? <img src={getIconUrl(item)} alt="" className="w-10 h-10 object-contain" /> : <span className="block w-10 h-10" />}
         </span>
         <div className="min-w-0">
