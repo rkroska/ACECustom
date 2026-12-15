@@ -127,13 +127,18 @@ namespace ACE.Server.Managers
             return items.OrderBy(i => places.GetValueOrDefault(i.Guid)).ThenBy(i => i.Guid).ToList();
         }
 
-        /// <summary>Stored items whose name contains the words, or whose wcid is the number - at most <paramref name="most"/> of them, and how many there are.</summary>
+        /// <summary>Stored items whose name contains the words, or whose wcid is the number - at most <paramref name="most"/> of them, and how many there are.
+        /// Keywords in the words (rend, slayer, t16 ... - SearchWords) must fit too; the rest of the words must be in the name.</summary>
         public static async Task<SiteFound> SiteFind(uint accountId, IReadOnlyCollection<(uint Guid, string Name)> characters, string words, uint? wcid, int most)
         {
             var pages = SitePages(accountId, characters);
             var notLoaded = new List<PageRow>();
             var inMemory = await OnWorldQueue(() => MemoryItems(pages.Select(p => p.Page), notLoaded));
-            var rows = inMemory.SelectMany(m => m.Items.Where(i => i.WeenieClassId == wcid || i.Name?.Contains(words, StringComparison.OrdinalIgnoreCase) == true)
+            var search = SearchWords.Read(words);
+            var nameText = search.HasKeywords ? search.NameText : search.WholeText;   // quotes taken off: "set" looks for set
+            var rows = inMemory.SelectMany(m => m.Items.Where(i => i.WeenieClassId == wcid || (search.HasKeywords
+                    ? search.Fits(i.Name, p => i.GetProperty(p) ?? 0)
+                    : i.Name?.Contains(nameText, StringComparison.OrdinalIgnoreCase) == true))
                 .Select(i => FromObject(i, m.Page.Id))).ToList();
             var total = rows.Count;
             if (notLoaded.Count > 0)
@@ -142,8 +147,22 @@ namespace ACE.Server.Managers
                 var ids = notLoaded.Select(p => p.Id).ToList();
                 var stored = ctx.BiotaPropertiesIID.AsNoTracking().Where(r => r.Type == (ushort)PropertyInstanceId.Container && ids.Contains(r.Value));
                 // only the matches come over: an account can have 25,000 items stored
-                var found = stored.Join(ctx.BiotaPropertiesString.Where(s => s.Type == (ushort)PropertyString.Name && s.Value.Contains(words)), r => r.ObjectId, s => s.ObjectId,
-                    (r, s) => new { r.ObjectId, r.Value }).ToList().Select(r => (r.ObjectId, r.Value)).ToList();
+                var named = nameText.Length == 0 ? stored   // keywords alone: every stored item is a candidate
+                    : stored.Where(r => ctx.BiotaPropertiesString.Any(s => s.ObjectId == r.ObjectId && s.Type == (ushort)PropertyString.Name && s.Value.Contains(nameText)));
+                var found = named.Select(r => new { r.ObjectId, r.Value }).ToList().Select(r => (r.ObjectId, r.Value)).ToList();
+                if (search.HasKeywords && found.Count > 0)
+                {
+                    var types = search.NeededNow.Select(t => (ushort)t).ToList();   // only what the keywords read: most items have none of it
+                    var values = named.Join(ctx.BiotaPropertiesInt.Where(i => types.Contains(i.Type)), r => r.ObjectId, i => i.ObjectId, (r, i) => new { i.ObjectId, i.Type, i.Value })
+                        .ToList().GroupBy(i => i.ObjectId).ToDictionary(g => g.Key, g => g.ToDictionary(i => i.Type, i => i.Value));
+                    found = found.Where(r => search.KeywordsFit(t => values.TryGetValue(r.ObjectId, out var v) && v.TryGetValue((ushort)t, out var x) ? x : 0)).ToList();
+                }
+                if (search.HasKeywords && search.AlsoAName)   // and, as before keywords, the items with all of the search in their name
+                {
+                    var whole = search.WholeText;
+                    found.AddRange(stored.Where(r => ctx.BiotaPropertiesString.Any(s => s.ObjectId == r.ObjectId && s.Type == (ushort)PropertyString.Name && s.Value.Contains(whole)))
+                        .Select(r => new { r.ObjectId, r.Value }).ToList().Select(r => (r.ObjectId, r.Value)));
+                }
                 if (wcid is uint number)
                     found.AddRange(stored.Join(ctx.Biota.Where(b => b.WeenieClassId == number), r => r.ObjectId, b => b.Id, (r, b) => new { r.ObjectId, r.Value }).ToList()
                         .Select(r => (r.ObjectId, r.Value)));

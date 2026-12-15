@@ -137,6 +137,9 @@ namespace ACE.Server.Controllers
             public uint UiEffects { get; set; }
             public string Kind { get; set; }
             public bool Attuned { get; set; }
+            /// <summary>A search with keywords (rend, slayer ...): the item fits them and the rest of the words. Read under the owner's lock, never sent.</summary>
+            [System.Text.Json.Serialization.JsonIgnore]
+            public bool Found { get; set; }
         }
 
         [HttpGet("list")]
@@ -419,6 +422,11 @@ namespace ACE.Server.Controllers
             /// <summary>Matches in the strongboxes, with the strongboxes they are in. Null = no storage to search, or it could not be read (StoredFailed).</summary>
             public VaultManager.SiteFound Stored { get; set; }
             public bool StoredFailed { get; set; }
+            /// <summary>The words read as keywords (Fire Rend, T16 ...), so the page can say what was looked for.</summary>
+            public IReadOnlyList<string> Keywords { get; set; }
+            /// <summary>With keywords: what must be in the name as well ("" = any), and whether the whole search was also looked for as a name.</summary>
+            public string KeywordName { get; set; }
+            public bool AlsoAName { get; set; }
         }
 
         private const int AccountItemSearchMaxResults = 200;
@@ -464,23 +472,31 @@ namespace ACE.Server.Controllers
             q = q?.Trim();
             if (string.IsNullOrEmpty(q) || q.Length < 2)
                 return BadRequest("Enter at least 2 characters.");
+            if (q.Length > VaultManager.SearchWords.MostLetters)   // before the cooldown: a refused search costs nothing
+                return BadRequest($"Search for at most {VaultManager.SearchWords.MostLetters} characters.");
 
             // Each offline character is a database load, so space searches out per account.
             if (!TryAdmitAccountItemSearch(user.Value))
                 return StatusCode(429, "Please wait a moment before searching again.");
 
             var isWcid = uint.TryParse(q, out var wcidQuery);
+            var search = VaultManager.SearchWords.Read(q);   // rend, slayer, t16 ... look at the item; the other words at its name
+            if (search.TooMany)
+                return BadRequest($"Use at most {VaultManager.SearchWords.MostKeywords} search words like rend or t16 at once.");
+            if (!search.HasKeywords && search.WholeText.Length < 2)   // only quotes
+                return BadRequest("Enter at least 2 characters.");
+            var keywords = search.HasKeywords ? search : null;
             bool Matches(InventoryItemDto item) =>
                 (isWcid && item.Wcid == wcidQuery) ||
-                (item.Name != null && item.Name.Contains(q, StringComparison.OrdinalIgnoreCase));
+                (keywords != null ? item.Found : item.Name != null && item.Name.Contains(search.WholeText, StringComparison.OrdinalIgnoreCase));
 
-            var result = new AccountItemSearchDto();
+            var result = new AccountItemSearchDto { Keywords = search.Keywords, KeywordName = search.NameText, AlsoAName = search.HasKeywords && search.AlsoAName };
             var characters = DatabaseManager.Shard.BaseDatabase.GetCharacters(accountId.Value, false);
 
             foreach (var c in characters.OrderBy(c => c.Name))
             {
                 var online = PlayerManager.GetOnlinePlayer(c.Id);
-                var items = online != null ? GetOnlineInventory(online) : GetOfflineInventory(c.Id);
+                var items = online != null ? GetOnlineInventory(online, keywords) : GetOfflineInventory(c.Id, keywords);
                 result.CharactersSearched++;
 
                 var byGuid = new Dictionary<uint, InventoryItemDto>();
@@ -847,21 +863,21 @@ namespace ACE.Server.Controllers
             return result;
         }
 
-        private static List<InventoryItemDto> GetOnlineInventory(Player online)
+        private static List<InventoryItemDto> GetOnlineInventory(Player online, VaultManager.SearchWords search = null)
         {
             var result = new List<InventoryItemDto>();
             online.BiotaDatabaseLock.EnterReadLock();
             try
             {
                 var equippedIds = new HashSet<uint>(online.EquippedObjects.Keys.Select(g => g.Full));
-                CollectInventoryRecursive(online, result, equippedIds);
+                CollectInventoryRecursive(online, result, equippedIds, search);
             }
             finally { online.BiotaDatabaseLock.ExitReadLock(); }
 
             return result.OrderBy(i => i.Name).ToList();
         }
 
-        private static List<InventoryItemDto> GetOfflineInventory(uint guid)
+        private static List<InventoryItemDto> GetOfflineInventory(uint guid, VaultManager.SearchWords search = null)
         {
             var result = new List<InventoryItemDto>();
             var possessedBiotas = DatabaseManager.Shard.BaseDatabase.GetPossessedBiotasInParallel(guid);
@@ -870,16 +886,17 @@ namespace ACE.Server.Controllers
             foreach (var dbBiota in possessedBiotas.Inventory.Concat(possessedBiotas.WieldedItems))
             {
                 var biota = BiotaConverter.ConvertToEntityBiota(dbBiota);
-                result.Add(MapToDto(biota, equippedIds.Contains(biota.Id)));
+                result.Add(MapToDto(biota, equippedIds.Contains(biota.Id), null, search));
             }
 
             return result.OrderBy(i => i.Name).ToList();
         }
 
-        private static InventoryItemDto MapToDto(Biota biota, bool isEquipped, uint? containerGuid = null)
+        private static InventoryItemDto MapToDto(Biota biota, bool isEquipped, uint? containerGuid = null, VaultManager.SearchWords search = null)
         {
             return new InventoryItemDto
             {
+                Found = search != null && search.Fits(biota.GetProperty(PropertyString.Name), p => biota.GetProperty(p) ?? 0),
                 Guid = biota.Id,
                 ContainerGuid = containerGuid ?? biota.GetProperty(PropertyInstanceId.Container) ?? 0,
                 WeenieType = (uint)biota.WeenieType,
@@ -900,20 +917,27 @@ namespace ACE.Server.Controllers
             };
         }
 
-        private static void CollectInventoryRecursive(Container container, List<InventoryItemDto> items, HashSet<uint> equippedIds)
+        /// <summary>An online item: its properties read through its own lock (WorldObject.GetProperty), not the player's.</summary>
+        private static InventoryItemDto Found(InventoryItemDto dto, WorldObject wo, VaultManager.SearchWords search)
+        {
+            dto.Found = search != null && search.Fits(wo.Name, p => wo.GetProperty(p) ?? 0);
+            return dto;
+        }
+
+        private static void CollectInventoryRecursive(Container container, List<InventoryItemDto> items, HashSet<uint> equippedIds, VaultManager.SearchWords search = null)
         {
             foreach (var wo in container.Inventory.Values)
             {
-                items.Add(MapToDto(wo.Biota, equippedIds.Contains(wo.Guid.Full), (uint)container.Guid.Full));
+                items.Add(Found(MapToDto(wo.Biota, equippedIds.Contains(wo.Guid.Full), (uint)container.Guid.Full), wo, search));
 
                 if (wo is Container subContainer)
-                    CollectInventoryRecursive(subContainer, items, equippedIds);
+                    CollectInventoryRecursive(subContainer, items, equippedIds, search);
             }
 
             if (container is Creature creature)
             {
                 foreach (var eq in creature.EquippedObjects.Values)
-                    items.Add(MapToDto(eq.Biota, true, (uint)container.Guid.Full));
+                    items.Add(Found(MapToDto(eq.Biota, true, (uint)container.Guid.Full), eq, search));
             }
         }
 

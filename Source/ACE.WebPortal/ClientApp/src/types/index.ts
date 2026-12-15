@@ -92,6 +92,11 @@ export interface AccountItemSearchResult {
   /** Matches in the strongboxes. Null = there was no storage to search, or it could not be read (storedFailed). */
   stored?: { items: StorageItem[]; total: number; boxes: StorageBox[] } | null;
   storedFailed?: boolean;
+  /** Words read as keywords (Fire Rend, T16 ...): they look at what an item has, the rest at its name. */
+  keywords?: string[];
+  /** With keywords: what must also be in the name ("" = any), and whether the whole search was looked for as a name too. */
+  keywordName?: string;
+  alsoAName?: boolean;
 }
 
 // --- Storage (Account Vault) ---

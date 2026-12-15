@@ -2,6 +2,8 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, FormEvent } 
 import { Link, useSearchParams } from 'react-router-dom'
 import { Search, Activity, Package } from 'lucide-react'
 import { searchItems } from '../../services/itemSearch'
+import SearchWordsHelp from './SearchWordsHelp'
+import { keywordsText } from '../../utils/searchWords'
 import { AccountItemSearchResult } from '../../types'
 import { getIconUrl, getIconBgClass } from '../../utils/icon'
 
@@ -91,7 +93,7 @@ export default function AccountItemSearch() {
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-500" />
           <input
             type="text"
-            placeholder="Search items on all your characters and in storage (name or WCID)..."
+            placeholder="Search items on all your characters and in storage (name, WCID, or words like rend, slayer, t16)..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             className="w-full bg-neutral-950 border border-neutral-800 rounded-xl py-2.5 pl-10 pr-4 text-sm text-white placeholder-neutral-700 focus:outline-none focus:border-blue-500/50 transition-all font-medium"
@@ -114,13 +116,14 @@ export default function AccountItemSearch() {
           </button>
         )}
       </form>
+      <SearchWordsHelp className="px-4 pb-3" />
 
       {error && <p className="px-4 pb-3 text-xs text-red-400">{error}</p>}
 
       {result && (
         <div className="border-t border-neutral-800/60">
           <p className="px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-neutral-500">
-            {result.totalMatches} match{result.totalMatches === 1 ? '' : 'es'} for "{searchedFor}" across {result.charactersSearched} character{result.charactersSearched === 1 ? '' : 's'}
+            {result.totalMatches} match{result.totalMatches === 1 ? '' : 'es'} for "{searchedFor}"{keywordsText(result, searchedFor) ? ` (${keywordsText(result, searchedFor)})` : ''} across {result.charactersSearched} character{result.charactersSearched === 1 ? '' : 's'}
             {result.truncated && ` (showing first ${result.matches.length})`}
             {stored && `, ${stored.total} in storage`}
             {stored && stored.total > stored.items.length && ` (showing first ${stored.items.length})`}

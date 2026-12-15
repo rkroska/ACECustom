@@ -4,6 +4,8 @@ import { useSearchParams } from 'react-router-dom'
 import { Activity, ArrowRightLeft, ArrowUpDown, Package, Pencil, RefreshCw, Search } from 'lucide-react'
 import { api } from '../../services/api'
 import { searchItems } from '../../services/itemSearch'
+import SearchWordsHelp from '../character/SearchWordsHelp'
+import { keywordsText } from '../../utils/searchWords'
 import { moveItems, MoveResult, PickedItem, Place } from '../../services/storageMoves'
 import { AccountItemSearchResult, InventoryItem, StorageBox, StorageItem, StorageOrder, StorageOverview, StorageSortState } from '../../types'
 import { getIconUrl } from '../../utils/icon'
@@ -421,7 +423,7 @@ export default function StorageView({ character, className = '' }: { character?:
             type="text"
             value={words}
             onChange={e => setWords(e.target.value)}
-            placeholder="Search every strongbox and every character"
+            placeholder="Search every strongbox and every character - a name, or words like rend, slayer, t16"
             aria-label="Search every strongbox and every character"
             className="w-full bg-neutral-950 border border-neutral-800 rounded-xl py-2.5 pl-10 pr-4 text-sm text-white placeholder-neutral-600 focus:outline-none focus:border-blue-500/50"
           />
@@ -444,6 +446,7 @@ export default function StorageView({ character, className = '' }: { character?:
           <RefreshCw className={`w-4 h-4 ${busy ? 'animate-spin' : ''}`} />
         </button>
       </form>
+      <SearchWordsHelp />
       {error && <p className="text-[13px] text-red-400 shrink-0">{error}</p>}
       {tooShort && <p className="text-[13px] text-red-400 shrink-0">Enter at least 2 characters.</p>}
       {asked && !known && !searching && !busy && <p className="text-[13px] text-amber-400 shrink-0">That strongbox or character is not on this account.</p>}
@@ -471,7 +474,10 @@ export default function StorageView({ character, className = '' }: { character?:
           <div className="flex items-center gap-4 min-h-[52px] px-4 py-2 bg-neutral-800/70 border-b-2 border-neutral-700 shrink-0">
             {searching ? (
               <>
-                <h2 className="flex-1 min-w-0 truncate text-[15px] font-bold text-white">Search: {query}</h2>
+                <h2 className="flex-1 min-w-0 truncate text-[15px] font-bold text-white">
+                  Search: {query}
+                  {keywordsText(foundNow?.result, query) && <span className="ml-2 text-[12px] font-normal text-neutral-400">{keywordsText(foundNow?.result, query)}</span>}
+                </h2>
                 {foundNow && !foundNow.error && <span className="shrink-0 text-[13px] text-neutral-300">{foundTotal.toLocaleString()} found{results.length < foundTotal && `, ${results.length} shown`}</span>}
               </>
             ) : (
@@ -498,7 +504,7 @@ export default function StorageView({ character, className = '' }: { character?:
                 {!foundNow && <Activity className="w-6 h-6 my-10 mx-auto text-blue-500 animate-spin" />}
                 {foundNow?.error && <p className="p-6 text-center text-[13px] text-red-400">{foundNow.error}</p>}
                 {foundNow?.result?.storedFailed && <p className="px-3 py-2 text-[13px] text-amber-400">The strongboxes could not be searched. These are only the characters' items.</p>}
-                {foundNow?.result && foundTotal === 0 && !foundNow.result.storedFailed && <p className="p-10 text-center text-[13px] text-neutral-400">No item with that name.</p>}
+                {foundNow?.result && foundTotal === 0 && !foundNow.result.storedFailed && <p className="p-10 text-center text-[13px] text-neutral-400">{foundNow.result.keywords?.length ? 'No item has that.' : 'No item with that name.'}</p>}
                 {results.map(r => (
                   <StorageItemRow key={`${r.at}-${r.item.guid}`} item={r.item} note={r.where} selected={r.item === picked} onClick={() => chooseItem(r.item.guid, r.at)}
                     ticks={pickable.length > 0} ticked={ticked.has(r.item.guid)} onTick={canPick(r.at, r.fixed) ? () => tick(r.item, r.at) : undefined} />
