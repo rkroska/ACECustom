@@ -161,7 +161,7 @@ namespace ACE.Server.Command.Handlers
                         }
                         var inBox = items.GroupBy(i => i.Page.Id).ToDictionary(g => g.Key, g => g.Count());
                         foreach (var p in pages)
-                            player.SendMessage($"[Storage] {(p.Attuned ? "Personal Strongbox" : "Strongbox")} {p.Number}: {inBox.GetValueOrDefault(p.Id)} of {ACE.Server.WorldObjects.VaultPage.PageItems}{(string.IsNullOrEmpty(p.Label) ? "" : " - " + p.Label)}{(string.IsNullOrEmpty(p.Rule) ? "" : $" (takes: {p.Rule})")}");
+                            player.SendMessage($"[Storage] {VaultManager.PlainName(p.Attuned, p.Number)}: {inBox.GetValueOrDefault(p.Id)} of {ACE.Server.WorldObjects.VaultPage.PageItems}{(string.IsNullOrEmpty(p.Label) ? "" : " - " + p.Label)}{(string.IsNullOrEmpty(p.Rule) ? "" : $" (takes: {p.Rule})")}");
                         player.SendMessage($"[Storage] {items.Count(i => !i.Page.Attuned)} items in {pages.Count(p => !p.Attuned)} strongbox(es), "
                             + $"{items.Count(i => i.Page.Attuned)} in Personal Strongbox(es). Allowed: {VaultManager.MaxPages} strongboxes in all, Personal ones counted.");
                     });
@@ -181,13 +181,13 @@ namespace ACE.Server.Command.Handlers
                         {
                             if (!pages.Any(p => p.Number == page && p.Attuned == attuned))
                             {
-                                VaultManager.Say(player, $"You have no {(attuned ? "Personal Strongbox" : "Strongbox")} {page}. /storage boxes lists yours.");
+                                VaultManager.Say(player, $"You have no {VaultManager.PlainName(attuned, page)}. /storage boxes lists yours.");
                                 return;
                             }
                             var rows = items.Where(i => i.Page.Number == page && i.Page.Attuned == attuned).OrderBy(i => i.Name).ToList();
                             foreach (var line in VaultManager.Lines(rows, withBox: false))
                                 player.SendMessage(line);
-                            VaultManager.Say(player, $"{(attuned ? "Personal Strongbox" : "Strongbox")} {page} has {rows.Count} item{(rows.Count == 1 ? "" : "s")}.");
+                            VaultManager.Say(player, $"{VaultManager.PlainName(attuned, page)} has {rows.Count} item{(rows.Count == 1 ? "" : "s")}.");
                         });
                     });
                     return;

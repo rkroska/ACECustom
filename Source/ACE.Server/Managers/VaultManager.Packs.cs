@@ -124,10 +124,10 @@ namespace ACE.Server.Managers
                         var style = StyleOf(styleNo);
                         log.Info($"[VAULT] {player.Name} used {pack.Name} 0x{packGuid:X8}: {(bound ? "attuned" : $"account {accountId}")} page {number} = 0x{page.Biota.Id:X8}, look {style.Key}");
                         Say(player, (bound
-                            ? $"Personal Strongbox {number} is yours ({style.Name} look). Attuned items keep to Personal Strongboxes."
-                            : $"Strongbox {number} is yours ({style.Name} look). /storage sort fills it with {(CategoryOf(style) == General ? "anything that has no strongbox of its own kind" : CategoryOf(style))}.")
+                            ? $"{PlainName(true, number)} is yours ({style.Name} look). Attuned items keep to Personal Strongboxes."
+                            : $"{PlainName(false, number)} is yours ({style.Name} look). /storage sort fills it with {(CategoryOf(style) == General ? "anything that has no strongbox of its own kind" : CategoryOf(style))}.")
                             + " It is in the storage pack beside your inventory."
-                            + (freeFirst ? $" Your free {(bound ? "Personal Strongbox 1" : "Strongbox 1")} is ready too." : ""));
+                            + (freeFirst ? $" Your free {PlainName(bound, 1)} is ready too." : ""));
                     }
                     finally
                     {

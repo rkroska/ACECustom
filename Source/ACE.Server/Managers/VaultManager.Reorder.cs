@@ -36,7 +36,7 @@ namespace ACE.Server.Managers
             Query(player, (pages, items) =>
             {
                 var order = pages.Where(p => p.Attuned == bound).OrderBy(ListOrder).ThenBy(p => p.Number).Select(p => p.Number).ToList();
-                var name = $"{(bound ? "Personal Strongbox" : "Strongbox")} {number}";
+                var name = PlainName(bound, number);
                 if (!order.Remove(number))
                 {
                     Say(player, $"You have no {name}. /storage boxes lists yours.");

@@ -36,8 +36,8 @@ namespace ACE.Server.Managers
                 if (number == 1 && BoxesOf(kind, kind == PageKind.Account ? accountId : characterId).Count == 0)
                     return CheckTotal(accountId, out why);
                 why = kind == PageKind.Attuned
-                    ? $"Personal Strongbox {number} is not yours yet. A Quartermaster sells Personal Storage Packs - each one adds a Personal Strongbox."
-                    : $"Strongbox {number} is not yours yet. A Quartermaster sells Storage Packs - each one adds a strongbox.";
+                    ? $"{PlainName(true, number)} is not yours yet. A Quartermaster sells Personal Storage Packs - each one adds a Personal Strongbox."
+                    : $"{PlainName(false, number)} is not yours yet. A Quartermaster sells Storage Packs - each one adds a strongbox.";
                 return false;
             }
             return CheckTotal(accountId, out why);

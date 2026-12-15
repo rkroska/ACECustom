@@ -281,15 +281,17 @@ namespace ACE.Server.Managers
             return page;
         }
 
-        /// <summary>"Strongbox 3", "Personal Strongbox 1" (owner 10-28: not "page"); a named one "Bows (#3)", "Arrows (personal #1)" - its name
-        /// first, the number kept for commands (owner 11-14).</summary>
+        /// <summary>"Bows (#3)", "Arrows (personal #1)": its name, then its number for commands (owner 11-14); one without a name is
+        /// "Strongbox (#3)", "Strongbox (personal #1)" - every one the same way (owner 12-14). Owner 10-28: never "page".</summary>
         public static string PageName(VaultPage page) => PageName(page.IsAttunedPage, page.VaultPageNumber, page.GetProperty(PropertyString.VaultPageLabel));
+
+        /// <summary>"Strongbox (#3)", "Strongbox (personal #1)": a strongbox by its number.</summary>
+        public static string PlainName(bool bound, int number) => PageName(bound, number, null);
 
         private static string PageName(bool bound, int number, string label)
         {
-            if (!string.IsNullOrEmpty(label))
-                return bound ? $"{label} (personal #{number})" : $"{label} (#{number})";
-            return bound ? $"Personal Strongbox {number}" : $"Strongbox {number}";
+            var name = string.IsNullOrEmpty(label) ? "Strongbox" : label;
+            return bound ? $"{name} (personal #{number})" : $"{name} (#{number})";
         }
 
         /// <summary>/storage rename 3 Bows (or with no label: clears it). The page is made if it does not exist yet.</summary>
@@ -329,21 +331,24 @@ namespace ACE.Server.Managers
                 lock (Sync)
                     KeepLoadedLocked(page);   // a page loaded only to name it leaves memory like a closed one
                 ListChanged(player);   // the storage slot and the plugin show the new name
-                var plain = $"{(kind == PageKind.Attuned ? "Personal Strongbox" : "Strongbox")} {number}";
+                var plain = PlainName(kind == PageKind.Attuned, number);
                 Say(player, label.Length == 0 ? $"{plain} has no name now."
                     : $"{plain} is now '{label}'. Commands take its name or {(kind == PageKind.Attuned ? "p" : "")}{number}.");
             });
         }
 
         public const int MaxLabel = 24;
+        private static readonly System.Text.RegularExpressions.Regex NumberAtEnd = new(@"\(\s*(personal\s*)?#\s*\d+\s*\)$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
         /// <summary>Why this (trimmed) text cannot be a strongbox's name; null = it can. Empty = no name.</summary>
         internal static string WhyNotLabel(string label)
         {
             if (label.Length > MaxLabel || label.Any(c => c < ' ' || c >= '~' || c == '|' || c == '"' || c == ';' || c == '='))
                 return $"A strongbox name is up to {MaxLabel} plain letters, digits and spaces.";
-            return TryBoxNumber(label, out _, out _)
-                ? "A strongbox name cannot look like another strongbox's number (3, p1, Strongbox 3) - commands would take it as that one." : null;
+            if (TryBoxNumber(label, out _, out _))
+                return "A strongbox name cannot look like another strongbox's number (3, p1, Strongbox (#3)) - commands would take it as that one.";
+            return NumberAtEnd.IsMatch(label) ? "A strongbox name cannot end in a number like (#3) - it shows its own number after the name." : null;
         }
 
         private static void SetLabel(VaultPage page, string label)

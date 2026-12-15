@@ -19,13 +19,17 @@ namespace ACE.Server.Managers
     public static partial class VaultManager
     {
         private static readonly Regex FullBoxName = new(@"^(personal |bound )?strongbox (\d+)(?= |$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        private static readonly Regex ShownBoxName = new(@"^strongbox \((personal )?#(\d+)\)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-        /// <summary>"3" or "Strongbox 3" = Strongbox 3; "p3" (or the old "b3", "a3") or "Personal Strongbox 3" = Personal Strongbox 3.</summary>
+        /// <summary>"3", "Strongbox (#3)" or the older "Strongbox 3" = Strongbox 3; "p3" (or the old "b3", "a3"), "Strongbox (personal #3)" or
+        /// "Personal Strongbox 3" = Personal Strongbox 3. A named one's whole name ("Food (#1)") is found by WithBox, against its real name.</summary>
         public static bool TryBoxNumber(string text, out PageKind kind, out int number)
         {
             text = (text ?? "").Trim();
             if (FullBoxName.Match(text) is { Success: true } full && full.Length == text.Length)
                 text = (full.Groups[1].Success ? "p" : "") + full.Groups[2].Value;
+            else if (ShownBoxName.Match(text) is { Success: true } shown)
+                text = (shown.Groups[1].Success ? "p" : "") + shown.Groups[2].Value;
             kind = PageKind.Account;
             if (text.Length > 1 && (char.ToLowerInvariant(text[0]) is 'p' or 'b' or 'a') && char.IsDigit(text[1]))
             {
@@ -78,7 +82,7 @@ namespace ACE.Server.Managers
                     if (Gone(player))
                         return;
                     var named = pages.Where(p => !string.IsNullOrEmpty(p.Label)).ToList();
-                    var fit = named.Where(p => p.Label.Equals(text, StringComparison.OrdinalIgnoreCase)).ToList();
+                    var fit = named.Where(p => p.Label.Equals(text, StringComparison.OrdinalIgnoreCase) || IsWholeName(p, text)).ToList();
                     if (fit.Count == 0)
                         fit = named.Where(p => p.Label.StartsWith(text, StringComparison.OrdinalIgnoreCase)).ToList();
                     if (fit.Count == 1)
@@ -98,6 +102,10 @@ namespace ACE.Server.Managers
             });
         }
 
+        /// <summary>The text is the strongbox's whole name as it is shown, "Food (#1)", "Quest Items (personal #2)".</summary>
+        private static bool IsWholeName(PageRow p, string text) =>
+            !string.IsNullOrEmpty(p.Label) && PageName(p.Attuned, p.Number, p.Label).Equals(text, StringComparison.OrdinalIgnoreCase);
+
         /// <summary>/storage rename Big Swords "Long Axes": which of the words are the strongbox and which its new name. The words are the
         /// command's parameters - a quoted phrase is one of them, its quotes gone. A number wins, then the longest name a strongbox has
         /// that leaves a new name over, then a whole name (clears it), then the first word as the start of a name.</summary>
@@ -116,7 +124,7 @@ namespace ACE.Server.Managers
                 return;
             Query(player, (pages, items) =>
             {
-                bool IsName(int count) => pages.Any(p => string.Equals(LabelOf(p), Box(count), StringComparison.OrdinalIgnoreCase));
+                bool IsName(int count) => pages.Any(p => string.Equals(LabelOf(p), Box(count), StringComparison.OrdinalIgnoreCase) || IsWholeName(p, Box(count)));
                 // "Bow Stash" Long Axes: a quoted name is that strongbox, also if there is a "Bow Stash Long"
                 if (words.Count > 1 && words[0].Contains(' ') && IsName(1))
                 {

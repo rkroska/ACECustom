@@ -83,10 +83,10 @@ namespace ACE.Server.Managers
             foreach (var (number, text) in rules ?? new Dictionary<int, string>())
             {
                 if (!boxes.Contains(number))
-                    throw new SiteRefusedException($"You have no Strongbox {number}.");
+                    throw new SiteRefusedException($"You have no {PlainName(false, number)}.");
                 SortRule rule = null;
                 if (!string.IsNullOrWhiteSpace(text) && (rule = ParseRule(text, out var why)) == null)
-                    throw new SiteRefusedException($"Strongbox {number}: {why}");
+                    throw new SiteRefusedException($"{PlainName(false, number)}: {why}");
                 newRules[number] = rule;
             }
             return (newOrder, newRules);

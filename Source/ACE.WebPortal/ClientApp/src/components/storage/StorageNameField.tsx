@@ -3,14 +3,15 @@ import { StorageBox } from '../../types'
 
 const MAX = 24   // VaultManager.MaxLabel
 
-/** "Strongbox 3", "Personal Strongbox 1": what a strongbox without a name is called. */
-const plainName = (box: StorageBox) => `${box.bound ? 'Personal Strongbox' : 'Strongbox'} ${box.number}`
+/** "Strongbox (#3)", "Strongbox (personal #1)": what a strongbox without a name is called. */
+const plainName = (box: StorageBox) => `Strongbox (${box.bound ? 'personal ' : ''}#${box.number})`
 
 /** The server checks the same (VaultManager.WhyNotLabel). */
 function whyNot(name: string): string | null {
   if (name.length > MAX) return `Up to ${MAX} letters.`
   if (/[^ -}]|[|";=]/.test(name)) return 'Plain letters, digits and spaces only.'
   if (/^([pba]?\d+|((personal|bound) )?strongbox \d+)$/i.test(name)) return 'That is the number of a strongbox.'
+  if (/\(\s*(personal\s*)?#\s*\d+\s*\)$/i.test(name)) return 'The number is shown after the name by itself.'
   return null
 }
 
