@@ -1,4 +1,5 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useSearchParams } from 'react-router-dom'
 import { Activity, ArrowRightLeft, ArrowUpDown, Package, Pencil, RefreshCw, Search } from 'lucide-react'
 import { api } from '../../services/api'
@@ -75,6 +76,29 @@ export default function StorageView({ character, className = '' }: { character?:
   const [news, setNews] = useState<StorageNews | null>(null)
   const [drafts, setDrafts] = useState<Record<number, string>>({})   // the Sort view's, see there
   const [newOrder, setNewOrder] = useState<StorageOrder | null>(null)
+
+  // what a strongbox is, on mouse-over: beside the list, never under the mouse (the browser's own tooltip hid the row)
+  const [hint, setHint] = useState<{ text: string; x: number; y: number; below: boolean } | null>(null)
+  const hintTimer = useRef(0)
+  const showHint = (row: HTMLElement, text: string) => {
+    window.clearTimeout(hintTimer.current)
+    hintTimer.current = window.setTimeout(() => {
+      const r = row.getBoundingClientRect()
+      const below = r.right + 280 > window.innerWidth   // a narrow screen: under the row
+      setHint({ text, x: below ? r.left + 12 : r.right + 8, y: below ? r.bottom + 4 : r.top + r.height / 2, below })
+    }, 350)
+  }
+  const hideHint = () => {
+    window.clearTimeout(hintTimer.current)
+    setHint(null)
+  }
+  useEffect(() => {
+    if (!hint) return
+    const off = () => setHint(null)
+    window.addEventListener('scroll', off, true)
+    return () => window.removeEventListener('scroll', off, true)
+  }, [hint])
+  useEffect(() => () => window.clearTimeout(hintTimer.current), [])
 
   const [sortRuns, setSortRuns] = useState(false)
   const enabled = overview?.enabled === true
@@ -356,7 +380,7 @@ export default function StorageView({ character, className = '' }: { character?:
         className={`${look} ${drag?.className ?? ''}`}
         title={drag?.draggable ? 'Drag it up or down to change its place' : undefined}
       >
-        <button type="button" onClick={() => choosePlace(key)} onDoubleClick={named && (() => setNaming(named.id))} aria-current={active} title={tip ?? name} className="flex-1 min-w-0 flex items-center gap-2.5 px-2.5 py-1.5 text-left">
+        <button type="button" onClick={() => choosePlace(key)} onDoubleClick={named && (() => setNaming(named.id))} aria-current={active} aria-description={tip} onMouseEnter={e => showHint(e.currentTarget.parentElement ?? e.currentTarget, tip ?? name)} onMouseLeave={hideHint} onMouseDown={hideHint} className="flex-1 min-w-0 flex items-center gap-2.5 px-2.5 py-1.5 text-left">
           {picture}
           <span className="flex-1 min-w-0">
             <span className="block truncate text-[13px] font-semibold text-neutral-200">{name}</span>
@@ -384,6 +408,12 @@ export default function StorageView({ character, className = '' }: { character?:
 
   return (
     <div className={`${className} flex flex-col gap-3 lg:min-h-0`}>
+      {hint && createPortal(
+        <div role="tooltip" style={{ left: hint.x, top: hint.y }} className={`fixed z-50 max-w-[260px] px-3 py-2 rounded-lg border border-neutral-600 bg-neutral-900 shadow-lg pointer-events-none whitespace-pre-line text-[12px] text-neutral-200 ${hint.below ? '' : '-translate-y-1/2'}`}>
+          {hint.text}
+        </div>,
+        document.body,
+      )}
       <form onSubmit={submit} className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0">
         <div className="relative flex-1 basis-full sm:basis-0 min-w-0">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400" />
