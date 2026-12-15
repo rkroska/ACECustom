@@ -35,7 +35,7 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>School gems (owner 2026-11-01): weeks for one school to gain Points at floor pace / at ceiling pace.</summary>
         public double GemSlowWeeks { get; set; } = 4;
         public double GemFastWeeks { get; set; } = 2.5;
-        /// <summary>The kill roll (owner 2026-11-28, AugRoll): 1 in this many own-tier kills adds +1 to one of the seven augs.
+        /// <summary>The kill roll (owner 2026-11-28, AugRoll): 1 in this many own-tier kills adds +1 to one of the eight augs.
         /// T11-T14: every kill, instead of the weekly-band pool. T15+ (step 2, same night): the FIRST weekly band's odds (the
         /// first FloorKph x 168 kills of the week), instead of the Creature / Item / Life rewards and the attack-school gains.
         /// 0 = off (the old system as before).</summary>
@@ -70,9 +70,11 @@ namespace ACE.Server.Managers.ZoneControl
     ///     Life among those with rolls left this tier (Points rolls each) and adds +1 straight onto its LumAug count - unless
     ///     that count is already at the tier's end, when the roll is lost (and still used up);
     ///   - T11-T14 earn with DripEnabled, T15-T25 with Enabled;
-    ///   - T11-T14 (owner 2026-11-25) are the aug POOL instead (AugPool): each kill's value grows Creature, Item, Life and all four
+    ///   - T11-T14 (owner 2026-11-25) are the aug POOL instead (AugPool): each kill's value grows Creature, Item, Life and the
     ///     attack schools together, priced like the luminance NPC, schools at half - no rolls there;
     ///   - T15+ attack schools (owner 2026-11-25) gain +1 straight onto the aug at the gem pace (SchoolGems.AutoGain);
+    ///   - the attack schools are War / Void / Melee / Missile and, since 2026-12-14, Summon: the same pool share, kill-roll
+    ///     share, T15+ gains and gems;
     ///   - GemsAsLoot (owner 2026-12-04, '/zonecontrol triune gemloot on'): every gain above - the rewards, the kill roll, the
     ///     pool and the attack-school gains - drops as an earned gem in the top damager's corpse instead of the +1 (AugGems);
     ///   - a T15+ kill-roll tier with CilBands (owner 2026-12-04, '/zonecontrol triune cilpace'): Creature / Item / Life earn the
@@ -124,8 +126,8 @@ namespace ACE.Server.Managers.ZoneControl
             /// attack-skill gain - drops as an earned gem of that aug in the top damager's corpse instead, at the same pace (AugGems).
             /// Until 2026-12-04 it switched only the T15+ attack-skill gains to corpse gems.</summary>
             public bool GemsAsLoot { get; set; }
-            /// <summary>T11-T14 kill roll (AugRoll): the share of hits that go to the attack skills (War / Void / Melee / Missile,
-            /// evenly); the rest go to Creature / Item / Life. 0.8 = 80% (owner 2026-11-28).</summary>
+            /// <summary>T11-T14 kill roll (AugRoll): the share of hits that go to the attack skills (War / Void / Melee / Missile /
+            /// Summon, evenly); the rest go to Creature / Item / Life. 0.8 = 80% (owner 2026-11-28).</summary>
             public double RollAttackShare { get; set; } = 0.8;
             /// <summary>T11-T14 kill roll safety cap: own-tier kills that roll per character per clock hour (0 = no cap).</summary>
             public int RollMaxPerHour { get; set; } = 1000;
@@ -925,7 +927,7 @@ namespace ACE.Server.Managers.ZoneControl
                 else if (on && pool)
                 {
                     if (!tierDone)
-                        AugPool.Grant(player, cfg, killTier, row, kills, drop);   // T11-T14: all seven grow together
+                        AugPool.Grant(player, cfg, killTier, row, kills, drop);   // T11-T14: all eight grow together
                 }
                 else if (on && !RollsDone(player, row))
                     GrantRewards(player, cfg, killTier, row, value, drop);
@@ -1106,11 +1108,11 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>A number for the wire: rounded, NaN / Infinity / negative = 0, at most long.MaxValue / 2 (never a cast overflow).</summary>
         public static long ToWire(double v) => !double.IsFinite(v) || v <= 0 ? 0 : v >= long.MaxValue / 2 ? long.MaxValue / 2 : (long)Math.Round(v);
 
-        /// <summary>The end of a "This tier so far" line: all seven full, or Creature / Item / Life full (the tier is done).</summary>
+        /// <summary>The end of a "This tier so far" line: all eight full, or Creature / Item / Life full (the tier is done).</summary>
         private static string TierEndNote(Player player, TriuneEarning.Config cfg, int tier)
         {
             if (!AugPool.CanEarn(player, cfg, tier))
-                return " All seven are full for this tier.";
+                return " All eight are full for this tier.";
             return AugRoll.TierDone(player, cfg, tier) ? " Creature, Item and Life are full for this tier: kills here add nothing more." : "";
         }
 
@@ -1118,7 +1120,7 @@ namespace ACE.Server.Managers.ZoneControl
         /// full aug is never picked.</summary>
         private static string RollPickNote(Config cfg)
         {
-            var pick = cfg.RollAttackShare > 0.5 ? ", most often an attack skill (War, Void, Melee or Missile)"
+            var pick = cfg.RollAttackShare > 0.5 ? ", most often an attack skill (War, Void, Melee, Missile or Summon)"
                 : cfg.RollAttackShare < 0.5 ? ", most often Creature, Item or Life" : "";
             return pick + " (a full one is never picked)";
         }
@@ -1261,7 +1263,7 @@ namespace ACE.Server.Managers.ZoneControl
                     player.Session?.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt64(player, prop, v));
             }
 
-            // the seven aug counts the card draws: any that moved since this client last got it (a luminance buy, say)
+            // the eight aug counts the card draws: any that moved since this client last got it (a luminance buy, say)
             AugPool.SyncCounts(player, full, send);
         }
 
@@ -1473,7 +1475,7 @@ namespace ACE.Server.Managers.ZoneControl
             if (pool && AugRoll.IsOn(row))
             {
                 lines.Add("Hunting rewards:");
-                lines.Add($"  Each kill here has a 1 in {row.RollOdds:N0} chance to add 1 to one of your seven augmentations{RollPickNote(cfg)}. No weekly limit.");
+                lines.Add($"  Each kill here has a 1 in {row.RollOdds:N0} chance to add 1 to one of your eight augmentations{RollPickNote(cfg)}. No weekly limit.");
                 lines.Add($"  This tier so far: {SoFarLine(player, cfg, own)}."
                     + TierEndNote(player, cfg, own));
                 return lines;
@@ -1514,7 +1516,7 @@ namespace ACE.Server.Managers.ZoneControl
                 var r2 = Math.Ceiling(Band1Kills(row) + Band2Kills(row));
                 var second = row.RollOdds2 >= 1;
                 lines.Add("Hunting rewards this week:");
-                lines.Add($"  Each kill can add 1 to one of your seven augmentations{RollPickNote(cfg)}.");
+                lines.Add($"  Each kill can add 1 to one of your eight augmentations{RollPickNote(cfg)}.");
                 lines.Add($"  Kills this week: {wk:N0}");
                 lines.Add($"    First {r1:N0} kills:    a 1 in {row.RollOdds:N0} chance each{Here(wk < r1, r1 - wk)}");
                 if (second)
@@ -1537,7 +1539,7 @@ namespace ACE.Server.Managers.ZoneControl
             }
             var schoolLine = cfg.GemsAsLoot ? "Attack skill gems drop on their own." : "Attack skills grow on their own.";
             lines.Add("Hunting rewards this week:");
-            lines.Add(pool ? "  Your kills grow Creature, Item, Life and all four attack skills together, the ones furthest from the next tier the most. Kills stop adding once Creature, Item and Life are full."
+            lines.Add(pool ? "  Your kills grow Creature, Item, Life and the five attack skills (War, Void, Melee, Missile, Summon) together, the ones furthest from the next tier the most. Kills stop adding once Creature, Item and Life are full."
                 : on && gems ? "  Each reward adds 1 to Creature, Item or Life at random. " + schoolLine
                 : on ? "  Each reward adds 1 to Creature, Item or Life at random."
                 : "  " + schoolLine);

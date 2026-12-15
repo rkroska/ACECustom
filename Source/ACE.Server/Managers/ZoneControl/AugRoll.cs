@@ -19,11 +19,11 @@ namespace ACE.Server.Managers.ZoneControl
     /// a hit that picks Creature / Item / Life is lost, so each skill keeps its band-2 chance and Creature / Item / Life still stop
     /// (SkillOnlyOddsFor; '/zonecontrol triune skillstop on' or 'rollattack 0' = nothing past the bands, as before).
     ///   - each own-tier kill (top damager, the same kills the pool counts) has a 1 in RollOdds chance to add +1 to ONE of the
-    ///     seven augs - no weekly bands, no weekly limit;
-    ///   - the pick is weighted to the attack skills (War / Void / Melee / Missile share Config.RollAttackShare, default 80%,
-    ///     evenly) over Creature / Item / Life (the rest, evenly);
+    ///     eight augs - no weekly bands, no weekly limit;
+    ///   - the pick is weighted to the attack skills (War / Void / Melee / Missile and, since 2026-12-14, Summon share
+    ///     Config.RollAttackShare, default 80%, evenly) over Creature / Item / Life (the rest, evenly);
     ///   - every aug still stops at the tier's end (AugPool.Target = the next tier's gate); a pick that lands on an aug at its
-    ///     end re-rolls among those still under it (owner 2026-11-28: "Re-roll to uncapped"); all seven there = nothing;
+    ///     end re-rolls among those still under it (owner 2026-11-28: "Re-roll to uncapped"); all eight there = nothing;
     ///   - a safety cap: only the first Config.RollMaxPerHour own-tier kills each clock hour roll (0 = no cap). Not a balance
     ///     dial - the norm (350-650 kph) never reaches the default 1,000.
     /// Plan behind the numbers: C:\AI\Tier_Progression_Scripts\lum_free25_skills_warprice_2026-11-28.js (flat 25% free, 7 months).
@@ -184,7 +184,7 @@ namespace ACE.Server.Managers.ZoneControl
         }
 
         /// <summary>
-        /// The tier is done for this player: Creature, Item and Life at its end (CilDone - also true when all seven are). Kills
+        /// The tier is done for this player: Creature, Item and Life at its end (CilDone - also true when all eight are). Kills
         /// here then add nothing - no kill roll, no T11-T14 pool share, no T15+ attack-skill gain or gem (owner 2026-11-29).
         /// </summary>
         public static bool TierDone(Player player, TriuneEarning.Config cfg, int tier, AugGems.Drop drop = null) => CilDone(OpenMask(player, cfg, tier, drop), AugPool.Counters);
@@ -247,10 +247,10 @@ namespace ACE.Server.Managers.ZoneControl
             var counters = AugPool.Counters;
             var open = OpenMask(player, cfg, tier, drop);
             if (CilDone(open, counters))
-                return;   // Creature / Item / Life at the tier's end (or all seven): the tier is done, the attack skills are never
+                return;   // Creature / Item / Life at the tier's end (or all eight): the tier is done, the attack skills are never
                           // farmed here (and no hour slot used)
             if (skillsOnly && !AnySchoolOpen(open, counters))
-                return;   // past the week's bands only the attack skills can gain: all four at the tier's end = nothing (no hour slot)
+                return;   // past the week's bands only the attack skills can gain: all five at the tier's end = nothing (no hour slot)
 
             if (!TakeHourSlot(player.Guid.Full, cfg.RollMaxPerHour, DateTime.UtcNow))
                 return;

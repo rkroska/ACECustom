@@ -12,7 +12,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace ACE.Server.Tests
 {
     /// <summary>
-    /// Earned augmentation gems (owner 2026-12-04, '/zonecontrol triune gemloot on'): the seven gems, what one gem and
+    /// Earned augmentation gems (owner 2026-12-04, '/zonecontrol triune gemloot on'): the eight gems, what one gem and
     /// /usegems save (the luminance NPC's own price, gem by gem, and the Ancient Statue's coins - "the checks need to be
     /// absolutely perfect"), how far carried gems reach, what /usegems does with every stack, and the stacks of 1,000.
     /// Pure rules.
@@ -20,12 +20,12 @@ namespace ACE.Server.Tests
     [TestClass]
     public class AugGemsTests
     {
-        // ---- the seven gems --------------------------------------------------------------------------------------------
+        // ---- the eight gems --------------------------------------------------------------------------------------------
 
         [TestMethod]
-        public void The_Seven_Gems_Line_Up_With_The_Augs_The_School_Gems_And_The_Npc_Gems()
+        public void The_Eight_Gems_Line_Up_With_The_Augs_The_School_Gems_And_The_Npc_Gems()
         {
-            CollectionAssert.AreEqual(new[] { "Creature", "Item", "Life", "War", "Void", "Melee", "Missile" }, AugGems.Kinds.Select(k => k.Name).ToArray());
+            CollectionAssert.AreEqual(new[] { "Creature", "Item", "Life", "War", "Void", "Melee", "Missile", "Summon" }, AugGems.Kinds.Select(k => k.Name).ToArray());
             for (var i = 0; i < AugGems.Kinds.Length; i++)
             {
                 Assert.AreEqual(i, AugGems.Kinds[i].Counter, "Kinds and AugPool.Counters share one order");
@@ -44,11 +44,14 @@ namespace ACE.Server.Tests
             }
 
             CollectionAssert.AreEqual(new uint[] { 98760550, 98760551, 98760552 }, AugGems.Kinds.Take(3).Select(k => k.GemWcid).ToArray());
-            Assert.AreEqual(7, AugGems.Kinds.Select(k => k.GemWcid).Distinct().Count());
+            // Summon (2026-12-14): an attack school with a gem of its own (2026-12-14-00-Summon-Augmentation-Gem.sql)
+            Assert.AreEqual(98760553u, AugGems.Kinds.Single(k => k.Name == "Summon").GemWcid);
+            Assert.IsTrue(AugGems.Kinds.Single(k => k.Name == "Summon").IsSchool);
+            Assert.AreEqual(8, AugGems.Kinds.Select(k => k.GemWcid).Distinct().Count());
             // the luminance NPC's 1x gems (EmoteManager, PromptAddAugment: the gem a 1x purchase uses up)
-            CollectionAssert.AreEqual(new uint[] { 300005, 300006, 300007, 300008, 300009, 2003002, 2003003 }, AugGems.Kinds.Select(k => k.PurchaseGemWcid).ToArray());
+            CollectionAssert.AreEqual(new uint[] { 300005, 300006, 300007, 300008, 300009, 2003002, 2003003, 2003001 }, AugGems.Kinds.Select(k => k.PurchaseGemWcid).ToArray());
             // the Aug Planner's GEM_COINS (the Ancient Statue's price): only a stand-in when the weenies cannot be read
-            CollectionAssert.AreEqual(new long[] { 3, 18, 12, 5, 5, 5, 5 }, AugGems.Kinds.Select(k => k.FallbackCoins).ToArray());
+            CollectionAssert.AreEqual(new long[] { 3, 18, 12, 5, 5, 5, 5, 36 }, AugGems.Kinds.Select(k => k.FallbackCoins).ToArray());
 
             Assert.IsNull(AugGems.ForGem(777700053), "the old +10 school gem is not an earned gem");
             Assert.AreEqual(-1, AugGems.IndexOfGem(300005), "the luminance NPC's gem is not an earned gem");
@@ -66,6 +69,7 @@ namespace ACE.Server.Tests
             ["Void"] = new long[] { 1750, 2500, 3000, 3750 },
             ["Melee"] = new long[] { 1750, 2500, 3000, 3750 },
             ["Missile"] = new long[] { 1750, 2500, 3000, 3750 },
+            ["Summon"] = new long[] { 1250, 2000, 3000, 3500 },   // Item's steps
         };
 
         /// <summary>The NPC's numbers today (its gems' emotes; AugPool keeps the same copy), percent as an exact decimal.</summary>
@@ -78,6 +82,7 @@ namespace ACE.Server.Tests
             ["Void"] = (800_000, 0.6, 0.6m),
             ["Melee"] = (750_000, 0.4, 0.4m),
             ["Missile"] = (750_000, 0.4, 0.4m),
+            ["Summon"] = (1_000_000, 0.65, 0.65m),   // the Summon gem 2003001
         };
 
         /// <summary>One 1x purchase at the luminance NPC, line for line as its PromptAddAugment case does it (augCount 1).</summary>
@@ -244,8 +249,8 @@ namespace ACE.Server.Tests
 
         private const uint Me = 0x50000001, Them = 0x50000002;
 
-        private static long[] Power(long creature = 6000, long item = 4000, long life = 4000, long war = 4000, long voidc = 4000, long melee = 4000, long missile = 4000)
-            => new[] { creature, item, life, war, voidc, melee, missile };
+        private static long[] Power(long creature = 6000, long item = 4000, long life = 4000, long war = 4000, long voidc = 4000, long melee = 4000, long missile = 4000, long summon = 4000)
+            => new[] { creature, item, life, war, voidc, melee, missile, summon };
 
         [TestMethod]
         public void UseGems_Uses_Every_Gem_With_Room_And_Crumbles_What_Can_Never_Add()
@@ -337,7 +342,7 @@ namespace ACE.Server.Tests
             drop.Add(9);       // no such aug: ignored
             drop.Add(1, 0);    // nothing
             Assert.IsTrue(drop.Any);
-            CollectionAssert.AreEqual(new long[] { 1, 0, 0, 3, 0, 0, 0 }, drop.Gems);
+            CollectionAssert.AreEqual(new long[] { 1, 0, 0, 3, 0, 0, 0, 0 }, drop.Gems);
             Assert.AreEqual(16, drop.Tier);
         }
 
@@ -354,7 +359,9 @@ namespace ACE.Server.Tests
             Assert.AreEqual(5000L, End(16, 3), "War at T16");
             Assert.AreEqual(6500L, End(15, 0));
             Assert.AreEqual(4500L, End(15, 6), "Missile at T15");
+            Assert.AreEqual(4500L, End(15, 7), "Summon at T15, as the other attack schools");
             Assert.AreEqual(3000L, End(12, 4), "Void at T12 (the Item / Life ladder)");
+            Assert.AreEqual(3000L, End(12, 7), "Summon at T12 (the Item / Life ladder)");
             Assert.AreEqual(4500L, End(11, 0), "Creature at T11");
             // the T15+ attack-skill gains stop at GemCeiling, the kill roll at the tier's end: the same number by default
             for (var t = 15; t <= 25; t++)

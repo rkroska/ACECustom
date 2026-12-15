@@ -28,7 +28,8 @@ namespace ACE.Server.Managers.ZoneControl
     /// every hunting aug gain - the Creature / Item / Life rewards, the kill roll, the T11-T14 pool and the T15+ attack-skill
     /// gains - drops as a gem in the top damager's corpse instead of adding +1 straight onto the aug, at the same pace:
     ///   - one gem per aug: Gem of Creature / Item / Life Augmentation (98760550-98760552) and the attack-school gems
-    ///     (Gem of War / Void / Melee / Missile Augmentation, SchoolGems);
+    ///     (Gem of War / Void / Melee / Missile Augmentation, and Gem of Summon Augmentation 98760553 since 2026-12-14,
+    ///     SchoolGems);
     ///   - a gem is stamped with its earner and the tier it dropped at. It adds +1 for its earner while that aug is under the
     ///     end of the gem's own tier (Ceiling); one that can never add anything again crumbles, and so does anyone else's;
     ///   - an earned gem is bound to its earner (owner 2026-12-05, Protect): sticky attuned, bonded and not sellable. It cannot
@@ -73,12 +74,14 @@ namespace ACE.Server.Managers.ZoneControl
         public const uint CreatureGemWcid = 98760550;
         public const uint ItemGemWcid = 98760551;
         public const uint LifeGemWcid = 98760552;
+        /// <summary>Gem of Summon Augmentation (2026-12-14): Summon is an attack school since then.</summary>
+        public const uint SummonGemWcid = 98760553;
 
         /// <summary>The Ancient Statue of unknown origin: sells the luminance NPC's gems for Enlightened Coins.</summary>
         public const uint AncientStatueWcid = 300002;
         public const uint EnlightenedCoinWcid = 300004;
 
-        /// <summary>The seven gems, in AugPool.Counters order. The attack-school gems are SchoolGems.Schools' (tested).</summary>
+        /// <summary>The eight gems, in AugPool.Counters order. The attack-school gems are SchoolGems.Schools' (tested).</summary>
         public static readonly Kind[] Kinds =
         {
             new Kind { Name = "Creature", GemWcid = CreatureGemWcid, GemName = "Gem of Creature Augmentation", Counter = 0, PurchaseGemWcid = 300005, FallbackCoins = 3 },
@@ -88,6 +91,7 @@ namespace ACE.Server.Managers.ZoneControl
             new Kind { Name = "Void",     GemWcid = 777700057, GemName = "Gem of Void Augmentation",    Counter = 4, IsSchool = true, PurchaseGemWcid = 300009,  FallbackCoins = 5 },
             new Kind { Name = "Melee",    GemWcid = 777700062, GemName = "Gem of Melee Augmentation",   Counter = 5, IsSchool = true, PurchaseGemWcid = 2003002, FallbackCoins = 5 },
             new Kind { Name = "Missile",  GemWcid = 777700067, GemName = "Gem of Missile Augmentation", Counter = 6, IsSchool = true, PurchaseGemWcid = 2003003, FallbackCoins = 5 },
+            new Kind { Name = "Summon",   GemWcid = SummonGemWcid, GemName = "Gem of Summon Augmentation", Counter = 7, IsSchool = true, PurchaseGemWcid = 2003001, FallbackCoins = 36 },
         };
 
         /// <summary>The index in Kinds of the gem with this wcid, or -1.</summary>
@@ -530,10 +534,10 @@ namespace ACE.Server.Managers.ZoneControl
         }
 
         /// <summary>
-        /// The line that refuses a luminance buy of <paramref name="aug"/> (the luminance NPC's name: "Creature" ... "Missile")
+        /// The line that refuses a luminance buy of <paramref name="aug"/> (the luminance NPC's name: "Creature" ... "Summon")
         /// while the player carries their own earned gems that can still raise it, or null when the buy may go ahead: no such
-        /// gems, an aug without gems (Duration, Specialize, Summon), or counts still waiting for the move (no gem can be used
-        /// yet). Gems the server holds do not stop a buy: they cannot be used before they arrive.
+        /// gems, an aug without gems (Duration, Specialize), or counts still waiting for the move (no gem can be used yet). Gems
+        /// the server holds do not stop a buy: they cannot be used before they arrive.
         /// </summary>
         public static string UseGemsFirstLine(Player player, string aug)
         {

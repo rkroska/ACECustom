@@ -8,16 +8,17 @@ using ACE.Server.WorldObjects;
 namespace ACE.Server.Managers.ZoneControl
 {
     /// <summary>
-    /// The T15+ attack-school gains (owner 2026-11-01, locked; one stat since 2026-11-22): War / Void / Melee / Missile each
-    /// roll their own chance on an own-tier kill, at the tier's floor (T15+: the 4,000 luminance cap) and under its ceiling
-    /// (base + the summed Points of T15..tier: 4,500 at T15 ... 9,500 at T25). The chance follows the same weekly kill bands as
-    /// the hunting rewards, on the tier's own gem weeks; past both bands the second band's chance goes on for the rest of the
-    /// week (owner 2026-12-03: no hard stop for the attack skills, TriuneEarning.SkillChance; '/zonecontrol triune skillstop on'
-    /// stops them there with Creature / Item / Life). Off unless /zonecontrol triune gems on. Pace settings live in
-    /// TriuneEarning's store. T15+ only since 2026-11-25 (the T11-T14 aug pool grows the schools there).
+    /// The T15+ attack-school gains (owner 2026-11-01, locked; one stat since 2026-11-22): War / Void / Melee / Missile and,
+    /// since 2026-12-14, Summon each roll their own chance on an own-tier kill, at the tier's floor (T15+: the 4,000 luminance
+    /// cap) and under its ceiling (base + the summed Points of T15..tier: 4,500 at T15 ... 9,500 at T25). The chance follows
+    /// the same weekly kill bands as the hunting rewards, on the tier's own gem weeks; past both bands the second band's chance
+    /// goes on for the rest of the week (owner 2026-12-03: no hard stop for the attack skills, TriuneEarning.SkillChance;
+    /// '/zonecontrol triune skillstop on' stops them there with Creature / Item / Life). Off unless /zonecontrol triune gems
+    /// on. Pace settings live in TriuneEarning's store. T15+ only since 2026-11-25 (the T11-T14 aug pool grows the schools
+    /// there).
     /// A hit adds +1 straight onto the school's aug (AutoGain) - or, with '/zonecontrol triune gemloot on' (owner 2026-12-04),
-    /// drops an earned Gem of War / Void / Melee / Missile Augmentation in the top damager's corpse like every other hunting
-    /// gain. The gems themselves - stamps, stacks, use, pickup - are AugGems'.
+    /// drops an earned Gem of War / Void / Melee / Missile / Summon Augmentation in the top damager's corpse like every other
+    /// hunting gain. The gems themselves - stamps, stacks, use, pickup - are AugGems'.
     /// </summary>
     public static class SchoolGems
     {
@@ -38,6 +39,7 @@ namespace ACE.Server.Managers.ZoneControl
             new School { Name = "Void",    GemWcid = 777700057, GemName = "Gem of Void Augmentation",    AugCount = PropertyInt64.LumAugVoidCount },
             new School { Name = "Melee",   GemWcid = 777700062, GemName = "Gem of Melee Augmentation",   AugCount = PropertyInt64.LumAugMeleeCount },
             new School { Name = "Missile", GemWcid = 777700067, GemName = "Gem of Missile Augmentation", AugCount = PropertyInt64.LumAugMissileCount },
+            new School { Name = "Summon",  GemWcid = AugGems.SummonGemWcid, GemName = "Gem of Summon Augmentation", AugCount = PropertyInt64.LumAugSummonCount },
         };
 
         public static School ForGem(uint wcid) => Schools.FirstOrDefault(s => s.GemWcid == wcid);
@@ -46,7 +48,8 @@ namespace ACE.Server.Managers.ZoneControl
         public static long Total(Player p, School s) => p.GetProperty(s.AugCount) ?? 0;
 
         /// <summary>The school's count as power and the gates read it: the stored count plus a retired charm still held (not
-        /// moved yet; 0 once moved). Floors and ceilings test this; a gem still writes Total + 1.</summary>
+        /// moved yet; 0 once moved). Floors and ceilings test this; a gem still writes Total + 1. Summon never had a charm: its
+        /// stored count.</summary>
         public static long Power(Player p, School s) => s.AugCount switch
         {
             PropertyInt64.LumAugWarCount => p.EffectiveWarAugCount,

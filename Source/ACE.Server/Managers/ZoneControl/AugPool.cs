@@ -12,10 +12,11 @@ namespace ACE.Server.Managers.ZoneControl
 {
     /// <summary>
     /// The T11-T14 aug pool (owner 2026-11-25, design doc "T11+ Aug Pool Design"). Own-tier kills inside the weekly bands add
-    /// luminance VALUE; each kill's value is split over seven counters - Creature, Item, Life, War, Void, Melee, Missile - in
-    /// proportion to the value each still needs to reach this tier's target, so all seven reach it on the same day:
+    /// luminance VALUE; each kill's value is split over eight counters - Creature, Item, Life, War, Void, Melee, Missile and
+    /// (since 2026-12-14) Summon - in proportion to the value each still needs to reach this tier's target, so all eight reach
+    /// it on the same day:
     ///   - an aug's value = the luminance NPC's price at the player's real count (same base, percent and x4 / x8 / x16 / x24 steps);
-    ///     Creature, Item and Life count in full, each attack school at HALF;
+    ///     Creature, Item and Life count in full, each attack school (Summon is one) at HALF;
     ///   - the target = the next tier's gate (Creature 4,000 + 500 a tier from T11, the rest 2,000 + 500 a tier);
     ///   - worked out live from the counts on every kill (luminance bought after tier entry shortens the time at once);
     ///   - a counter at or past its target drops out; nothing banks past it (its carry is dropped), and the carries start again
@@ -26,7 +27,7 @@ namespace ACE.Server.Managers.ZoneControl
     /// </summary>
     public static class AugPool
     {
-        // ---- the client copy of the seven aug counts (owner 2026-11-25: the Augmentations card) ------------------------
+        // ---- the client copy of the eight aug counts (owner 2026-11-25: the Augmentations card) ------------------------
         // The counts are [SendOnLogin]; after that every change goes out once: a grant sends its own, and each kill's hunting
         // update (TriuneEarning.PushHuntState) sends any count that moved some other way (a luminance buy, a staff edit).
         private static readonly ConditionalWeakTable<Player, long[]> SentCounts = new();
@@ -43,7 +44,7 @@ namespace ACE.Server.Managers.ZoneControl
         }
 
         /// <summary>
-        /// Sends each of the seven counts that differs from what this client last got (all of them when <paramref name="full"/>).
+        /// Sends each of the eight counts that differs from what this client last got (all of them when <paramref name="full"/>).
         /// <paramref name="send"/> false = only note them (at login the description carries them).
         /// </summary>
         public static void SyncCounts(Player player, bool full, bool send)
@@ -80,8 +81,9 @@ namespace ACE.Server.Managers.ZoneControl
             public double Weight => IsSchool ? SchoolWeight : 1.0;
         }
 
-        /// <summary>The seven counters, with the luminance NPC's prices (owner 2026-11-24; the NPC reads the same numbers from its
-        /// gems' emotes - change both together).</summary>
+        /// <summary>The eight counters, with the luminance NPC's prices (owner 2026-11-24; the NPC reads the same numbers from its
+        /// gems' emotes - change both together). Summon (2026-12-14) is an attack school like War / Void / Melee / Missile: the
+        /// same half price here, the same ladder, the same kill-roll share and the same T15+ gains and gems.</summary>
         public static readonly Counter[] Counters =
         {
             new Counter { Name = "Creature", AugProperty = PropertyInt64.LumAugCreatureCount, CarryProperty = PropertyFloat.AugPoolCarryCreature, Power = p => p.EffectiveCreatureAugCount,
@@ -98,6 +100,10 @@ namespace ACE.Server.Managers.ZoneControl
                 Base = 750_000, Pct = 0.4, X4 = 1750, X8 = 2500, X16 = 3000, X24 = 3750, IsSchool = true },
             new Counter { Name = "Missile", AugProperty = PropertyInt64.LumAugMissileCount, CarryProperty = PropertyFloat.AugPoolCarryMissile, Power = p => p.EffectiveMissileAugCount,
                 Base = 750_000, Pct = 0.4, X4 = 1750, X8 = 2500, X16 = 3000, X24 = 3750, IsSchool = true },
+            // the luminance NPC's Summon gem 2003001: 1,000,000 / 0.65 with Item's steps (EmoteManager "Summon"). No retired
+            // charm was ever moved onto it, so its power is the stored count
+            new Counter { Name = "Summon", AugProperty = PropertyInt64.LumAugSummonCount, CarryProperty = PropertyFloat.AugPoolCarrySummon, Power = p => p.LuminanceAugmentSummonCount ?? 0,
+                Base = 1_000_000, Pct = 0.65, X4 = 1250, X8 = 2000, X16 = 3000, X24 = 3500, IsSchool = true },
         };
 
         public static readonly PropertyFloat[] CarryProps = Counters.Select(c => c.CarryProperty).ToArray();
@@ -149,7 +155,7 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>Where a counter starts at <paramref name="tier"/> (= this tier's gate).</summary>
         public static long Entry(TriuneEarning.Config cfg, int tier, Counter c) => TriuneEarning.DripEntry(cfg, tier, LadderBase(cfg, c));
 
-        /// <summary>The standard tier value: every counter from the tier's entry to its target, schools at half (T11 about 58.5T).</summary>
+        /// <summary>The standard tier value: every counter from the tier's entry to its target, schools at half (T11 about 65.9T).</summary>
         public static double TierValue(TriuneEarning.Config cfg, int tier) => Counters.Sum(c => Need(c, Entry(cfg, tier, c), Target(cfg, tier, c)));
 
         /// <summary>The luminance value a points-per-kill rate is worth at this row's tier (0 for a row with no points).</summary>
@@ -215,7 +221,7 @@ namespace ACE.Server.Managers.ZoneControl
 
         private static long[] Targets(TriuneEarning.Config cfg, int tier) => Counters.Select(c => Target(cfg, tier, c)).ToArray();
 
-        /// <summary>The value this player still needs to fill all seven to the tier's targets (with 'gemloot on', counting the
+        /// <summary>The value this player still needs to fill all eight to the tier's targets (with 'gemloot on', counting the
         /// player's carried gems as used: AugGems.EarnCounts).</summary>
         public static double NeedLeft(Player player, TriuneEarning.Config cfg, int tier)
         {

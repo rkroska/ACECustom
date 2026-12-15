@@ -207,7 +207,12 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void Gem_Schools_Map_To_The_Four_Plus_One_Gems()
         {
-            CollectionAssert.AreEqual(new uint[] { 777700052, 777700057, 777700062, 777700067 }, SchoolGems.Schools.Select(s => s.GemWcid).ToArray());
+            CollectionAssert.AreEqual(new uint[] { 777700052, 777700057, 777700062, 777700067, 98760553 }, SchoolGems.Schools.Select(s => s.GemWcid).ToArray());
+            // Summon (2026-12-14): the fifth attack school, its own count and gem
+            var summon = SchoolGems.Schools.Single(s => s.Name == "Summon");
+            Assert.AreEqual(ACE.Entity.Enum.Properties.PropertyInt64.LumAugSummonCount, summon.AugCount);
+            Assert.AreEqual("Gem of Summon Augmentation", summon.GemName);
+            Assert.AreSame(summon, SchoolGems.ForGem(98760553));
             Assert.IsNull(SchoolGems.ForGem(777700053), "the old +10 gem is not an earned gem");
         }
         // -- review round 1 (2026-11-01) --

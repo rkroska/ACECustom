@@ -375,12 +375,12 @@
         <tbody id="cmpPathBody"></tbody>
       </table>
     </div>
-    <p class="note" style="margin-top:10px">How it is worked out: each tier row is a player at that tier's entry who hunts until Creature, Item and Life reach its end, where the kill roll stops. Every hit adds +1 to an aug still under the end. Today's server sends its share of the hits evenly to War, Void, Melee and Missile and the rest to Creature, Item and Life (Summon is not in the roll), so every aug fills by then: a tier is 3,500 hits. Buying the same augs with luminance also uses the luminance NPC's gems: 3 Enlightened Coins a Creature aug, 18 Item, 12 Life, 5 an attack skill, 36 Summon. Prestige Coins: 0.05 a kill at T11 and 20% more a tier, full for the first 375 kills an hour, then half for each further 75. A tier's own luminance is your luminance a kill times your kills an hour (397M a kill was measured at T14). Kills past the hourly roll cap (the Rules card) roll nothing but still pay luminance and coins.</p>
+    <p class="note" style="margin-top:10px">How it is worked out: each tier row is a player at that tier's entry who hunts until Creature, Item and Life reach its end, where the kill roll stops. Every hit adds +1 to an aug still under the end. Today's server sends its share of the hits evenly to War, Void, Melee, Missile and Summon and the rest to Creature, Item and Life, so every aug fills by then: a tier is 4,000 hits. Buying the same augs with luminance also uses the luminance NPC's gems: 3 Enlightened Coins a Creature aug, 18 Item, 12 Life, 5 an attack skill, 36 Summon. Prestige Coins: 0.05 a kill at T11 and 20% more a tier, full for the first 375 kills an hour, then half for each further 75. A tier's own luminance is your luminance a kill times your kills an hour (397M a kill was measured at T14). Kills past the hourly roll cap (the Rules card) roll nothing but still pay luminance and coins.</p>
   </section>
 
   <section class="card" id="floorCard">
     <h2>7. T15: what the attack-skill floor costs</h2>
-    <p class="note">At T15 an attack skill grows from kills only from the floor (4,000, also where the luminance NPC stops selling) up to the tier's ceiling. Below the floor you buy it with luminance. This shows what a lower floor would save you, from your War, Void, Melee and Missile counts in card 3, and how long kills take to cover the rest. Summon has no T15 kill gains today, so it is left out.</p>
+    <p class="note">At T15 an attack skill grows from kills only from the floor (4,000, also where the luminance NPC stops selling) up to the tier's ceiling. Below the floor you buy it with luminance. This shows what a lower floor would save you, from your War, Void, Melee, Missile and Summon counts in card 3, and how long kills take to cover the rest.</p>
     <div class="fields">
       <label class="field">Floor
         <select data-cmp="floor">
@@ -860,7 +860,7 @@ function parseAug(text) {
   if (m && out.band1 != null) {
     out.band2 = Math.max(0, num(m[1]) - out.band1);
     // what happens past the bands: the schools go on at the second odds, or nothing until the reset
-    if (/attack skills and Summon only/i.test(m[2])) out.skillsPast = true;
+    if (/attack skills(?: and Summon)? only/i.test(m[2])) out.skillsPast = true;
     else if (/nothing until the week resets/i.test(m[2])) out.skillsPast = false;
   }
   // a weekly schedule with no "After" line has no second band
@@ -973,9 +973,9 @@ function sanitizeState(o) {
 // ---- hunt your tier, or farm luminance? (owner questions, 2026-12-03) ----
 // T11-T14 against luminance farmed elsewhere (T10), hour for hour: the augs a tier's kill roll gives count at what the
 // luminance NPC would charge for them. Today's server: the attack share of the hits (rollattack) to War / Void / Melee /
-// Missile, the rest to Creature / Item / Life, Summon not in the roll; or the price weights of the Rules card.
+// Missile / Summon (Summon since 2026-12-14), the rest to Creature / Item / Life; or the price weights of the Rules card.
 var COMPARE_TIERS = [11, 12, 13, 14];
-var ATTACK_SKILLS = ['War', 'Void', 'Melee', 'Missile'];
+var ATTACK_SKILLS = ['War', 'Void', 'Melee', 'Missile', 'Summon'];
 // Enlightened Coins per +1 bought: one luminance gem an aug (the Ancient Statue's price, gem Value x SellPrice 1)
 var GEM_COINS = { Creature: 3, Item: 18, Life: 12, War: 5, Void: 5, Melee: 5, Missile: 5, Summon: 36 };
 var LUM_CAP = 4000;   // where the luminance NPC stops selling an attack skill; also today's T15 attack-skill floor
@@ -997,15 +997,15 @@ function coinKills(kph) {
 }
 function coinsPerKill(tier) { return 0.05 * Math.pow(1.2, tier - 11); }
 
-// one hit's share per aug on today's server: the attack skills (school, not Summon: it is not in the roll) split the attack
-// share evenly, Creature / Item / Life the rest; only open augs, re-weighted over them (a full aug re-rolls); open augs that
-// all weigh nothing share evenly (AugRoll.Pick)
+// one hit's share per aug on today's server: the attack skills (school, Summon one since 2026-12-14) split the attack share
+// evenly, Creature / Item / Life the rest; only open augs, re-weighted over them (a full aug re-rolls); open augs that all
+// weigh nothing share evenly (AugRoll.Pick)
 function liveShares(counts, ends, rules, attackShare) {
   var n = AUGS.length, w = [], open = [], total = 0, openCount = 0, attack = 0, others = 0, i;
   var share = Math.min(1, Math.max(0, isFinite(attackShare) ? attackShare : 0.8));
-  for (i = 0; i < n; i++) if (AUGS[i] !== 'Summon') { if (rules.augs[AUGS[i]].school) attack++; else others++; }
+  for (i = 0; i < n; i++) { if (rules.augs[AUGS[i]].school) attack++; else others++; }
   for (i = 0; i < n; i++) {
-    open[i] = AUGS[i] !== 'Summon' && counts[i] < ends[i] - 1e-9;
+    open[i] = counts[i] < ends[i] - 1e-9;
     w[i] = !open[i] ? 0 : rules.augs[AUGS[i]].school ? (attack ? share / attack : 0) : (others ? (1 - share) / others : 0);
     if (open[i]) { openCount++; total += w[i]; }
   }
@@ -1703,16 +1703,16 @@ function renderFloor() {
       el('td', { text: r.cover > 0 ? '+' + fmtInt(r.cover) : '-' })));
   });
   body.append(el('tr', { class: 'total' },
-    el('td', { class: 'l', text: 'All four' }), el('td', { text: '' }),
+    el('td', { class: 'l', text: 'All five' }), el('td', { text: '' }),
     el('td', { text: f.total.today > 0 ? fmtLum(f.total.today) + ', ' + fmtInt(f.total.todayCoins) + ' EC' : '-' }),
     el('td', { text: f.total.withF > 0 ? fmtLum(f.total.withF) + ', ' + fmtInt(f.total.withFCoins) + ' EC' : '-' }),
     el('td', { text: f.saved > 0 ? fmtLum(f.saved) + ', ' + fmtInt(f.savedCoins) + ' EC' : '-' }),
     el('td', { text: f.cover > 0 ? '+' + fmtInt(f.cover) : '-' })));
   var out = $('floorOut'); out.replaceChildren();
   var t10 = parseLum(cmp.t10), pace = cmp.stop ? 'with today\'s weekly stop' : 'with no weekly stop for the attack skills (PR 655)';
-  if (!(f.total.today > 0)) { out.append('Your War, Void, Melee and Missile are at 4,000 or more: the floor costs you nothing.'); return; }
+  if (!(f.total.today > 0)) { out.append('Your War, Void, Melee, Missile and Summon are at 4,000 or more: the floor costs you nothing.'); return; }
   if (cmp.floor >= LUM_CAP) {
-    out.append('Today you buy all four to 4,000 for ', el('strong', { text: fmtLum(f.total.today) }), ' luminance and ', el('strong', { text: fmtInt(f.total.todayCoins) }), ' Enlightened Coins' + (t10 > 0 ? ' (' + fmtHours(f.total.today / t10) + ' of T10 luminance)' : '') + '. Pick a lower floor above to see what it would save.');
+    out.append('Today you buy all five to 4,000 for ', el('strong', { text: fmtLum(f.total.today) }), ' luminance and ', el('strong', { text: fmtInt(f.total.todayCoins) }), ' Enlightened Coins' + (t10 > 0 ? ' (' + fmtHours(f.total.today / t10) + ' of T10 luminance)' : '') + '. Pick a lower floor above to see what it would save.');
     return;
   }
   out.append((cmp.floor > 0 ? 'A floor of ' + fmtInt(cmp.floor) : 'No floor') + ' saves you ', el('strong', { text: fmtLum(f.saved) }), ' luminance and ', el('strong', { text: fmtInt(f.savedCoins) }),

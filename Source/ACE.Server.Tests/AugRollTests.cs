@@ -49,12 +49,14 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void Weights_Are_80_To_The_Attack_Skills_Evenly()
         {
-            Assert.AreEqual(0.2, AugRoll.Weight(Cs, Idx("Void"), 0.8), 1e-12);
-            Assert.AreEqual(0.2, AugRoll.Weight(Cs, Idx("War"), 0.8), 1e-12);
+            // five attack skills since 2026-12-14 (Summon joined War / Void / Melee / Missile): 16% each
+            Assert.AreEqual(0.16, AugRoll.Weight(Cs, Idx("Void"), 0.8), 1e-12);
+            Assert.AreEqual(0.16, AugRoll.Weight(Cs, Idx("War"), 0.8), 1e-12);
+            Assert.AreEqual(0.16, AugRoll.Weight(Cs, Idx("Summon"), 0.8), 1e-12);
             Assert.AreEqual(0.2 / 3, AugRoll.Weight(Cs, Idx("Creature"), 0.8), 1e-12);
             Assert.AreEqual(1.0, Enumerable.Range(0, Cs.Length).Sum(i => AugRoll.Weight(Cs, i, 0.8)), 1e-12);
             // a bad stored share falls back to 80%
-            Assert.AreEqual(0.2, AugRoll.Weight(Cs, Idx("Melee"), double.NaN), 1e-12);
+            Assert.AreEqual(0.16, AugRoll.Weight(Cs, Idx("Melee"), double.NaN), 1e-12);
         }
 
         [TestMethod]
@@ -65,8 +67,8 @@ namespace ACE.Server.Tests
             var hits = new int[Cs.Length];
             for (var k = 0; k < n; k++)
                 hits[AugRoll.Pick((k + 0.5) / n, AllOpen(), Cs, 0.8)]++;
-            foreach (var name in new[] { "War", "Void", "Melee", "Missile" })
-                Assert.AreEqual(0.2, hits[Idx(name)] / (double)n, 0.001, name);
+            foreach (var name in new[] { "War", "Void", "Melee", "Missile", "Summon" })
+                Assert.AreEqual(0.16, hits[Idx(name)] / (double)n, 0.001, name);
             foreach (var name in new[] { "Creature", "Item", "Life" })
                 Assert.AreEqual(0.2 / 3, hits[Idx(name)] / (double)n, 0.001, name);
         }
@@ -74,7 +76,7 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void A_Capped_Aug_Re_Rolls_To_The_Open_Ones()
         {
-            // Void full: its 20% spreads over the other six by their weights (War / Melee / Missile 0.2, the rest 0.0667)
+            // Void full: its 16% spreads over the other seven by their weights (War / Melee / Missile / Summon 0.16, the rest 0.0667)
             var open = AllOpen();
             open[Idx("Void")] = false;
             const int n = 100_000;
@@ -82,8 +84,9 @@ namespace ACE.Server.Tests
             for (var k = 0; k < n; k++)
                 hits[AugRoll.Pick((k + 0.5) / n, open, Cs, 0.8)]++;
             Assert.AreEqual(0, hits[Idx("Void")]);
-            Assert.AreEqual(0.2 / 0.8, hits[Idx("War")] / (double)n, 0.001);
-            Assert.AreEqual(0.2 / 3 / 0.8, hits[Idx("Life")] / (double)n, 0.001);
+            Assert.AreEqual(0.16 / 0.84, hits[Idx("War")] / (double)n, 0.001);
+            Assert.AreEqual(0.16 / 0.84, hits[Idx("Summon")] / (double)n, 0.001);
+            Assert.AreEqual(0.2 / 3 / 0.84, hits[Idx("Life")] / (double)n, 0.001);
 
             // only Creature open: every hit goes there
             for (var k = 0; k < 100; k++)
@@ -94,7 +97,7 @@ namespace ACE.Server.Tests
         public void Creature_Item_Life_Full_Stops_The_Roll()
         {
             // a T15 player (6,000 / 4,000 / 4,000) counted as T14 only for Enlightenment: C/I/L full at T14, skills open - no roll
-            Assert.IsTrue(AugRoll.CilDone(Open("War", "Void", "Melee", "Missile"), Cs));
+            Assert.IsTrue(AugRoll.CilDone(Open("War", "Void", "Melee", "Missile", "Summon"), Cs));
             Assert.IsFalse(AugRoll.CilDone(Open("Life", "War"), Cs), "one of C/I/L still open: the roll goes on");
             Assert.IsFalse(AugRoll.CilDone(Open("Creature"), Cs));
             Assert.IsTrue(AugRoll.CilDone(Open(), Cs));
@@ -218,18 +221,35 @@ namespace ACE.Server.Tests
         {
             // the pick only asks "under the tier's end": a 1,000 Void at T16 (end 5,000, no 4,000 floor) is open like any other
             var cfg = TriuneEarning.Defaults();
-            var open = AugRoll.OpenMask(Counts(c: 6500, i: 4500, l: 4500, war: 4500, voidc: 1000, melee: 4500, missile: 4500), Targets(cfg, 16));
+            var open = AugRoll.OpenMask(Counts(c: 6500, i: 4500, l: 4500, war: 4500, voidc: 1000, melee: 4500, missile: 4500, summon: 4500), Targets(cfg, 16));
             Assert.IsTrue(open[Idx("Void")], "a 1,000 Void is under T16's end");
             Assert.IsFalse(AugRoll.CilDone(open, Cs));
             var hits = new int[Cs.Length];
             for (var k = 0; k < 10_000; k++)
                 hits[AugRoll.Pick((k + 0.5) / 10_000, open, Cs, 0.8)]++;
-            Assert.AreEqual(0.2, hits[Idx("Void")] / 10_000.0, 0.001, "the low Void gets its full 20%");
+            Assert.AreEqual(0.16, hits[Idx("Void")] / 10_000.0, 0.001, "the low Void gets its full 16%");
         }
 
-        private static long[] Counts(long c, long i, long l, long war, long voidc, long melee, long missile)
+        [TestMethod]
+        public void A_Low_Summon_Is_Open_And_Picked_Like_The_Other_Skills()
         {
-            var by = new System.Collections.Generic.Dictionary<string, long> { ["Creature"] = c, ["Item"] = i, ["Life"] = l, ["War"] = war, ["Void"] = voidc, ["Melee"] = melee, ["Missile"] = missile };
+            // 2026-12-14: Summon is an attack school - a 1,250 Summon at T16 (end 5,000) is open and takes a skill's share
+            var cfg = TriuneEarning.Defaults();
+            var open = AugRoll.OpenMask(Counts(c: 6500, i: 4500, l: 4500, war: 5000, voidc: 5000, melee: 5000, missile: 5000, summon: 1250), Targets(cfg, 16));
+            Assert.IsTrue(open[Idx("Summon")]);
+            Assert.IsTrue(AugRoll.AnySchoolOpen(open, Cs));
+            var hits = new int[Cs.Length];
+            for (var k = 0; k < 10_000; k++)
+                hits[AugRoll.Pick((k + 0.5) / 10_000, open, Cs, 0.8)]++;
+            // the four full: Summon's 0.16 against Creature / Item / Life's 0.2 between them
+            Assert.AreEqual(0.16 / 0.36, hits[Idx("Summon")] / 10_000.0, 0.001);
+            // past the T15+ bands (skills only) a hit that picks Summon still adds
+            Assert.AreEqual(Idx("Summon"), AugRoll.PickSkillOnly(0.999, open, Cs, 0.8));
+        }
+
+        private static long[] Counts(long c, long i, long l, long war, long voidc, long melee, long missile, long summon)
+        {
+            var by = new System.Collections.Generic.Dictionary<string, long> { ["Creature"] = c, ["Item"] = i, ["Life"] = l, ["War"] = war, ["Void"] = voidc, ["Melee"] = melee, ["Missile"] = missile, ["Summon"] = summon };
             return Cs.Select(x => by[x.Name]).ToArray();
         }
 
@@ -264,11 +284,11 @@ namespace ACE.Server.Tests
         public void Full_Creature_Item_Life_At_T14_Is_Done_Even_With_Skills_Open()
         {
             // owner 2026-11-29: a 6,000 / 4,000 / 4,000 player held at T14 by Enlightenment never farms the skills there
-            var open = AugRoll.OpenMask(Counts(c: 6000, i: 4000, l: 4000, war: 2000, voidc: 3999, melee: 0, missile: 0), Targets(TriuneEarning.Defaults(), 14));
-            Assert.IsTrue(open[Idx("Void")] && open[Idx("War")], "the skills are still under the end");
+            var open = AugRoll.OpenMask(Counts(c: 6000, i: 4000, l: 4000, war: 2000, voidc: 3999, melee: 0, missile: 0, summon: 1000), Targets(TriuneEarning.Defaults(), 14));
+            Assert.IsTrue(open[Idx("Void")] && open[Idx("War")] && open[Idx("Summon")], "the skills are still under the end");
             Assert.IsTrue(AugRoll.CilDone(open, Cs), "but the tier is done");
             // one Life short: the tier goes on
-            open = AugRoll.OpenMask(Counts(c: 6000, i: 4000, l: 3999, war: 2000, voidc: 3999, melee: 0, missile: 0), Targets(TriuneEarning.Defaults(), 14));
+            open = AugRoll.OpenMask(Counts(c: 6000, i: 4000, l: 3999, war: 2000, voidc: 3999, melee: 0, missile: 0, summon: 1000), Targets(TriuneEarning.Defaults(), 14));
             Assert.IsFalse(AugRoll.CilDone(open, Cs));
         }
 
@@ -394,6 +414,7 @@ namespace ACE.Server.Tests
         {
             Assert.IsTrue(AugRoll.AnySchoolOpen(AllOpen(), Cs));
             Assert.IsTrue(AugRoll.AnySchoolOpen(Open("Missile"), Cs));
+            Assert.IsTrue(AugRoll.AnySchoolOpen(Open("Creature", "Summon"), Cs), "Summon is an attack school (2026-12-14)");
             Assert.IsFalse(AugRoll.AnySchoolOpen(Open("Creature", "Item", "Life"), Cs));
             Assert.IsFalse(AugRoll.AnySchoolOpen(Open(), Cs));
         }
@@ -422,7 +443,8 @@ namespace ACE.Server.Tests
             var row = BandRollRow();
             Assert.IsTrue(AugRoll.RollsPastBands(cfg, row, AllOpen(), Cs));
             Assert.IsTrue(AugRoll.RollsPastBands(cfg, row, Open("Life", "Missile"), Cs), "one of C/I/L and one skill open");
-            Assert.IsFalse(AugRoll.RollsPastBands(cfg, row, Open("War", "Void", "Melee", "Missile"), Cs), "C/I/L full: the tier is done, Roll stops");
+            Assert.IsFalse(AugRoll.RollsPastBands(cfg, row, Open("War", "Void", "Melee", "Missile", "Summon"), Cs), "C/I/L full: the tier is done, Roll stops");
+            Assert.IsTrue(AugRoll.RollsPastBands(cfg, row, Open("Item", "Summon"), Cs), "Summon is an attack school (2026-12-14)");
             Assert.IsFalse(AugRoll.RollsPastBands(cfg, row, Open("Creature", "Item", "Life"), Cs), "every skill at the tier's end");
             Assert.IsFalse(AugRoll.RollsPastBands(cfg, row, Open(), Cs));
             Assert.IsFalse(AugRoll.RollsPastBands(cfg, null, AllOpen(), Cs));

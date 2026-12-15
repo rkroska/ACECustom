@@ -129,7 +129,7 @@ namespace ACE.Server.Command.Handlers
                 case "drip":
                 {
                     var onOff = args.Count < 3 ? "" : args[2].ToLowerInvariant();
-                    if (onOff != "on" && onOff != "off") { Msg("Usage: triune drip on|off   (the T11-T14 aug pool: own-tier kills grow all seven augs together)"); return; }
+                    if (onOff != "on" && onOff != "off") { Msg("Usage: triune drip on|off   (the T11-T14 aug pool: own-tier kills grow all eight augs together)"); return; }
                     var on = onOff == "on";
                     var cfg = TriuneEarning.Mutate(c => c.DripEnabled = on);
                     ShowTriune(cfg, Msg);
@@ -139,7 +139,7 @@ namespace ACE.Server.Command.Handlers
 
                 case "rollattack":
                 {
-                    // the T11-T14 kill roll (2026-11-28): the share of hits that go to War / Void / Melee / Missile
+                    // the T11-T14 kill roll (2026-11-28): the share of hits that go to War / Void / Melee / Missile / Summon
                     if (args.Count < 3 || !double.TryParse(args[2].TrimEnd('%'), NumberStyles.Float, CultureInfo.InvariantCulture, out var pct) || !double.IsFinite(pct) || pct < 0 || pct > 100)
                     { Msg("Usage: triune rollattack <0-100>   (the % of kill-roll augs that go to the attack skills; 80 default)"); return; }
                     pct = Math.Abs(pct);   // "-0" reads as 0, never "-0%"
@@ -516,7 +516,7 @@ namespace ACE.Server.Command.Handlers
         private static void ShowTriune(TriuneEarning.Config cfg, Action<string> Msg)
         {
             Msg($"Hunting rewards T15-T25 ('on' / 'off'): {(cfg.Enabled ? "ON" : "OFF")}. Own-tier kills only, top damager; each reward +1 to ONE of Creature / Item / Life at random (Points rolls per school per tier), straight onto the aug count, up to the tier's end.");
-            Msg($"T11-T14 aug pool ('drip on' / 'drip off'): {(cfg.DripEnabled ? "ON" : "OFF")}. Each own-tier kill's value grows Creature, Item, Life and all four attack skills together, priced like the luminance NPC (skills at half), all seven reaching the next tier's gate on the same day.");
+            Msg($"T11-T14 aug pool ('drip on' / 'drip off'): {(cfg.DripEnabled ? "ON" : "OFF")}. Each own-tier kill's value grows Creature, Item, Life and the five attack skills (War / Void / Melee / Missile / Summon) together, priced like the luminance NPC (skills at half), all eight reaching the next tier's gate on the same day.");
             Msg(DescribeRoll(cfg));
             // owner 2026-12-04: every hunting aug as an earned gem instead of the +1
             Msg(cfg.GemsAsLoot
@@ -536,7 +536,7 @@ namespace ACE.Server.Command.Handlers
         }
 
         private static string DescribeRoll(TriuneEarning.Config cfg)
-            => $"  Kill roll (a tier's 'odds' > 0: T11-T14 replaces the pool, T15+ the rewards + skill gains inside the weekly bands): {cfg.RollAttackShare * 100:0.#}% of hits to War / Void / Melee / Missile, the rest to Creature / Item / Life ('rollattack');"
+            => $"  Kill roll (a tier's 'odds' > 0: T11-T14 replaces the pool, T15+ the rewards + skill gains inside the weekly bands): {cfg.RollAttackShare * 100:0.#}% of hits to War / Void / Melee / Missile / Summon, the rest to Creature / Item / Life ('rollattack');"
                 + $" a capped aug re-rolls to the open ones; {(cfg.RollMaxPerHour > 0 ? $"first {cfg.RollMaxPerHour:N0} own-tier kills an hour roll" : "no hourly cap")} ('rollcap').";
 
         private static string DescribeTriuneTier(TriuneEarning.Config cfg, TriuneTierRow r)

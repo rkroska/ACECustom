@@ -35,8 +35,8 @@ namespace ACE.Entity.Enum.Properties
         [SendOnLogin]
         BankedLuminance       = 9005,
         QuestCount            = 9006,
-        // the seven augs the hunting rewards grow go to the owner's client (owner 2026-11-25: the Augmentations card); changes
-        // are sent by AugPool.SendCount / SyncCounts
+        // the eight augs the hunting rewards grow (Summon, 9018, since 2026-12-14) go to the owner's client (owner 2026-11-25:
+        // the Augmentations card); changes are sent by AugPool.SendCount / SyncCounts
         [SendOnLogin]
         LumAugCreatureCount   = 9007,
         [SendOnLogin]
@@ -55,6 +55,7 @@ namespace ACE.Entity.Enum.Properties
         BankedLegendaryKeys   = 9015,
         LumAugDurationCount   = 9016,
         LumAugSpecializeCount = 9017,
+        [SendOnLogin]
         LumAugSummonCount     = 9018,
         [SendOnLogin]
         BankedEnlightenedCoins = 9020,
