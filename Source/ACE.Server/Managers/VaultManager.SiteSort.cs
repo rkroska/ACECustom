@@ -96,8 +96,7 @@ namespace ACE.Server.Managers
 
         public sealed record SitePreviewBox(uint Id, int Count);
         public sealed record SitePreviewItem(SiteItem Item, int Tier);
-        /// <param name="Sample">one of them, for its picture; null = there is none</param>
-        public sealed record SiteOwned(int Count, SiteItem Sample);
+        public sealed record SiteOwned(int Count);
 
         /// <param name="Boxes">how many items each account strongbox has after the sort</param>
         /// <param name="Moves">items that go to another strongbox</param>
@@ -170,9 +169,9 @@ namespace ACE.Server.Managers
             var notLoaded = new List<PageRow>();
             var inMemory = await OnWorldQueue(() => MemoryItems(pages, notLoaded).Select(m => (m.Page, Items: m.Items.OrderBy(i => i.PlacementPosition ?? 0).ToList())).ToList());
             var items = inMemory.SelectMany(m => m.Items.Select(i => FromObject(i, m.Page.Id))).ToList();
-            items.AddRange(WireDatabaseItems(notLoaded));
+            items.AddRange(DatabaseItemsInOrder(notLoaded));
             items = items.DistinctBy(i => i.Guid).ToList();   // one moved between the two reads is in both
-            SiteOwned Owned(SortRule rule) => new(items.Count(rule.Fits), items.FirstOrDefault(rule.Fits) is { } first ? ToSite(first) : null);
+            SiteOwned Owned(SortRule rule) => new(items.Count(rule.Fits));
             var read = new PreviewItems(now, items, SiteRuleWords.ToDictionary(w => w.Word, w => Owned(ParseRule(w.Word, out _))));
             lock (Sync)
                 Previews[accountId] = read;

@@ -112,11 +112,19 @@ namespace ACE.Server.Managers
                 .SelectMany(m => m.Items).OrderBy(i => i.PlacementPosition ?? 0).ThenBy(i => i.Guid.Full).ToList());
             if (notLoaded.Count == 0)
                 return inMemory.Select(i => ToSite(FromObject(i, boxId))).ToList();
-            var items = WireDatabaseItems(notLoaded);
+            return DatabaseItemsInOrder(notLoaded).Select(ToSite).ToList();
+        }
+
+        /// <summary>The items of strongboxes that are not in memory, those of one in the game's order (worker thread).</summary>
+        private static List<WireItem> DatabaseItemsInOrder(List<PageRow> pages)
+        {
+            var items = WireDatabaseItems(pages);
+            if (items.Count == 0)
+                return items;
             var ids = items.Select(i => i.Guid).ToList();
             using var ctx = new ShardDbContext();
             var places = ctx.BiotaPropertiesInt.Where(r => r.Type == (ushort)PropertyInt.PlacementPosition && ids.Contains(r.ObjectId)).ToDictionary(r => r.ObjectId, r => r.Value);
-            return items.OrderBy(i => places.GetValueOrDefault(i.Guid)).ThenBy(i => i.Guid).Select(ToSite).ToList();
+            return items.OrderBy(i => places.GetValueOrDefault(i.Guid)).ThenBy(i => i.Guid).ToList();
         }
 
         /// <summary>Stored items whose name contains the words, or whose wcid is the number - at most <paramref name="most"/> of them, and how many there are.</summary>
