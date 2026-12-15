@@ -1,9 +1,10 @@
 import { InventoryItem } from '../../types'
 import { getIconUrl, getPlainIconBgClass } from '../../utils/icon'
+import { imbueMarks } from '../../utils/imbues'
 import { RowDrag } from './useRowDrag'
 
 /** What a row draws: both a stored item and one a character carries have it. */
-export type ListedItem = Pick<InventoryItem, 'guid' | 'name' | 'stackSize' | 'iconId' | 'iconUnderlayId' | 'iconOverlayId' | 'iconOverlaySecondaryId' | 'itemType' | 'uiEffects' | 'kind' | 'attuned'>
+export type ListedItem = Pick<InventoryItem, 'guid' | 'name' | 'stackSize' | 'iconId' | 'iconUnderlayId' | 'iconOverlayId' | 'iconOverlaySecondaryId' | 'itemType' | 'uiEffects' | 'kind' | 'attuned' | 'imbues' | 'slayer'>
 
 interface TickBoxProps {
   ticked: boolean
@@ -49,6 +50,10 @@ export default function StorageItemRow({ item, selected, onClick, note, ticked, 
           {item.name}
           {item.stackSize > 1 && <span className="ml-2 text-[11px] text-blue-400 font-bold">x{item.stackSize.toLocaleString()}</span>}
         </span>
+        {imbueMarks(item.imbues).map(m => (
+          <img key={m.icon} src={`/api/icon/${m.icon}`} alt={m.name} title={m.name} draggable={false} className="shrink-0 w-4 h-4 rounded-sm" loading="lazy" />
+        ))}
+        {item.slayer && <span className="shrink-0 text-[11px] text-red-400">{item.slayer}</span>}
         {item.attuned && <span className="shrink-0 text-[11px] text-amber-400">Attuned</span>}
         <span className={`shrink-0 truncate text-[11px] text-neutral-400 ${note ? 'max-w-[45%]' : 'w-24'}`} title={note}>{note ?? item.kind}</span>
       </button>

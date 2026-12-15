@@ -32,8 +32,10 @@ namespace ACE.Server.Managers
         public sealed record SiteBox(uint Id, bool Bound, int Number, string Name, string Label, string Category, uint OwnerGuid, string OwnerName, int Count, int MaxItems, string Rule,
             uint IconId, uint IconOverlayId, uint IconUnderlayId);
 
+        /// <param name="Imbues">all five imbue slots (ImbuedEffectType bits): the page draws a rend's own art beside the name</param>
+        /// <param name="Slayer">"Olthoi Slayer" or null</param>
         public sealed record SiteItem(uint Guid, uint BoxId, string Name, uint Wcid, int StackSize, string Kind, bool Attuned, uint ItemType, uint UiEffects,
-            uint IconId, uint IconOverlayId, uint IconUnderlayId, uint IconOverlaySecondaryId);
+            uint IconId, uint IconOverlayId, uint IconUnderlayId, uint IconOverlaySecondaryId, uint Imbues, string Slayer);
 
         public sealed record SiteFound(List<SiteItem> Items, int Total, List<SiteBox> Boxes);
 
@@ -89,7 +91,18 @@ namespace ACE.Server.Managers
         }
 
         private static SiteItem ToSite(WireItem i) =>
-            new(i.Guid, i.PageId, i.Name, i.Wcid, i.Stack, i.Kind, i.Attuned, i.Type, i.Fx, i.Icon, i.Overlay, i.Underlay, i.Overlay2);
+            new(i.Guid, i.PageId, i.Name, i.Wcid, i.Stack, i.Kind, i.Attuned, i.Type, i.Fx, i.Icon, i.Overlay, i.Underlay, i.Overlay2, i.Imbues, i.Slayer);
+
+        /// <summary>"Olthoi Slayer", "Olthoi Larvae Slayer", "All Creatures Slayer" (the forge's flag) - spelled as appraisal spells them;
+        /// null = none, Unknown, a stand-in type (Quest Player, Player, Attack All), or a number this build does not know.</summary>
+        public static string SlayerName(uint creatureType, bool allCreatures)
+        {
+            if (allCreatures)
+                return "All Creatures Slayer";
+            if (creatureType == 0 || creatureType == (uint)CreatureType.Unknown || creatureType >= (uint)CreatureType.QuestPlayer || !Enum.IsDefined(typeof(CreatureType), creatureType))
+                return null;
+            return System.Text.RegularExpressions.Regex.Replace(((CreatureType)creatureType).ToString(), "(\\B[A-Z])", " $1") + " Slayer";
+        }
 
         /// <summary>Every strongbox with how much is in it.</summary>
         public static async Task<List<SiteBox>> SiteBoxes(uint accountId, IReadOnlyCollection<(uint Guid, string Name)> characters)

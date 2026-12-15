@@ -337,7 +337,7 @@ namespace ACE.Server.Managers
         }
 
         internal sealed record WireItem(uint Guid, string Name, int Stack, int Tier, uint Type, uint Icon, uint Overlay, uint Underlay, uint Fx,
-            string Kind, bool Attuned, uint PageId, uint Damage, uint Slots, uint Wcid, uint Overlay2, int KindOrder);
+            string Kind, bool Attuned, uint PageId, uint Damage, uint Slots, uint Wcid, uint Overlay2, int KindOrder, uint Imbues, string Slayer);
 
         private static string Row(WireItem i) =>
             $"{i.Guid:X8}~{W(i.Name)}~{i.Stack}~{i.Tier}~{i.Type}~{i.Icon:X8}~{i.Overlay:X8}~{i.Underlay:X8}~{i.Fx}~{W(i.Kind)}~{(i.Attuned ? 1 : 0)}~{Hex(i.Damage)}~{Hex(i.Slots)}";
@@ -349,7 +349,8 @@ namespace ACE.Server.Managers
             var (order, kind) = Classify(wo);
             return new(wo.Guid.Full, wo.Name ?? "?", wo.StackSize ?? 1, ZoneControl.ZoneCraftGate.TierOf(wo), (uint)wo.ItemType, wo.IconId,
                 wo.IconOverlayId ?? 0, wo.IconUnderlayId ?? 0, (uint)(wo.UiEffects ?? 0), kind, (wo.GetProperty(PropertyInt.Attuned) ?? 0) > 0, pageId, (uint)wo.W_DamageType, (uint)(wo.ValidLocations ?? 0),
-                wo.WeenieClassId, wo.IconOverlaySecondary ?? 0, order);
+                wo.WeenieClassId, wo.IconOverlaySecondary ?? 0, order, (uint)RecipeManager.GetImbuedEffects(wo),
+                SlayerName((uint)(wo.GetProperty(PropertyInt.SlayerCreatureType) ?? 0), wo.GetProperty(PropertyBool.SlayerAllCreatures) == true));
         }
 
         /// <summary>Items of pages not in memory, with what the plugin draws (icon, overlay, underlay, effects) and sorts by (worker thread).</summary>
@@ -374,12 +375,15 @@ namespace ACE.Server.Managers
             var wcids = biotas.ToDictionary(b => b.Key, b => b.Value.WeenieClassId);
             var names = ctx.BiotaPropertiesString.Where(r => r.Type == (ushort)PropertyString.Name && ids.Contains(r.ObjectId)).ToDictionary(r => r.ObjectId, r => r.Value);
             var intTypes = new[] { (ushort)PropertyInt.ItemType, (ushort)PropertyInt.StackSize, (ushort)PropertyInt.ZcTier, (ushort)PropertyInt.UiEffects,
-                (ushort)PropertyInt.WeaponType, (ushort)PropertyInt.ValidLocations, (ushort)PropertyInt.Attuned, (ushort)PropertyInt.DamageType, (ushort)PropertyInt.WeaponAugScaleTier };
+                (ushort)PropertyInt.WeaponType, (ushort)PropertyInt.ValidLocations, (ushort)PropertyInt.Attuned, (ushort)PropertyInt.DamageType, (ushort)PropertyInt.WeaponAugScaleTier,
+                (ushort)PropertyInt.ImbuedEffect, (ushort)PropertyInt.ImbuedEffect2, (ushort)PropertyInt.ImbuedEffect3, (ushort)PropertyInt.ImbuedEffect4, (ushort)PropertyInt.ImbuedEffect5,
+                (ushort)PropertyInt.SlayerCreatureType };
             var ints = ctx.BiotaPropertiesInt.Where(r => intTypes.Contains(r.Type) && ids.Contains(r.ObjectId)).Select(r => new { r.ObjectId, r.Type, r.Value }).ToList()
                 .GroupBy(r => r.ObjectId).ToDictionary(g => g.Key, g => g.ToDictionary(r => r.Type, r => r.Value));
             var didTypes = new[] { (ushort)PropertyDataId.Icon, (ushort)PropertyDataId.IconOverlay, (ushort)PropertyDataId.IconUnderlay, (ushort)PropertyDataId.IconOverlaySecondary };
             var dids = ctx.BiotaPropertiesDID.Where(r => didTypes.Contains(r.Type) && ids.Contains(r.ObjectId)).Select(r => new { r.ObjectId, r.Type, r.Value }).ToList()
                 .GroupBy(r => r.ObjectId).ToDictionary(g => g.Key, g => g.ToDictionary(r => r.Type, r => r.Value));
+            var allSlayers = ctx.BiotaPropertiesBool.Where(r => r.Type == (ushort)PropertyBool.SlayerAllCreatures && r.Value && ids.Contains(r.ObjectId)).Select(r => r.ObjectId).ToHashSet();
             foreach (var r in inPage)
             {
                 var iv = ints.GetValueOrDefault(r.ObjectId) ?? new Dictionary<ushort, int>();
@@ -392,7 +396,9 @@ namespace ACE.Server.Managers
                 rows.Add(new WireItem(r.ObjectId, names.GetValueOrDefault(r.ObjectId, "?"), I(PropertyInt.StackSize, 1), Math.Max(I(PropertyInt.ZcTier), I(PropertyInt.WeaponAugScaleTier)), (uint)type,
                     D(PropertyDataId.Icon), D(PropertyDataId.IconOverlay), D(PropertyDataId.IconUnderlay), (uint)I(PropertyInt.UiEffects), kind,
                     I(PropertyInt.Attuned) > 0, r.Value, (uint)I(PropertyInt.DamageType), (uint)I(PropertyInt.ValidLocations),
-                    wcids.GetValueOrDefault(r.ObjectId), D(PropertyDataId.IconOverlaySecondary), kindOrder));
+                    wcids.GetValueOrDefault(r.ObjectId), D(PropertyDataId.IconOverlaySecondary), kindOrder,
+                    (uint)(I(PropertyInt.ImbuedEffect) | I(PropertyInt.ImbuedEffect2) | I(PropertyInt.ImbuedEffect3) | I(PropertyInt.ImbuedEffect4) | I(PropertyInt.ImbuedEffect5)),
+                    SlayerName((uint)I(PropertyInt.SlayerCreatureType), allSlayers.Contains(r.ObjectId))));
             }
             return rows;
         }

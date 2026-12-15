@@ -106,5 +106,17 @@ namespace ACE.Server.Tests
             Assert.IsFalse(VaultManager.SearchWords.Read("cr").Fits("Scroll of Blades", Item()));   // one word: only the keyword, not every name with "cr"
             Assert.IsTrue(VaultManager.SearchWords.Read("cr").Fits("Scroll of Blades", Item((PropertyInt.GearCritResist, 1))));
         }
+
+        [TestMethod]
+        public void SlayerNames()
+        {
+            Assert.AreEqual("Olthoi Slayer", VaultManager.SlayerName((uint)CreatureType.Olthoi, false));
+            Assert.AreEqual("Olthoi Larvae Slayer", VaultManager.SlayerName((uint)CreatureType.OlthoiLarvae, false));
+            Assert.AreEqual("All Creatures Slayer", VaultManager.SlayerName(0, true));
+            Assert.IsNull(VaultManager.SlayerName(0, false));
+            Assert.IsNull(VaultManager.SlayerName((uint)CreatureType.Unknown, false));
+            Assert.IsNull(VaultManager.SlayerName((uint)CreatureType.Player, false));
+            Assert.IsNull(VaultManager.SlayerName(999999, false));
+        }
     }
 }

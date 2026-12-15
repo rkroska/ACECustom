@@ -137,6 +137,9 @@ namespace ACE.Server.Controllers
             public uint UiEffects { get; set; }
             public string Kind { get; set; }
             public bool Attuned { get; set; }
+            /// <summary>All five imbue slots (ImbuedEffectType bits) and the slayer ("Olthoi Slayer"), for the Storage page's marks.</summary>
+            public uint Imbues { get; set; }
+            public string Slayer { get; set; }
             /// <summary>A search with keywords (rend, slayer ...): the item fits them and the rest of the words. Read under the owner's lock, never sent.</summary>
             [System.Text.Json.Serialization.JsonIgnore]
             public bool Found { get; set; }
@@ -886,13 +889,14 @@ namespace ACE.Server.Controllers
             foreach (var dbBiota in possessedBiotas.Inventory.Concat(possessedBiotas.WieldedItems))
             {
                 var biota = BiotaConverter.ConvertToEntityBiota(dbBiota);
-                result.Add(MapToDto(biota, equippedIds.Contains(biota.Id), null, search));
+                result.Add(MapToDto(biota, equippedIds.Contains(biota.Id), null, search, offline: true));
             }
 
             return result.OrderBy(i => i.Name).ToList();
         }
 
-        private static InventoryItemDto MapToDto(Biota biota, bool isEquipped, uint? containerGuid = null, VaultManager.SearchWords search = null)
+        /// <param name="offline">the biota is no one's but this request's: read the marks (imbues, slayer) here; an online item gets them in Found, through its own lock</param>
+        private static InventoryItemDto MapToDto(Biota biota, bool isEquipped, uint? containerGuid = null, VaultManager.SearchWords search = null, bool offline = false)
         {
             return new InventoryItemDto
             {
@@ -914,6 +918,9 @@ namespace ACE.Server.Controllers
                 UiEffects = (uint)(biota.GetProperty(PropertyInt.UiEffects) ?? 0),
                 Kind = VaultManager.KindOf(biota),
                 Attuned = (biota.GetProperty(PropertyInt.Attuned) ?? 0) > 0,
+                Imbues = !offline ? 0 : (uint)((biota.GetProperty(PropertyInt.ImbuedEffect) ?? 0) | (biota.GetProperty(PropertyInt.ImbuedEffect2) ?? 0) | (biota.GetProperty(PropertyInt.ImbuedEffect3) ?? 0)
+                    | (biota.GetProperty(PropertyInt.ImbuedEffect4) ?? 0) | (biota.GetProperty(PropertyInt.ImbuedEffect5) ?? 0)),
+                Slayer = !offline ? null : VaultManager.SlayerName((uint)(biota.GetProperty(PropertyInt.SlayerCreatureType) ?? 0), biota.GetProperty(PropertyBool.SlayerAllCreatures) == true),
             };
         }
 
@@ -921,6 +928,8 @@ namespace ACE.Server.Controllers
         private static InventoryItemDto Found(InventoryItemDto dto, WorldObject wo, VaultManager.SearchWords search)
         {
             dto.Found = search != null && search.Fits(wo.Name, p => wo.GetProperty(p) ?? 0);
+            dto.Imbues = (uint)RecipeManager.GetImbuedEffects(wo);
+            dto.Slayer = VaultManager.SlayerName((uint)(wo.GetProperty(PropertyInt.SlayerCreatureType) ?? 0), wo.GetProperty(PropertyBool.SlayerAllCreatures) == true);
             return dto;
         }
 

@@ -74,6 +74,10 @@ export interface InventoryItem {
   uiEffects?: number;
   kind?: string;
   attuned?: boolean;
+  /** ImbuedEffectType bits of all five imbue slots. */
+  imbues?: number;
+  /** "Olthoi Slayer", or null. */
+  slayer?: string | null;
 }
 
 export interface AccountItemMatch {
@@ -135,6 +139,8 @@ export interface StorageItem {
   iconOverlayId: number;
   iconUnderlayId: number;
   iconOverlaySecondaryId: number;
+  imbues?: number;
+  slayer?: string | null;
 }
 
 export interface StorageOverview {
