@@ -224,6 +224,6 @@ namespace ACE.Server.Managers
 
         /// <summary>The kind the Storage lists show for an item ("Bows", "Jewelry"), from its properties alone.</summary>
         public static string KindOf(ACE.Entity.Models.Biota biota) => ClassifyParts((ItemType)(biota.GetProperty(PropertyInt.ItemType) ?? 0), (WeaponType)(biota.GetProperty(PropertyInt.WeaponType) ?? 0),
-            (EquipMask?)biota.GetProperty(PropertyInt.ValidLocations), biota.WeenieClassId).Name;
+            (EquipMask?)biota.GetProperty(PropertyInt.ValidLocations), biota.WeenieClassId, biota.WeenieType).Name;
     }
 }

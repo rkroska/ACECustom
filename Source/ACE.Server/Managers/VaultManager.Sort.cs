@@ -621,12 +621,17 @@ namespace ACE.Server.Managers
         };
 
         private static (int Order, string Name) Classify(WorldObject wo) =>
-            ClassifyParts(wo.ItemType, wo.W_WeaponType, wo.ValidLocations, wo.WeenieClassId);
+            ClassifyParts(wo.ItemType, wo.W_WeaponType, wo.ValidLocations, wo.WeenieClassId, wo.WeenieType);
 
         /// <summary>Classify from the parts a database row has (the storage plugin's item lists, 11-15) - the same rules.</summary>
-        private static (int Order, string Name) ClassifyParts(ItemType t, WeaponType weaponType, EquipMask? validLocations, uint wcid)
+        private static (int Order, string Name) ClassifyParts(ItemType t, WeaponType weaponType, EquipMask? validLocations, uint wcid, WeenieType weenieType)
         {
-            if (IsSalvageBagWcid(wcid) || t.HasFlag(ItemType.TinkeringMaterial))
+            // owner 12-14: "We just need things like Pets, Essence, Bow, Xbow, Missile, Melee, Sword"
+            if (weenieType == WeenieType.PetDevice)
+                return (85, "Pets");
+            if (ACE.Server.Entity.GearEssences.IsGearEssence(wcid))   // the Bags of ... (Vengeance, Fortune ...); Salvage until 12-14
+                return (61, "Essences");
+            if (t.HasFlag(ItemType.TinkeringMaterial))
                 return (60, "Salvage");
             if ((t & (ItemType.MeleeWeapon | ItemType.MissileWeapon | ItemType.Caster)) != 0)
             {
@@ -642,6 +647,8 @@ namespace ACE.Server.Managers
                 return (40, "Jewelry");
             if (t.HasFlag(ItemType.Clothing))
                 return (45, "Clothing");
+            if (ZoneControl.AugGems.IndexOfGem(wcid) >= 0)
+                return (64, "Aug Gems");
             if (t.HasFlag(ItemType.Gem))
                 return (65, "Gems");
             if ((t & (ItemType.Food | ItemType.ManaStone)) != 0)
@@ -652,10 +659,6 @@ namespace ACE.Server.Managers
                 return (80, "Keys and Notes");
             return (90, "Other");
         }
-
-        /// <summary>Salvage Bags (live 10-26): by WCID, as the client's loot filter knows them.</summary>
-        private static bool IsSalvageBagWcid(uint wcid) =>
-            (wcid >= 78780310 && wcid <= 78780319) || wcid == 78780323 || wcid == 78780324;
 
         /// <summary>The order inside a strongbox (owner 12-13: "either lowest tier first or highest tier first (users choice)").</summary>
         public enum TierOrder { ByKind = 0, HighFirst = 1, LowFirst = 2 }

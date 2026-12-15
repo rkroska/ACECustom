@@ -79,6 +79,9 @@ namespace ACE.Server.Managers
             ["weapons"] = MeleeKinds.Concat(MissileKinds).Append("Casters").Append("Weapons").ToArray(), ["weapon"] = MeleeKinds.Concat(MissileKinds).Append("Casters").Append("Weapons").ToArray(),
             ["armor"] = new[] { "Armor" }, ["shields"] = new[] { "Shields" }, ["shield"] = new[] { "Shields" },
             ["jewelry"] = new[] { "Jewelry" }, ["clothing"] = new[] { "Clothing" }, ["clothes"] = new[] { "Clothing" },
+            ["pets"] = new[] { "Pets" }, ["pet"] = new[] { "Pets" },
+            ["essences"] = new[] { "Essences" }, ["essence"] = new[] { "Essences" },
+            ["auggems"] = new[] { "Aug Gems" }, ["auggem"] = new[] { "Aug Gems" },
             ["salvage"] = new[] { "Salvage" }, ["gems"] = new[] { "Gems" }, ["gem"] = new[] { "Gems" },
             ["consumables"] = new[] { "Consumables" }, ["food"] = new[] { "Consumables" },
             ["components"] = new[] { "Components" }, ["comps"] = new[] { "Components" },
@@ -115,16 +118,17 @@ namespace ACE.Server.Managers
         private static readonly (string Group, string[] Words)[] WordGroups =
         {
             ("Weapons", new[] { "weapons", "melee", "missile", "bows", "crossbows", "thrown", "casters", "swords", "axes", "maces", "spears", "daggers", "staves", "unarmed", "twohanded" }),
-            ("Armor", new[] { "armor", "shields", "helms", "chest", "girth", "pauldrons", "bracers", "gauntlets", "tassets", "greaves", "boots", "clothing", "cloaks" }),
-            ("Jewelry", new[] { "jewelry", "necklaces", "bracelets", "rings", "trinkets", "aetheria" }),
-            ("Things", new[] { "components", "gems", "salvage", "consumables", "keys", "ammo", "other" }),
-            ("Damage", new[] { "slash", "pierce", "bludgeon", "cold", "fire", "acid", "lightning", "void" }),
+            ("Armor", new[] { "armor", "shields", "clothing" }),
+            ("Jewelry", new[] { "jewelry", "aetheria" }),
+            ("Things", new[] { "pets", "essences", "auggems", "gems", "salvage", "components", "consumables", "keys", "ammo", "other" }),
         };
+        // owner 12-14: "Lets not give that much sorting power. Players can do the rest with a plugin on their own." The worn slots
+        // (helms, rings), damage types and parts of a name have no button any more; a rule that has them still works.
 
         /// <summary>Any word for what an item is -> the one the plugins and the website have a button for ("wands" -> "casters").</summary>
         private static readonly Dictionary<string, string> ShownWords = KindWords.Keys.Concat(SlotWords.Keys).Concat(ElementWords.Keys).ToDictionary(w => w,
-            w => WordGroups.SelectMany(g => g.Words).First(s => SlotWords.GetValueOrDefault(s) == SlotWords.GetValueOrDefault(w) && ElementWords.GetValueOrDefault(s) == ElementWords.GetValueOrDefault(w)
-                && (KindWords.GetValueOrDefault(s) ?? Array.Empty<string>()).SequenceEqual(KindWords.GetValueOrDefault(w) ?? Array.Empty<string>())), StringComparer.OrdinalIgnoreCase);
+            w => WordGroups.SelectMany(g => g.Words).FirstOrDefault(s => SlotWords.GetValueOrDefault(s) == SlotWords.GetValueOrDefault(w) && ElementWords.GetValueOrDefault(s) == ElementWords.GetValueOrDefault(w)
+                && (KindWords.GetValueOrDefault(s) ?? Array.Empty<string>()).SequenceEqual(KindWords.GetValueOrDefault(w) ?? Array.Empty<string>())) ?? w, StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Every word for what an item is, with what it means, for the plugins ([[VSR]]).</summary>
         private static readonly string RuleWordRows = string.Join(";", WordGroups.SelectMany(g => g.Words.Select(w => (Word: w, g.Group)))
@@ -138,9 +142,13 @@ namespace ACE.Server.Managers
         private const int MaxRuleLength = 240;   // every kind of weapon by its own word is 90
         private const int MaxRuleTier = 99;
         private const int FirstTier = 11;   // items below it carry no tier (ZoneCraftGate.TierOf)
-        private const string RuleHelp = "Kinds: bows, crossbows, thrown, casters, swords, axes, maces, spears, daggers, staves, unarmed, twohanded, melee, missile, weapons, armor, shields, jewelry, clothing, "
-            + "salvage, gems, consumables, components, keys, other. Worn: helms, chest, girth, pauldrons, bracers, gauntlets, tassets, greaves, boots, necklaces, bracelets, rings, trinkets, cloaks, aetheria. "
-            + "Damage: slash, pierce, bludgeon, cold, fire, acid, lightning, void. Tiers (11 and higher): t16, t11-t15, t16+. Part of a name: name:pathwarden or \"name:dark heart\". Order in the box: high, low (tier first) or kind.";
+        private const string NoTier = "notier";   // T10 and lower carry no tier stamp, so they cannot be told apart: one word for all of them
+        /// <summary>owner 12-14: "If we need to limit the number of types to available to sort by, we can. IE only 3". A word for several
+        /// (melee, weapons) is one.</summary>
+        private const int MaxRuleKinds = 3;
+        private const string RuleHelp = "Up to 3 kinds: weapons, melee, missile, casters, swords, axes, maces, spears, daggers, staves, unarmed, twohanded, bows, crossbows, thrown, armor, shields, clothing, "
+            + "jewelry, aetheria, pets, essences, auggems, gems, salvage, components, consumables, keys, ammo, other. Tiers: t16, t11-t15, t16+, notier (no tier: T10 and lower). "
+            + "Order in the box: high, low (tier first) or kind.";
 
         /// <summary>"t16 acid bows high" - every word must be known. <paramref name="why"/> says which is not.</summary>
         public static SortRule ParseRule(string text, out string why)
@@ -148,6 +156,7 @@ namespace ACE.Server.Managers
             why = null;
             var rule = new SortRule();
             var shown = new List<string>();
+            var kinds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // what it is, one for each thing ("bow bows" is one)
             foreach (var word in SplitWords(text))
             {
                 var (name, isName) = word.StartsWith("name:", StringComparison.OrdinalIgnoreCase) ? (word.Substring(5).Trim(), true) : (word, word.Contains(' '));
@@ -161,15 +170,25 @@ namespace ACE.Server.Managers
                     rule.Names.Add(name);
                     shown.Add(name.Contains(' ') || name.Contains(',') ? $"\"name:{name}\"" : "name:" + name);   // read back the same (RuleOf)
                 }
-                else if (KindWords.TryGetValue(word, out var kinds))
+                else if (KindWords.TryGetValue(word, out var itsKinds))
                 {
-                    rule.Kinds.UnionWith(kinds);
+                    rule.Kinds.UnionWith(itsKinds);
                     shown.Add(word.ToLowerInvariant());
+                    kinds.Add(ShownWords.GetValueOrDefault(word, word));
                 }
                 else if (SlotWords.TryGetValue(word, out var slot))
                 {
                     rule.Slots |= slot;
                     shown.Add(word.ToLowerInvariant());
+                    kinds.Add(ShownWords.GetValueOrDefault(word, word));
+                }
+                else if (word.Equals(NoTier, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!rule.Tiers.Contains((0, 0)))
+                    {
+                        rule.Tiers.Add((0, 0));
+                        shown.Add(NoTier);
+                    }
                 }
                 else if (ElementWords.TryGetValue(word, out var element))
                 {
@@ -191,7 +210,7 @@ namespace ACE.Server.Managers
                 {
                     if (to < FirstTier)
                     {
-                        why = $"Only items of tier {FirstTier} and higher have a tier, so nothing is '{word}'.";
+                        why = $"Only items of tier {FirstTier} and higher have a tier, so nothing is '{word}'. {NoTier} takes the items with none.";
                         return null;
                     }
                     rule.Tiers.Add((from, to));
@@ -203,7 +222,12 @@ namespace ACE.Server.Managers
                     return null;
                 }
             }
-            if (rule.Slots == 0 && rule.Kinds.Count > 0 && rule.Tiers.Count > 0 && rule.Kinds.All(NeverTiered.Contains))
+            if (kinds.Count > MaxRuleKinds)
+            {
+                why = $"A strongbox takes at most {MaxRuleKinds} kinds of things, like: melee bows pets (a word like weapons or melee is one).";
+                return null;
+            }
+            if (rule.Slots == 0 && rule.Kinds.Count > 0 && rule.Tiers.Any(t => t.To > 0) && rule.Kinds.All(NeverTiered.Contains))
             {
                 why = "Only weapons, armor, clothing and jewelry have a tier.";
                 return null;
@@ -228,11 +252,12 @@ namespace ACE.Server.Managers
             return rule;
         }
 
-        private static readonly HashSet<string> NeverTiered = new() { "Salvage", "Gems", "Consumables", "Components", "Keys and Notes" };
+        private static readonly HashSet<string> NeverTiered = new() { "Salvage", "Essences", "Gems", "Consumables", "Components", "Keys and Notes" };
         private static readonly HashSet<string> WeaponKinds = new(MeleeKinds.Concat(MissileKinds).Append("Casters").Append("Weapons"));
 
         private static bool IsRuleWord(string w) =>
-            KindWords.ContainsKey(w) || SlotWords.ContainsKey(w) || ElementWords.ContainsKey(w) || OrderWords.ContainsKey(w) || TryTiers(w, out _, out _);
+            KindWords.ContainsKey(w) || SlotWords.ContainsKey(w) || ElementWords.ContainsKey(w) || OrderWords.ContainsKey(w) || TryTiers(w, out _, out _)
+            || w.Equals(NoTier, StringComparison.OrdinalIgnoreCase);
 
         private static List<string> SplitWords(string text)
         {

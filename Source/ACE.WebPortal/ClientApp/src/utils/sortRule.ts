@@ -1,10 +1,15 @@
 /** A strongbox's sort rule as text, "t16 acid bows high". The server reads and checks it (VaultManager.SortRules.cs); this only edits its words. */
 
 export const ORDER_WORDS = ['high', 'low', 'kind']
+/** Items with no tier: T10 and lower carry none. */
+export const NO_TIER = 'notier'
+/** owner 12-14: "IE only 3 enabled to be checked". A word for several ("All melee") is one. */
+export const MAX_KINDS = 3
 
 const SHOWN: Record<string, string> = {
   high: 'Highest first', low: 'Lowest first', kind: 'By damage and slot', twohanded: 'Two-handed', keys: 'Keys and notes', weapons: 'All weapons',
   melee: 'All melee', missile: 'All missile', armor: 'All armor', jewelry: 'All jewelry', other: 'Everything else',
+  crossbows: 'Xbows', auggems: 'Aug gems', notier: 'No tier',
 }
 
 const TIER = /^t(\d+)(\+|-t?(\d+))?$/
@@ -17,6 +22,8 @@ const MEANS: Record<string, string[]> = {
   jewelry: ['necklaces', 'bracelets', 'rings', 'trinkets'],
 }
 const means = (word: string, other: string) => MEANS[word]?.includes(other) ?? false
+/** Picking it takes the place of a word the rule has ("All weapons" for "Bows"), so it adds no kind. */
+export const replacesOne = (text: string, word: string) => ruleWords(text).some(w => means(w, word) || means(word, w))
 /** It stands for others ("All weapons"). */
 export const isAllWord = (word: string) => word in MEANS
 

@@ -370,7 +370,8 @@ namespace ACE.Server.Managers
             if (inPage.Count == 0)
                 return rows;
             var ids = inPage.Select(r => r.ObjectId).ToList();
-            var wcids = ctx.Biota.Where(b => ids.Contains(b.Id)).Select(b => new { b.Id, b.WeenieClassId }).ToDictionary(b => b.Id, b => b.WeenieClassId);
+            var biotas = ctx.Biota.Where(b => ids.Contains(b.Id)).Select(b => new { b.Id, b.WeenieClassId, b.WeenieType }).ToDictionary(b => b.Id);
+            var wcids = biotas.ToDictionary(b => b.Key, b => b.Value.WeenieClassId);
             var names = ctx.BiotaPropertiesString.Where(r => r.Type == (ushort)PropertyString.Name && ids.Contains(r.ObjectId)).ToDictionary(r => r.ObjectId, r => r.Value);
             var intTypes = new[] { (ushort)PropertyInt.ItemType, (ushort)PropertyInt.StackSize, (ushort)PropertyInt.ZcTier, (ushort)PropertyInt.UiEffects,
                 (ushort)PropertyInt.WeaponType, (ushort)PropertyInt.ValidLocations, (ushort)PropertyInt.Attuned, (ushort)PropertyInt.DamageType, (ushort)PropertyInt.WeaponAugScaleTier };
@@ -387,7 +388,7 @@ namespace ACE.Server.Managers
                 uint D(PropertyDataId t) => dv.TryGetValue((ushort)t, out var v) ? v : 0;
                 var type = (ItemType)I(PropertyInt.ItemType);
                 var (kindOrder, kind) = ClassifyParts(type, (WeaponType)I(PropertyInt.WeaponType), iv.ContainsKey((ushort)PropertyInt.ValidLocations) ? (EquipMask)I(PropertyInt.ValidLocations) : null,
-                    wcids.GetValueOrDefault(r.ObjectId));
+                    wcids.GetValueOrDefault(r.ObjectId), biotas.TryGetValue(r.ObjectId, out var biota) ? (WeenieType)biota.WeenieType : WeenieType.Undef);
                 rows.Add(new WireItem(r.ObjectId, names.GetValueOrDefault(r.ObjectId, "?"), I(PropertyInt.StackSize, 1), Math.Max(I(PropertyInt.ZcTier), I(PropertyInt.WeaponAugScaleTier)), (uint)type,
                     D(PropertyDataId.Icon), D(PropertyDataId.IconOverlay), D(PropertyDataId.IconUnderlay), (uint)I(PropertyInt.UiEffects), kind,
                     I(PropertyInt.Attuned) > 0, r.Value, (uint)I(PropertyInt.DamageType), (uint)I(PropertyInt.ValidLocations),

@@ -2,8 +2,8 @@ import { ReactNode } from 'react'
 import { Activity } from 'lucide-react'
 import { StorageBox, StorageSortPreview } from '../../../types'
 import { getIconUrl } from '../../../utils/icon'
-import { panel, panelHead, panelTitle, ruleText, RuleWord, withoutRule } from './sortLayout'
-import { AfterCount, DamagePicks, KindPicks, NamePicks, OrderPicks, TierPicks } from './SortParts'
+import { oldWords, panel, panelHead, panelTitle, ruleText, RuleWord, withoutRule } from './sortLayout'
+import { AfterCount, KindPicks, OldPicks, OrderPicks, TierPicks } from './SortParts'
 
 interface Props {
   boxes: StorageBox[]
@@ -57,10 +57,9 @@ export default function SortOneAtATime({ boxes, words, ruleOf, onChange, preview
           {rule && <button type="button" onClick={() => onChange('')} className="px-3 py-1 rounded-lg border border-neutral-700 text-[13px] text-neutral-300 hover:text-white">Clear</button>}
         </div>
         <div className="flex-1 overflow-y-auto custom-scrollbar p-4">
-          {question('What is it?', 'none picked = anything. The number is how many are in your strongboxes', <KindPicks rule={rule} onChange={onChange} words={words} preview={preview} />)}
-          {question('Which tier?', 'none picked = every tier', <TierPicks rule={rule} onChange={onChange} />)}
-          {question('Which damage?', 'weapons only, none picked = all', <DamagePicks rule={rule} onChange={onChange} words={words} />)}
-          {question('Part of the name', 'not needed', <NamePicks key={selected.number} rule={rule} onChange={onChange} />)}
+          {question('What is it?', 'up to 3, none picked = anything. The number is how many are in your strongboxes', <KindPicks rule={rule} onChange={onChange} words={words} preview={preview} />)}
+          {question('Which tier?', 'none picked = every tier. No tier = T10 and lower, and things that never have one', <TierPicks rule={rule} onChange={onChange} />)}
+          {oldWords(rule, words).length > 0 && question('Also in its rule', 'from before; click to take one away', <OldPicks rule={rule} onChange={onChange} words={words} />)}
           {question('Order inside', '', <OrderPicks rule={rule} onChange={onChange} />)}
         </div>
       </div>

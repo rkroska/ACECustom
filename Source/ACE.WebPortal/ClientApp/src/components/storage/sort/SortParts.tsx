@@ -1,7 +1,7 @@
-import { ReactNode, useState } from 'react'
+import { ReactNode } from 'react'
 import { StorageBox, StorageSortPreview } from '../../../types'
-import { isAbove, isAllWord, ORDER_WORDS, ruleWords, shownWord, tiersOf, toggleHigher, toggleKind, toggleTier, toggleWord, withoutLoneOrder } from '../../../utils/sortRule'
-import { DAMAGE, groupName, ORDERS, RuleWord, TIERS } from './sortLayout'
+import { isAbove, isAllWord, MAX_KINDS, NO_TIER, ORDER_WORDS, replacesOne, ruleWords, shownWord, tiersOf, toggleHigher, toggleKind, toggleTier, toggleWord, withoutLoneOrder } from '../../../utils/sortRule'
+import { groupName, oldWords, ORDERS, RuleWord, TIERS } from './sortLayout'
 
 /** How many items a strongbox has now, and after the sort. */
 export function AfterCount({ box, preview }: { box: StorageBox; preview: StorageSortPreview | null }) {
@@ -35,14 +35,15 @@ interface PickProps {
 
 export function KindPicks({ rule, onChange, words, preview }: PickProps & { words: RuleWord[]; preview: StorageSortPreview | null }) {
   const picked = ruleWords(rule)
-  return [...new Set(words.map(w => w.group))].filter(g => g !== DAMAGE).map(g => {
+  const full = picked.filter(w => words.some(x => x.word === w)).length >= MAX_KINDS   // old words (fire, rings) are not counted here; the server says if one is too many
+  return [...new Set(words.map(w => w.group))].map(g => {
     const own = words.filter(w => w.group === g).map(w => w.word)
     return (
       <div key={g} className="mb-2.5">
         <h4 className="text-[11px] font-bold text-neutral-400 mb-1">{groupName(g)}</h4>
         <div className="flex flex-wrap gap-1.5">
           {[...own.filter(isAllWord), ...own.filter(w => !isAllWord(w))].map(w => (
-            <Chip key={w} on={picked.includes(w)} count={preview?.own[w]?.count} onClick={() => onChange(toggleKind(rule, w))}>{shownWord(w)}</Chip>
+            <Chip key={w} on={picked.includes(w)} disabled={full && !picked.includes(w) && !replacesOne(rule, w)} count={preview?.own[w]?.count} onClick={() => onChange(toggleKind(rule, w))}>{shownWord(w)}</Chip>
           ))}
         </div>
       </div>
@@ -58,15 +59,16 @@ export function TierPicks({ rule, onChange }: PickProps) {
         <Chip key={t} on={tiers.includes(t) || isAbove(rule, t)} disabled={isAbove(rule, t)} onClick={() => onChange(toggleTier(rule, t))}>T{t}</Chip>
       ))}
       <Chip on={andHigher} disabled={tiers.length === 0} onClick={() => onChange(toggleHigher(rule))}>and higher</Chip>
+      <Chip on={ruleWords(rule).includes(NO_TIER)} onClick={() => onChange(toggleWord(rule, NO_TIER))}>No tier</Chip>
     </div>
   )
 }
 
-export function DamagePicks({ rule, onChange, words }: PickProps & { words: RuleWord[] }) {
-  const picked = ruleWords(rule)
+/** Words a rule saved before 12-14 has (fire, rings, a part of a name): no button has them any more, so they can only be taken away. */
+export function OldPicks({ rule, onChange, words }: PickProps & { words: RuleWord[] }) {
   return (
     <div className="flex flex-wrap gap-1.5">
-      {words.filter(w => w.group === DAMAGE).map(({ word }) => <Chip key={word} on={picked.includes(word)} onClick={() => onChange(toggleWord(rule, word))}>{shownWord(word)}</Chip>)}
+      {oldWords(rule, words).map(w => <Chip key={w} on onClick={() => onChange(toggleWord(rule, w))}>{shownWord(w)} &times;</Chip>)}
     </div>
   )
 }
@@ -80,26 +82,6 @@ export function OrderPicks({ rule, onChange }: PickProps) {
       <Chip on={!own} onClick={() => own && onChange(toggleWord(rule, own))}>Same as all</Chip>
       {ORDERS.map(([key, label]) => <Chip key={key} on={own === key} disabled={none} onClick={() => own !== key && onChange(toggleWord(rule, key))}>{label}</Chip>)}
       {none && <span className="text-[12px] text-neutral-400">Pick what goes in it first.</span>}
-    </div>
-  )
-}
-
-export function NamePicks({ rule, onChange }: PickProps) {
-  const [name, setName] = useState('')
-  const names = ruleWords(rule).filter(w => w.startsWith('name:'))
-  const add = () => {
-    const clean = name.replace(/[^ -~]|[|~;="]/g, '').replace(/ +/g, ' ').trim()
-    if (clean.length < 2) return
-    if (!names.some(w => w.toLowerCase() === `name:${clean.toLowerCase()}`)) onChange(toggleWord(rule, `name:${clean}`))
-    setName('')
-  }
-  return (
-    <div className="flex flex-wrap items-center gap-1.5">
-      <form onSubmit={e => { e.preventDefault(); add() }} className="flex gap-1.5">
-        <input value={name} onChange={e => setName(e.target.value)} maxLength={60} placeholder="At least 2 letters" aria-label="Part of the name" className="w-48 bg-neutral-950 border border-neutral-700 rounded-md px-2.5 py-1 text-[13px] text-white placeholder-neutral-500 focus:outline-none focus:border-blue-500/50" />
-        <Chip onClick={add}>Add</Chip>
-      </form>
-      {names.map(w => <Chip key={w} on onClick={() => onChange(toggleWord(rule, w))}>{shownWord(w)} &times;</Chip>)}
     </div>
   )
 }
