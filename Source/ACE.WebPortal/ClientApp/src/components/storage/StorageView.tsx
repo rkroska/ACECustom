@@ -333,7 +333,8 @@ export default function StorageView({ character, className = '' }: { character?:
     readAgain()
   }
 
-  const placeButton = (key: Place, name: string, picture: ReactNode, under: ReactNode, named?: StorageBox) => {
+  /** @param tip shown on mouse-over; the name when there is none */
+  const placeButton = (key: Place, name: string, picture: ReactNode, under: ReactNode, named?: StorageBox, tip?: string) => {
     const active = key === place && !searching && !sorting
     const drag = named && dragRow({
       id: named.id, name: named.name, group: kindOf(named), onDrop: dropBox,
@@ -355,10 +356,10 @@ export default function StorageView({ character, className = '' }: { character?:
         className={`${look} ${drag?.className ?? ''}`}
         title={drag?.draggable ? 'Drag it up or down to change its place' : undefined}
       >
-        <button type="button" onClick={() => choosePlace(key)} onDoubleClick={named && (() => setNaming(named.id))} aria-current={active} className="flex-1 min-w-0 flex items-center gap-2.5 px-2.5 py-1.5 text-left">
+        <button type="button" onClick={() => choosePlace(key)} onDoubleClick={named && (() => setNaming(named.id))} aria-current={active} title={tip ?? name} className="flex-1 min-w-0 flex items-center gap-2.5 px-2.5 py-1.5 text-left">
           {picture}
           <span className="flex-1 min-w-0">
-            <span className="block truncate text-[13px] font-semibold text-neutral-200" title={name}>{name}</span>
+            <span className="block truncate text-[13px] font-semibold text-neutral-200">{name}</span>
             {under}
           </span>
         </button>
@@ -371,18 +372,14 @@ export default function StorageView({ character, className = '' }: { character?:
     )
   }
   const boxButton = (b: StorageBox) => {
-    const full = b.count >= b.maxItems
     return placeButton(`b${b.id}`, b.name, <img src={getIconUrl(b)} alt="" draggable={false} className="w-7 h-7 object-contain shrink-0" loading="lazy" />, (
       <>
-        <span className="block truncate text-[11px] text-neutral-400" title={b.rule ? `Sort rule: ${b.rule}` : undefined}>
-          <span className={full ? 'text-amber-400' : ''}>{b.count}/{b.maxItems}</span>
-          {b.ownerName && `, ${b.ownerName}`}{b.rule && `, sort: ${b.rule}`}
-        </span>
+        <span className="block truncate text-[11px] text-neutral-400">{b.count}/{b.maxItems}{b.ownerName && `, ${b.ownerName}`}</span>
         <span className="block h-[3px] mt-1 rounded bg-neutral-800">
-          <span className={`block h-[3px] rounded ${full ? 'bg-amber-400' : 'bg-blue-600'}`} style={{ width: `${Math.min(100, b.count / b.maxItems * 100)}%` }} />
+          <span className="block h-[3px] rounded bg-blue-600" style={{ width: `${Math.min(100, b.count / b.maxItems * 100)}%` }} />
         </span>
       </>
-    ), overview.canRename ? b : undefined)
+    ), overview.canRename ? b : undefined, b.rule ? `${b.name}\nSorts: ${b.rule}` : undefined)
   }
 
   return (
