@@ -6,6 +6,7 @@ import SearchWordsHelp from './SearchWordsHelp'
 import { keywordsText } from '../../utils/searchWords'
 import { AccountItemSearchResult } from '../../types'
 import { getIconUrl, getIconBgClass } from '../../utils/icon'
+import { withRendLook } from '../../utils/imbues'
 
 /**
  * Searches the inventories of every character on the logged-in account, and its strongboxes.
@@ -146,8 +147,8 @@ export default function AccountItemSearch() {
                 >
                   <div className="flex items-center gap-3 min-w-0 col-span-2 sm:col-span-1">
                     {m.item.iconId ? (
-                      <div className={`p-0.5 shrink-0 ${getIconBgClass(m.item)}`}>
-                        <img src={getIconUrl(m.item)} alt={m.item.name} className="w-7 h-7 object-contain" loading="lazy" />
+                      <div className={`p-0.5 shrink-0 ${getIconBgClass(withRendLook(m.item))}`}>
+                        <img src={getIconUrl(withRendLook(m.item))} alt={m.item.name} className="w-7 h-7 object-contain" loading="lazy" />
                       </div>
                     ) : (
                       <div className="w-7 h-7 shrink-0" />
@@ -176,8 +177,8 @@ export default function AccountItemSearch() {
                   >
                     <div className="flex items-center gap-3 min-w-0 col-span-2 sm:col-span-1">
                       {i.iconId ? (
-                        <div className={`p-0.5 shrink-0 ${getIconBgClass(i)}`}>
-                          <img src={getIconUrl(i)} alt={i.name} className="w-7 h-7 object-contain" loading="lazy" />
+                        <div className={`p-0.5 shrink-0 ${getIconBgClass(withRendLook(i))}`}>
+                          <img src={getIconUrl(withRendLook(i))} alt={i.name} className="w-7 h-7 object-contain" loading="lazy" />
                         </div>
                       ) : (
                         <div className="w-7 h-7 shrink-0" />
