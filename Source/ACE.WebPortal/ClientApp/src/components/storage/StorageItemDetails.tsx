@@ -3,6 +3,7 @@ import { Activity } from 'lucide-react'
 import { api } from '../../services/api'
 import { ItemDetails, ItemDetailsRow } from '../../types'
 import { getIconUrl, getPlainIconBgClass } from '../../utils/icon'
+import { withRendLook } from '../../utils/imbues'
 import { ListedItem } from './StorageItemRow'
 
 interface StorageItemDetailsProps {
@@ -60,7 +61,7 @@ export default function StorageItemDetails({ item, url, empty }: StorageItemDeta
     <div className="p-4 space-y-4">
       <div className="flex items-center gap-3">
         <span className={`p-1 shrink-0 ${getPlainIconBgClass(item)}`}>
-          {item.iconId ? <img src={getIconUrl(item)} alt="" className="w-10 h-10 object-contain" /> : <span className="block w-10 h-10" />}
+          {item.iconId ? <img src={getIconUrl(withRendLook(item))} alt="" className="w-10 h-10 object-contain" /> : <span className="block w-10 h-10" />}
         </span>
         <div className="min-w-0">
           <h2 className="text-[15px] font-bold text-white leading-tight break-words">{details?.name ?? item.name}</h2>

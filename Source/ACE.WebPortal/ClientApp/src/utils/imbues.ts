@@ -19,3 +19,9 @@ export function imbueMarks(imbues: number | undefined): { icon: number; name: st
   if (!imbues) return []
   return IMBUE_ART.filter(([bit]) => (imbues & bit) !== 0).map(([, icon, name]) => ({ icon, name }))
 }
+
+/** The item as the game draws a rended one: its first rend's art is the tile behind the icon (over any other one - a rare's, a tier's). */
+export function withRendLook<T extends { imbues?: number; iconUnderlayId?: number }>(item: T): T {
+  const first = imbueMarks(item.imbues)[0]
+  return first ? { ...item, iconUnderlayId: first.icon } : item
+}

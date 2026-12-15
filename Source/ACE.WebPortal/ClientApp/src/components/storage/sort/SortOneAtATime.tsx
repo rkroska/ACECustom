@@ -2,6 +2,7 @@ import { ReactNode } from 'react'
 import { Activity } from 'lucide-react'
 import { StorageBox, StorageSortPreview } from '../../../types'
 import { getIconUrl } from '../../../utils/icon'
+import { withRendLook } from '../../../utils/imbues'
 import { oldWords, panel, panelHead, panelTitle, ruleText, RuleWord, withoutRule } from './sortLayout'
 import { AfterCount, KindPicks, OldPicks, OrderPicks, TierPicks } from './SortParts'
 
@@ -74,7 +75,7 @@ export default function SortOneAtATime({ boxes, words, ruleOf, onChange, preview
           {items?.length === 0 && <p className="p-8 text-center text-[13px] text-neutral-400">Nothing you have stored goes in here.</p>}
           {items?.map(({ item, tier }) => (
             <div key={item.guid} className="flex items-center gap-2.5 px-3 py-1 border-b border-white/[0.03]">
-              <img src={getIconUrl(item)} alt="" className="w-7 h-7 object-contain shrink-0" loading="lazy" />
+              <img src={getIconUrl(withRendLook(item))} alt="" className="w-7 h-7 object-contain shrink-0" loading="lazy" />
               <span className="flex-1 min-w-0">
                 <span className="block truncate text-[13px] text-neutral-200" title={item.name}>{item.name}</span>
                 {item.boxId !== selected.id && <span className="block truncate text-[11px] text-green-400">from {nameOf.get(item.boxId) ?? 'another strongbox'}</span>}
