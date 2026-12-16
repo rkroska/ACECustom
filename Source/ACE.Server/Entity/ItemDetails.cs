@@ -162,8 +162,7 @@ namespace ACE.Server.Entity
                 Add("Workmanship", F(salvaged > 1 ? (double)workmanship / salvaged : workmanship));
             if (I(PropertyInt.NumTimesTinkered) is var tinkered && tinkered > 0)
                 Add("Tinkered", Count(tinkered, "time"));
-            if (I(PropertyInt.GemCount) > 0 && I(PropertyInt.GemType) > 0)
-                Add("Set with", $"{I(PropertyInt.GemCount)} {ACE.Server.Managers.RecipeManager.GetMaterialName((MaterialType)I(PropertyInt.GemType))}");
+            // no "Set with N gems": the game shows it nowhere since 2026-07-14 (AppraiseInfo)
             uint imbues = 0;
             foreach (var p in new[] { PropertyInt.ImbuedEffect, PropertyInt.ImbuedEffect2, PropertyInt.ImbuedEffect3, PropertyInt.ImbuedEffect4, PropertyInt.ImbuedEffect5 })
                 imbues |= (uint)I(p);

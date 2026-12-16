@@ -544,10 +544,11 @@ namespace ACE.Server.Managers
                         {
                             var items = inMemory.SelectMany(m => m.Items.Select(i => FromObject(i, m.Page.Id))).ToList();
                             items.AddRange(WireDatabaseItems(notLoaded));
+                            items = items.DistinctBy(i => i.Guid).ToList();   // one moved between the two reads is in both (as Query, the preview)
                             DatabaseCounts(countFromDb, counts);
                             foreach (var g in items.GroupBy(i => i.PageId))
                                 counts[g.Key] = g.Count();
-                            (boxes, lines) = WireLines(player.StorageSlot, pages, items, counts, Asked, gen);
+                            (boxes, lines) = WireLines(player.StorageSlot, accountId, pages, items, counts, Asked, gen);
                         }
                         catch (Exception e) { Fail(e); return; }
                         done();
@@ -558,13 +559,15 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>Worker thread.</summary>
-        private static (string Boxes, List<((bool Bound, int Number) Box, string Line)> Lines) WireLines(StorageSlot slot, List<PageRow> pages, List<WireItem> items, Dictionary<uint, int> counts,
+        private static (string Boxes, List<((bool Bound, int Number) Box, string Line)> Lines) WireLines(StorageSlot slot, uint accountId, List<PageRow> pages, List<WireItem> items, Dictionary<uint, int> counts,
             Func<PageRow, bool> asked, long gen)
         {
-            // the free first strongboxes nobody used yet are shown too (the first put makes them), as the storage slot does
-            if (pages.All(p => !p.Attuned))
+            // the free first strongboxes nobody used yet are shown too (the first put makes them), as the storage slot does - not at the
+            // account's limit, where they can never be made
+            var roomForMore = CheckTotal(accountId, out _);
+            if (roomForMore && pages.All(p => !p.Attuned))
                 pages.Add(new PageRow(0, 1, true, null));
-            if (pages.All(p => p.Attuned))
+            if (roomForMore && pages.All(p => p.Attuned))
                 pages.Add(new PageRow(0, 1, false, null));
             var ordered = pages.Where(p => p.Attuned).OrderBy(ListOrder).ThenBy(p => p.Number)
                 .Concat(pages.Where(p => !p.Attuned).OrderBy(ListOrder).ThenBy(p => p.Number)).ToList();
@@ -581,16 +584,21 @@ namespace ACE.Server.Managers
         {
             if (Gone(player))
                 return;
-            WireSend(player, boxes);
             if (oneBox)
             {
                 lock (Sync)
                     if (WireOut.TryGetValue(player.Guid.Full, out var list) && list.To == player)
+                    {
+                        if (gen < list.Gen)
+                            return;   // a newer full read, with this box in it, is still being sent
                         list.Left.RemoveAll(l => lines.Any(n => n.Box == l.Box));   // an older read of this box
+                    }
+                WireSend(player, boxes);
                 foreach (var (_, line) in lines)
                     WireSend(player, line);
                 return;
             }
+            WireSend(player, boxes);
             lock (Sync)
             {
                 if (WireOut.TryGetValue(player.Guid.Full, out var list) && list.To == player)
@@ -799,7 +807,9 @@ namespace ACE.Server.Managers
                         if (fromRow == null || toRow == null)
                         {
                             Done();
-                            WireRefuse(player, "That strongbox is not yours (yet) - a Storage Keeper sells Storage Packs.");
+                            WireRefuse(player, fromRow == null || toNumber != 1 ? "That strongbox is not yours (yet) - a Storage Keeper sells Storage Packs."
+                                : CheckTotal(accountId, out var full) ? $"{PlainName(toBound, 1)} is made by your first deposit - put an item in it from your packs."   // the free first one
+                                : full);
                             return;
                         }
                         var from = ResolvePage(player, fromBound ? PageKind.Attuned : PageKind.Account, accountId, fromNumber, fromRow.Id, biotas.GetValueOrDefault(fromRow.Id));

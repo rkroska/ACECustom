@@ -135,7 +135,14 @@ namespace ACE.Server.Managers
             var mayRead = false;
             try
             {
-                mayRead = await PreviewsAtOnce.WaitAsync(SiteWait);
+                try
+                {
+                    mayRead = await PreviewsAtOnce.WaitAsync(SiteWait, gone);   // a preview nobody waits for any more leaves the line
+                }
+                catch (OperationCanceledException)
+                {
+                    throw new SiteRefusedException("Storage is busy sorting - one moment.");
+                }
                 if (!mayRead)
                     throw new SiteRefusedException("Storage is busy sorting - one moment.");
                 var pages = Pages(BoxesOf(PageKind.Account, accountId));
@@ -163,7 +170,7 @@ namespace ACE.Server.Managers
             {
                 foreach (var old in Previews.Where(p => now - p.Value.Read > PreviewKeeps).Select(p => p.Key).ToList())
                     Previews.Remove(old);
-                if (Previews.TryGetValue(accountId, out var kept) && (!fresh || now - kept.Read < 1))
+                if (Previews.TryGetValue(accountId, out var kept) && !fresh)   // fresh = the page saw a change: it gets one read after it
                     return kept;
             }
             var notLoaded = new List<PageRow>();

@@ -543,6 +543,10 @@ namespace ACE.Server.Controllers
                 try
                 {
                     result.Stored = await VaultManager.SiteFind(accountId.Value, StorageController.CharactersOf(accountId.Value), q, isWcid ? wcidQuery : null, AccountItemSearchMaxResults);
+                    // stored between the two reads: one item, listed once - in the strongbox, where it is now
+                    var stored = result.Stored.Items.Select(i => i.Guid).ToHashSet();
+                    result.TotalMatches -= result.Matches.RemoveAll(m => stored.Contains(m.Item.Guid));
+                    result.Truncated = result.TotalMatches > result.Matches.Count;
                 }
                 catch (Exception e)
                 {

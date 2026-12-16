@@ -163,7 +163,7 @@ namespace ACE.Server.Managers
                 if (parts.Length >= 2)
                 {
                     var last = parts[^1];
-                    var before = string.Concat(parts[..^1]);
+                    var before = string.Concat(parts[..^1]).Replace("'", "");   // "Adept's set", as the details sheet names it
                     if ((last.Equals("rend", StringComparison.OrdinalIgnoreCase) || last.Equals("rending", StringComparison.OrdinalIgnoreCase))
                         && parts.Length == 2 && Rends.TryGetValue(parts[0], out var bit))
                         return (bit.DisplayName().Replace("Rending", "Rend"), ImbueSlots, p => (Imbues(p) & bit) != 0);   // as appraisal names it; frost = cold: one keyword

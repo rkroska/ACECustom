@@ -1038,7 +1038,7 @@ namespace ACE.Server.WorldObjects
                 }
                 else
                 {
-                    NextPickup = () => { HandleActionPutItemInContainer(itemGuid, containerGuid, placement); };
+                    NextPickup = () => { if (!VaultManager.OverStorageWindow(this, itemGuid)) HandleActionPutItemInContainer(itemGuid, containerGuid, placement); };   // the same check as the first ask
                 }
 
                 return false;
@@ -2185,6 +2185,14 @@ namespace ACE.Server.WorldObjects
                             return;
                         }
 
+                        // wielded straight out of a strongbox: the same Unique check as taking it into the packs
+                        if (rootOwner is VaultPage && item.IsUniqueOrContainsUnique && !CheckUniques(item))
+                        {
+                            Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, itemGuid));
+                            EnqueuePickupDone(pickupMotion);
+                            return;
+                        }
+
                         if (DoHandleActionGetAndWieldItem(item, fromContainer, rootOwner, wasEquipped, wieldedLocation))
                         {
                             Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(this, PropertyInt.EncumbranceVal, EncumbranceVal ?? 0));
@@ -3115,59 +3123,69 @@ namespace ACE.Server.WorldObjects
             // fix: deduct source stack BEFORE notifying client — if AdjustStack fails after GameMessageCreateObject,
             // the client believes the new stack exists but the source was never reduced, creating a dupe.
             var oldStackSize = stack.StackSize;
-            if (!AdjustStack(stack, -amount, stackFoundInContainer, stackRootOwner))
+            // Account Vault: both halves held until SaveStacks below has them (a save under way takes both or tries again)
+            var hold = stackFoundInContainer is VaultPage || container is VaultPage ? VaultManager.HoldStacks(stack, newStack) : 0;
+            try
             {
-                // Undo the TryAddToInventory so no orphaned stack is left in the container
-                if (!container.TryRemoveFromInventory(newStack.Guid))
-                    log.Warn($"{Name}.DoHandleActionStackableSplitToContainer - rollback failed: could not remove newStack 0x{newStack.Guid} from container 0x{container.Guid}");
-                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stack.Guid.Full));
-                return false;
-            }
-
-            // Both operations succeeded — safe to update encumbrance and notify client
-            if (container != containerRootOwner && containerRootOwner != null)
-            {
-                containerRootOwner.EncumbranceVal += (stack.StackUnitEncumbrance * amount);
-                containerRootOwner.Value += (stack.StackUnitValue * amount);
-            }
-
-            Session.Network.EnqueueSend(new GameMessageCreateObject(newStack));
-            Session.Network.EnqueueSend(new GameEventItemServerSaysContainId(Session, newStack, container));
-
-            var newStackSize = stack.StackSize;
-            log.Debug($"[STACK SPLIT] Original stack {stack.Name} (0x{stack.Guid}) | Old StackSize={oldStackSize} | New StackSize={newStackSize} | Amount split={amount} | ChangesDetected={stack.ChangesDetected}");
-
-            if (stackRootOwner == null)
-                EnqueueBroadcast(new GameMessageSetStackSize(stack));
-            else
-                Session.Network.EnqueueSend(new GameMessageSetStackSize(stack));
-
-            // CRITICAL: Save the original stack immediately after reducing its StackSize
-            // This ensures the StackSize change is persisted to the database before logout
-            // Without this, the original stack might retain its old StackSize on reload if there's a cache issue
-            // However, if a batch save is in progress, skip the immediate save to avoid duplicate saves
-            // The batch save will handle it (and now syncs StackSize correctly)
-            if (stack.Container is VaultPage || newStack.Container is VaultPage)
-            {
-                VaultManager.SaveStacks(stack, newStack);   // Account Vault: both or neither - a crash between two saves made or lost the split part
-            }
-            else if (stack.ChangesDetected)
-            {
-                // Only save immediately if not already in a batch save
-                // If batch save is in progress, the StackSize sync we added will ensure correct value is saved
-                if (!stack.SaveInProgress)
+                if (!AdjustStack(stack, -amount, stackFoundInContainer, stackRootOwner))
                 {
-                    log.Debug($"[STACK SPLIT] Saving original stack {stack.Name} (0x{stack.Guid}) with StackSize={newStackSize}");
-                    stack.SaveBiotaToDatabase();
+                    // Undo the TryAddToInventory so no orphaned stack is left in the container
+                    if (!container.TryRemoveFromInventory(newStack.Guid))
+                        log.Warn($"{Name}.DoHandleActionStackableSplitToContainer - rollback failed: could not remove newStack 0x{newStack.Guid} from container 0x{container.Guid}");
+                    Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stack.Guid.Full));
+                    return false;
+                }
+
+                // Both operations succeeded — safe to update encumbrance and notify client
+                if (container != containerRootOwner && containerRootOwner != null)
+                {
+                    containerRootOwner.EncumbranceVal += (stack.StackUnitEncumbrance * amount);
+                    containerRootOwner.Value += (stack.StackUnitValue * amount);
+                }
+
+                Session.Network.EnqueueSend(new GameMessageCreateObject(newStack));
+                Session.Network.EnqueueSend(new GameEventItemServerSaysContainId(Session, newStack, container));
+
+                var newStackSize = stack.StackSize;
+                log.Debug($"[STACK SPLIT] Original stack {stack.Name} (0x{stack.Guid}) | Old StackSize={oldStackSize} | New StackSize={newStackSize} | Amount split={amount} | ChangesDetected={stack.ChangesDetected}");
+
+                if (stackRootOwner == null)
+                    EnqueueBroadcast(new GameMessageSetStackSize(stack));
+                else
+                    Session.Network.EnqueueSend(new GameMessageSetStackSize(stack));
+
+                // CRITICAL: Save the original stack immediately after reducing its StackSize
+                // This ensures the StackSize change is persisted to the database before logout
+                // Without this, the original stack might retain its old StackSize on reload if there's a cache issue
+                // However, if a batch save is in progress, skip the immediate save to avoid duplicate saves
+                // The batch save will handle it (and now syncs StackSize correctly)
+                if (stack.Container is VaultPage || newStack.Container is VaultPage)
+                {
+                    VaultManager.SaveStacks(stack, newStack);   // Account Vault: both or neither - a crash between two saves made or lost the split part
+                }
+                else if (stack.ChangesDetected)
+                {
+                    // Only save immediately if not already in a batch save
+                    // If batch save is in progress, the StackSize sync we added will ensure correct value is saved
+                    if (!stack.SaveInProgress)
+                    {
+                        log.Debug($"[STACK SPLIT] Saving original stack {stack.Name} (0x{stack.Guid}) with StackSize={newStackSize}");
+                        stack.SaveBiotaToDatabase();
+                    }
+                    else
+                    {
+                        log.Debug($"[STACK SPLIT] Original stack {stack.Name} (0x{stack.Guid}) has SaveInProgress=true, skipping immediate save (will be handled by batch save with StackSize sync)");
+                    }
                 }
                 else
                 {
-                    log.Debug($"[STACK SPLIT] Original stack {stack.Name} (0x{stack.Guid}) has SaveInProgress=true, skipping immediate save (will be handled by batch save with StackSize sync)");
+                    log.Warn($"[STACK SPLIT] Original stack {stack.Name} (0x{stack.Guid}) does NOT have ChangesDetected=true after AdjustStack! StackSize={oldStackSize}->{newStackSize}");
                 }
             }
-            else
+            finally
             {
-                log.Warn($"[STACK SPLIT] Original stack {stack.Name} (0x{stack.Guid}) does NOT have ChangesDetected=true after AdjustStack! StackSize={oldStackSize}->{newStackSize}");
+                if (hold != 0)
+                    VaultManager.ReleaseHold(hold);   // SaveStacks has both halves now, or nothing changed
             }
 
             PyrealLedger.OnItemMoved(this, newStack, amount, stackRootOwner, containerRootOwner);
@@ -3526,70 +3544,80 @@ namespace ACE.Server.WorldObjects
                             return;
                         }
 
-                        if (!AdjustStack(stack, -amount, stackFoundInContainer, stackRootOwner))
+                        // Account Vault: held until SaveStacks below has both halves (a save under way takes it along or tries again)
+                        var hold = stackRootOwner is VaultPage ? VaultManager.HoldStacks(stack, null) : 0;
+                        try
                         {
-                            Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId, WeenieError.ActionCancelled));
-                            return;
-                        }
-
-                        if (stackRootOwner == null)
-                            EnqueueBroadcast(new GameMessageSetStackSize(stack));
-                        else
-                            Session.Network.EnqueueSend(new GameMessageSetStackSize(stack));
-
-                        var newStack = WorldObjectFactory.CreateNewWorldObject(stack.WeenieClassId);
-
-                        if (newStack == null)
-                        {
-                            // this should never happen under normal circumstances,
-                            // but can happen if the player has an item in their inventory that is no longer in the world database
-                            Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId, WeenieError.ActionCancelled));
-                            EnqueuePickupDone(pickupMotion);
-                            return;
-                        }
-
-                        // an earned augmentation gem keeps its stamp when split (stacks of 1,000, AugGems): the weenie knows none of it
-                        ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, newStack);
-                        // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
-                        ItemBounties.CopyTerms(stack, newStack);
-                        // a Bag of Vengeance keeps its species when split (stacks since 2026-12-12): the weenie names none
-                        ACE.Server.Entity.GearEssences.CopyVengeanceSpecies(stack, newStack);
-
-                        newStack.SetStackSize(amount);
-
-                        if (DoHandleActionGetAndWieldItem(newStack, stackFoundInContainer, stackRootOwner, false, wieldedLocation, true))
-                        {
-                            if (stackRootOwner is VaultPage)
-                                VaultManager.SaveStacks(stack, newStack);   // Account Vault: both or neither
-
-                            Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(this, PropertyInt.EncumbranceVal, EncumbranceVal ?? 0));
-
-                            if (stack.WeenieType == WeenieType.Coin)
-                                UpdateCoinValue();
-
-                            EnqueueBroadcast(new GameMessageSound(Guid, Sound.PickUpItem));
-
-                            TrackObject(newStack);
-                        }
-                        else
-                        {
-                            // restore original stack
-                            if (AdjustStack(stack, amount, stackFoundInContainer, stackRootOwner))
+                            if (!AdjustStack(stack, -amount, stackFoundInContainer, stackRootOwner))
                             {
+                                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId, WeenieError.ActionCancelled));
+                                return;
+                            }
+
+                            if (stackRootOwner == null)
+                                EnqueueBroadcast(new GameMessageSetStackSize(stack));
+                            else
+                                Session.Network.EnqueueSend(new GameMessageSetStackSize(stack));
+
+                            var newStack = WorldObjectFactory.CreateNewWorldObject(stack.WeenieClassId);
+
+                            if (newStack == null)
+                            {
+                                // this should never happen under normal circumstances,
+                                // but can happen if the player has an item in their inventory that is no longer in the world database
+                                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId, WeenieError.ActionCancelled));
+                                EnqueuePickupDone(pickupMotion);
+                                return;
+                            }
+
+                            // an earned augmentation gem keeps its stamp when split (stacks of 1,000, AugGems): the weenie knows none of it
+                            ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, newStack);
+                            // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
+                            ItemBounties.CopyTerms(stack, newStack);
+                            // a Bag of Vengeance keeps its species when split (stacks since 2026-12-12): the weenie names none
+                            ACE.Server.Entity.GearEssences.CopyVengeanceSpecies(stack, newStack);
+
+                            newStack.SetStackSize(amount);
+
+                            if (DoHandleActionGetAndWieldItem(newStack, stackFoundInContainer, stackRootOwner, false, wieldedLocation, true))
+                            {
+                                if (stackRootOwner is VaultPage)
+                                    VaultManager.SaveStacks(stack, newStack);   // Account Vault: both or neither
+
                                 Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(this, PropertyInt.EncumbranceVal, EncumbranceVal ?? 0));
 
                                 if (stack.WeenieType == WeenieType.Coin)
                                     UpdateCoinValue();
 
-                                if (stackRootOwner == null)
-                                    EnqueueBroadcast(new GameMessageSetStackSize(stack));
-                                else
-                                    Session.Network.EnqueueSend(new GameMessageSetStackSize(stack));
+                                EnqueueBroadcast(new GameMessageSound(Guid, Sound.PickUpItem));
+
+                                TrackObject(newStack);
                             }
                             else
-                                log.WarnFormat("Partial stack 0x{0:X8}:{1} for player {2} lost from HandleActionStackableSplitToWield failure.", stack.Guid.Full, stack.Name, Name);
+                            {
+                                // restore original stack
+                                if (AdjustStack(stack, amount, stackFoundInContainer, stackRootOwner))
+                                {
+                                    Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(this, PropertyInt.EncumbranceVal, EncumbranceVal ?? 0));
 
-                            newStack.Destroy();
+                                    if (stack.WeenieType == WeenieType.Coin)
+                                        UpdateCoinValue();
+
+                                    if (stackRootOwner == null)
+                                        EnqueueBroadcast(new GameMessageSetStackSize(stack));
+                                    else
+                                        Session.Network.EnqueueSend(new GameMessageSetStackSize(stack));
+                                }
+                                else
+                                    log.WarnFormat("Partial stack 0x{0:X8}:{1} for player {2} lost from HandleActionStackableSplitToWield failure.", stack.Guid.Full, stack.Name, Name);
+
+                                newStack.Destroy();
+                            }
+                        }
+                        finally
+                        {
+                            if (hold != 0)
+                                VaultManager.ReleaseHold(hold);
                         }
                         EnqueuePickupDone(pickupMotion);
                     });
@@ -4172,82 +4200,92 @@ namespace ACE.Server.WorldObjects
             // Account Vault: known before the source may be destroyed below (a full merge out of a strongbox leaves no source)
             var touchesStrongbox = sourceStack.Container is VaultPage || targetStack.Container is VaultPage;
 
-            if (amount == sourceStack.StackSize && sourceStack.StackSize + targetStack.StackSize <= targetStack.MaxStackSize) // The merge will consume the entire source stack
+            // Account Vault: both stacks are held from before either changes until SaveStacks has them (a save under way takes both or tries again)
+            var hold = touchesStrongbox ? VaultManager.HoldStacks(sourceStack, targetStack) : 0;
+            try
             {
-                Session.Network.EnqueueSend(new GameMessageInventoryRemoveObject(sourceStack));
-
-                if (sourceStackRootOwner != null) // item is contained and not on a landblock
+                if (amount == sourceStack.StackSize && sourceStack.StackSize + targetStack.StackSize <= targetStack.MaxStackSize) // The merge will consume the entire source stack
                 {
-                    var sourceStackRootPlayer = sourceStackRootOwner as Player;
+                    Session.Network.EnqueueSend(new GameMessageInventoryRemoveObject(sourceStack));
 
-                    // We don't bother to force a db save on inventory removal because we're about to destroy the stack anyway (and that will delete the db entry).
-                    if (sourceStackRootOwner.TryRemoveFromInventory(sourceStack.Guid, out var stackToDestroy) ||
-                        sourceStackRootPlayer != null && sourceStackRootPlayer.TryDequipObjectWithNetworking(sourceStack.Guid, out stackToDestroy, DequipObjectAction.DequipToPack))  // test case: merge equipped phials with another stack in inventory
+                    if (sourceStackRootOwner != null) // item is contained and not on a landblock
                     {
-                        stackToDestroy?.Destroy(enqueueDatabaseRemove: !touchesStrongbox);   // a strongbox's: removed together with the write of the other stack, below
+                        var sourceStackRootPlayer = sourceStackRootOwner as Player;
+
+                        // We don't bother to force a db save on inventory removal because we're about to destroy the stack anyway (and that will delete the db entry).
+                        if (sourceStackRootOwner.TryRemoveFromInventory(sourceStack.Guid, out var stackToDestroy) ||
+                            sourceStackRootPlayer != null && sourceStackRootPlayer.TryDequipObjectWithNetworking(sourceStack.Guid, out stackToDestroy, DequipObjectAction.DequipToPack))  // test case: merge equipped phials with another stack in inventory
+                        {
+                            stackToDestroy?.Destroy(enqueueDatabaseRemove: !touchesStrongbox);   // a strongbox's: removed together with the write of the other stack, below
+                        }
+                        else
+                        {
+                            Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, previousSourceStackCheck.Guid.Full));
+                            return false;
+                        }
                     }
+                    else // item is on the landblock and not contained
+                        sourceStack.Destroy();
+
+
+                    if (!AdjustStack(targetStack, amount, targetStackFoundInContainer, targetStackRootOwner))
+                        return false;
+
+                    if (targetStack.CurrentLandblock != null)
+                        targetStack.EnqueueBroadcast(new GameMessageSetStackSize(targetStack));
                     else
+                        Session.Network.EnqueueSend(new GameMessageSetStackSize(targetStack));
+                }
+                else // The merge will reduce the size of the source stack
+                {
+                    previousSourceStackCheck = sourceStack;
+                    //previousTargetStackCheck = targetStack;
+                    sourceStack = FindObject(sourceStack.Guid, SearchLocations.LocationsICanMove, out var sourceStackFoundInContainer, out sourceStackRootOwner, out _);
+                    targetStack = FindObject(targetStack.Guid, SearchLocations.LocationsICanMove, out targetStackFoundInContainer, out targetStackRootOwner, out _);
+
+                    if (sourceStack == null || sourceStack.StackSize < amount)
                     {
                         Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, previousSourceStackCheck.Guid.Full));
                         return false;
                     }
+
+                    if (targetStack == null || targetStack.MaxStackSize < targetStack.StackSize + amount)
+                    {
+                        Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, previousSourceStackCheck.Guid.Full));
+                        return false;
+                    }
+
+                    if (!AdjustStack(sourceStack, -amount, sourceStackFoundInContainer, sourceStackRootOwner))
+                    {
+                        Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, previousSourceStackCheck.Guid.Full));
+                        return false;
+                    }
+
+                    if (sourceStack.CurrentLandblock != null)
+                        sourceStack.EnqueueBroadcast(new GameMessageSetStackSize(sourceStack));
+                    else
+                        Session.Network.EnqueueSend(new GameMessageSetStackSize(sourceStack));
+
+                    if (!AdjustStack(targetStack, amount, targetStackFoundInContainer, targetStackRootOwner))
+                        return false;
+
+                    if (targetStack.CurrentLandblock != null)
+                        targetStack.EnqueueBroadcast(new GameMessageSetStackSize(targetStack));
+                    else
+                        Session.Network.EnqueueSend(new GameMessageSetStackSize(targetStack));
                 }
-                else // item is on the landblock and not contained
-                    sourceStack.Destroy();
 
-
-                if (!AdjustStack(targetStack, amount, targetStackFoundInContainer, targetStackRootOwner))
-                    return false;
-
-                if (targetStack.CurrentLandblock != null)
-                    targetStack.EnqueueBroadcast(new GameMessageSetStackSize(targetStack));
-                else
-                    Session.Network.EnqueueSend(new GameMessageSetStackSize(targetStack));
+                // Account Vault: a strongbox's stack saves now - no landblock saves it later (review 12-10: a merge with it changed only
+                // memory - a reload undid it). Both stacks, or the one left and the removal of the one used up, in one transaction: a crash
+                // cannot keep one side's change without the other's
+                if (touchesStrongbox)
+                    VaultManager.SaveStacks(sourceStack, targetStack, sourceStack.IsDestroyed ? sourceStack.Guid.Full : 0);
             }
-            else // The merge will reduce the size of the source stack
+            finally
             {
-                previousSourceStackCheck = sourceStack;
-                //previousTargetStackCheck = targetStack;
-                sourceStack = FindObject(sourceStack.Guid, SearchLocations.LocationsICanMove, out var sourceStackFoundInContainer, out sourceStackRootOwner, out _);
-                targetStack = FindObject(targetStack.Guid, SearchLocations.LocationsICanMove, out targetStackFoundInContainer, out targetStackRootOwner, out _);
-
-                if (sourceStack == null || sourceStack.StackSize < amount)
-                {
-                    Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, previousSourceStackCheck.Guid.Full));
-                    return false;
-                }
-
-                if (targetStack == null || targetStack.MaxStackSize < targetStack.StackSize + amount)
-                {
-                    Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, previousSourceStackCheck.Guid.Full));
-                    return false;
-                }
-
-                if (!AdjustStack(sourceStack, -amount, sourceStackFoundInContainer, sourceStackRootOwner))
-                {
-                    Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, previousSourceStackCheck.Guid.Full));
-                    return false;
-                }
-
-                if (sourceStack.CurrentLandblock != null)
-                    sourceStack.EnqueueBroadcast(new GameMessageSetStackSize(sourceStack));
-                else
-                    Session.Network.EnqueueSend(new GameMessageSetStackSize(sourceStack));
-
-                if (!AdjustStack(targetStack, amount, targetStackFoundInContainer, targetStackRootOwner))
-                    return false;
-
-                if (targetStack.CurrentLandblock != null)
-                    targetStack.EnqueueBroadcast(new GameMessageSetStackSize(targetStack));
-                else
-                    Session.Network.EnqueueSend(new GameMessageSetStackSize(targetStack));
+                if (hold != 0)
+                    VaultManager.ReleaseHold(hold);
             }
-
-            // Account Vault: a strongbox's stack saves now - no landblock saves it later (review 12-10: a merge with it changed only
-            // memory - a reload undid it). Both stacks, or the one left and the removal of the one used up, in one transaction: a crash
-            // cannot keep one side's change without the other's
-            if (touchesStrongbox)
-                VaultManager.SaveStacks(sourceStack, targetStack, sourceStack.IsDestroyed ? sourceStack.Guid.Full : 0);
 
             var itemFoundOnCorpse = sourceStackRootOwner is Corpse;
 

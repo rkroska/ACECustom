@@ -89,6 +89,7 @@ export default function StorageSort({ boxes, drafts, setDrafts, newOrder, setNew
     setResult(null)
   }
   const setRule = (b: StorageBox, rule: string) => {
+    if (running || asking) return   // the sort takes what it was sent; a change meanwhile would be lost
     changes()
     const next = withoutLoneOrder(rule)
     setDrafts(d => sameRule(next, b.rule ?? '') ? Object.fromEntries(Object.entries(d).filter(([number]) => Number(number) !== b.number)) : { ...d, [b.number]: next })
@@ -100,10 +101,12 @@ export default function StorageSort({ boxes, drafts, setDrafts, newOrder, setNew
     setAsking(true)
     changes()
     try {
-      take(await api.post<StorageSortState>('/api/storage/sort', {
+      const s = await api.post<StorageSortState>('/api/storage/sort', {
         order: newOrder,
         rules: changedRules,
-      }))
+      })
+      if (s) wasRunning.current = true   // accepted: it ran, even if it is over by the time the answer comes
+      take(s)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The sort could not be started.')
     }
@@ -141,7 +144,7 @@ export default function StorageSort({ boxes, drafts, setDrafts, newOrder, setNew
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 shrink-0">
         <label className="flex items-center gap-2 text-[13px] text-neutral-300">
           Order in the strongboxes
-          <select value={order} onChange={e => { changes(); setNewOrder(e.target.value === state.order ? null : e.target.value as StorageOrder) }} className="bg-neutral-900 border border-neutral-700 rounded-lg px-2.5 py-1.5 text-[13px] text-white focus:outline-none focus:border-blue-400">
+          <select value={order} disabled={running || asking} onChange={e => { changes(); setNewOrder(e.target.value === state.order ? null : e.target.value as StorageOrder) }} className="bg-neutral-900 border border-neutral-700 rounded-lg px-2.5 py-1.5 text-[13px] text-white focus:outline-none focus:border-blue-400">
             {ORDERS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
           </select>
         </label>

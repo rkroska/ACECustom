@@ -27,6 +27,7 @@ export default function StoragePicturePicker({ box, onClose, onPick }: StoragePi
   }, [box?.id])
 
   const boxId = box?.id
+  const [tries, setTries] = useState(0)   // Find always reads again, also after a failed read of the same words
   useEffect(() => {
     if (boxId === undefined) return
     const controller = new AbortController()
@@ -36,12 +37,13 @@ export default function StoragePicturePicker({ box, onClose, onPick }: StoragePi
       .then(answer => { if (!controller.signal.aborted) setIcons(answer) })
       .catch(err => { if (!controller.signal.aborted) setError(errorText(err)) })
     return () => controller.abort()
-  }, [boxId, words, page])
+  }, [boxId, words, page, tries])
 
   const find = (e: FormEvent) => {
     e.preventDefault()
     setWords(typed.trim())
     setPage(1)
+    setTries(n => n + 1)
   }
   const pick = async (icon: number | null) => {
     if (!box || busy) return

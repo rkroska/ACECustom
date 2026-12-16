@@ -20,14 +20,16 @@ export default function StorageMoveDialog({ open, items, overview, onPick, onClo
   const places = [
     ...overview.boxes.map(b => {
       const at: Place = `b${b.id}`
-      const why = items.every(i => i.at === at) ? 'here now' : b.count >= b.maxItems ? 'full'
-        : items.every(i => i.attuned && !(b.bound && b.ownerGuid === owner(i.at))) ? 'not for attuned' : null
+      const go = items.filter(i => i.at !== at)   // what moveItems sends: the ones already here stay out of it
+      const why = go.length === 0 ? 'here now' : b.count >= b.maxItems ? 'full'
+        : go.every(i => i.attuned && !(b.bound && b.ownerGuid === owner(i.at))) ? 'not for attuned' : null
       return { at, name: b.name, under: [b.ownerName, b.rule && `sort: ${b.rule}`].filter(Boolean).join(', '), picture: getIconUrl(b), why, room: `${b.maxItems - b.count} free` }
     }),
     ...overview.characters.map(c => {
       const at: Place = `c${c.guid}`
-      const why = items.every(i => i.at === at) ? 'here now' : !c.isOnline ? 'logged out' : items.some(i => i.at.startsWith('c')) ? 'not from packs'
-        : items.every(i => i.attuned && owner(i.at) !== c.guid) ? 'not for attuned' : null
+      const go = items.filter(i => i.at !== at)
+      const why = go.length === 0 ? 'here now' : !c.isOnline ? 'logged out' : go.some(i => i.at.startsWith('c')) ? 'not from packs'
+        : go.every(i => i.attuned && owner(i.at) !== c.guid) ? 'not for attuned' : null
       return { at, name: c.name, under: 'packs', picture: null, why, room: 'in the game' }
     }),
   ]

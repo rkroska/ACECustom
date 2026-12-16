@@ -162,6 +162,11 @@ namespace ACE.Server.Managers
                 var (name, isName) = word.StartsWith("name:", StringComparison.OrdinalIgnoreCase) ? (word.Substring(5).Trim(), true) : (word, word.Contains(' '));
                 if (isName)
                 {
+                    if (name.Any(c => c is '|' or '~' or ';' or '='))   // the plugins' wire uses them
+                    {
+                        why = "A name may not contain | ~ ; or =.";
+                        return null;
+                    }
                     if (name.Length < 2 || name.Any(c => c < ' ' || c > '~' || c == '"'))
                     {
                         why = "Part of a name needs at least 2 plain letters.";

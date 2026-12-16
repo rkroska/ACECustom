@@ -153,7 +153,16 @@ namespace ACE.Server.Managers
                 });
                 return true;
             });
-            if (!await answer.Task.WaitAsync(SiteWait))
+            bool written;
+            try
+            {
+                written = await answer.Task.WaitAsync(SiteWait);
+            }
+            catch (TimeoutException)   // the write may still be done: not "could not be done"
+            {
+                throw new SiteRefusedException("The new order is still being saved - look at your storage again in a moment.");
+            }
+            if (!written)
                 throw new SiteRefusedException("The new order could not be saved. Try it again.");
         }
 
@@ -179,6 +188,8 @@ namespace ACE.Server.Managers
                 items.Insert(items.IndexOf(next) + (after ? 1 : 0), item);
                 page.Rearrange(items);
                 SaveChangedItems(page, 20);   // one with changes of its own is not in the write of the places
+                if (OnlineOf(accountId) is Player online && page.BelongsTo(online))
+                    WireChanged(online, page);   // the plugin's list shows the new order too, as after a website move
                 return true;
             });
         }

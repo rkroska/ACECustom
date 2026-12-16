@@ -76,6 +76,34 @@ namespace ACE.Server.Managers
 
         /// <summary>A stack split or merged into, out of or inside a strongbox: every row it changed in one transaction.
         /// <paramref name="removed"/>: the stack a merge used up (destroyed without a database removal of its own).</summary>
+        /// <summary>Before a split or merge changes a stack in or out of a strongbox: a save already under way could read the smaller stack and
+        /// write it alone. From here until SaveStacks has both halves, every save that touches one takes the other along or tries again (its
+        /// version check). ReleaseHold right after SaveStacks, or when the change did not happen.</summary>
+        public static long HoldStacks(WorldObject a, WorldObject b)
+        {
+            var id = Interlocked.Increment(ref saveStacksSequence);
+            lock (Sync)
+            {
+                SetUnwrittenLocked(id, new[] { a, b }.Where(i => i != null).ToArray(), 0);
+                Holds.Add(id);
+            }
+            return id;
+        }
+
+        public static void ReleaseHold(long id)
+        {
+            lock (Sync)
+            {
+                Holds.Remove(id);
+                SetWrittenLocked(id);
+            }
+        }
+
+        /// <summary>The HoldStacks entries in UnwrittenStacks (under Sync): a save that takes one along read the stacks mid-change, so it never
+        /// counts as written - it tries again until the hold has become the change's own SaveStacks.</summary>
+        private static readonly HashSet<long> Holds = new();
+        private static long holdReads;
+
         public static void SaveStacks(WorldObject a, WorldObject b, uint removed = 0) =>
             SaveStacks(Interlocked.Increment(ref saveStacksSequence), new[] { a, b }, removed, 0);
 
@@ -157,6 +185,7 @@ namespace ACE.Server.Managers
             if (removed != 0)
                 gone.Add(removed);
             var version = 0L;   // the newest of those changes: another one = something changed since
+            var held = false;
             lock (Sync)
             {
                 items = asked.ToHashSet();   // under the lock: TakeOver puts a relogged character's objects in
@@ -172,6 +201,7 @@ namespace ACE.Server.Managers
                         if (!w.Items.Any(i => items.Contains(i) || gone.Contains(i.Guid.Full)) && !(w.Removed != 0 && (gone.Contains(w.Removed) || items.Any(i => i.Guid.Full == w.Removed))))
                             return false;
                         version = Math.Max(version, u.Key);
+                        held |= Holds.Contains(u.Key);
                         items.UnionWith(w.Items);
                         if (w.Removed != 0)
                             gone.Add(w.Removed);
@@ -180,6 +210,8 @@ namespace ACE.Server.Managers
                 }
                 while (more > 0);
             }
+            if (held)
+                version = -Interlocked.Increment(ref holdReads);   // matches no other read: this try is never written
             return (items.Where(i => !i.IsDestroyed && !gone.Contains(i.Guid.Full)).Select(i => (i.Biota, i.BiotaDatabaseLock)).ToList(), gone.ToList(), version);
         }
 
@@ -394,6 +426,9 @@ namespace ACE.Server.Managers
             {
                 lock (Sync)
                 {
+                    // asked for again meanwhile (StaysInMemory, from a web or worker thread): it stays
+                    if (!ClosedAt.TryGetValue(id, out var again) || again != closed || IsOpenPageLocked(page))
+                        return;
                     Instances.Remove(id);
                     ClosedAt.Remove(id);
                 }

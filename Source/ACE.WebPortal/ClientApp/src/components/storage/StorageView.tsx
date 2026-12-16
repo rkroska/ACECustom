@@ -128,6 +128,18 @@ export default function StorageView({ character, className = '' }: { character?:
     }, { replace })
   }, [setParams])
 
+  // what the address says NOW: after an await, the params (and go) of the render that started it can be old
+  const paramsNow = useRef(params)
+  useEffect(() => { paramsNow.current = params })
+  /** The free first strongbox has an id of its own now: the address follows it, only while it is still the one picked. */
+  const follow = (from: Place, to: Place) => {
+    const now = paramsNow.current
+    if (to === from || now.get('place') !== from) return
+    const next = new URLSearchParams(now)
+    next.set('place', to)
+    setParams(next, { replace: true })
+  }
+
   const readAgain = useCallback(() => {
     setBusy(true)
     setReads(n => n + 1)
@@ -275,7 +287,7 @@ export default function StorageView({ character, className = '' }: { character?:
   const saveName = async (b: StorageBox, name: string) => {
     try {
       const answer = await api.post<{ id: number }>(`/api/storage/box/${b.id}/name`, { name })
-      if (answer && answer.id !== b.id && place === `b${b.id}`) go({ place: `b${answer.id}` }, true)   // the free first strongbox is a real one now
+      if (answer) follow(`b${b.id}`, `b${answer.id}`)   // the free first strongbox is a real one now
       readAgain()
       return null
     } catch (err) {
@@ -285,7 +297,7 @@ export default function StorageView({ character, className = '' }: { character?:
   const savePicture = async (b: StorageBox, icon: number | null) => {
     try {
       const answer = await api.post<{ id: number }>(`/api/storage/box/${b.id}/look`, { icon })
-      if (answer && answer.id !== b.id && place === `b${b.id}`) go({ place: `b${answer.id}` }, true)   // the free first strongbox is a real one now
+      if (answer) follow(`b${b.id}`, `b${answer.id}`)   // the free first strongbox is a real one now
       readAgain()
       return null
     } catch (err) {
@@ -302,7 +314,7 @@ export default function StorageView({ character, className = '' }: { character?:
       await api.post(url, body)
       setNews(n => n?.result ? n : null)   // an earlier order's error; a move's Undo stays
     } catch (err) {
-      setNews({ text: errorText(err), undo: false })
+      setNews(n => n?.result ? { ...n, text: `${n.text} ${errorText(err)}` } : { text: errorText(err), undo: false })   // a move's Undo stays
     }
     ordering.current = false
     readAgain()
@@ -350,6 +362,7 @@ export default function StorageView({ character, className = '' }: { character?:
     setMoving(false)
     setPicks(p => p.filter(x => !items.some(i => i.guid === x.guid)))
     setNews({ text: `${count(result.moved.length)} moved to ${placeName(to)}.`, result, undo: result.moved.length > 0 })
+    follow(to, result.to)   // moved into the free first strongbox: it has an id of its own now
     readAgain()
   }
   /** Everything back to where it came from. */

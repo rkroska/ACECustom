@@ -20,7 +20,12 @@ namespace ACE.Server.Managers
     public static partial class VaultManager
     {
         /// <param name="Name">the names of items that wear it, for the search ("Bow, Yumi, ...")</param>
-        public sealed record SiteIcon(uint Icon, string Name);
+        public sealed record SiteIcon(uint Icon, string Name)
+        {
+            /// <summary>Every name the search finds it by: all items with this picture, not only the few shown (CodeRabbit #699).</summary>
+            [System.Text.Json.Serialization.JsonIgnore]
+            public string Search { get; init; }
+        }
         public sealed record SiteIcons(List<SiteIcon> Icons, int Total, int Page, int Pages);
 
         public const int SiteIconsPerPage = 120;
@@ -62,11 +67,14 @@ namespace ACE.Server.Managers
                     .Where(w => !hidden.Contains(w.ObjectId)).ToList();
                 var names = ctx.WeeniePropertiesString.AsNoTracking().Where(s => s.Type == (ushort)PropertyString.Name).Select(s => new { s.ObjectId, s.Value }).ToList()
                     .GroupBy(s => s.ObjectId).ToDictionary(g => g.Key, g => g.First().Value);
-                var packs = Styles.Where(s => IsPicture(s.Icon)).GroupBy(s => s.Icon).Select(g => new SiteIcon(g.Key, string.Join(", ", g.Select(s => s.Name)))).ToList();
+                var namesOf = worn.GroupBy(w => w.Value).ToDictionary(g => g.Key, g => g.Select(w => names.GetValueOrDefault(w.ObjectId)?.Trim()).Where(n => !string.IsNullOrEmpty(n))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n.Length).ThenBy(n => n, StringComparer.OrdinalIgnoreCase).ToList());
+                string AllNames(uint icon, IEnumerable<string> more) => string.Join(" ", more.Concat(namesOf.GetValueOrDefault(icon) ?? new List<string>()));
+                var packs = Styles.Where(s => IsPicture(s.Icon)).GroupBy(s => s.Icon)
+                    .Select(g => new SiteIcon(g.Key, string.Join(", ", g.Select(s => s.Name))) { Search = AllNames(g.Key, g.Select(s => s.Name)) }).ToList();
                 var packIcons = packs.Select(p => p.Icon).ToHashSet();
-                var items = worn.Where(w => !packIcons.Contains(w.Value)).GroupBy(w => w.Value).Where(g => IsPicture(g.Key))
-                    .Select(g => new SiteIcon(g.Key, string.Join(", ", g.Select(w => names.GetValueOrDefault(w.ObjectId)?.Trim()).Where(n => !string.IsNullOrEmpty(n))
-                        .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n.Length).ThenBy(n => n, StringComparer.OrdinalIgnoreCase).Take(NamesPerIcon))))
+                var items = namesOf.Keys.Where(icon => !packIcons.Contains(icon) && IsPicture(icon))
+                    .Select(icon => new SiteIcon(icon, string.Join(", ", namesOf[icon].Take(NamesPerIcon))) { Search = AllNames(icon, Array.Empty<string>()) })
                     .OrderBy(i => i.Name.Length == 0).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.Icon).ToList();
                 log.Info($"[VAULT] website pictures: {packs.Count} Storage Pack pictures and {items.Count} item icons");
                 var list = packs.Concat(items).ToList();
@@ -99,7 +107,7 @@ namespace ACE.Server.Managers
             if (wanted.Length > 6 || words?.Length > 60)
                 throw new SiteRefusedException("Search for a few words of an item's name.");
             var all = (await SiteIconsNow()).List;
-            var found = wanted.Length == 0 ? all : all.Where(i => wanted.All(w => i.Name.Contains(w, StringComparison.OrdinalIgnoreCase))).ToList();
+            var found = wanted.Length == 0 ? all : all.Where(i => wanted.All(w => (i.Search ?? i.Name).Contains(w, StringComparison.OrdinalIgnoreCase))).ToList();
             var pages = Math.Max(1, (found.Count + SiteIconsPerPage - 1) / SiteIconsPerPage);
             page = Math.Clamp(page, 1, pages);
             return new SiteIcons(found.Skip((page - 1) * SiteIconsPerPage).Take(SiteIconsPerPage).ToList(), found.Count, page, pages);

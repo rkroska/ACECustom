@@ -107,11 +107,15 @@ namespace ACE.Server.Managers
             WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
             {
                 var rows = new List<(uint Id, int Place)>();
+                var stamps = new Dictionary<uint, long>();
                 foreach (var (id, place) in places)
                 {
                     VaultPage loaded;
                     lock (Sync)
+                    {
                         Instances.TryGetValue(id, out loaded);
+                        stamps[id] = PlaceStamps[id] = ++placeStamp;   // the newest place of this strongbox
+                    }
                     if (loaded != null && !loaded.IsDestroyed)
                     {
                         loaded.SetProperty(PropertyInt.VaultPageOrder, place);
@@ -123,7 +127,11 @@ namespace ACE.Server.Managers
                 Task.Run(() =>
                 {
                     var written = true;
-                    try { WriteOrders(rows); }
+                    try
+                    {
+                        lock (OrderWrites)   // one write at a time, and one that a newer order passed writes nothing of it
+                            WriteOrders(rows.Where(r => IsNewestPlace(r.Id, stamps[r.Id])).ToList());
+                    }
                     catch (Exception e)
                     {
                         written = false;
@@ -134,15 +142,34 @@ namespace ACE.Server.Managers
                         if (written)
                             foreach (var (id, place) in rows)   // loaded while the rows were written: give the copy in memory its place too
                             {
-                                VaultPage late;
+                                VaultPage late = null;
                                 lock (Sync)
-                                    Instances.TryGetValue(id, out late);
+                                    if (IsNewestPlaceLocked(id, stamps[id]))
+                                        Instances.TryGetValue(id, out late);
                                 late?.SetProperty(PropertyInt.VaultPageOrder, place);
                             }
+                        lock (Sync)
+                            foreach (var id in stamps.Keys)
+                                if (IsNewestPlaceLocked(id, stamps[id]))
+                                    PlaceStamps.Remove(id);   // nothing newer under way
                         after(written);
                     }));
                 });
             }));
+        }
+
+        /// <summary>Per strongbox, the stamp of the newest order given (under Sync): two orders close together write in any order, and only the
+        /// newer one may write its place (CodeRabbit #699).</summary>
+        private static readonly Dictionary<uint, long> PlaceStamps = new();
+        private static long placeStamp;
+        private static readonly object OrderWrites = new();
+
+        private static bool IsNewestPlaceLocked(uint id, long stamp) => PlaceStamps.TryGetValue(id, out var newest) && newest == stamp;
+
+        private static bool IsNewestPlace(uint id, long stamp)
+        {
+            lock (Sync)
+                return IsNewestPlaceLocked(id, stamp);
         }
 
         private static void WriteOrders(List<(uint Id, int Place)> rows)

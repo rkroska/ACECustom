@@ -25,7 +25,7 @@ namespace ACE.Server.Tests
         [DataTestMethod]
         [DataRow("melee bows pets")]          // a word for several is one
         [DataRow("weapons armor jewelry t16")]
-        [DataRow("bow bows xbow t11-t25 high")]   // the same thing twice is one
+        [DataRow("bow bows xbow pets t11-t25 high")]   // the same thing twice is one: 4 words, 3 things
         [DataRow("fire acid weapons")]        // a rule saved before 12-14 (damage words) still works
         [DataRow("swords rings")]
         [DataRow("components")]

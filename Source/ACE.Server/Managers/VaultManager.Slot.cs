@@ -222,7 +222,7 @@ namespace ACE.Server.Managers
                         loaded != null ? PageName(loaded) : PageName(p.Attuned, p.Number, p.Label),
                         loaded != null ? LookOf(loaded) : LookOf(p)));
                 }
-                if (mine.Count == 0)
+                if (mine.Count == 0 && CheckTotal(player.Account.AccountId, out _))   // at the account's limit it can never be made
                 {
                     // the free first one, made when it is first opened - with the guid the client was told
                     ref var guid = ref (kind == PageKind.Attuned ? ref slot.NewBoundGuid : ref slot.NewAccountGuid);
@@ -466,7 +466,7 @@ namespace ACE.Server.Managers
 
         /// <summary>Why a strongbox may not be open right now, or null.</summary>
         private static string WhyNotOpen(Player player) =>
-            WhyNoDirectMove(player) ?? (player.CombatMode != CombatMode.NonCombat ? "Go to peace mode first - strongboxes stay closed during combat." : null);
+            !ServerConfig.vault_enabled.Value ? "Storage is closed right now." : WhyNoDirectMove(player) ?? (player.CombatMode != CombatMode.NonCombat ? "Go to peace mode first - strongboxes stay closed during combat." : null);
 
         private static void UseBox(Player player, SlotBox box, uint guid)
         {
