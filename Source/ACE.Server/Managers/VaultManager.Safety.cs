@@ -90,8 +90,13 @@ namespace ACE.Server.Managers
             return id;
         }
 
-        public static void ReleaseHold(long id)
+        /// <summary><paramref name="rewrite"/>: when the change did not happen, the held stacks that are still carried or stored. A plain save
+        /// that met them during the hold skipped them and cleared their save flag, so they are written now, before the hold ends (CodeRabbit #699).</summary>
+        public static void ReleaseHold(long id, params WorldObject[] rewrite)
         {
+            var again = rewrite.Where(i => i != null && !i.IsDestroyed && (i.ContainerId != null || i.WielderId != null)).ToArray();
+            if (again.Length > 0)
+                SaveStacks(Interlocked.Increment(ref saveStacksSequence), again, 0, 0);   // its own entry first: never free in between
             lock (Sync)
             {
                 Holds.Remove(id);

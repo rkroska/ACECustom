@@ -179,13 +179,13 @@ namespace ACE.Server.Managers
                 {
                     rule.Kinds.UnionWith(itsKinds);
                     shown.Add(word.ToLowerInvariant());
-                    kinds.Add(ShownWords.GetValueOrDefault(word, word));
+                    kinds.Add("kind:" + string.Join(",", itsKinds.OrderBy(k => k, StringComparer.OrdinalIgnoreCase)));   // by what it means: aliases count once
                 }
                 else if (SlotWords.TryGetValue(word, out var slot))
                 {
                     rule.Slots |= slot;
                     shown.Add(word.ToLowerInvariant());
-                    kinds.Add(ShownWords.GetValueOrDefault(word, word));
+                    kinds.Add($"slot:{(uint)slot}");   // ring and rings, helm and head: one
                 }
                 else if (word.Equals(NoTier, StringComparison.OrdinalIgnoreCase))
                 {

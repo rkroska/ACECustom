@@ -127,10 +127,14 @@ namespace ACE.Server.Managers
                 Task.Run(() =>
                 {
                     var written = true;
+                    var wrote = new List<(uint Id, int Place)>();
                     try
                     {
                         lock (OrderWrites)   // one write at a time, and one that a newer order passed writes nothing of it
-                            WriteOrders(rows.Where(r => IsNewestPlace(r.Id, stamps[r.Id])).ToList());
+                        {
+                            wrote = rows.Where(r => IsNewestPlace(r.Id, stamps[r.Id])).ToList();
+                            WriteOrders(wrote);
+                        }
                     }
                     catch (Exception e)
                     {
@@ -146,7 +150,27 @@ namespace ACE.Server.Managers
                                 lock (Sync)
                                     if (IsNewestPlaceLocked(id, stamps[id]))
                                         Instances.TryGetValue(id, out late);
-                                late?.SetProperty(PropertyInt.VaultPageOrder, place);
+                                if (late != null && !late.IsDestroyed)
+                                {
+                                    late.SetProperty(PropertyInt.VaultPageOrder, place);
+                                    late.ChangesDetected = true;
+                                    SaveChangedItems(late, 20);   // the newest order's save goes last: an older resave of this copy never stays in the row
+                                }
+                            }
+                        if (written)
+                            foreach (var (id, place) in wrote)
+                            {
+                                // a newer order came while this one was written: if it found the strongbox in memory, its own save may have come
+                                // first, and this older place is now in the row - the copy in memory, with the newer place, is written again
+                                VaultPage newer = null;
+                                lock (Sync)
+                                    if (!IsNewestPlaceLocked(id, stamps[id]))
+                                        Instances.TryGetValue(id, out newer);
+                                if (newer != null && !newer.IsDestroyed && newer.GetProperty(PropertyInt.VaultPageOrder) != place)   // same place: loaded from this row
+                                {
+                                    newer.ChangesDetected = true;
+                                    SaveChangedItems(newer, 20);
+                                }
                             }
                         lock (Sync)
                             foreach (var id in stamps.Keys)

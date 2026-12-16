@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, useLocation } from 'react-router-dom'
 import { ChevronLeft, LogOut, Award, Star, Info, Activity, Package, ScrollText, Skull, MapPin, Archive } from 'lucide-react'
 import { api } from '../services/api'
 import { Character } from '../types'
@@ -22,8 +22,8 @@ export default function CharacterDetail() {
   const guid = parseInt(guidParam || '0')
   
   const [detail, setDetail] = useState<CharacterDetailData | null>(null)
-  // staff open a player's storage here; the own storage is a page of its own
-  const isStaffView = window.location.hash.includes('/players/')
+  // staff open a player's storage here; the own storage is a page of its own. By the route, not the whole address: a query may name /players/ too
+  const isStaffView = useLocation().pathname.startsWith('/players/')
   const VALID_TABS = ['general', 'skills', 'inventory', 'stamps', 'status', ...(isStaffView ? ['storage'] : [])]
   const [activeTab, setActiveTab] = useState(tabParam && VALID_TABS.includes(tabParam) ? tabParam : 'general')
   const [isLoading, setIsLoading] = useState(true)

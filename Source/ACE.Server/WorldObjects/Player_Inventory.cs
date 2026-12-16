@@ -3125,6 +3125,7 @@ namespace ACE.Server.WorldObjects
             var oldStackSize = stack.StackSize;
             // Account Vault: both halves held until SaveStacks below has them (a save under way takes both or tries again)
             var hold = stackFoundInContainer is VaultPage || container is VaultPage ? VaultManager.HoldStacks(stack, newStack) : 0;
+            var stacksSaved = false;
             try
             {
                 if (!AdjustStack(stack, -amount, stackFoundInContainer, stackRootOwner))
@@ -3162,6 +3163,7 @@ namespace ACE.Server.WorldObjects
                 if (stack.Container is VaultPage || newStack.Container is VaultPage)
                 {
                     VaultManager.SaveStacks(stack, newStack);   // Account Vault: both or neither - a crash between two saves made or lost the split part
+                    stacksSaved = true;
                 }
                 else if (stack.ChangesDetected)
                 {
@@ -3185,7 +3187,7 @@ namespace ACE.Server.WorldObjects
             finally
             {
                 if (hold != 0)
-                    VaultManager.ReleaseHold(hold);   // SaveStacks has both halves now, or nothing changed
+                    VaultManager.ReleaseHold(hold, stacksSaved ? Array.Empty<WorldObject>() : new[] { stack, newStack });   // SaveStacks has both halves now, or nothing changed (a removed newStack is left out)
             }
 
             PyrealLedger.OnItemMoved(this, newStack, amount, stackRootOwner, containerRootOwner);
@@ -3546,11 +3548,13 @@ namespace ACE.Server.WorldObjects
 
                         // Account Vault: held until SaveStacks below has both halves (a save under way takes it along or tries again)
                         var hold = stackRootOwner is VaultPage ? VaultManager.HoldStacks(stack, null) : 0;
+                        var stacksSaved = false;
                         try
                         {
                             if (!AdjustStack(stack, -amount, stackFoundInContainer, stackRootOwner))
                             {
                                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId, WeenieError.ActionCancelled));
+                                EnqueuePickupDone(pickupMotion);   // the pickup ends: no busy player after a failed split
                                 return;
                             }
 
@@ -3565,6 +3569,13 @@ namespace ACE.Server.WorldObjects
                             {
                                 // this should never happen under normal circumstances,
                                 // but can happen if the player has an item in their inventory that is no longer in the world database
+                                if (AdjustStack(stack, amount, stackFoundInContainer, stackRootOwner))   // no new stack: the units go back
+                                {
+                                    if (stackRootOwner == null)
+                                        EnqueueBroadcast(new GameMessageSetStackSize(stack));
+                                    else
+                                        Session.Network.EnqueueSend(new GameMessageSetStackSize(stack));
+                                }
                                 Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId, WeenieError.ActionCancelled));
                                 EnqueuePickupDone(pickupMotion);
                                 return;
@@ -3582,7 +3593,10 @@ namespace ACE.Server.WorldObjects
                             if (DoHandleActionGetAndWieldItem(newStack, stackFoundInContainer, stackRootOwner, false, wieldedLocation, true))
                             {
                                 if (stackRootOwner is VaultPage)
+                                {
                                     VaultManager.SaveStacks(stack, newStack);   // Account Vault: both or neither
+                                    stacksSaved = true;
+                                }
 
                                 Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(this, PropertyInt.EncumbranceVal, EncumbranceVal ?? 0));
 
@@ -3617,7 +3631,7 @@ namespace ACE.Server.WorldObjects
                         finally
                         {
                             if (hold != 0)
-                                VaultManager.ReleaseHold(hold);
+                                VaultManager.ReleaseHold(hold, stacksSaved ? Array.Empty<WorldObject>() : new[] { stack });
                         }
                         EnqueuePickupDone(pickupMotion);
                     });
@@ -4202,6 +4216,7 @@ namespace ACE.Server.WorldObjects
 
             // Account Vault: both stacks are held from before either changes until SaveStacks has them (a save under way takes both or tries again)
             var hold = touchesStrongbox ? VaultManager.HoldStacks(sourceStack, targetStack) : 0;
+            var stacksSaved = false;
             try
             {
                 if (amount == sourceStack.StackSize && sourceStack.StackSize + targetStack.StackSize <= targetStack.MaxStackSize) // The merge will consume the entire source stack
@@ -4279,12 +4294,15 @@ namespace ACE.Server.WorldObjects
                 // memory - a reload undid it). Both stacks, or the one left and the removal of the one used up, in one transaction: a crash
                 // cannot keep one side's change without the other's
                 if (touchesStrongbox)
+                {
                     VaultManager.SaveStacks(sourceStack, targetStack, sourceStack.IsDestroyed ? sourceStack.Guid.Full : 0);
+                    stacksSaved = true;
+                }
             }
             finally
             {
                 if (hold != 0)
-                    VaultManager.ReleaseHold(hold);
+                    VaultManager.ReleaseHold(hold, stacksSaved ? Array.Empty<WorldObject>() : new[] { sourceStack, targetStack });
             }
 
             var itemFoundOnCorpse = sourceStackRootOwner is Corpse;

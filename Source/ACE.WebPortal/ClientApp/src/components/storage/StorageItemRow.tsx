@@ -1,6 +1,6 @@
 import { InventoryItem } from '../../types'
 import { getIconUrl, getPlainIconBgClass } from '../../utils/icon'
-import { imbueMarks, rendIsTile, withRendLook } from '../../utils/imbues'
+import { imbueMarks, withRendLook } from '../../utils/imbues'
 import { RowDrag } from './useRowDrag'
 
 /** What a row draws: both a stored item and one a character carries have it. */
@@ -39,7 +39,7 @@ interface StorageItemRowProps {
 }
 
 export default function StorageItemRow({ item, selected, onClick, note, ticked, onTick, ticks, drag }: StorageItemRowProps) {
-  // the first rend is the tile behind the icon, as in the game; a second one sits beside the name
+  // the first rend is the tile behind the icon, as in the game (owner 12-15: no small rend squares in the list; the details panel names them all)
   const marks = imbueMarks(item.imbues)
   const look = withRendLook(item)
   return (
@@ -53,9 +53,6 @@ export default function StorageItemRow({ item, selected, onClick, note, ticked, 
           {item.name}
           {item.stackSize > 1 && <span className="ml-2 text-[11px] text-blue-400 font-bold">x{item.stackSize.toLocaleString()}</span>}
         </span>
-        {marks.slice(rendIsTile(item) ? 1 : 0).map(m => (   // the first is the icon's tile; a rare or an item with no icon shows them all
-          <img key={m.icon} src={`/api/icon/${m.icon}`} alt={m.name} title={m.name} draggable={false} className="shrink-0 w-4 h-4 rounded-sm" loading="lazy" />
-        ))}
         {item.slayer && <span className="shrink-0 text-[11px] text-red-400">{item.slayer}</span>}
         {item.attuned && <span className="shrink-0 text-[11px] text-amber-400">Attuned</span>}
         <span className={`shrink-0 truncate text-[11px] text-neutral-400 ${note ? 'max-w-[45%]' : 'w-24'}`} title={note}>{note ?? item.kind}</span>

@@ -1,4 +1,4 @@
-import { Dispatch, SetStateAction, useCallback, useEffect, useRef, useState } from 'react'
+import { Dispatch, SetStateAction, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Activity } from 'lucide-react'
 import { api } from '../../services/api'
 import { StorageBox, StorageOrder, StorageSortState } from '../../types'
@@ -42,6 +42,8 @@ export default function StorageSort({ boxes, drafts, setDrafts, newOrder, setNew
   const [result, setResult] = useState<string[] | null>(null)   // what the sort that just ended said, until the next change
   const wasRunning = useRef(runs)
   const [sortedAt, setSortedAt] = useState(-1)   // the version when the last sort ended
+  const versionNow = useRef(version)   // the newest one: an answer to a POST from an older render must not end the freeze early
+  useLayoutEffect(() => { versionNow.current = version }, [version])
 
   const asksOn = !state || state.sorting || state.place > 0   // until there is a first answer too
   const running = !!state && (asksOn || (reading && sortedAt === version))   // with the new counts and rules on the screen it is over
@@ -55,12 +57,12 @@ export default function StorageSort({ boxes, drafts, setDrafts, newOrder, setNew
     const runsNow = s.sorting || s.place > 0
     if (wasRunning.current && !runsNow) {
       setResult(s.lines ?? null)
-      setSortedAt(version)
+      setSortedAt(versionNow.current)
       onSorted()
     }
     wasRunning.current = runsNow
     setRuns(runsNow)
-  }, [onSorted, setNewOrder, setRuns, version])
+  }, [onSorted, setNewOrder, setRuns])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -163,7 +165,7 @@ export default function StorageSort({ boxes, drafts, setDrafts, newOrder, setNew
             : result?.length ? result.map((line, n) => <p key={n} className={n === 0 ? 'text-white' : 'text-neutral-400'}>{line}</p>)
             : plan || <p className="text-neutral-400">Every item in your account strongboxes goes where its rule says.</p>}
         </div>
-        {dirty && !running && (
+        {dirty && !running && !asking && (   // the POST took these drafts already
           <button type="button" onClick={() => { setDrafts({}); setNewOrder(null); changes() }} className="px-3 py-1.5 rounded-lg border border-neutral-700 text-[13px] text-neutral-300 hover:text-white">Undo changes</button>
         )}
         <button type="button" onClick={sort} disabled={running || asking || wait > 0} className="shrink-0 px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:bg-neutral-800 disabled:text-neutral-400 text-[13px] font-bold text-white">

@@ -28,6 +28,8 @@ namespace ACE.Server.Tests
         [DataRow("bow bows xbow pets t11-t25 high")]   // the same thing twice is one: 4 words, 3 things
         [DataRow("fire acid weapons")]        // a rule saved before 12-14 (damage words) still works
         [DataRow("swords rings")]
+        [DataRow("rings ring bows pets")]     // one slot by two words is one (CodeRabbit #699)
+        [DataRow("helm head helms boots feet rings")]
         [DataRow("components")]
         public void Taken(string text) => Assert.IsNotNull(VaultManager.ParseRule(text, out var why), why);
 
