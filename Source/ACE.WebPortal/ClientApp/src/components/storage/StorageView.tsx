@@ -454,7 +454,7 @@ export default function StorageView({ character, className = '' }: { character?:
       {sorting ? (
         <StorageSort boxes={own.filter(b => b.id !== 0)} drafts={drafts} setDrafts={setDrafts} newOrder={newOrder} setNewOrder={setNewOrder} version={version} reading={busy} runs={sortRuns} setRuns={setSortRuns} onSorted={readAgain} onClose={() => go({ view: null })} />
       ) : (
-      <div className="lg:flex-1 lg:min-h-0 grid gap-3 grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] lg:grid-rows-[minmax(0,3fr)_minmax(0,2fr)] xl:grid-cols-[240px_minmax(0,1fr)_310px] xl:grid-rows-[minmax(0,1fr)]">
+      <div className="lg:flex-1 lg:min-h-0 grid gap-3 grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] lg:grid-rows-[minmax(0,3fr)_minmax(0,2fr)] xl:grid-cols-[240px_minmax(0,1.15fr)_minmax(340px,1fr)] xl:grid-rows-[minmax(0,1fr)]">
         <nav className={`${card} min-h-0 max-h-72 lg:max-h-none lg:row-span-2 xl:row-span-1`} aria-label="Places">
           <div className="overflow-y-auto custom-scrollbar pb-2">
             {bound.length > 0 && <div className={heading}>Personal Strongboxes</div>}
