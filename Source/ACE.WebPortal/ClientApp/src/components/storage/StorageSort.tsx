@@ -72,7 +72,7 @@ export default function StorageSort({ boxes, drafts, setDrafts, newOrder, setNew
     ask()
     const timer = asksOn ? window.setInterval(ask, ASK_EVERY) : undefined
     return () => { controller.abort(); window.clearInterval(timer) }
-  }, [asksOn, take])
+  }, [asksOn, take, version])   // Refresh (a new version) reads the sort's state again too: an order changed in the game shows
 
   const wait = Math.max(0, Math.ceil((readyAt - now) / 1000))
   useEffect(() => {

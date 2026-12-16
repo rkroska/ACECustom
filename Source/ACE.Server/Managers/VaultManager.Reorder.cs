@@ -124,6 +124,9 @@ namespace ACE.Server.Managers
                     else
                         rows.Add((id, place));
                 }
+                lock (Sync)
+                    foreach (var (id, _) in rows)
+                        PendingOrderRows[id] = PendingOrderRows.GetValueOrDefault(id) + 1;   // it stays in memory until the callback below (LetGo)
                 Task.Run(() =>
                 {
                     var written = true;
@@ -143,39 +146,52 @@ namespace ACE.Server.Managers
                     }
                     WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
                     {
-                        if (written)
-                            foreach (var (id, place) in rows)   // loaded while the rows were written: give the copy in memory its place too
+                        try
+                        {
+                            if (written)
+                                foreach (var (id, place) in rows)   // loaded while the rows were written: give the copy in memory its place too
+                                {
+                                    VaultPage late = null;
+                                    lock (Sync)
+                                        if (IsNewestPlaceLocked(id, stamps[id]))
+                                            Instances.TryGetValue(id, out late);
+                                    if (late != null && !late.IsDestroyed)
+                                    {
+                                        late.SetProperty(PropertyInt.VaultPageOrder, place);
+                                        late.ChangesDetected = true;
+                                        SaveChangedItems(late, 20);   // the newest order's save goes last: an older resave of this copy never stays in the row
+                                    }
+                                }
+                            if (written)
+                                foreach (var (id, place) in wrote)
+                                {
+                                    // a newer order came while this one was written: if it found the strongbox in memory, its own save may have come
+                                    // first, and this older place is now in the row - the copy in memory, with the newer place, is written again
+                                    VaultPage newer = null;
+                                    lock (Sync)
+                                        if (!IsNewestPlaceLocked(id, stamps[id]))
+                                            Instances.TryGetValue(id, out newer);
+                                    if (newer != null && !newer.IsDestroyed && newer.GetProperty(PropertyInt.VaultPageOrder) != place)   // same place: loaded from this row
+                                    {
+                                        newer.ChangesDetected = true;
+                                        SaveChangedItems(newer, 20);
+                                    }
+                                }
+                        }
+                        finally
+                        {
+                            lock (Sync)   // whatever the resaves did: no strongbox kept in memory for good, no stamp left behind
                             {
-                                VaultPage late = null;
-                                lock (Sync)
+                                foreach (var id in stamps.Keys)
                                     if (IsNewestPlaceLocked(id, stamps[id]))
-                                        Instances.TryGetValue(id, out late);
-                                if (late != null && !late.IsDestroyed)
-                                {
-                                    late.SetProperty(PropertyInt.VaultPageOrder, place);
-                                    late.ChangesDetected = true;
-                                    SaveChangedItems(late, 20);   // the newest order's save goes last: an older resave of this copy never stays in the row
-                                }
+                                        PlaceStamps.Remove(id);   // nothing newer under way
+                                foreach (var (id, _) in rows)
+                                    if (PendingOrderRows.TryGetValue(id, out var n) && n > 1)
+                                        PendingOrderRows[id] = n - 1;
+                                    else
+                                        PendingOrderRows.Remove(id);
                             }
-                        if (written)
-                            foreach (var (id, place) in wrote)
-                            {
-                                // a newer order came while this one was written: if it found the strongbox in memory, its own save may have come
-                                // first, and this older place is now in the row - the copy in memory, with the newer place, is written again
-                                VaultPage newer = null;
-                                lock (Sync)
-                                    if (!IsNewestPlaceLocked(id, stamps[id]))
-                                        Instances.TryGetValue(id, out newer);
-                                if (newer != null && !newer.IsDestroyed && newer.GetProperty(PropertyInt.VaultPageOrder) != place)   // same place: loaded from this row
-                                {
-                                    newer.ChangesDetected = true;
-                                    SaveChangedItems(newer, 20);
-                                }
-                            }
-                        lock (Sync)
-                            foreach (var id in stamps.Keys)
-                                if (IsNewestPlaceLocked(id, stamps[id]))
-                                    PlaceStamps.Remove(id);   // nothing newer under way
+                        }
                         after(written);
                     }));
                 });
@@ -187,6 +203,10 @@ namespace ACE.Server.Managers
         private static readonly Dictionary<uint, long> PlaceStamps = new();
         private static long placeStamp;
         private static readonly object OrderWrites = new();
+
+        /// <summary>Strongboxes with a row write of their place under way (under Sync): one loaded meanwhile does not leave memory before it is
+        /// done, so a newer place given to the copy in memory can still be written after it (CodeRabbit #699).</summary>
+        private static readonly Dictionary<uint, int> PendingOrderRows = new();
 
         private static bool IsNewestPlaceLocked(uint id, long stamp) => PlaceStamps.TryGetValue(id, out var newest) && newest == stamp;
 

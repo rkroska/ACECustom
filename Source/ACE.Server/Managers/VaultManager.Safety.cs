@@ -432,7 +432,7 @@ namespace ACE.Server.Managers
                 lock (Sync)
                 {
                     // asked for again meanwhile (StaysInMemory, from a web or worker thread): it stays
-                    if (!ClosedAt.TryGetValue(id, out var again) || again != closed || IsOpenPageLocked(page))
+                    if (!ClosedAt.TryGetValue(id, out var again) || again != closed || IsOpenPageLocked(page) || PendingOrderRows.ContainsKey(id))
                         return;
                     Instances.Remove(id);
                     ClosedAt.Remove(id);
