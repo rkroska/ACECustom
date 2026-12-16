@@ -3,5 +3,6 @@
 export function keywordsText(r: { keywords?: string[]; keywordName?: string; alsoAName?: boolean } | null | undefined, q: string): string | null {
   if (!r?.keywords?.length) return null
   const whole = q.replace(/"/g, ' ').replace(/\s+/g, ' ').trim()
-  return `items with ${r.keywords.join(' + ')}${r.keywordName ? ` and "${r.keywordName}" in the name` : ''}${r.alsoAName ? `, or "${whole}" in the name` : ''}`
+  const named = whole.includes(' ') ? `"${whole}" in the name` : `the word "${whole}" in the name`   // one word: as a whole word only
+  return `items with ${r.keywords.join(' + ')}${r.keywordName ? ` and "${r.keywordName}" in the name` : ''}${r.alsoAName ? `, or ${named}` : ''}`
 }

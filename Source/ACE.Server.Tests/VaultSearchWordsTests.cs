@@ -89,12 +89,30 @@ namespace ACE.Server.Tests
         [DataRow("max health", "Stamp of Max Health")]
         [DataRow("adepts set imbue", "Adepts Set Imbue")]
         [DataRow("armor rend", "Vial of Armor Rend")]
+        [DataRow("slayer", "Hollow Golem Slayer Gem")]
+        [DataRow("set", "Adepts Set Imbue")]
+        [DataRow("rare", "Rare Coin")]
+        [DataRow("set", "Tassets Set")]
+        [DataRow("slayer", "Golem Slayer")]
+        [DataRow("slayer", "Slayer's Gem")]
         public void WholeNameStillFound(string query, string name)
         {
             var s = VaultManager.SearchWords.Read(query);
             Assert.IsTrue(s.HasKeywords);
             Assert.IsTrue(s.Fits(name, Item()));
             Assert.IsFalse(s.Fits("Yumi", Item()));
+        }
+
+        [DataTestMethod]   // one word: only as a whole word in the name
+        [DataRow("set", "Studded Leather Tassets")]
+        [DataRow("set", "Corset")]
+        [DataRow("cr", "Scroll of Blades")]
+        [DataRow("cr", "Crystal")]
+        [DataRow("t16", "T160 Bow")]
+        [DataRow("rend", "Rending Vial")]
+        public void OneWordNotInsideAWord(string query, string name)
+        {
+            Assert.IsFalse(VaultManager.SearchWords.Read(query).Fits(name, Item()));
         }
 
         [TestMethod]

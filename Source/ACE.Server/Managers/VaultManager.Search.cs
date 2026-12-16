@@ -200,12 +200,26 @@ namespace ACE.Server.Managers
             /// <summary>Is the rest of the search in its name?</summary>
             public bool NameFits(string name) => NameText.Length == 0 || (name?.Contains(NameText, StringComparison.OrdinalIgnoreCase) ?? false);
 
-            /// <summary>A search of several words is also looked for as a name: "rare coin" finds Rare Coin. One word is not, or "cr" would
-            /// find every Scroll and "set" every Sunset.</summary>
-            public bool AlsoAName => WholeText.Contains(' ');
+            /// <summary>The search is also looked for as a name: "rare coin" finds Rare Coin. One word only as a whole word in it (owner 12-15):
+            /// "slayer" finds a Golem Slayer Gem, while "cr" finds no Scroll and "set" no Tassets.</summary>
+            public bool AlsoAName => WholeText.Length >= 2;
 
             /// <summary>Is all of the search in its name? (an item found by name alone, keywords or not)</summary>
-            public bool WholeNameFits(string name) => AlsoAName && (name?.Contains(WholeText, StringComparison.OrdinalIgnoreCase) ?? false);
+            public bool WholeNameFits(string name) => AlsoAName && name != null && (WholeText.Contains(' ')
+                ? name.Contains(WholeText, StringComparison.OrdinalIgnoreCase)
+                : AsWord(name, WholeText));
+
+            /// <summary>"Golem Slayer Gem" has "slayer" as a word, "Tassets" has no "set".</summary>
+            public static bool AsWord(string name, string word)
+            {
+                for (var at = name.IndexOf(word, StringComparison.OrdinalIgnoreCase); at >= 0; at = name.IndexOf(word, at + 1, StringComparison.OrdinalIgnoreCase))
+                {
+                    var end = at + word.Length;
+                    if ((at == 0 || !char.IsLetterOrDigit(name[at - 1])) && (end == name.Length || !char.IsLetterOrDigit(name[end])))
+                        return true;
+                }
+                return false;
+            }
 
             public bool Fits(string name, Func<PropertyInt, int> property) => (NameFits(name) && KeywordsFit(property)) || WholeNameFits(name);
         }

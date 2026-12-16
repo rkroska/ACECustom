@@ -170,11 +170,12 @@ namespace ACE.Server.Managers
                         .ToList().GroupBy(i => i.ObjectId).ToDictionary(g => g.Key, g => g.ToDictionary(i => i.Type, i => i.Value));
                     found = found.Where(r => search.KeywordsFit(t => values.TryGetValue(r.ObjectId, out var v) && v.TryGetValue((ushort)t, out var x) ? x : 0)).ToList();
                 }
-                if (search.HasKeywords && search.AlsoAName)   // and, as before keywords, the items with all of the search in their name
+                if (search.HasKeywords && search.AlsoAName)   // and the items with all of the search in their name (one word: as a whole word)
                 {
                     var whole = search.WholeText;
-                    found.AddRange(stored.Where(r => ctx.BiotaPropertiesString.Any(s => s.ObjectId == r.ObjectId && s.Type == (ushort)PropertyString.Name && s.Value.Contains(whole)))
-                        .Select(r => new { r.ObjectId, r.Value }).ToList().Select(r => (r.ObjectId, r.Value)));
+                    found.AddRange(stored.Join(ctx.BiotaPropertiesString.Where(s => s.Type == (ushort)PropertyString.Name && s.Value.Contains(whole)), r => r.ObjectId, s => s.ObjectId,
+                            (r, s) => new { r.ObjectId, r.Value, Name = s.Value })
+                        .ToList().Where(r => search.WholeNameFits(r.Name)).Select(r => (r.ObjectId, r.Value)));
                 }
                 if (wcid is uint number)
                     found.AddRange(stored.Join(ctx.Biota.Where(b => b.WeenieClassId == number), r => r.ObjectId, b => b.Id, (r, b) => new { r.ObjectId, r.Value }).ToList()

@@ -20,8 +20,16 @@ export function imbueMarks(imbues: number | undefined): { icon: number; name: st
   return IMBUE_ART.filter(([bit]) => (imbues & bit) !== 0).map(([, icon, name]) => ({ icon, name }))
 }
 
-/** The item as the game draws a rended one: its first rend's art is the tile behind the icon (over any other one - a rare's, a tier's). */
-export function withRendLook<T extends { imbues?: number; iconUnderlayId?: number }>(item: T): T {
-  const first = imbueMarks(item.imbues)[0]
-  return first ? { ...item, iconUnderlayId: first.icon } : item
+/** The rares' tiles stay over a rend's, as in the game (owner 12-15: "Rare > Rend"): the retail rare drops' purple one (server: Corpse),
+ *  and the zone rares' Pristine and Ascendant ones (server: ZoneRareItems). */
+const RARE_TILES = new Set([0x06005b0c, 0x06006e9a, 0x06006e9d])
+
+/** Is the item's first rend drawn as the tile behind its icon? Not on a rare, not without an icon. */
+export function rendIsTile(item: { imbues?: number; iconId?: number; iconUnderlayId?: number }): boolean {
+  return !!item.iconId && !RARE_TILES.has(item.iconUnderlayId ?? 0) && imbueMarks(item.imbues).length > 0
+}
+
+/** The item as the game draws a rended one: its first rend's art is the tile behind the icon (over a tier's, not a rare's). */
+export function withRendLook<T extends { imbues?: number; iconId?: number; iconUnderlayId?: number }>(item: T): T {
+  return rendIsTile(item) ? { ...item, iconUnderlayId: imbueMarks(item.imbues)[0].icon } : item
 }
