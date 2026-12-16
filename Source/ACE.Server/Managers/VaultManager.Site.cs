@@ -95,14 +95,13 @@ namespace ACE.Server.Managers
 
         /// <summary>"Olthoi Slayer", "Olthoi Larvae Slayer", "All Creatures Slayer" (the forge's flag) - spelled as appraisal spells them;
         /// null = none, Unknown, a stand-in type (Quest Player, Player, Attack All), or a number this build does not know.</summary>
-        public static string SlayerName(uint creatureType, bool allCreatures)
-        {
-            if (allCreatures)
-                return "All Creatures Slayer";
-            if (creatureType == 0 || creatureType == (uint)CreatureType.Unknown || creatureType >= (uint)CreatureType.QuestPlayer || !Enum.IsDefined(typeof(CreatureType), creatureType))
-                return null;
-            return System.Text.RegularExpressions.Regex.Replace(((CreatureType)creatureType).ToString(), "(\\B[A-Z])", " $1") + " Slayer";
-        }
+        public static string SlayerName(uint creatureType, bool allCreatures) =>
+            allCreatures ? "All Creatures Slayer" : SlayerNames.GetValueOrDefault(creatureType);
+
+        /// <summary>Worked out once: the inventory walk asks for one per item.</summary>
+        private static readonly Dictionary<uint, string> SlayerNames = Enum.GetValues<CreatureType>()
+            .Where(c => c != CreatureType.Invalid && c != CreatureType.Unknown && (uint)c < (uint)CreatureType.QuestPlayer)
+            .GroupBy(c => (uint)c).ToDictionary(g => g.Key, g => System.Text.RegularExpressions.Regex.Replace(g.First().ToString(), "(\\B[A-Z])", " $1") + " Slayer");
 
         /// <summary>Every strongbox with how much is in it.</summary>
         public static async Task<List<SiteBox>> SiteBoxes(uint accountId, IReadOnlyCollection<(uint Guid, string Name)> characters)
@@ -149,11 +148,12 @@ namespace ACE.Server.Managers
             var inMemory = await OnWorldQueue(() => MemoryItems(pages.Select(p => p.Page), notLoaded));
             var search = SearchWords.Read(words);
             var nameText = search.HasKeywords ? search.NameText : search.WholeText;   // quotes taken off: "set" looks for set
-            var rows = inMemory.SelectMany(m => m.Items.Where(i => i.WeenieClassId == wcid || (search.HasKeywords
+            var matched = inMemory.SelectMany(m => m.Items.Where(i => i.WeenieClassId == wcid || (search.HasKeywords
                     ? search.Fits(i.Name, p => i.GetProperty(p) ?? 0)
                     : i.Name?.Contains(nameText, StringComparison.OrdinalIgnoreCase) == true))
-                .Select(i => FromObject(i, m.Page.Id))).ToList();
-            var total = rows.Count;
+                .Select(i => (Item: i, Page: m.Page.Id))).ToList();
+            var total = matched.Count;
+            var rows = matched.Take(most).Select(m => FromObject(m.Item, m.Page)).ToList();   // only what is shown is read in full
             if (notLoaded.Count > 0)
             {
                 using var ctx = new ShardDbContext();
@@ -179,7 +179,7 @@ namespace ACE.Server.Managers
                 if (wcid is uint number)
                     found.AddRange(stored.Join(ctx.Biota.Where(b => b.WeenieClassId == number), r => r.ObjectId, b => b.Id, (r, b) => new { r.ObjectId, r.Value }).ToList()
                         .Select(r => (r.ObjectId, r.Value)));
-                var seen = rows.Select(r => r.Guid).ToHashSet();   // one moved between the two reads is in both
+                var seen = matched.Select(m => m.Item.Guid.Full).ToHashSet();   // one moved between the two reads is in both
                 found = found.Where(r => seen.Add(r.ObjectId)).OrderBy(r => r.ObjectId).ToList();
                 total += found.Count;
                 rows.AddRange(WireRows(ctx, found.Take(Math.Max(0, most - rows.Count)).ToList()));

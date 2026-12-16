@@ -1,6 +1,6 @@
 /** The words the item search reads from what an item has, not its name (server: VaultManager.SearchWords). Words mix: "fire rend bow". */
 const GROUPS: [string, string][] = [
-  ['Imbues', 'rend, fire rend (also armor, slash, pierce, bludgeon, acid, cold, lightning, nether), crit strike / cs, crippling blow / cb, imbued'],
+  ['Imbues', 'rend, fire rend (also armor, slash, pierce, bludgeon, acid, cold, lightning, void), crit strike / cs, crippling blow / cb, imbued'],
   ['Slayers', 'slayer, or the creature: olthoi slayer, undead slayer ...'],
   ['Ratings', 'dr (damage rating), drr (damage resist), crit, cr (crit resist), cd (crit damage), cdr (crit damage resist), heal boost, max health'],
   ['Sets', 'set, or the set: adepts set, defenders set ...'],

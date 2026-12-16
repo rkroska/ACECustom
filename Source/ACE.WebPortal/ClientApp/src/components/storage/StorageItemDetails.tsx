@@ -60,7 +60,7 @@ export default function StorageItemDetails({ item, url, empty }: StorageItemDeta
   return (
     <div className="p-4 space-y-4">
       <div className="flex items-center gap-3">
-        <span className={`p-1 shrink-0 ${getPlainIconBgClass(item)}`}>
+        <span className={`p-1 shrink-0 ${getPlainIconBgClass(withRendLook(item))}`}>
           {item.iconId ? <img src={getIconUrl(withRendLook(item))} alt="" className="w-10 h-10 object-contain" /> : <span className="block w-10 h-10" />}
         </span>
         <div className="min-w-0">

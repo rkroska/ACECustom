@@ -53,7 +53,7 @@ export default function StorageItemRow({ item, selected, onClick, note, ticked, 
           {item.name}
           {item.stackSize > 1 && <span className="ml-2 text-[11px] text-blue-400 font-bold">x{item.stackSize.toLocaleString()}</span>}
         </span>
-        {marks.slice(1).map(m => (
+        {marks.slice(item.iconId ? 1 : 0).map(m => (   // the first is the icon's tile; an item with no icon shows them all
           <img key={m.icon} src={`/api/icon/${m.icon}`} alt={m.name} title={m.name} draggable={false} className="shrink-0 w-4 h-4 rounded-sm" loading="lazy" />
         ))}
         {item.slayer && <span className="shrink-0 text-[11px] text-red-400">{item.slayer}</span>}

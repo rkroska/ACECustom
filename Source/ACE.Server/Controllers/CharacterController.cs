@@ -478,16 +478,17 @@ namespace ACE.Server.Controllers
             if (q.Length > VaultManager.SearchWords.MostLetters)   // before the cooldown: a refused search costs nothing
                 return BadRequest($"Search for at most {VaultManager.SearchWords.MostLetters} characters.");
 
+            var search = VaultManager.SearchWords.Read(q);   // rend, slayer, t16 ... look at the item; the other words at its name (before the cooldown too)
+            if (search.TooMany)
+                return BadRequest($"Use at most {VaultManager.SearchWords.MostKeywords} search words like rend or t16 at once.");
+            if (!search.HasKeywords && search.WholeText.Length < 2)   // only quotes
+                return BadRequest("Enter at least 2 characters.");
+
             // Each offline character is a database load, so space searches out per account.
             if (!TryAdmitAccountItemSearch(user.Value))
                 return StatusCode(429, "Please wait a moment before searching again.");
 
             var isWcid = uint.TryParse(q, out var wcidQuery);
-            var search = VaultManager.SearchWords.Read(q);   // rend, slayer, t16 ... look at the item; the other words at its name
-            if (search.TooMany)
-                return BadRequest($"Use at most {VaultManager.SearchWords.MostKeywords} search words like rend or t16 at once.");
-            if (!search.HasKeywords && search.WholeText.Length < 2)   // only quotes
-                return BadRequest("Enter at least 2 characters.");
             var keywords = search.HasKeywords ? search : null;
             bool Matches(InventoryItemDto item) =>
                 (isWcid && item.Wcid == wcidQuery) ||

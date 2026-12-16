@@ -51,7 +51,7 @@ namespace ACE.Server.Managers
                 ["armor"] = ImbuedEffectType.ArmorRending, ["slash"] = ImbuedEffectType.SlashRending, ["pierce"] = ImbuedEffectType.PierceRending,
                 ["bludgeon"] = ImbuedEffectType.BludgeonRending, ["acid"] = ImbuedEffectType.AcidRending, ["cold"] = ImbuedEffectType.ColdRending,
                 ["frost"] = ImbuedEffectType.ColdRending, ["lightning"] = ImbuedEffectType.ElectricRending, ["electric"] = ImbuedEffectType.ElectricRending,
-                ["fire"] = ImbuedEffectType.FireRending, ["nether"] = ImbuedEffectType.NetherRending,
+                ["fire"] = ImbuedEffectType.FireRending, ["nether"] = ImbuedEffectType.NetherRending, ["void"] = ImbuedEffectType.NetherRending,
             };
 
             /// <summary>Keywords of one or more words, each to the property it needs above 0 or the bits it needs.</summary>
@@ -65,22 +65,28 @@ namespace ACE.Server.Managers
                 ("crippling blow", "Crippling Blow", ImbueSlots, p => (Imbues(p) & ImbuedEffectType.CripplingBlow) != 0),
                 ("cb", "Crippling Blow", ImbueSlots, p => (Imbues(p) & ImbuedEffectType.CripplingBlow) != 0),
                 ("imbued", "Imbued", ImbueSlots, p => Imbues(p) != 0),
-                ("slayer", "Slayer", new[] { PropertyInt.SlayerCreatureType }, p => p(PropertyInt.SlayerCreatureType) > 0),
+                ("slayer", "Slayer", new[] { PropertyInt.SlayerCreatureType }, p => SlayerName((uint)p(PropertyInt.SlayerCreatureType), false) != null),   // a creature's slayer (All Creatures is staff-only)
                 ("damage rating", "Damage Rating", new[] { PropertyInt.GearDamage }, p => p(PropertyInt.GearDamage) > 0),
                 ("dr", "Damage Rating", new[] { PropertyInt.GearDamage }, p => p(PropertyInt.GearDamage) > 0),
                 ("damage resist", "Damage Resist", new[] { PropertyInt.GearDamageResist }, p => p(PropertyInt.GearDamageResist) > 0),
+                ("damage resist rating", "Damage Resist", new[] { PropertyInt.GearDamageResist }, p => p(PropertyInt.GearDamageResist) > 0),
                 ("damage resistance", "Damage Resist", new[] { PropertyInt.GearDamageResist }, p => p(PropertyInt.GearDamageResist) > 0),
                 ("damage reduction", "Damage Resist", new[] { PropertyInt.GearDamageResist }, p => p(PropertyInt.GearDamageResist) > 0),
                 ("drr", "Damage Resist", new[] { PropertyInt.GearDamageResist }, p => p(PropertyInt.GearDamageResist) > 0),
                 ("crit", "Crit", new[] { PropertyInt.GearCrit }, p => p(PropertyInt.GearCrit) > 0),
                 ("crit rating", "Crit", new[] { PropertyInt.GearCrit }, p => p(PropertyInt.GearCrit) > 0),
                 ("crit resist", "Crit Resist", new[] { PropertyInt.GearCritResist }, p => p(PropertyInt.GearCritResist) > 0),
+                ("crit resist rating", "Crit Resist", new[] { PropertyInt.GearCritResist }, p => p(PropertyInt.GearCritResist) > 0),
                 ("cr", "Crit Resist", new[] { PropertyInt.GearCritResist }, p => p(PropertyInt.GearCritResist) > 0),
                 ("crit damage", "Crit Damage", new[] { PropertyInt.GearCritDamage }, p => p(PropertyInt.GearCritDamage) > 0),
+                ("crit damage rating", "Crit Damage", new[] { PropertyInt.GearCritDamage }, p => p(PropertyInt.GearCritDamage) > 0),
                 ("cd", "Crit Damage", new[] { PropertyInt.GearCritDamage }, p => p(PropertyInt.GearCritDamage) > 0),
                 ("crit damage resist", "Crit Damage Resist", new[] { PropertyInt.GearCritDamageResist }, p => p(PropertyInt.GearCritDamageResist) > 0),
+                ("crit damage resist rating", "Crit Damage Resist", new[] { PropertyInt.GearCritDamageResist }, p => p(PropertyInt.GearCritDamageResist) > 0),
                 ("cdr", "Crit Damage Resist", new[] { PropertyInt.GearCritDamageResist }, p => p(PropertyInt.GearCritDamageResist) > 0),
                 ("heal boost", "Heal Boost", new[] { PropertyInt.GearHealingBoost }, p => p(PropertyInt.GearHealingBoost) > 0),
+                ("heal boost rating", "Heal Boost", new[] { PropertyInt.GearHealingBoost }, p => p(PropertyInt.GearHealingBoost) > 0),
+                ("healing boost rating", "Heal Boost", new[] { PropertyInt.GearHealingBoost }, p => p(PropertyInt.GearHealingBoost) > 0),
                 ("healing boost", "Heal Boost", new[] { PropertyInt.GearHealingBoost }, p => p(PropertyInt.GearHealingBoost) > 0),
                 ("max health", "Max Health", new[] { PropertyInt.GearMaxHealth }, p => p(PropertyInt.GearMaxHealth) > 0),
                 ("set", "Set", new[] { PropertyInt.EquipmentSetId }, p => p(PropertyInt.EquipmentSetId) > 0),
@@ -91,7 +97,7 @@ namespace ACE.Server.Managers
                 ("notier", "No tier", TierStamps, p => TierOf(p) < FirstTier),
             };
 
-            private const int LongestPhrase = 3;
+            private const int LongestPhrase = 4;   // "crit damage resist rating"
 
             private SearchWords(string nameText) => NameText = nameText;
 
@@ -160,9 +166,9 @@ namespace ACE.Server.Managers
                     var before = string.Concat(parts[..^1]);
                     if ((last.Equals("rend", StringComparison.OrdinalIgnoreCase) || last.Equals("rending", StringComparison.OrdinalIgnoreCase))
                         && parts.Length == 2 && Rends.TryGetValue(parts[0], out var bit))
-                        return ($"{bit.ToString().Replace("Rending", "")} Rend", ImbueSlots, p => (Imbues(p) & bit) != 0);   // frost = cold: one keyword
-                    if (last.Equals("slayer", StringComparison.OrdinalIgnoreCase) && EnumByName<CreatureType>(before) is { } creature && creature != CreatureType.Invalid)
-                        return ($"{creature} Slayer", new[] { PropertyInt.SlayerCreatureType }, p => p(PropertyInt.SlayerCreatureType) == (int)creature);
+                        return (bit.DisplayName().Replace("Rending", "Rend"), ImbueSlots, p => (Imbues(p) & bit) != 0);   // as appraisal names it; frost = cold: one keyword
+                    if (last.Equals("slayer", StringComparison.OrdinalIgnoreCase) && EnumByName<CreatureType>(before) is { } creature && SlayerName((uint)creature, false) is { } slayerName)   // Unknown, Player ...: name words
+                        return (slayerName, new[] { PropertyInt.SlayerCreatureType }, p => p(PropertyInt.SlayerCreatureType) == (int)creature);
                     if (last.Equals("set", StringComparison.OrdinalIgnoreCase) && EnumByName<EquipmentSet>(before) is { } set && set != EquipmentSet.Invalid)
                         return ($"{set} set", new[] { PropertyInt.EquipmentSetId }, p => p(PropertyInt.EquipmentSetId) == (int)set);
                 }
