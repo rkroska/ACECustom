@@ -117,6 +117,7 @@ namespace ACE.Server.Managers
                         Instances.TryGetValue(id, out loaded);
                         stamps[id] = PlaceStamps[id] = ++placeStamp;   // the newest place of this strongbox
                         NewestPlace[id] = place;
+                        OrdersUnderWay[id] = OrdersUnderWay.GetValueOrDefault(id) + 1;
                     }
                     if (loaded != null && !loaded.IsDestroyed)
                     {
@@ -203,11 +204,19 @@ namespace ACE.Server.Managers
                             lock (Sync)   // whatever the resaves did: no strongbox kept in memory for good, no stamp left behind
                             {
                                 foreach (var id in stamps.Keys)
+                                {
                                     if (IsNewestPlaceLocked(id, stamps[id]))
-                                    {
                                         PlaceStamps.Remove(id);   // nothing newer under way
+                                    // the newest place is kept while ANY order of this strongbox has not got here: an older one may have
+                                    // written its row and not yet corrected the copy in memory (CodeRabbit #699, at the server stop)
+                                    if (OrdersUnderWay.TryGetValue(id, out var under) && under > 1)
+                                        OrdersUnderWay[id] = under - 1;
+                                    else
+                                    {
+                                        OrdersUnderWay.Remove(id);
                                         NewestPlace.Remove(id);
                                     }
+                                }
                                 foreach (var (id, _) in rows)
                                     if (PendingOrderRows.TryGetValue(id, out var n) && n > 1)
                                         PendingOrderRows[id] = n - 1;
@@ -232,10 +241,13 @@ namespace ACE.Server.Managers
         /// the order the rows were written) and removed when a write fails - WriteOrders is the only writer of an unloaded row.</summary>
         private static readonly Dictionary<uint, int> RowPlaces = new();
 
-        /// <summary>The newest place of a strongbox while an order of it is under way (under Sync; set and removed with PlaceStamps). At the
+        /// <summary>The newest place of a strongbox while any order of it is under way (under Sync; set with PlaceStamps, removed when the
+        /// last order's callback has run - OrdersUnderWay). At the
         /// server stop the world queue no longer runs the callbacks that would correct a copy in memory: SaveAllAtShutdown gives every
         /// loaded strongbox in here this place and saves it last (CodeRabbit #699).</summary>
         private static readonly Dictionary<uint, int> NewestPlace = new();
+        /// <summary>Per strongbox, the orders given whose callback has not run yet (under Sync). NewestPlace goes only when this is 0.</summary>
+        private static readonly Dictionary<uint, int> OrdersUnderWay = new();
         private static int orderWritesRunning;
 
         /// <summary>The server stop, before the storage is written: every order row write has ended, and each loaded strongbox with an order
