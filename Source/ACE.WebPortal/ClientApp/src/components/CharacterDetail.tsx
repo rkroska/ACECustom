@@ -41,7 +41,7 @@ export default function CharacterDetail() {
     if (activeTab !== nextTab) {
       setActiveTab(nextTab)
     }
-  }, [tabParam])
+  }, [tabParam, isStaffView])   // the route too: /players/:guid/storage -> /characters/:guid/storage keeps this page mounted
 
   const handleTabChange = (tab: string) => {
     setActiveTab(tab)
@@ -269,7 +269,7 @@ export default function CharacterDetail() {
           {activeTab === 'inventory' && <CharacterInventory guid={guid} />}
           {activeTab === 'stamps' && <CharacterStamps guid={guid} />}
           {activeTab === 'status' && <CharacterStatus guid={guid} isAdmin={detail.isAdmin} />}
-          {activeTab === 'storage' && <StorageView key={guid} character={guid} className="lg:h-[70vh]" />}
+          {isStaffView && activeTab === 'storage' && <StorageView key={guid} character={guid} className="lg:h-[70vh]" />}
         </div>
       </div>
     </div>

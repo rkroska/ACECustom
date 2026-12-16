@@ -122,7 +122,10 @@ namespace ACE.Server.Managers
                     if (loaded != null && !loaded.IsDestroyed)
                     {
                         lock (Sync)
+                        {
                             RowPlaces.Remove(id);   // the copy in memory has the newest place from here on
+                            LateCopies.Remove(id);
+                        }
                         loaded.SetProperty(PropertyInt.VaultPageOrder, place);
                         SaveChangedItems(loaded, 20);
                     }
@@ -149,10 +152,10 @@ namespace ACE.Server.Managers
                                 // built later from a row read before this write takes this place (Track); one in memory is corrected below
                                 lock (Sync)
                                     foreach (var (id, place) in wrote)
-                                        if (Instances.ContainsKey(id))
-                                            RowPlaces.Remove(id);
+                                        if (Instances.ContainsKey(id) && !LateCopies.Contains(id))
+                                            RowPlaces.Remove(id);   // an order set the copy in memory
                                         else
-                                            RowPlaces[id] = place;
+                                            RowPlaces[id] = place;   // not loaded, or loaded from a row read before this write (late copy)
                             }
                             catch (Exception e)
                             {
@@ -175,10 +178,10 @@ namespace ACE.Server.Managers
                                 if (held != null)
                                     lock (Sync)
                                         foreach (var (id, _) in wrote)
-                                            if (!Instances.ContainsKey(id) && held.TryGetValue(id, out var place))
+                                            if ((!Instances.ContainsKey(id) || LateCopies.Contains(id)) && held.TryGetValue(id, out var place))
                                                 RowPlaces[id] = place;
                                             else
-                                                RowPlaces.Remove(id);   // in memory (Track took it), or no row: no correction is needed
+                                                RowPlaces.Remove(id);   // set in memory by an order, or no row: no correction is needed
                             }
                         }
                     }
@@ -199,6 +202,11 @@ namespace ACE.Server.Managers
                                             Instances.TryGetValue(id, out late);
                                     if (late != null && !late.IsDestroyed)
                                     {
+                                        lock (Sync)
+                                        {
+                                            LateCopies.Remove(id);
+                                            RowPlaces.Remove(id);
+                                        }
                                         late.SetProperty(PropertyInt.VaultPageOrder, place);
                                         late.ChangesDetected = true;
                                         SaveChangedItems(late, 20);   // the newest order's save goes last: an older resave of this copy never stays in the row
@@ -211,7 +219,7 @@ namespace ACE.Server.Managers
                                     // first, and this older place is now in the row - the copy in memory, with the newer place, is written again
                                     VaultPage newer = null;
                                     lock (Sync)
-                                        if (!IsNewestPlaceLocked(id, stamps[id]))
+                                        if (!IsNewestPlaceLocked(id, stamps[id]) && !LateCopies.Contains(id))
                                             Instances.TryGetValue(id, out newer);
                                     if (newer != null && !newer.IsDestroyed && newer.GetProperty(PropertyInt.VaultPageOrder) != place)   // same place: loaded from this row
                                     {
@@ -222,6 +230,7 @@ namespace ACE.Server.Managers
                         }
                         finally
                         {
+                            var settled = new List<VaultPage>();
                             lock (Sync)   // whatever the resaves did: no strongbox kept in memory for good, no stamp left behind
                             {
                                 foreach (var id in stamps.Keys)
@@ -242,14 +251,31 @@ namespace ACE.Server.Managers
                                     if (PendingOrderRows.TryGetValue(id, out var n) && n > 1)
                                         PendingOrderRows[id] = n - 1;
                                     else
+                                    {
                                         PendingOrderRows.Remove(id);
+                                        // no row write of it under way any more: a copy loaded from a row read before one of them gets the
+                                        // place the row holds now - nothing else gave it a place (CodeRabbit #699)
+                                        if (LateCopies.Remove(id) && Instances.TryGetValue(id, out var copy) && !copy.IsDestroyed)
+                                        {
+                                            TakeRowPlaceLocked(copy);
+                                            if (copy.ChangesDetected)
+                                                settled.Add(copy);
+                                        }
+                                    }
                             }
+                            foreach (var copy in settled)
+                                SaveChangedItems(copy, 20);
                         }
                         after(written);
                     }));
                 });
             }));
         }
+
+        /// <summary>Strongboxes whose copy in memory was made while a row write of their place was under way (under Sync): the copy holds the
+        /// place of a row read that a write may have passed, so it is not one an order set in memory. It gets the place the row holds when the
+        /// last of those writes has run its callback, unless an order sets its place in memory first (CodeRabbit #699).</summary>
+        private static readonly HashSet<uint> LateCopies = new();
 
         /// <summary>Per strongbox, the stamp of the newest order given (under Sync): two orders close together write in any order, and only the
         /// newer one may write its place (CodeRabbit #699).</summary>

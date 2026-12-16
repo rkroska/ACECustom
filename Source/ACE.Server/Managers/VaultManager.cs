@@ -68,6 +68,8 @@ namespace ACE.Server.Managers
                 {
                     Instances[page.Biota.Id] = page;
                     TakeRowPlaceLocked(page);
+                    if (PendingOrderRows.ContainsKey(page.Biota.Id))
+                        LateCopies.Add(page.Biota.Id);   // a row write of its place is under way: the place it was read with may be passed
                 }
             }
         }
