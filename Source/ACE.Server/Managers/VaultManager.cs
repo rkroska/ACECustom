@@ -65,7 +65,10 @@ namespace ACE.Server.Managers
                 if (Instances.TryGetValue(page.Biota.Id, out var other) && other != page)
                     log.Error($"[VAULT] a second copy of vault page 0x{page.Biota.Id:X8} was made - the first copy stays in use");
                 else
+                {
                     Instances[page.Biota.Id] = page;
+                    TakeRowPlaceLocked(page);
+                }
             }
         }
 

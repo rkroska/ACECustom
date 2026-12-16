@@ -611,8 +611,11 @@ namespace ACE.Server.Managers
                 Places(page);
             Write(Array.Empty<WorldObject>(), 0);   // last in the queue: every save asked for before it has run
             log.Info($"[VAULT] server stop: {chunks.Sum(c => c.Length)} change(s) in {pages.Count} strongbox(es) to write");
-            if (!written.Wait(TimeSpan.FromMinutes(10)))
-                log.Error($"[VAULT] server stop: {written.CurrentCount} storage write(s) not done after 10 minutes");
+            // until every one is written: the stop never ends in the middle of a storage write (CodeRabbit #699). Each one answers - its
+            // retries end after a few tries - so this does not hang a stop that the server's own queue wait would not hang too
+            var waited = 0;
+            while (!written.Wait(TimeSpan.FromMinutes(1)))
+                log.Error($"[VAULT] server stop: {written.CurrentCount} storage write(s) still under way after {++waited} minute(s) - waiting for them");
         }
     }
 }

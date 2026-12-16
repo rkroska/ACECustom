@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 
+using ACE.Common;
 using ACE.Database;
 using ACE.Database.Models.Shard;
 using ACE.Entity.Enum.Properties;
@@ -118,6 +119,8 @@ namespace ACE.Server.Managers
                     }
                     if (loaded != null && !loaded.IsDestroyed)
                     {
+                        lock (Sync)
+                            RowPlaces.Remove(id);   // the copy in memory has the newest place from here on
                         loaded.SetProperty(PropertyInt.VaultPageOrder, place);
                         SaveChangedItems(loaded, 20);
                     }
@@ -155,7 +158,18 @@ namespace ACE.Server.Managers
                                     lock (Sync)
                                         if (IsNewestPlaceLocked(id, stamps[id]))
                                             Instances.TryGetValue(id, out late);
-                                    if (late != null && !late.IsDestroyed)
+                                    if (late == null)
+                                    {
+                                        lock (Sync)
+                                            if (IsNewestPlaceLocked(id, stamps[id]) && wrote.Contains((id, place)))
+                                            {
+                                                var now = Time.GetUnixTime();
+                                                foreach (var old in RowPlaces.Where(r => now - r.Value.At > RowPlaceKeeps).Select(r => r.Key).ToList())
+                                                    RowPlaces.Remove(old);
+                                                RowPlaces[id] = (place, now);   // a load that read the row before this write takes this place (Track)
+                                            }
+                                    }
+                                    else if (!late.IsDestroyed)
                                     {
                                         late.SetProperty(PropertyInt.VaultPageOrder, place);
                                         late.ChangesDetected = true;
@@ -201,6 +215,23 @@ namespace ACE.Server.Managers
         /// <summary>Per strongbox, the stamp of the newest order given (under Sync): two orders close together write in any order, and only the
         /// newer one may write its place (CodeRabbit #699).</summary>
         private static readonly Dictionary<uint, long> PlaceStamps = new();
+        /// <summary>The place last written to the row of a strongbox that was not in memory then (under Sync). A load that read the row before
+        /// that write (LookupPage's read, then the write, then the copy is made) would hold the old place - and write it back on its next
+        /// save (CodeRabbit #699). Track gives such a copy this place; an order that finds the strongbox in memory removes it.</summary>
+        private static readonly Dictionary<uint, (int Place, double At)> RowPlaces = new();
+        /// <summary>A load reads and builds within seconds: an entry older than this is not needed any more (and is dropped).</summary>
+        private const double RowPlaceKeeps = 600;
+
+        /// <summary>A copy of a strongbox made from its row: the place written after that row was read, if any. Under Sync.</summary>
+        private static void TakeRowPlaceLocked(VaultPage page)
+        {
+            if (!RowPlaces.Remove(page.Biota.Id, out var row) || Time.GetUnixTime() - row.At > RowPlaceKeeps || page.GetProperty(PropertyInt.VaultPageOrder) == row.Place)
+                return;
+            var place = row.Place;
+            log.Warn($"[VAULT] page 0x{page.Biota.Id:X8} was read before its new place {place} was written - given that place");
+            page.SetProperty(PropertyInt.VaultPageOrder, place);
+            page.ChangesDetected = true;
+        }
         private static long placeStamp;
         private static readonly object OrderWrites = new();
 

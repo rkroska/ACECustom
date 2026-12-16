@@ -81,10 +81,7 @@ namespace ACE.Server.Managers
                 {
                     if (Gone(player))
                         return;
-                    var named = pages.Where(p => !string.IsNullOrEmpty(p.Label)).ToList();
-                    var fit = named.Where(p => p.Label.Equals(text, StringComparison.OrdinalIgnoreCase) || IsWholeName(p, text)).ToList();
-                    if (fit.Count == 0)
-                        fit = named.Where(p => p.Label.StartsWith(text, StringComparison.OrdinalIgnoreCase)).ToList();
+                    var fit = BoxesFitting(pages, text, LabelOf);
                     if (fit.Count == 1)
                     {
                         then(fit[0].Attuned ? PageKind.Attuned : PageKind.Account, fit[0].Number);
@@ -96,15 +93,26 @@ namespace ACE.Server.Managers
                         return;
                     }
                     Say(player, $"'{text}' fits {fit.Count} strongboxes: "
-                        + string.Join(", ", fit.OrderBy(p => p.Attuned).ThenBy(p => p.Number).Take(10).Select(p => $"{p.Label} = {(p.Attuned ? "p" : "")}{p.Number}"))
+                        + string.Join(", ", fit.OrderBy(p => p.Attuned).ThenBy(p => p.Number).Take(10).Select(p => $"{LabelOf(p)} = {(p.Attuned ? "p" : "")}{p.Number}"))
                         + " - use the number.");
                 }));
             });
         }
 
+        /// <summary>The named strongboxes a text means: its name or whole name ("Food (#1)") first, else the ones whose name starts with it.
+        /// <paramref name="labelOf"/>: the name it has now (LabelOf: the copy in memory first). One = that one; more = the player picks.</summary>
+        internal static List<PageRow> BoxesFitting(IEnumerable<PageRow> pages, string text, Func<PageRow, string> labelOf)
+        {
+            var named = pages.Select(p => (Page: p, Label: labelOf(p))).Where(p => !string.IsNullOrEmpty(p.Label)).ToList();
+            var fit = named.Where(p => p.Label.Equals(text, StringComparison.OrdinalIgnoreCase) || IsWholeName(p.Page, p.Label, text)).ToList();
+            if (fit.Count == 0)
+                fit = named.Where(p => p.Label.StartsWith(text, StringComparison.OrdinalIgnoreCase)).ToList();
+            return fit.Select(p => p.Page).ToList();
+        }
+
         /// <summary>The text is the strongbox's whole name as it is shown, "Food (#1)", "Quest Items (personal #2)".</summary>
-        private static bool IsWholeName(PageRow p, string text) =>
-            !string.IsNullOrEmpty(p.Label) && PageName(p.Attuned, p.Number, p.Label).Equals(text, StringComparison.OrdinalIgnoreCase);
+        private static bool IsWholeName(PageRow p, string label, string text) =>
+            !string.IsNullOrEmpty(label) && PageName(p.Attuned, p.Number, label).Equals(text, StringComparison.OrdinalIgnoreCase);
 
         /// <summary>/storage rename Big Swords "Long Axes": which of the words are the strongbox and which its new name. The words are the
         /// command's parameters - a quoted phrase is one of them, its quotes gone. A number wins, then the longest name a strongbox has
@@ -122,23 +130,25 @@ namespace ACE.Server.Managers
                 }
             if (player.Account == null)
                 return;
-            Query(player, (pages, items) =>
-            {
-                bool IsName(int count) => pages.Any(p => string.Equals(LabelOf(p), Box(count), StringComparison.OrdinalIgnoreCase) || IsWholeName(p, Box(count)));
-                // "Bow Stash" Long Axes: a quoted name is that strongbox, also if there is a "Bow Stash Long"
-                if (words.Count > 1 && words[0].Contains(' ') && IsName(1))
-                {
-                    Give(1);
-                    return;
-                }
-                for (var n = words.Count - 1; n >= 1; n--)
-                    if (IsName(n))
-                    {
-                        Give(n);
-                        return;
-                    }
-                Give(IsName(words.Count) ? words.Count : 1);
-            });
+            Query(player, (pages, items) => Give(RenameBoxWords(words, pages, LabelOf)));
+        }
+
+        /// <summary>/storage rename: how many of the first words name the strongbox (the rest is its new name). A number wins, then a quoted
+        /// name ("Bow Stash" Long Axes is that strongbox, also if there is a "Bow Stash Long"), then the longest name a strongbox has that leaves
+        /// a new name over, then a whole name (clears it), then the first word as the start of a name. Pure: unit tested (VaultBoxNameTests).</summary>
+        internal static int RenameBoxWords(IReadOnlyList<string> words, IReadOnlyCollection<PageRow> pages, Func<PageRow, string> labelOf)
+        {
+            string Box(int count) => string.Join(" ", words.Take(count)).Trim();
+            for (var n = Math.Min(3, words.Count); n >= 1; n--)
+                if (TryBoxNumber(Box(n), out _, out _))
+                    return n;
+            bool IsName(int count) => pages.Any(p => string.Equals(labelOf(p), Box(count), StringComparison.OrdinalIgnoreCase) || IsWholeName(p, labelOf(p), Box(count)));
+            if (words.Count > 1 && words[0].Contains(' ') && IsName(1))
+                return 1;
+            for (var n = words.Count - 1; n >= 1; n--)
+                if (IsName(n))
+                    return n;
+            return IsName(words.Count) ? words.Count : 1;
         }
 
         /// <summary>A command's first argument (quoted, "Strongbox 3", or one word) and the rest: /storage copy look "bow stash" item.</summary>

@@ -240,10 +240,11 @@ export default function StorageView({ character, className = '' }: { character?:
     const r = foundNow?.result
     if (!r) return []
     const boxName = new Map((r.stored?.boxes ?? []).map(b => [b.id, b.ownerName ? `${b.name}, ${b.ownerName}` : b.name]))
+    const seen = new Set<number>()   // one row per item: picks are kept by guid, so an item read in two places mid-move shows once (its first, a strongbox)
     return [
       ...(r.stored?.items ?? []).map(i => ({ item: i as ListedItem, at: `b${i.boxId}` as Place, where: boxName.get(i.boxId) ?? 'Strongbox', fixed: false })),
       ...r.matches.map(m => ({ item: m.item as ListedItem, at: `c${m.characterGuid}` as Place, where: `${m.characterName}, ${m.location}`, fixed: m.item.isEquipped || m.item.isContainer })),
-    ]
+    ].filter(row => !seen.has(row.item.guid) && !!seen.add(row.item.guid))
   }, [foundNow])
   const foundTotal = (foundNow?.result?.totalMatches ?? 0) + (foundNow?.result?.stored?.total ?? 0)
 

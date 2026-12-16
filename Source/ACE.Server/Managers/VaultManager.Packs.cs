@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using ACE.Common;
 using ACE.Entity.Enum.Properties;
 using ACE.Server.Entity.Actions;
+using ACE.Server.Factories;
 using ACE.Server.WorldObjects;
 
 namespace ACE.Server.Managers
@@ -23,6 +24,28 @@ namespace ACE.Server.Managers
 
         public static bool IsStoragePack(WorldObject wo) =>
             wo != null && (wo.GetProperty(PropertyInt.VaultPackStyle) != null || wo.GetProperty(PropertyBool.VaultPackBound) == true);
+
+        /// <summary>A pack used up for a strongbox that then could not be made: the same pack goes back into the player's packs.</summary>
+        private static void GivePackBack(Player player, WorldObject pack, bool bound, int styleNo)
+        {
+            var again = WorldObjectFactory.CreateNewWorldObject(pack.WeenieClassId);
+            if (again != null)
+            {
+                if (bound)
+                    again.SetProperty(PropertyBool.VaultPackBound, true);
+                if (styleNo > 0)
+                    again.SetProperty(PropertyInt.VaultPackStyle, styleNo);
+                if (player.TryCreateInInventoryWithNetworking(again))
+                {
+                    log.Warn($"[VAULT] {player.Name}: {pack.Name} used up, but no strongbox could be made - a new one was given back (0x{again.Guid.Full:X8})");
+                    Say(player, $"Your {pack.Name} is back in your pack - nothing was used.");
+                    return;
+                }
+                again.Destroy();
+            }
+            log.Error($"[VAULT] {player.Name}: {pack.Name} (wcid {pack.WeenieClassId}) used up, no strongbox made, and it could not be given back - give one by hand");
+            Say(player, "Your pack could not be given back - tell a staff member, nothing else was changed.");
+        }
 
         /// <summary>Gem.ActOnUse on a Storage Pack.</summary>
         public static void UsePack(Player player, WorldObject pack)
@@ -106,9 +129,23 @@ namespace ACE.Server.Managers
                         }
 
                         // the gate (Limits: the account's total) - granted, as this pack pays for it; refused = told why, pack kept
+                        if (!NewPageAllowed(characterId, kind, accountId, number, true, out var why))
+                        {
+                            Say(player, why);
+                            return;
+                        }
+                        // paid first, then made (CodeRabbit #699): the pack is used up before the strongbox exists
+                        if (!player.TryConsumeFromInventoryWithNetworking(pack, 1))
+                        {
+                            Say(player, "The pack could not be used - nothing was added. Try it again.");
+                            return;
+                        }
                         var page = ResolvePage(player, kind, accountId, number, null, null, granted: true);
                         if (page == null)
+                        {
+                            GivePackBack(player, pack, bound, styleNo);
                             return;
+                        }
 
                         if (styleNo > 0)
                             page.SetProperty(PropertyInt.VaultPageStyle, styleNo);
@@ -116,9 +153,6 @@ namespace ACE.Server.Managers
                         SaveChangedItems(page, 20);
                         lock (Sync)
                             KeepLoadedLocked(page);   // made, not opened: leaves memory like a closed one
-
-                        if (!player.TryConsumeFromInventoryWithNetworking(pack, 1))
-                            log.Warn($"[VAULT] {player.Name}: {pack.Name} 0x{packGuid:X8} added {kind} strongbox {number} but could not be used up");
 
                         ListChanged(player);   // the storage slot and the plugin show the new box
                         var style = StyleOf(styleNo);

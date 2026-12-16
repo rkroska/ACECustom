@@ -45,6 +45,7 @@ export default function StorageSort({ boxes, drafts, setDrafts, newOrder, setNew
   const versionNow = useRef(version)   // the newest one: an answer to a POST from an older render must not end the freeze early
   useLayoutEffect(() => { versionNow.current = version }, [version])
 
+  const [readFor, setReadFor] = useState(-1)   // the version the shown state was read for: Sort waits for the read after a Refresh
   const asksOn = !state || state.sorting || state.place > 0   // until there is a first answer too
   const running = !!state && (asksOn || (reading && sortedAt === version))   // with the new counts and rules on the screen it is over
   const take = useCallback((s: StorageSortState | null) => {
@@ -66,12 +67,17 @@ export default function StorageSort({ boxes, drafts, setDrafts, newOrder, setNew
 
   useEffect(() => {
     const controller = new AbortController()
+    let retry: number | undefined
     const ask = () => api.get<StorageSortState>('/api/storage/sort', { signal: controller.signal })
-      .then(take)
-      .catch(err => { if (!controller.signal.aborted) setError(err instanceof Error ? err.message : 'The sort could not be read.') })
+      .then(s => { take(s); setReadFor(version) })
+      .catch(err => {
+        if (controller.signal.aborted) return
+        setError(err instanceof Error ? err.message : 'The sort could not be read.')
+        if (!asksOn) retry = window.setTimeout(ask, ASK_EVERY)   // a failed read is tried again; Sort waits for it (CodeRabbit #699)
+      })
     ask()
     const timer = asksOn ? window.setInterval(ask, ASK_EVERY) : undefined
-    return () => { controller.abort(); window.clearInterval(timer) }
+    return () => { controller.abort(); window.clearInterval(timer); window.clearTimeout(retry) }
   }, [asksOn, take, version])   // Refresh (a new version) reads the sort's state again too: an order changed in the game shows
 
   const wait = Math.max(0, Math.ceil((readyAt - now) / 1000))
@@ -168,7 +174,7 @@ export default function StorageSort({ boxes, drafts, setDrafts, newOrder, setNew
         {dirty && !running && !asking && (   // the POST took these drafts already
           <button type="button" onClick={() => { setDrafts({}); setNewOrder(null); changes() }} className="px-3 py-1.5 rounded-lg border border-neutral-700 text-[13px] text-neutral-300 hover:text-white">Undo changes</button>
         )}
-        <button type="button" onClick={sort} disabled={running || asking || wait > 0} className="shrink-0 px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:bg-neutral-800 disabled:text-neutral-400 text-[13px] font-bold text-white">
+        <button type="button" onClick={sort} disabled={running || asking || wait > 0 || readFor !== version} className="shrink-0 px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:bg-neutral-800 disabled:text-neutral-400 text-[13px] font-bold text-white">
           {running ? 'Sorting...' : wait > 0 ? `Sort in ${wait > 60 ? `${Math.ceil(wait / 60)} min` : `${wait} s`}` : dirty ? 'Save and sort' : 'Sort now'}
         </button>
       </div>

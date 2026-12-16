@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Microsoft.EntityFrameworkCore;
@@ -41,16 +42,22 @@ namespace ACE.Server.Managers
 
         private static readonly TimeSpan SiteWait = TimeSpan.FromSeconds(10);
 
-        /// <summary>Runs <paramref name="read"/> on the world queue and hands back what it read. A TimeoutException when the world does not get to it.</summary>
-        private static Task<T> OnWorldQueue<T>(Func<T> read)
+        /// <summary>Runs <paramref name="read"/> on the world queue and hands back what it read. A TimeoutException when the world does not get to it
+        /// in time - and then the read never runs: a world queue that is behind does not also do reads nobody waits for (CodeRabbit #699).</summary>
+        private static async Task<T> OnWorldQueue<T>(Func<T> read)
         {
             var answer = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var state = 0;   // 1 = begun, 2 = called off
             WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
             {
+                if (Interlocked.CompareExchange(ref state, 1, 0) != 0)
+                    return;
                 try { answer.TrySetResult(read()); }
                 catch (Exception e) { answer.TrySetException(e); }
             }));
-            return answer.Task.WaitAsync(SiteWait);
+            if (await Task.WhenAny(answer.Task, Task.Delay(SiteWait)) != answer.Task && Interlocked.CompareExchange(ref state, 2, 0) == 0)
+                throw new TimeoutException();
+            return await answer.Task;
         }
 
         /// <summary>The account a strongbox belongs to; null = there is no such strongbox, or its character is gone.</summary>

@@ -177,7 +177,13 @@ namespace ACE.Server.Managers
             var inMemory = await OnWorldQueue(() => MemoryItems(pages, notLoaded).Select(m => (m.Page, Items: m.Items.OrderBy(i => i.PlacementPosition ?? 0).ToList())).ToList());
             var items = inMemory.SelectMany(m => m.Items.Select(i => FromObject(i, m.Page.Id))).ToList();
             items.AddRange(DatabaseItemsInOrder(notLoaded));
-            items = items.DistinctBy(i => i.Guid).ToList();   // one moved between the two reads is in both
+            // memory once more after the database (CodeRabbit #699): an item moved out of a box read from the database into one read
+            // from memory before it is in neither read - the second memory read has it. A box in memory now is taken from this read
+            // alone, in the game's order; an item seen twice counts once. The world queue only copies the lists; the items are read
+            // here, on a worker (as the first read)
+            var again = await OnWorldQueue(() => MemoryItems(pages, new List<PageRow>()).Select(m => (m.Page, Items: m.Items.OrderBy(i => i.PlacementPosition ?? 0).ToList())).ToList());
+            var loadedNow = again.Select(m => m.Page.Id).ToHashSet();
+            items = again.SelectMany(m => m.Items.Select(i => FromObject(i, m.Page.Id))).Concat(items.Where(i => !loadedNow.Contains(i.PageId))).DistinctBy(i => i.Guid).ToList();
             SiteOwned Owned(SortRule rule) => new(items.Count(rule.Fits));
             var read = new PreviewItems(now, items, SiteRuleWords.ToDictionary(w => w.Word, w => Owned(ParseRule(w.Word, out _))));
             lock (Sync)
