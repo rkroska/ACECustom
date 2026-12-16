@@ -178,10 +178,17 @@ namespace ACE.Server.Managers
                                 if (held != null)
                                     lock (Sync)
                                         foreach (var (id, _) in wrote)
-                                            if ((!Instances.ContainsKey(id) || LateCopies.Contains(id)) && held.TryGetValue(id, out var place))
+                                        {
+                                            var late = LateCopies.Contains(id);
+                                            // a late copy's own saves (a rename, a look, items) write the old place it was read with into the
+                                            // row: the place an order wrote since it was made stands, not what the row is read back as (CodeRabbit #699)
+                                            if (late && RowPlaces.ContainsKey(id))
+                                                continue;
+                                            if ((!Instances.ContainsKey(id) || late) && held.TryGetValue(id, out var place))
                                                 RowPlaces[id] = place;
                                             else
                                                 RowPlaces.Remove(id);   // set in memory by an order, or no row: no correction is needed
+                                        }
                             }
                         }
                     }
