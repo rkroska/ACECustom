@@ -166,14 +166,19 @@ namespace ACE.Server.Managers
                                 if (e is not Microsoft.EntityFrameworkCore.Storage.RetryLimitExceededException)
                                 {
                                     try { held = ReadOrders(wrote.Select(r => r.Id).ToList()); }
-                                    catch (Exception e2) { log.Error($"[VAULT] strongbox order read-back for {who} failed too - those strongboxes keep the place they read: {e2}"); }
+                                    catch (Exception e2) { log.Error($"[VAULT] strongbox order read-back for {who} failed too - the places earlier orders wrote stay as they are: {e2}"); }
                                 }
-                                lock (Sync)
-                                    foreach (var (id, _) in wrote)
-                                        if (held != null && !Instances.ContainsKey(id) && held.TryGetValue(id, out var place))
-                                            RowPlaces[id] = place;
-                                        else
-                                            RowPlaces.Remove(id);   // no correction is better than a wrong one
+                                // not read back (the database is out): a write that fails that way has, as a rule, written nothing, so a
+                                // correction an earlier order left still matches its row and stays (CodeRabbit #699). Had it written after all
+                                // (its answer lost), a strongbox with such a correction goes back to that place when it is next loaded - this
+                                // order was reported as not saved - and the others keep this order's place; after a server stop the rows hold
+                                if (held != null)
+                                    lock (Sync)
+                                        foreach (var (id, _) in wrote)
+                                            if (!Instances.ContainsKey(id) && held.TryGetValue(id, out var place))
+                                                RowPlaces[id] = place;
+                                            else
+                                                RowPlaces.Remove(id);   // in memory (Track took it), or no row: no correction is needed
                             }
                         }
                     }
@@ -254,7 +259,7 @@ namespace ACE.Server.Managers
         /// save (CodeRabbit #699). Track gives such a copy this place; an order that finds the strongbox in memory removes it.
         /// No time limit (a read held longer than any limit would bring the old place back). It stays small: one entry per strongbox at
         /// most, only for one not loaded since its row was written. It follows the row: set by the write itself (under OrderWrites, so in
-        /// the order the rows were written); when a write fails, set to the place read back from the row (removed if it cannot be read) -
+        /// the order the rows were written); when a write fails, set to the place read back from the row (kept as it is if it cannot be read) -
         /// WriteOrders is the only writer of an unloaded row.</summary>
         private static readonly Dictionary<uint, int> RowPlaces = new();
 
