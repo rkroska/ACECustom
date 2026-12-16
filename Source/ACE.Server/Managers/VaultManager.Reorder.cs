@@ -141,25 +141,30 @@ namespace ACE.Server.Managers
                     {
                         lock (OrderWrites)   // one write at a time, and one that a newer order passed writes nothing of it
                         {
-                            wrote = rows.Where(r => IsNewestPlace(r.Id, stamps[r.Id])).ToList();
-                            WriteOrders(wrote);
-                            // what the rows hold now, in the order they were written (not the order the callbacks run - review r5): a copy
-                            // built later from a row read before this write takes this place (Track); one in memory is corrected below
-                            lock (Sync)
-                                foreach (var (id, place) in wrote)
-                                    if (Instances.ContainsKey(id))
+                            try
+                            {
+                                wrote = rows.Where(r => IsNewestPlace(r.Id, stamps[r.Id])).ToList();
+                                WriteOrders(wrote);
+                                // what the rows hold now, in the order they were written (not the order the callbacks run - review r5): a copy
+                                // built later from a row read before this write takes this place (Track); one in memory is corrected below
+                                lock (Sync)
+                                    foreach (var (id, place) in wrote)
+                                        if (Instances.ContainsKey(id))
+                                            RowPlaces.Remove(id);
+                                        else
+                                            RowPlaces[id] = place;
+                            }
+                            catch (Exception e)
+                            {
+                                written = false;
+                                // the rows may or may not hold these places now: no correction is better than a wrong one. Still under
+                                // OrderWrites, so a newer order's write and its correction come after this and are kept (CodeRabbit #699)
+                                lock (Sync)
+                                    foreach (var (id, _) in wrote)
                                         RowPlaces.Remove(id);
-                                    else
-                                        RowPlaces[id] = place;
+                                log.Error($"[VAULT] strongbox order save for {who} failed: {e}");
+                            }
                         }
-                    }
-                    catch (Exception e)
-                    {
-                        written = false;
-                        lock (Sync)   // the rows may or may not hold these places now: no correction is better than a wrong one
-                            foreach (var (id, _) in wrote)
-                                RowPlaces.Remove(id);
-                        log.Error($"[VAULT] strongbox order save for {who} failed: {e}");
                     }
                     finally
                     {
