@@ -23,6 +23,8 @@ namespace ACE.Server.Web.Controllers
         /// <param name="CanMove">... and moving and sorting on the website are switched on</param>
         public sealed record OverviewDto(bool Enabled, List<VaultManager.SiteBox> Boxes, List<CharacterDto> Characters, bool CanRename, bool CanMove);
         public sealed record RenameRequest(string Name);
+        /// <param name="Icon">the picture, null = the strongbox's own (its Storage Pack's) again</param>
+        public sealed record LookRequest(uint? Icon);
         /// <param name="Boxes">the ids of all strongboxes of one kind, first to last</param>
         public sealed record OrderRequest(List<uint> Boxes);
         /// <param name="Onto">the item it goes right before, or after</param>
@@ -84,6 +86,17 @@ namespace ACE.Server.Web.Controllers
         [HttpPost("box/{id}/name"), RequestSizeLimit(MostBytes)]
         public Task<IActionResult> Rename(uint id, [FromBody] RenameRequest request) =>
             Change($"the name of strongbox 0x{id:X8}", account => id == 0 || AccountOfBox(id) == account, async account => new { id = await VaultManager.SiteRename(account, id, request?.Name) });
+
+        /// <summary>A strongbox's picture (0 = the free first strongbox), as /storage copy look.</summary>
+        [HttpPost("box/{id}/look"), RequestSizeLimit(MostBytes)]
+        public Task<IActionResult> SetLook(uint id, [FromBody] LookRequest request) => request == null
+            ? Task.FromResult<IActionResult>(BadRequest(new { message = "Pick a picture." }))
+            : Change($"the picture of strongbox 0x{id:X8}", account => id == 0 || AccountOfBox(id) == account, async account => new { id = await VaultManager.SiteSetLook(account, id, request.Icon) });
+
+        /// <summary>The pictures a strongbox can have, a page at a time, found by the names of the items that wear them.</summary>
+        [HttpGet("icons")]
+        public Task<IActionResult> GetIcons([FromQuery] string q, [FromQuery] int page = 1) =>
+            Change("the pictures", _ => true, _ => VaultManager.SiteIconList(q, page));
 
         /// <summary>An item to another place in its strongbox.</summary>
         [HttpPost("box/{id}/place"), RequestSizeLimit(MostBytes)]

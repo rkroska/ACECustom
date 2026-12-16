@@ -1,7 +1,7 @@
 import { FormEvent, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useSearchParams } from 'react-router-dom'
-import { Activity, ArrowRightLeft, ArrowUpDown, Package, Pencil, RefreshCw, Search } from 'lucide-react'
+import { Activity, ArrowRightLeft, ArrowUpDown, Image, Package, Pencil, RefreshCw, Search } from 'lucide-react'
 import { api } from '../../services/api'
 import { searchItems } from '../../services/itemSearch'
 import SearchWordsHelp from '../character/SearchWordsHelp'
@@ -14,6 +14,7 @@ import StorageItemDetails from './StorageItemDetails'
 import StorageItemRow, { ListedItem } from './StorageItemRow'
 import StorageMoveDialog from './StorageMoveDialog'
 import StorageNameField from './StorageNameField'
+import StoragePicturePicker from './StoragePicturePicker'
 import StorageResult, { StorageNews } from './StorageResult'
 import StorageSort from './StorageSort'
 import { reorder, useRowDrag } from './useRowDrag'
@@ -68,6 +69,7 @@ export default function StorageView({ character, className = '' }: { character?:
   const [tooShort, setTooShort] = useState(false)
   const details = useRef<HTMLDivElement>(null)
   const [naming, setNaming] = useState<number | null>(null)   // the strongbox whose name is being typed
+  const [picturing, setPicturing] = useState<StorageBox | null>(null)   // the strongbox whose picture is being picked
   const dragRow = useRowDrag()                                // a strongbox, or an item, on its way to another place in its list
   const [movingOn, setMovingOn] = useState(false)             // "Move items" is on: the lists have tick boxes
   const [picks, setPicks] = useState<PickedItem[]>([])
@@ -280,6 +282,16 @@ export default function StorageView({ character, className = '' }: { character?:
       return errorText(err)
     }
   }
+  const savePicture = async (b: StorageBox, icon: number | null) => {
+    try {
+      const answer = await api.post<{ id: number }>(`/api/storage/box/${b.id}/look`, { icon })
+      if (answer && answer.id !== b.id && place === `b${b.id}`) go({ place: `b${answer.id}` }, true)   // the free first strongbox is a real one now
+      readAgain()
+      return null
+    } catch (err) {
+      return errorText(err)
+    }
+  }
   const nameNext = (b: StorageBox, step: -1 | 0 | 1) =>
     setNaming(now => now !== b.id ? now : step === 0 ? null : order[order.findIndex(x => x.id === b.id) + step]?.id ?? null)   // another one was opened meanwhile
 
@@ -389,6 +401,11 @@ export default function StorageView({ character, className = '' }: { character?:
             {under}
           </span>
         </button>
+        {named && (
+          <button type="button" onClick={() => setPicturing(named)} title={`A picture for ${name}`} aria-label={`A picture for ${name}`} className="shrink-0 p-2 rounded-md text-neutral-500 hover:text-white lg:opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
+            <Image className="w-3.5 h-3.5" />
+          </button>
+        )}
         {named && (
           <button type="button" onClick={() => setNaming(named.id)} title={`Rename ${name}`} aria-label={`Rename ${name}`} className="shrink-0 p-2 mr-1 rounded-md text-neutral-500 hover:text-white lg:opacity-0 group-hover:opacity-100 focus-visible:opacity-100">
             <Pencil className="w-3.5 h-3.5" />
@@ -553,6 +570,7 @@ export default function StorageView({ character, className = '' }: { character?:
         </div>
       </div>
       )}
+      {overview.canRename && <StoragePicturePicker box={picturing} onClose={() => setPicturing(null)} onPick={savePicture} />}
       {canMove && <StorageMoveDialog open={choosing && picks.length > 0} items={picks} overview={overview} onPick={to => move(picks, to)} onClose={() => setChoosing(false)} />}
       {news && <StorageResult news={news} onUndo={() => news.result && undo(news.result)} onClose={() => setNews(null)} />}
     </div>

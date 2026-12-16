@@ -143,6 +143,14 @@ export interface StorageItem {
   slayer?: string | null;
 }
 
+/** The pictures a strongbox can have, one page of them (GET /api/storage/icons). */
+export interface StorageIcons {
+  icons: { icon: number; name: string }[];
+  total: number;
+  page: number;
+  pages: number;
+}
+
 export interface StorageOverview {
   enabled: boolean;
   boxes: StorageBox[];
