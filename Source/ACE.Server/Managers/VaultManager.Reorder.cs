@@ -157,12 +157,23 @@ namespace ACE.Server.Managers
                             catch (Exception e)
                             {
                                 written = false;
-                                // the rows may or may not hold these places now: no correction is better than a wrong one. Still under
-                                // OrderWrites, so a newer order's write and its correction come after this and are kept (CodeRabbit #699)
+                                log.Error($"[VAULT] strongbox order save for {who} failed: {e}");
+                                // the rows may or may not hold these places now: read back what they hold, so a copy built from a row read
+                                // before an earlier order's write still gets that order's place (CodeRabbit #699). Still under OrderWrites,
+                                // so no write lands between this read and the corrections set from it
+                                Dictionary<uint, int> held = null;
+                                // the database is out (its retries are used up): a read-back would wait through them all again under OrderWrites
+                                if (e is not Microsoft.EntityFrameworkCore.Storage.RetryLimitExceededException)
+                                {
+                                    try { held = ReadOrders(wrote.Select(r => r.Id).ToList()); }
+                                    catch (Exception e2) { log.Error($"[VAULT] strongbox order read-back for {who} failed too - those strongboxes keep the place they read: {e2}"); }
+                                }
                                 lock (Sync)
                                     foreach (var (id, _) in wrote)
-                                        RowPlaces.Remove(id);
-                                log.Error($"[VAULT] strongbox order save for {who} failed: {e}");
+                                        if (held != null && !Instances.ContainsKey(id) && held.TryGetValue(id, out var place))
+                                            RowPlaces[id] = place;
+                                        else
+                                            RowPlaces.Remove(id);   // no correction is better than a wrong one
                             }
                         }
                     }
@@ -243,7 +254,8 @@ namespace ACE.Server.Managers
         /// save (CodeRabbit #699). Track gives such a copy this place; an order that finds the strongbox in memory removes it.
         /// No time limit (a read held longer than any limit would bring the old place back). It stays small: one entry per strongbox at
         /// most, only for one not loaded since its row was written. It follows the row: set by the write itself (under OrderWrites, so in
-        /// the order the rows were written) and removed when a write fails - WriteOrders is the only writer of an unloaded row.</summary>
+        /// the order the rows were written); when a write fails, set to the place read back from the row (removed if it cannot be read) -
+        /// WriteOrders is the only writer of an unloaded row.</summary>
         private static readonly Dictionary<uint, int> RowPlaces = new();
 
         /// <summary>The newest place of a strongbox while any order of it is under way (under Sync; set with PlaceStamps, removed when the
@@ -299,6 +311,16 @@ namespace ACE.Server.Managers
         {
             lock (Sync)
                 return IsNewestPlaceLocked(id, stamp);
+        }
+
+        /// <summary>the places the order rows of these strongboxes hold now (a strongbox with no row is left out)</summary>
+        private static Dictionary<uint, int> ReadOrders(List<uint> ids)
+        {
+            if (ids.Count == 0)
+                return new Dictionary<uint, int>();
+            using var ctx = new ShardDbContext();
+            var type = (ushort)PropertyInt.VaultPageOrder;
+            return ctx.BiotaPropertiesInt.Where(r => r.Type == type && ids.Contains(r.ObjectId)).ToDictionary(r => r.ObjectId, r => r.Value);
         }
 
         private static void WriteOrders(List<(uint Id, int Place)> rows)
