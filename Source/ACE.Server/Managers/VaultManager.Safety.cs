@@ -554,6 +554,14 @@ namespace ACE.Server.Managers
         /// world queue runs no more: no retry and no "closed" step comes after this.)</summary>
         public static void SaveAllAtShutdown()
         {
+            try
+            {
+                SettleOrdersAtShutdown();   // order row writes ended, the newest places in memory and marked changed: written below
+            }
+            catch (Exception e)
+            {
+                log.Error($"[VAULT] server stop: the strongbox order could not be settled - the storage is written anyway: {e}");
+            }
             List<VaultPage> pages;
             List<(WorldObject[] Items, uint Removed)> stacks;
             lock (Sync)

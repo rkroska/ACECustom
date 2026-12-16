@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
-using ACE.Common;
 using ACE.Database;
 using ACE.Database.Models.Shard;
 using ACE.Entity.Enum.Properties;
@@ -116,6 +116,7 @@ namespace ACE.Server.Managers
                     {
                         Instances.TryGetValue(id, out loaded);
                         stamps[id] = PlaceStamps[id] = ++placeStamp;   // the newest place of this strongbox
+                        NewestPlace[id] = place;
                     }
                     if (loaded != null && !loaded.IsDestroyed)
                     {
@@ -130,6 +131,7 @@ namespace ACE.Server.Managers
                 lock (Sync)
                     foreach (var (id, _) in rows)
                         PendingOrderRows[id] = PendingOrderRows.GetValueOrDefault(id) + 1;   // it stays in memory until the callback below (LetGo)
+                Interlocked.Increment(ref orderWritesRunning);   // the server stop waits for it (SaveAllAtShutdown)
                 Task.Run(() =>
                 {
                     var written = true;
@@ -140,12 +142,27 @@ namespace ACE.Server.Managers
                         {
                             wrote = rows.Where(r => IsNewestPlace(r.Id, stamps[r.Id])).ToList();
                             WriteOrders(wrote);
+                            // what the rows hold now, in the order they were written (not the order the callbacks run - review r5): a copy
+                            // built later from a row read before this write takes this place (Track); one in memory is corrected below
+                            lock (Sync)
+                                foreach (var (id, place) in wrote)
+                                    if (Instances.ContainsKey(id))
+                                        RowPlaces.Remove(id);
+                                    else
+                                        RowPlaces[id] = place;
                         }
                     }
                     catch (Exception e)
                     {
                         written = false;
+                        lock (Sync)   // the rows may or may not hold these places now: no correction is better than a wrong one
+                            foreach (var (id, _) in wrote)
+                                RowPlaces.Remove(id);
                         log.Error($"[VAULT] strongbox order save for {who} failed: {e}");
+                    }
+                    finally
+                    {
+                        Interlocked.Decrement(ref orderWritesRunning);
                     }
                     WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.Vault_Page, () =>
                     {
@@ -158,18 +175,7 @@ namespace ACE.Server.Managers
                                     lock (Sync)
                                         if (IsNewestPlaceLocked(id, stamps[id]))
                                             Instances.TryGetValue(id, out late);
-                                    if (late == null)
-                                    {
-                                        lock (Sync)
-                                            if (IsNewestPlaceLocked(id, stamps[id]) && wrote.Contains((id, place)))
-                                            {
-                                                var now = Time.GetUnixTime();
-                                                foreach (var old in RowPlaces.Where(r => now - r.Value.At > RowPlaceKeeps).Select(r => r.Key).ToList())
-                                                    RowPlaces.Remove(old);
-                                                RowPlaces[id] = (place, now);   // a load that read the row before this write takes this place (Track)
-                                            }
-                                    }
-                                    else if (!late.IsDestroyed)
+                                    if (late != null && !late.IsDestroyed)
                                     {
                                         late.SetProperty(PropertyInt.VaultPageOrder, place);
                                         late.ChangesDetected = true;
@@ -198,7 +204,10 @@ namespace ACE.Server.Managers
                             {
                                 foreach (var id in stamps.Keys)
                                     if (IsNewestPlaceLocked(id, stamps[id]))
+                                    {
                                         PlaceStamps.Remove(id);   // nothing newer under way
+                                        NewestPlace.Remove(id);
+                                    }
                                 foreach (var (id, _) in rows)
                                     if (PendingOrderRows.TryGetValue(id, out var n) && n > 1)
                                         PendingOrderRows[id] = n - 1;
@@ -217,17 +226,45 @@ namespace ACE.Server.Managers
         private static readonly Dictionary<uint, long> PlaceStamps = new();
         /// <summary>The place last written to the row of a strongbox that was not in memory then (under Sync). A load that read the row before
         /// that write (LookupPage's read, then the write, then the copy is made) would hold the old place - and write it back on its next
-        /// save (CodeRabbit #699). Track gives such a copy this place; an order that finds the strongbox in memory removes it.</summary>
-        private static readonly Dictionary<uint, (int Place, double At)> RowPlaces = new();
-        /// <summary>A load reads and builds within seconds: an entry older than this is not needed any more (and is dropped).</summary>
-        private const double RowPlaceKeeps = 600;
+        /// save (CodeRabbit #699). Track gives such a copy this place; an order that finds the strongbox in memory removes it.
+        /// No time limit (a read held longer than any limit would bring the old place back). It stays small: one entry per strongbox at
+        /// most, only for one not loaded since its row was written. It follows the row: set by the write itself (under OrderWrites, so in
+        /// the order the rows were written) and removed when a write fails - WriteOrders is the only writer of an unloaded row.</summary>
+        private static readonly Dictionary<uint, int> RowPlaces = new();
+
+        /// <summary>The newest place of a strongbox while an order of it is under way (under Sync; set and removed with PlaceStamps). At the
+        /// server stop the world queue no longer runs the callbacks that would correct a copy in memory: SaveAllAtShutdown gives every
+        /// loaded strongbox in here this place and saves it last (CodeRabbit #699).</summary>
+        private static readonly Dictionary<uint, int> NewestPlace = new();
+        private static int orderWritesRunning;
+
+        /// <summary>The server stop, before the storage is written: every order row write has ended, and each loaded strongbox with an order
+        /// still under way holds the newest place and is written again - after any older row write, whichever order wrote the row last.</summary>
+        private static void SettleOrdersAtShutdown()
+        {
+            var waited = 0;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (Volatile.Read(ref orderWritesRunning) > 0)
+            {
+                Thread.Sleep(100);
+                if (clock.Elapsed.TotalSeconds >= (waited + 1) * 5)   // early and often: a server manager may end the process 30 s into a stop
+                    log.Warn($"[VAULT] server stop: strongbox order write(s) still under way after {++waited * 5} s - waiting for them");
+            }
+            lock (Sync)
+                foreach (var (id, place) in NewestPlace)
+                    if (Instances.TryGetValue(id, out var page) && !page.IsDestroyed)
+                    {
+                        if (page.GetProperty(PropertyInt.VaultPageOrder) != place)
+                            page.SetProperty(PropertyInt.VaultPageOrder, place);
+                        page.ChangesDetected = true;
+                    }
+        }
 
         /// <summary>A copy of a strongbox made from its row: the place written after that row was read, if any. Under Sync.</summary>
         private static void TakeRowPlaceLocked(VaultPage page)
         {
-            if (!RowPlaces.Remove(page.Biota.Id, out var row) || Time.GetUnixTime() - row.At > RowPlaceKeeps || page.GetProperty(PropertyInt.VaultPageOrder) == row.Place)
+            if (!RowPlaces.Remove(page.Biota.Id, out var place) || page.GetProperty(PropertyInt.VaultPageOrder) == place)
                 return;
-            var place = row.Place;
             log.Warn($"[VAULT] page 0x{page.Biota.Id:X8} was read before its new place {place} was written - given that place");
             page.SetProperty(PropertyInt.VaultPageOrder, place);
             page.ChangesDetected = true;
