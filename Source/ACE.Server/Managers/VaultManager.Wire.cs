@@ -35,7 +35,7 @@ namespace ACE.Server.Managers
     ///   [[VSR]]words=word~group~category,category~slots~damage;...   (every word a rule takes; no group = a second word for the same thing)
     ///   gen = when the read was taken (rises per read): a plugin keeps the newest per box and drops an older line that arrives late
     ///   (an "all" goes out one box per 0.1 s - a box read after a move can overtake it).
-    ///   [[VSL]]looks=key~name~icon~category;...   (the Quartermasters' shop in order; "bound" = the Personal Storage Pack)
+    ///   [[VSL]]looks=key~name~icon~category;...   (the Storage Keepers' shop in order; "bound" = the Personal Storage Pack)
     ///   [[VSC]]all | [[VSC]]box=kind~number      (something changed: read it again)
     ///   [[VSE]]text                               (a wire verb was refused - the reason; also said in chat)
     ///   [[VSO]] | [[VSO]]pack                     (open the plugin's window - plain /storage | a click on the storage slot)
@@ -331,7 +331,7 @@ namespace ACE.Server.Managers
                 }
                 var s = FindStyle(key);
                 if (s != null)
-                    rows.Add($"{s.Key}~{W(s.Name)}~{s.Icon:X8}~{W(CategoryOf(s))}");
+                    rows.Add($"{s.Key}~{W(s.Key == "chest" ? "Storage Pack" : s.Name)}~{s.Icon:X8}~{W(CategoryOf(s))}");   // the item's own name
             }
             WireSend(player, "[[VSL]]looks=" + string.Join(";", rows));
         }
@@ -799,7 +799,7 @@ namespace ACE.Server.Managers
                         if (fromRow == null || toRow == null)
                         {
                             Done();
-                            WireRefuse(player, "That strongbox is not yours (yet) - a Quartermaster sells Storage Packs.");
+                            WireRefuse(player, "That strongbox is not yours (yet) - a Storage Keeper sells Storage Packs.");
                             return;
                         }
                         var from = ResolvePage(player, fromBound ? PageKind.Attuned : PageKind.Account, accountId, fromNumber, fromRow.Id, biotas.GetValueOrDefault(fromRow.Id));

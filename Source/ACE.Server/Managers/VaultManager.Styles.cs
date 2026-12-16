@@ -12,7 +12,7 @@ namespace ACE.Server.Managers
     /// Strongbox looks (owner 11-14: "Need several different bag styles inside the vault. So players can easily identify which bag/chest
     /// holds what type of gear. Need a way for them to change the bag / chest type"). A look is an icon: the strongbox wears it in
     /// the storage slot and in the plugin's window. /storage style lists them, /storage style 3 quiver picks one, /storage style 3
-    /// auto goes back to the plain chest. 11-14: ADMIN ONLY - players get a look by buying its Storage Pack. It also says what /storage
+    /// auto goes back to the plain chest. 11-14: ADMIN ONLY. Since 12-15 only the plain chest is sold (VendorOrder); a look also says what /storage
     /// sort puts in the strongbox; a picture of the player's own (/storage copy look, VaultManager.Looks) covers the icon only.
     /// </summary>
     public static partial class VaultManager
@@ -244,27 +244,10 @@ namespace ACE.Server.Managers
             new("purifiedcrimsonscarab",  "Purified Crimson Scarab",              0x060074EA, "Gear"),
         };
 
-        /// <summary>The Quartermasters' shop, in order (owner 11-15: the vendor layout page - "put it on the vendor"). "bound" = the
-        /// Personal Storage Pack. A look not listed is not sold: strongboxes that wear it keep it and a pack already bought still works.
-        /// C:\AI\TestRig\make_storage_packs_sql.py reads this list; C:\AI\TestRig\import_storage_layout.py writes it.</summary>
-        public static readonly IReadOnlyList<string> VendorOrder = new List<string>
-        {
-            "bound", "greypack", "ashpack", "whitepack", "redpack", "bluepack", "purplepack", "yellowpack", "greenpack",
-            "tealpack", "plainpack", "backpack", "mastersholding", "galvanic", "rynthid", "martinatesingularitytr", "lockedrewardschest", "chestoftheelders", "chestofthesentinels",
-            "chestofthedefender", "chest2", "jalehsfinerychest", "icebox", "presentpack", "trashbarrel", "pea", "prismatictaper", "darkscarab", "diamondscarab",
-            "manascarab", "platinumscarab", "pyrealscarab", "goldscarab", "silverscarab", "copperscarab", "ironscarab", "tradenote", "knowledgegem", "trophy",
-            "journal", "contract", "leverbox", "keytodardanteschest", "keytoyaruldishoard", "plainkey", "goldkey", "prismaticshadowhelm", "prismaticshadowbreastp", "prismaticshadowgirth",
-            "prismaticshadowpauldro", "prismaticshadowbracers", "prismaticshadowgauntle", "prismaticshadowtassets", "prismaticshadowgreaves", "prismaticshadowsollere", "prismaticamulicoat", "leggings", "amulicoat", "amulilegs",
-            "pathwardenhelm", "pathwardengauntlets", "plainsollerets", "corruptednoblehelm", "corruptednoblecoat", "corruptednoblegauntlet", "corruptednobleleggings", "corruptednoblesolleret", "knorrhelm", "plaguerobe",
-            "blackelementalmasterro", "redelementalmasterrobe", "tanrobeofthetundra", "browngeliditerobe", "wintersilvergeliditero", "blackgeliditerobe", "darkgreengeliditerobe", "botchedgeliditerobe", "aquabluerobeofthetundr", "pizzacloak",
-            "pants", "pajamas", "aquablueshirt", "aquabluepants", "bluepurpletunic", "bluepurplepants", "browntunic", "brownpants", "deepgreentunic", "deepgreenpants",
-            "greyshirt", "greypants", "redtunic", "maroonpants", "sword", "axe", "club", "dagger", "pitfighter", "souldagger",
-            "budiaq", "jo", "vilescourge", "oldstaff", "plainkatar", "acidkatar", "katar", "nekode", "cestus", "nekode2",
-            "mattekarclaw", "shadowclaw", "soulclaw", "broadsword", "tetsubo", "arrow", "spectralbow", "bow", "soulxbow", "crossbow",
-            "atlatl", "sceptre", "bunnychest", "coconut", "orb", "buadren", "bronzekite", "ring", "rosequartzweddingring", "ringoflifemagicprotect",
-            "necklace", "tanadagatemedallion", "spiritedapathyguard", "spiritedbloodlustguard", "bracelet", "compass", "goggles", "pocketwatch", "puzzlebox", "top",
-            "mechanicalscarab", "purifiedcrimsonscarab", "catalogue", "madtoken", "gembox", "ember",
-        };
+        /// <summary>The Storage Keepers' shop, in order (owner 12-15: "we may only need a single storage look to sell" - a picture is free
+        /// on the website and with /storage copy look): the plain Storage Pack and the Personal Storage Pack ("bound"). A look not listed is
+        /// not sold: strongboxes that wear it keep it and a pack already bought still works. C:\AI\TestRig\make_storage_live_sql.py reads this list.</summary>
+        public static readonly IReadOnlyList<string> VendorOrder = new List<string> { "chest", "bound" };
 
         public const string General = "General";
 

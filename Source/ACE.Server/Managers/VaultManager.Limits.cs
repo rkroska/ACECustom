@@ -6,7 +6,7 @@ namespace ACE.Server.Managers
 {
     /// <summary>
     /// Who may have a NEW strongbox (owner 11-14, C:\AI\Storage_Slots_Plan_2026-11-14.md): every account starts with Strongbox 1 and every
-    /// character with Personal Strongbox 1, free; every other strongbox comes from a Storage Pack (bought from a Quartermaster, used to add
+    /// character with Personal Strongbox 1, free; every other strongbox comes from a Storage Pack (bought from a Storage Keeper, used to add
     /// it). An account holds at most vault_max_pages strongboxes counting its own AND every character's Personal Strongboxes. Strongboxes
     /// made before this rule are kept. Every new strongbox is made in ResolvePage, which asks here first.
     /// </summary>
@@ -36,8 +36,8 @@ namespace ACE.Server.Managers
                 if (number == 1 && BoxesOf(kind, kind == PageKind.Account ? accountId : characterId).Count == 0)
                     return CheckTotal(accountId, out why);
                 why = kind == PageKind.Attuned
-                    ? $"{PlainName(true, number)} is not yours yet. A Quartermaster sells Personal Storage Packs - each one adds a Personal Strongbox."
-                    : $"{PlainName(false, number)} is not yours yet. A Quartermaster sells Storage Packs - each one adds a strongbox.";
+                    ? $"{PlainName(true, number)} is not yours yet. A Storage Keeper sells Personal Storage Packs - each one adds a Personal Strongbox."
+                    : $"{PlainName(false, number)} is not yours yet. A Storage Keeper sells Storage Packs - each one adds a strongbox.";
                 return false;
             }
             return CheckTotal(accountId, out why);

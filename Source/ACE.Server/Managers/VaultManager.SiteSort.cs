@@ -60,7 +60,7 @@ namespace ACE.Server.Managers
             lock (Sync)
             {
                 if (IsSorting(accountId))
-                    throw new SiteRefusedException("The Quartermaster is sorting your strongboxes - one moment.");
+                    throw new SiteRefusedException("Your strongboxes are being sorted - one moment.");
                 if (!AskSort(accountId, online, online?.Name ?? "the website", site, newOrder, newRules, out var answer))
                     throw new SiteRefusedException(answer);
                 SiteSorts[accountId] = site;
@@ -129,7 +129,7 @@ namespace ACE.Server.Managers
             while (!MyTurn())
             {
                 if (gone.IsCancellationRequested || Time.GetUnixTime() - since > SiteWait.TotalSeconds)
-                    throw new SiteRefusedException("The Quartermaster is busy - one moment.");
+                    throw new SiteRefusedException("Storage is busy sorting - one moment.");
                 await Task.Delay(50);
             }
             var mayRead = false;
@@ -137,7 +137,7 @@ namespace ACE.Server.Managers
             {
                 mayRead = await PreviewsAtOnce.WaitAsync(SiteWait);
                 if (!mayRead)
-                    throw new SiteRefusedException("The Quartermaster is busy - one moment.");
+                    throw new SiteRefusedException("Storage is busy sorting - one moment.");
                 var pages = Pages(BoxesOf(PageKind.Account, accountId));
                 var stored = await ItemsForPreview(accountId, pages, fresh);
                 var boxes = pages.Select(p => PlanBoxOf(p.Id, p.Number, CategoryOf(StyleOf(p.Style)), LabelOf(p), p.Rule, newRules)).ToList();

@@ -11,7 +11,7 @@ using ACE.Server.WorldObjects;
 namespace ACE.Server.Managers
 {
     /// <summary>
-    /// Storage Packs (owner 11-14, C:\AI\Storage_Slots_Plan_2026-11-14.md): bought from a Quartermaster vendor (Enlightened Coins or MMDs),
+    /// Storage Packs (owner 11-14, C:\AI\Storage_Slots_Plan_2026-11-14.md): bought from a Storage Keeper vendor (one for Enlightened Coins, one for MMDs),
     /// attuned (never traded). Using one (double-click, anywhere) adds the next strongbox to the account - wearing the pack's look, which
     /// is also what /storage sort files into it - and uses the pack up. A Personal Storage Pack adds this character's next Personal Strongbox.
     /// At the account's limit (vault_max_pages, Personal Strongboxes counted) the pack is refused and kept. One pack at a time per account.

@@ -197,7 +197,7 @@ namespace ACE.Server.Managers
             why = null;
             if (!ServerConfig.vault_enabled.Value) { why = "Storage is closed right now."; return false; }
             if (player.Account == null || player.CurrentLandblock == null) { why = "Your storage cannot be reached from here."; return false; }
-            if (IsSorting(player.Account.AccountId)) { why = "The Quartermaster is sorting your strongboxes - one moment."; return false; }
+            if (IsSorting(player.Account.AccountId)) { why = "Your strongboxes are being sorted - one moment."; return false; }
             if (player.IsOlthoiPlayer) { why = "Olthoi have no use for storage."; return false; }
             if (player.Teleporting) { why = "Wait until you have arrived."; return false; }
             return true;

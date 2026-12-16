@@ -102,7 +102,7 @@ namespace ACE.Server.Command.Handlers
                     // owner 11-14: "What they buy is what they get" - a look comes with the Storage Pack; changing it is a GM tool
                     if (session.AccessLevel < AccessLevel.Admin)
                     {
-                        VaultManager.Say(player, "What /storage sort puts in a strongbox comes from its Storage Pack. Its picture is yours to pick: /storage copy look");
+                        VaultManager.Say(player, "What /storage sort puts in a strongbox is its rule: /storage rule <box> <what>. Its picture is yours to pick: /storage copy look");
                         return;
                     }
                     // owner 11-14: players pick how each strongbox looks, so they can tell which holds what. The look is the LAST word,

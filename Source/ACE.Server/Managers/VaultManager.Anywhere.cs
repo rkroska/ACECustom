@@ -18,7 +18,7 @@ namespace ACE.Server.Managers
     /// </summary>
     public static partial class VaultManager
     {
-        /// <summary>Plain /storage, a Quartermaster, a click on the storage slot: the plugin's window; without the plugin, where to click
+        /// <summary>Plain /storage, a Storage Keeper, a click on the storage slot: the plugin's window; without the plugin, where to click
         /// (the retail client shows a loot window only for something its player opened).</summary>
         public static void OpenStorage(Player player, bool packClicked = false)
         {

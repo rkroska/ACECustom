@@ -152,7 +152,7 @@ namespace ACE.Server.Managers
                         var run = new SortRun { Player = player, Site = site, AccountId = accountId, Name = name, NewOrder = order };
                         run.Take(rules);
                         SortLine.AddLast(run);
-                        answer = ahead == 0 ? null : $"The Quartermaster is sorting for {ahead} other player{(ahead == 1 ? "" : "s")} first. You can go on using your strongboxes - they close when it is your turn.";
+                        answer = ahead == 0 ? null : $"{ahead} other player{(ahead == 1 ? " is" : "s are")} sorting first. You can go on using your strongboxes - they close when it is your turn.";
                     }
                 }
             }
@@ -305,7 +305,7 @@ namespace ACE.Server.Managers
 
                 if (!Gone(run.Player))
                 {
-                    Say(run.Player, "The Quartermaster is sorting your strongboxes...");
+                    Say(run.Player, "Sorting your strongboxes...");
                     WireState(run.Player);
                 }
                 SortWork(run, () =>
@@ -602,7 +602,7 @@ namespace ACE.Server.Managers
                 SortSay(run, "The strongbox they belong in is full: " + string.Join(", ", plan.FullBox.Select(kv => $"{kv.Value} {kv.Key}")) + " - they went to a plain chest.");
             if (plan.NoBox.Count > 0)
                 SortSay(run, "No strongbox of their own kind for: " + string.Join(", ", plan.NoBox.Select(kv => $"{kv.Value} {kv.Key}"))
-                    + " - they went to a plain chest. /storage rule <box> <what> gives them their own, or a Quartermaster's Storage Pack of that kind.");
+                    + " - they went to a plain chest. /storage rule <box> <what> gives them their own.");
             if (plan.NoChest.Count > 0)
                 SortSay(run, "None of your strongboxes takes: " + string.Join(", ", plan.NoChest.Select(kv => $"{kv.Value} {kv.Key}"))
                     + " - they stayed where there was room. One strongbox without a rule and without a look of its own takes everything else.");

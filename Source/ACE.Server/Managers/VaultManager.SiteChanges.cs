@@ -61,7 +61,7 @@ namespace ACE.Server.Managers
         /// <summary>Why nothing of this account's storage may change right now; null = it may.</summary>
         private static string WhySiteClosed(uint accountId) =>
             !ServerConfig.vault_enabled.Value ? "Storage is closed right now."
-            : IsSorting(accountId) ? "The Quartermaster is sorting your strongboxes - one moment." : null;
+            : IsSorting(accountId) ? "Your strongboxes are being sorted - one moment." : null;
 
         private static string WhyNoSiteMove() => ServerConfig.vault_site_move.Value ? null : "Moving items on the website is switched off right now.";
 
