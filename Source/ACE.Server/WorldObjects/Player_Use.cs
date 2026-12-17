@@ -723,6 +723,11 @@ namespace ACE.Server.WorldObjects
             // T11+ rare commissions (2026-12-17): a double-click in the pack offers the redeem in a popup. The pack check is there.
             if (ACE.Server.Managers.ZoneControl.ZoneRareExchange.IsCommission(item))
             {
+                if (IsBusy)
+                {
+                    SendUseDoneEvent(WeenieError.YoureTooBusy);
+                    return;
+                }
                 ACE.Server.Managers.ZoneControl.ZoneRareExchange.HandleUseCommission(this, item);
                 SendUseDoneEvent();
                 return;

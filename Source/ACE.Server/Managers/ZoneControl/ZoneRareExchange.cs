@@ -430,9 +430,9 @@ namespace ACE.Server.Managers.ZoneControl
                 filingsItem = MakeStack(FilingsWcid, newStackCount + owed);
                 newStackCount += owed;
             }
-            if (filingsItem != null && !player.TryCreateInInventoryWithNetworking(filingsItem))
+            if ((newStackCount > 0 && filingsItem == null) || (filingsItem != null && !player.TryCreateInInventoryWithNetworking(filingsItem)))
             {
-                filingsItem.Destroy();
+                filingsItem?.Destroy();
                 log.Error($"[RareExchange] {player.Name} (0x{player.Guid.Full:X8}): destroyed {name} (0x{guid:X8}) but could not give {newStackCount} of {filings} Filings - OWED BY HAND. Record was: {record}");
                 Say(player, "Something went wrong. Please tell an admin.");
                 return;
