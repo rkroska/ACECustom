@@ -342,6 +342,14 @@ namespace ACE.Server.Managers.ZoneControl
 
         private const string NoRoom = "Make room in your pack first: one free slot is needed.";
 
+        /// <summary>How many Filings the stacks the player already carries can still take (Player.GetCarriedStacksWithRoom).</summary>
+        private static long FilingsRoomInCarriedStacks(Player player)
+            => player.GetCarriedStacksWithRoom(FilingsWcid).Sum(s => (long)((s.MaxStackSize ?? 1) - (s.StackSize ?? 1)));
+
+        /// <summary>Breakdown needs a free slot only when the Filings don't all fit on stacks already carried.</summary>
+        private static string CheckFilingsRoom(Player player, long filings)
+            => FilingsRoomInCarriedStacks(player) < filings && player.GetFreeInventorySlots() < 1 ? NoRoom : null;
+
         /// <param name="hammerGuid">The hammer used. It must still be in the pack on Yes.</param>
         private static void OfferBreakdown(Player player, WorldObject item, uint hammerGuid)
         {
@@ -349,8 +357,8 @@ namespace ACE.Server.Managers.ZoneControl
             var fee = BreakdownFee(tier);
             var filings = FilingsFor(tier, ServerConfig.rare_filings_per_pristine.Value, ServerConfig.rare_filings_per_ascendant.Value);
             var refusal = CheckInPack(player, item) ?? CheckFee(player, fee)
-                ?? (player.GetFreeInventorySlots() < 1 ? NoRoom : null)
-                ?? (filings < 1 || filings > 1000 ? "That can't be broken down today." : null);
+                ?? (filings < 1 || filings > 1000 ? "That can't be broken down today." : null)
+                ?? CheckFilingsRoom(player, filings);
             if (refusal != null)
             {
                 Say(player, refusal);
@@ -368,7 +376,7 @@ namespace ACE.Server.Managers.ZoneControl
                 var why = again == null ? "the item is gone."
                     : !ZoneRare.IsRare(again) ? "that is no longer a rare."
                     : player.FindObject(hammerGuid, Player.SearchLocations.MyInventory) == null ? "your hammer is no longer in your pack."
-                    : CheckInPack(player, again) ?? CheckFee(player, fee) ?? (player.GetFreeInventorySlots() < 1 ? NoRoom : null);
+                    : CheckInPack(player, again) ?? CheckFee(player, fee) ?? CheckFilingsRoom(player, filings);
                 if (why != null)
                 {
                     Say(player, $"Nothing was done: {why}");
@@ -386,14 +394,20 @@ namespace ACE.Server.Managers.ZoneControl
                 return;
             }
 
-            // the Filings are made and checked against room and burden BEFORE the rare is touched
-            var filingsItem = MakeStack(FilingsWcid, filings);
-            if (filingsItem == null || !player.CanAddToInventory(filingsItem))
+            // the Filings top up stacks already carried (so repeated break-downs collect in one stack); only what doesn't fit
+            // there needs a new stack, which is made and checked against room and burden BEFORE the rare is touched
+            var newStackCount = (int)Math.Max(0, filings - FilingsRoomInCarriedStacks(player));
+            WorldObject filingsItem = null;
+            if (newStackCount > 0)
             {
-                filingsItem?.Destroy();
-                RefundFee(player, fee, "RareBreakdown");
-                Say(player, "Nothing was done: you cannot carry the Filings. Make room first.");
-                return;
+                filingsItem = MakeStack(FilingsWcid, newStackCount);
+                if (filingsItem == null || !player.CanAddToInventory(filingsItem))
+                {
+                    filingsItem?.Destroy();
+                    RefundFee(player, fee, "RareBreakdown");
+                    Say(player, "Nothing was done: you cannot carry the Filings. Make room first.");
+                    return;
+                }
             }
 
             // the rare goes first (durable before done): a stop between the two steps then costs the player, never duplicates
@@ -408,10 +422,18 @@ namespace ACE.Server.Managers.ZoneControl
                 return;
             }
 
-            if (!player.TryCreateInInventoryWithNetworking(filingsItem))
+            var merged = player.GiveIntoCarriedStacks(FilingsWcid, filings - newStackCount);
+            var owed = filings - newStackCount - merged;   // a carried stack that changed between the check and now
+            if (owed > 0)
+            {
+                filingsItem?.Destroy();
+                filingsItem = MakeStack(FilingsWcid, newStackCount + owed);
+                newStackCount += owed;
+            }
+            if (filingsItem != null && !player.TryCreateInInventoryWithNetworking(filingsItem))
             {
                 filingsItem.Destroy();
-                log.Error($"[RareExchange] {player.Name} (0x{player.Guid.Full:X8}): destroyed {name} (0x{guid:X8}) but could not give {filings} Filings - OWED BY HAND. Record was: {record}");
+                log.Error($"[RareExchange] {player.Name} (0x{player.Guid.Full:X8}): destroyed {name} (0x{guid:X8}) but could not give {newStackCount} of {filings} Filings - OWED BY HAND. Record was: {record}");
                 Say(player, "Something went wrong. Please tell an admin.");
                 return;
             }

@@ -4942,7 +4942,7 @@ namespace ACE.Server.WorldObjects
         /// a new stack does (TryCreateInInventoryWithNetworking): ledger record, burden update, coin value,
         /// immediate save. The caller sends the "gives you" line. Returns how many units were merged.
         /// </summary>
-        private int GiveIntoCarriedStacks(uint weenieClassId, int amount)
+        internal int GiveIntoCarriedStacks(uint weenieClassId, int amount)
         {
             var merged = 0;
             var isCoin = false;
