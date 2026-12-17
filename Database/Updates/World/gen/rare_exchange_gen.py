@@ -156,8 +156,8 @@ def main():
                         (51103, n), (51104, rare_tier)])
             what = 'weapon of that skill (the weapon type is random)' if n <= 9 else 'piece'
             strs(wcid, [(1, '%s Commission: %s' % (rare, slot)), (20, '%s Commissions: %s' % (rare, slot)),
-                        (14, 'Double-click this in your pack to have a %s %s made at your own tier. '
-                             'There is a pyreal fee.' % (rare, slot)),
+                        (14, 'Double-click this in your pack to have %s %s %s made at your own tier. '
+                             'There is a pyreal fee.' % ('an' if rare == 'Ascendant' else 'a', rare, slot)),
                         (16, 'A signed order for one %s %s, made at the tier of whoever redeems it: a %s with every line at '
                              'its best. The lines themselves are the Sunforge\'s choice. Tradeable.' % (rare, slot, what))])
             look(wcid, SRC_COMMISSION_LOOK)

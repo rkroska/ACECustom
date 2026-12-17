@@ -502,7 +502,7 @@ namespace ACE.Server.Managers.ZoneControl
                 ? $" It is made at tier {ZoneRare.AscendantTier(tier, ServerConfig.zc_rare_ascendant_tier_bonus.Value)} and wielded with the requirements of tier {tier}."
                 : "";
             var price = fee > 0 ? $" for {fee:N0} pyreals" : "";
-            var question = $"Redeem your {commission.Name}{price}?\n\nYou get a {word} {slotName} for tier {tier}.{ascendantNote} Its properties are chosen at random, each at its maximum.\n\nThe commission is used up.";
+            var question = $"Redeem your {commission.Name}{price}?\n\nYou get {(rareTier == ZoneRareTier.Ascendant ? "an" : "a")} {word} {slotName} for tier {tier}.{ascendantNote} Its properties are chosen at random, each at its maximum.\n\nThe commission is used up.";
             var commissionGuid = commission.Guid.Full;
             var quotedItemTier = rareTier == ZoneRareTier.Ascendant ? ZoneRare.AscendantTier(tier, ServerConfig.zc_rare_ascendant_tier_bonus.Value) : tier;
 
