@@ -69,7 +69,7 @@ rename 12.5M, unbind 25M, Dressing Room 100M-250M, ENL gates 20B / 50B).
 
 | Step | Setting | Suggested start |
 |---|---|---|
-| Break down a Pristine / Ascendant | `rare_breakdown_fee_pristine` / `_ascendant` | 50M / 150M |
+| Break down a Pristine / Ascendant (Vael or Lugian Aetheria Hammer) | `rare_breakdown_fee_pristine` / `_ascendant` | free / free |
 | Smelt 3 Filings into an Ingot | `rare_smelt_fee` | 100M |
 | Redeem a Pristine / Ascendant commission | `rare_commission_fee_pristine` / `_ascendant` | 500M / 2B |
 | Each bag use on a rare (on top of the bag) | `rare_bag_fee` | 250M |

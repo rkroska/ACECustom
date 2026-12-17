@@ -133,7 +133,7 @@ def main():
     ints(FILINGS, stack_ints)
     strs(FILINGS, [(1, 'Sunforged Filings'), (20, 'Sunforged Filings'),
                    (14, 'Hand these to Sunforger Vael in the prestige hub to smelt them into Sunforged Ingots.'),
-                   (16, 'Bright shavings of a Pristine or Ascendant item, broken down at the Sunforger\'s anvil. '
+                   (16, 'Bright shavings of a Pristine or Ascendant item, broken down at the Sunforger\'s anvil or smashed with a Lugian Aetheria Hammer. '
                         'Three of them smelt into one Sunforged Ingot.')])
     look(FILINGS, SRC_FILINGS_LOOK)
     dids(FILINGS, [(52, UNDERLAY_FILINGS)])
@@ -195,8 +195,9 @@ def main():
     w("INSERT INTO weenie_properties_bool (object_Id, type, value) VALUES (%d, 51102, 1);" % VAEL)
     strs(VAEL, [(1, 'Sunforger Vael'), (5, 'Sunforger'),
                 (16, 'A smith of perfect things. Hand her a Pristine or Ascendant item to break it down, Sunforged Filings '
-                     'to smelt, or a commission to redeem.')])
-    emote(VAEL, 7, None, 'Hand me a Pristine or Ascendant item and I will break it down into Sunforged Filings. '
+                     'to smelt, or a commission to redeem. A Lugian Aetheria Hammer breaks rares down too.')])
+    emote(VAEL, 7, None, 'Hand me a Pristine or Ascendant item and I will break it down into Sunforged Filings, '
+                         'or smash it yourself with a Lugian Aetheria Hammer. '
                          'Hand me Filings and I will smelt them into Ingots. Hand me a commission and I will make it, '
                          'at your own tier, every line at its best. The Steward beside me sells commissions for Ingots.')
     w('')
@@ -215,6 +216,11 @@ def main():
     w('-- placement: prestige hub, beside Thalion the Lightkeeper')
     place(VAEL_GUID, VAEL, VAEL_POS)
     place(STEWARD_GUID, STEWARD, STEWARD_POS)
+    w('')
+    w('-- Lugian Aetheria Hammer (stock 310148): the use text now names rares. The code hook (ZoneRareExchange.HammerWcid) does')
+    w('-- the work. Hammers already in packs keep their old text.')
+    w("UPDATE weenie_properties_string SET value = 'This large hammer is used to smash various colored aetheria, corrupted weapons, "
+      "and Pristine or Ascendant items into chunks.' WHERE object_Id = 310148 AND type = 14;")
     w('')
     w('COMMIT;')
 

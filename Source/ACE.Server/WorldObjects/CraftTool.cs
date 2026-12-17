@@ -3,6 +3,7 @@ using System;
 using ACE.Entity;
 using ACE.Entity.Models;
 using ACE.Server.Entity;
+using ACE.Server.Managers.ZoneControl;
 
 namespace ACE.Server.WorldObjects
 {
@@ -72,6 +73,12 @@ namespace ACE.Server.WorldObjects
             if (Aetheria.IsAetheriaManaStone(this) && Aetheria.IsAetheria(target.WeenieClassId))
             {
                 Aetheria.UseObjectOnTarget(player, this, target);
+                return;
+            }
+
+            if (ZoneRareExchange.IsHammerOnRare(this, target))
+            {
+                ZoneRareExchange.HandleHammer(player, this, target);
                 return;
             }
 

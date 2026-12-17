@@ -1269,8 +1269,8 @@ namespace ACE.Server.Managers
         public static ConfigProperty<long> rare_filings_per_pristine { get; private set; } = new(1, "T11+ RARES exchange: Sunforged Filings a Pristine item breaks down into.");
         public static ConfigProperty<long> rare_filings_per_ascendant { get; private set; } = new(3, "T11+ RARES exchange: Sunforged Filings an Ascendant item breaks down into.");
         public static ConfigProperty<long> rare_filings_per_ingot { get; private set; } = new(3, "T11+ RARES exchange: Sunforged Filings smelted into one Sunforged Ingot. A Pristine commission costs 1 Ingot and an Ascendant commission 3 (the commissions' Value in the world DB).");
-        public static ConfigProperty<long> rare_breakdown_fee_pristine { get; private set; } = new(50_000_000L, "T11+ RARES exchange: pyreals to break down a Pristine item at the Sunforger. 0 = free.");
-        public static ConfigProperty<long> rare_breakdown_fee_ascendant { get; private set; } = new(150_000_000L, "T11+ RARES exchange: pyreals to break down an Ascendant item at the Sunforger. 0 = free.");
+        public static ConfigProperty<long> rare_breakdown_fee_pristine { get; private set; } = new(0L, "T11+ RARES exchange: pyreals to break down a Pristine item (Sunforger or Lugian Aetheria Hammer). 0 = free.");
+        public static ConfigProperty<long> rare_breakdown_fee_ascendant { get; private set; } = new(0L, "T11+ RARES exchange: pyreals to break down an Ascendant item (Sunforger or Lugian Aetheria Hammer). 0 = free.");
         public static ConfigProperty<long> rare_smelt_fee { get; private set; } = new(100_000_000L, "T11+ RARES exchange: pyreals per Sunforged Ingot smelted from Filings. 0 = free.");
         public static ConfigProperty<long> rare_commission_fee_pristine { get; private set; } = new(500_000_000L, "T11+ RARES exchange: pyreals to redeem a Pristine commission at the Sunforger. 0 = free.");
         public static ConfigProperty<long> rare_commission_fee_ascendant { get; private set; } = new(2_000_000_000L, "T11+ RARES exchange: pyreals to redeem an Ascendant commission at the Sunforger. 0 = free.");

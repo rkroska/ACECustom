@@ -70,6 +70,13 @@ namespace ACE.Server.Tests
         // -- amounts -------------------------------------------------------------------------------------
 
         [TestMethod]
+        public void OnlyTheLugianAetheriaHammer_OnARare_IsTheHammerPath()
+        {
+            Assert.AreEqual(310148u, ZoneRareExchange.HammerWcid);
+            Assert.IsFalse(ZoneRareExchange.IsHammerOnRare(null, null));
+        }
+
+        [TestMethod]
         public void FilingsFor_PristineOne_AscendantThree()
         {
             Assert.AreEqual(1, ZoneRareExchange.FilingsFor(ZoneRareTier.Pristine, 1, 3));

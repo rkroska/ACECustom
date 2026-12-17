@@ -65,7 +65,7 @@ DELETE FROM weenie WHERE class_Id = 78782064 AND class_Name = 'ascendantcommissi
 -- Sunforged Filings: what a rare breaks down into. Tradeable, stacks to 1000, worth nothing to a merchant.
 INSERT INTO weenie (class_Id, class_Name, type, last_Modified) VALUES (78782000, 'sunforgedfilings', 51, NOW());
 INSERT INTO weenie_properties_int (object_Id, type, value) VALUES (78782000, 1, 128), (78782000, 5, 0), (78782000, 11, 1000), (78782000, 12, 1), (78782000, 13, 0), (78782000, 15, 0), (78782000, 16, 1), (78782000, 19, 0), (78782000, 93, 1044);
-INSERT INTO weenie_properties_string (object_Id, type, value) VALUES (78782000, 1, 'Sunforged Filings'), (78782000, 20, 'Sunforged Filings'), (78782000, 14, 'Hand these to Sunforger Vael in the prestige hub to smelt them into Sunforged Ingots.'), (78782000, 16, 'Bright shavings of a Pristine or Ascendant item, broken down at the Sunforger\'s anvil. Three of them smelt into one Sunforged Ingot.');
+INSERT INTO weenie_properties_string (object_Id, type, value) VALUES (78782000, 1, 'Sunforged Filings'), (78782000, 20, 'Sunforged Filings'), (78782000, 14, 'Hand these to Sunforger Vael in the prestige hub to smelt them into Sunforged Ingots.'), (78782000, 16, 'Bright shavings of a Pristine or Ascendant item, broken down at the Sunforger\'s anvil or smashed with a Lugian Aetheria Hammer. Three of them smelt into one Sunforged Ingot.');
 INSERT INTO weenie_properties_d_i_d (object_Id, `type`, `value`) SELECT 78782000, `type`, `value` FROM weenie_properties_d_i_d WHERE object_Id = 20984 AND type IN (1, 3, 6, 7, 8, 22);
 INSERT INTO weenie_properties_d_i_d (object_Id, type, value) VALUES (78782000, 52, 100691610);
 
@@ -347,9 +347,9 @@ INSERT INTO weenie_properties_spell_book (object_Id, `spell`, `probability`) SEL
 INSERT INTO weenie_properties_d_i_d (object_Id, `type`, `value`) SELECT 78782002, `type`, `value` FROM weenie_properties_d_i_d WHERE object_Id = 19860004 AND type <> 57;
 INSERT INTO weenie_properties_bool (object_Id, `type`, `value`) SELECT 78782002, `type`, `value` FROM weenie_properties_bool WHERE object_Id = 19860004;
 INSERT INTO weenie_properties_bool (object_Id, type, value) VALUES (78782002, 51102, 1);
-INSERT INTO weenie_properties_string (object_Id, type, value) VALUES (78782002, 1, 'Sunforger Vael'), (78782002, 5, 'Sunforger'), (78782002, 16, 'A smith of perfect things. Hand her a Pristine or Ascendant item to break it down, Sunforged Filings to smelt, or a commission to redeem.');
+INSERT INTO weenie_properties_string (object_Id, type, value) VALUES (78782002, 1, 'Sunforger Vael'), (78782002, 5, 'Sunforger'), (78782002, 16, 'A smith of perfect things. Hand her a Pristine or Ascendant item to break it down, Sunforged Filings to smelt, or a commission to redeem. A Lugian Aetheria Hammer breaks rares down too.');
 INSERT INTO weenie_properties_emote (object_Id, category, probability, vendor_Type) VALUES (78782002, 7, 1, NULL);
-INSERT INTO weenie_properties_emote_action (emote_Id, `order`, type, delay, extent, message) VALUES (LAST_INSERT_ID(), 0, 10, 0, 1, 'Hand me a Pristine or Ascendant item and I will break it down into Sunforged Filings. Hand me Filings and I will smelt them into Ingots. Hand me a commission and I will make it, at your own tier, every line at its best. The Steward beside me sells commissions for Ingots.');
+INSERT INTO weenie_properties_emote_action (emote_Id, `order`, type, delay, extent, message) VALUES (LAST_INSERT_ID(), 0, 10, 0, 1, 'Hand me a Pristine or Ascendant item and I will break it down into Sunforged Filings, or smash it yourself with a Lugian Aetheria Hammer. Hand me Filings and I will smelt them into Ingots. Hand me a commission and I will make it, at your own tier, every line at its best. The Steward beside me sells commissions for Ingots.');
 
 -- Sunforge Steward: the vendor beside Vael. Sells commissions for Sunforged Ingots, buys nothing (merchandise 0).
 INSERT INTO weenie (class_Id, class_Name, type, last_Modified) VALUES (78782003, 'sunforgesteward', 12, NOW());
@@ -377,5 +377,9 @@ INSERT INTO weenie_properties_emote_action (emote_Id, `order`, type, delay, exte
 -- placement: prestige hub, beside Thalion the Lightkeeper
 INSERT INTO landblock_instance (guid, weenie_Class_Id, obj_Cell_Id, origin_X, origin_Y, origin_Z, angles_W, angles_X, angles_Y, angles_Z, is_Link_Child, last_Modified, variation_Id) VALUES (1970630480, 78782002, 1465254247, 112.0, -56.0, 0.01, -0.695, 0.0, 0.0, -0.719, 0, NOW(), 2);
 INSERT INTO landblock_instance (guid, weenie_Class_Id, obj_Cell_Id, origin_X, origin_Y, origin_Z, angles_W, angles_X, angles_Y, angles_Z, is_Link_Child, last_Modified, variation_Id) VALUES (1970630481, 78782003, 1465254247, 109.5, -56.0, 0.01, -0.695, 0.0, 0.0, -0.719, 0, NOW(), 2);
+
+-- Lugian Aetheria Hammer (stock 310148): the use text now names rares. The code hook (ZoneRareExchange.HammerWcid) does
+-- the work. Hammers already in packs keep their old text.
+UPDATE weenie_properties_string SET value = 'This large hammer is used to smash various colored aetheria, corrupted weapons, and Pristine or Ascendant items into chunks.' WHERE object_Id = 310148 AND type = 14;
 
 COMMIT;
