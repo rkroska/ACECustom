@@ -720,6 +720,14 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
+            // T11+ rare commissions (2026-12-17): a double-click in the pack offers the redeem in a popup. The pack check is there.
+            if (ACE.Server.Managers.ZoneControl.ZoneRareExchange.IsCommission(item))
+            {
+                ACE.Server.Managers.ZoneControl.ZoneRareExchange.HandleUseCommission(this, item);
+                SendUseDoneEvent();
+                return;
+            }
+
             if (item.CurrentLandblock != null && !item.Visibility && item.Guid != LastOpenedContainerId)
             {
                 if (IsBusy)

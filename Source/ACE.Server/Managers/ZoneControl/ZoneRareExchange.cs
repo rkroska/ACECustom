@@ -16,15 +16,14 @@ using ACE.Server.WorldObjects;
 namespace ACE.Server.Managers.ZoneControl
 {
     /// <summary>
-    /// T11+ RARES: the exchange and bags on rares (owner 2026-12-11, docs/RARE_EXCHANGE_PLAN.md).
-    ///
-    /// The Sunforger (an NPC with PropertyBool.RareSunforger) never takes an item by hand: like a forge smith, it reads what
-    /// was handed over and offers the work in a Yes / No popup with the fee, and does it on Yes.
-    ///   - a rare is broken down into Sunforged Filings (1 for a Pristine, 3 for an Ascendant - live settings);
-    ///   - Filings are smelted into Sunforged Ingots (3 to 1);
-    ///   - a commission (bought with Ingots from the Sunforge Steward, the vendor beside her) is redeemed for a new rare of the commission's
-    ///     slot at the redeemer's own tier, every roll at its maximum, the properties chosen at random as on a drop.
-    /// Every step takes a pyreal fee (bank first, then pack coins), tagged in the pyreal ledger.
+    /// T11+ RARES: the exchange and bags on rares (owner 2026-12-11, docs/RARE_EXCHANGE_PLAN.md). No NPC does the work
+    /// (owner 2026-12-17: the Sunforger was dropped before it reached production); every step asks in a Yes / No popup first.
+    ///   - the Lugian Aetheria Hammer used on a rare breaks it down into Sunforged Filings (1 for a Pristine, 3 for an
+    ///     Ascendant - live settings);
+    ///   - the Sunforge Steward (a vendor) sells commissions for Filings;
+    ///   - a commission double-clicked in the pack is redeemed for a new rare of the commission's slot at the redeemer's own
+    ///     tier, every roll at its maximum, the properties chosen at random as on a drop.
+    /// A step with a fee takes it in pyreals (bank first, then pack coins), tagged in the pyreal ledger.
     ///
     /// Bags on rares: up to rare_bag_max_uses bags (default 2) and only the ones that swap properties (Bag of Exchange,
     /// Alteration, Reforging); every property they add lands at its maximum (GearEssences.BuildPlan).
@@ -34,14 +33,16 @@ namespace ACE.Server.Managers.ZoneControl
         private static readonly ILog log = LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
 
         public const uint FilingsWcid = 78782000;
-        public const uint IngotWcid = 78782001;
 
         /// <summary>The stock Lugian Aetheria Hammer. It already smashes Aetheria and Corrupted weapons by recipe; used on a rare it
-        /// breaks the rare down into Filings, the same as handing it to the Sunforger. A recipe can't do this: rares are made from
+        /// breaks the rare down into Filings. A recipe can't do this: rares are made from
         /// ordinary loot weenies, and a recipe neither tells Pristine from Ascendant nor asks before destroying.</summary>
         public const uint HammerWcid = 310148;
 
         public static bool IsHammerOnRare(WorldObject tool, WorldObject target) => tool?.WeenieClassId == HammerWcid && ZoneRare.IsRare(target);
+
+        /// <summary>A commission: an item whose weenie carries PropertyInt.ZcRareCommissionSlot (the world SQL).</summary>
+        public static bool IsCommission(WorldObject wo) => (wo?.GetProperty(PropertyInt.ZcRareCommissionSlot) ?? 0) > 0;
 
         /// <summary>What a commission makes. The numbers are stored on the commission weenies (PropertyInt.ZcRareCommissionSlot)
         /// by the world SQL - never renumber one.</summary>
@@ -54,11 +55,8 @@ namespace ACE.Server.Managers.ZoneControl
             Shield = 19, Necklace = 20, Ring = 21, Bracelet = 22, Cloak = 23, Clothing = 24, Trinket = 25,
         }
 
-        /// <summary>How long a Sunforger popup stays open.</summary>
+        /// <summary>How long a breakdown or redeem popup stays open.</summary>
         private const double PopupSeconds = 30;
-
-        /// <summary>The most Ingots smelted in one go: keeps the result one stack.</summary>
-        internal const int MaxIngotsPerSmelt = 100;
 
         // ================================================================ bags on rares
 
@@ -134,18 +132,6 @@ namespace ACE.Server.Managers.ZoneControl
 
         internal static long FilingsFor(ZoneRareTier tier, long perPristine, long perAscendant)
             => Math.Max(0, tier == ZoneRareTier.Ascendant ? perAscendant : tier == ZoneRareTier.Pristine ? perPristine : 0);
-
-        /// <summary>How many Ingots <paramref name="filings"/> make, at most <see cref="MaxIngotsPerSmelt"/>.</summary>
-        internal static int IngotsFrom(long filings, long perIngot)
-            => perIngot <= 0 || filings <= 0 ? 0 : (int)Math.Min(MaxIngotsPerSmelt, filings / perIngot);
-
-        /// <summary>A per-unit fee times a count, never overflowing (capped at long.MaxValue).</summary>
-        internal static long TotalFee(long perUnit, long count)
-        {
-            if (perUnit <= 0 || count <= 0)
-                return 0;
-            return perUnit > long.MaxValue / count ? long.MaxValue : perUnit * count;
-        }
 
         public static string SlotName(CommissionSlot slot) => slot switch
         {
@@ -245,7 +231,7 @@ namespace ACE.Server.Managers.ZoneControl
         /// Makes one rare of the slot <paramref name="one"/> names, as found at <paramref name="dropTier"/>: a Pristine at that
         /// tier, an Ascendant at that tier plus zc_rare_ascendant_tier_bonus with that tier's wield requirements - exactly as
         /// a drop sets one up (ZoneRare.TryRollDrop). The item is NOT placed: the caller puts it in a pack or destroys it.
-        /// Shared by the Sunforger and `/zcrare`. <paramref name="player"/> picks the zone profile when they stand in a zone
+        /// Shared by commissions and `/zcrare`. <paramref name="player"/> picks the zone profile when they stand in a zone
         /// of the item's tier (Pristine only), and is named in the provenance line.
         /// </summary>
         internal static Minted Mint(Player player, ZoneRareTier rareTier, LootGenerationFactory.ZoneLootSetCounts one, int dropTier,
@@ -301,31 +287,9 @@ namespace ACE.Server.Managers.ZoneControl
             return result;
         }
 
-        // ================================================================ the Sunforger
-
-        /// <summary>Something was handed to the Sunforger. The item never leaves the player here; a popup offers the work.</summary>
-        public static void HandleGive(Player player, WorldObject npc, WorldObject item)
-        {
-            if (!ServerConfig.rare_exchange_enabled.Value)
-            {
-                Say(player, npc, "My forge is banked for now. Come back another time.");
-                return;
-            }
-
-            if (ZoneRare.IsRare(item))
-                OfferBreakdown(player, npc, item);
-            else if (item.WeenieClassId == FilingsWcid)
-                OfferSmelt(player, npc);
-            else if ((item.GetProperty(PropertyInt.ZcRareCommissionSlot) ?? 0) > 0)
-                OfferRedeem(player, npc, item);
-            else
-                Say(player, npc, "I work only perfect things. Hand me a Pristine or Ascendant item to break it down into Sunforged Filings, "
-                    + "hand me Filings to smelt them into Ingots, or hand me a commission bought with Ingots and I will make it for you.");
-        }
-
         // ---------------------------------------------------------------- break down
 
-        /// <summary>The Lugian Aetheria Hammer used on a rare: the same breakdown as at the Sunforger, with the hammer's own words.</summary>
+        /// <summary>The Lugian Aetheria Hammer used on a rare (CraftTool.HandleActionUseOnTarget).</summary>
         public static void HandleHammer(Player player, WorldObject hammer, WorldObject item)
         {
             if (player.IsBusy)
@@ -337,14 +301,16 @@ namespace ACE.Server.Managers.ZoneControl
             try
             {
                 if (!ServerConfig.rare_exchange_enabled.Value)
-                    Say(player, null, "The Sunforge is closed for now. Your hammer can't break down perfect things today.");
+                    Say(player, "The Sunforge is closed for now. Your hammer can't break down perfect things today.");
+                else if (player.FindObject(hammer.Guid.Full, Player.SearchLocations.MyInventory) == null)
+                    Say(player, "Your hammer must be in your pack.");
                 else
-                    OfferBreakdown(player, null, item, hammer.Guid.Full);
+                    OfferBreakdown(player, item, hammer.Guid.Full);
             }
             catch (Exception ex)
             {
                 log.Error($"[RareExchange] {player.Name}: hammer on 0x{item.Guid.Full:X8} failed: {ex}");
-                Say(player, null, "Something went wrong. Please tell an admin.");
+                Say(player, "Something went wrong. Please tell an admin.");
             }
             finally
             {
@@ -376,8 +342,8 @@ namespace ACE.Server.Managers.ZoneControl
 
         private const string NoRoom = "Make room in your pack first: one free slot is needed.";
 
-        /// <param name="hammerGuid">The hammer used, or 0 at the Sunforger. The hammer must still be in the pack on Yes.</param>
-        private static void OfferBreakdown(Player player, WorldObject npc, WorldObject item, uint hammerGuid = 0)
+        /// <param name="hammerGuid">The hammer used. It must still be in the pack on Yes.</param>
+        private static void OfferBreakdown(Player player, WorldObject item, uint hammerGuid)
         {
             var tier = ZoneRare.TierOfRare(item);
             var fee = BreakdownFee(tier);
@@ -387,37 +353,36 @@ namespace ACE.Server.Managers.ZoneControl
                 ?? (filings < 1 || filings > 1000 ? "That can't be broken down today." : null);
             if (refusal != null)
             {
-                Say(player, npc, refusal);
+                Say(player, refusal);
                 return;
             }
 
             var itemGuid = item.Guid.Full;
             var itemName = item.NameWithMaterial;
             var price = fee > 0 ? $" for {fee:N0} pyreals" : "";
-            var verb = hammerGuid != 0 ? "Smash" : "Break down";
-            var question = $"{verb} your {itemName}{price}?\n\nYou get {filings} Sunforged Filings. The {itemName} is destroyed.\n\nThis cannot be undone.";
+            var question = $"Smash your {itemName}{price}?\n\nYou get {filings} Sunforged Filings. The {itemName} is destroyed.\n\nThis cannot be undone.";
 
-            Ask(player, npc, question, "break-down", () =>
+            Ask(player, question, "break-down", () =>
             {
                 var again = player.FindObject(itemGuid, Player.SearchLocations.MyInventory | Player.SearchLocations.MyEquippedItems);
                 var why = again == null ? "the item is gone."
                     : !ZoneRare.IsRare(again) ? "that is no longer a rare."
-                    : hammerGuid != 0 && player.FindObject(hammerGuid, Player.SearchLocations.MyInventory) == null ? "your hammer is no longer in your pack."
+                    : player.FindObject(hammerGuid, Player.SearchLocations.MyInventory) == null ? "your hammer is no longer in your pack."
                     : CheckInPack(player, again) ?? CheckFee(player, fee) ?? (player.GetFreeInventorySlots() < 1 ? NoRoom : null);
                 if (why != null)
                 {
-                    Say(player, npc, $"Nothing was done: {why}");
+                    Say(player, $"Nothing was done: {why}");
                     return;
                 }
-                ExecuteBreakdown(player, npc, again, tier, (int)filings, fee);
+                ExecuteBreakdown(player, again, tier, (int)filings, fee);
             });
         }
 
-        private static void ExecuteBreakdown(Player player, WorldObject npc, WorldObject item, ZoneRareTier tier, int filings, long fee)
+        private static void ExecuteBreakdown(Player player, WorldObject item, ZoneRareTier tier, int filings, long fee)
         {
             if (!ForgeService.ChargeFee(player, fee, "RareBreakdown"))
             {
-                Say(player, npc, "Nothing was done: you could not pay the fee.");
+                Say(player, "Nothing was done: you could not pay the fee.");
                 return;
             }
 
@@ -427,7 +392,7 @@ namespace ACE.Server.Managers.ZoneControl
             {
                 filingsItem?.Destroy();
                 RefundFee(player, fee, "RareBreakdown");
-                Say(player, npc, "Nothing was done: you cannot carry the Filings. Make room first.");
+                Say(player, "Nothing was done: you cannot carry the Filings. Make room first.");
                 return;
             }
 
@@ -439,7 +404,7 @@ namespace ACE.Server.Managers.ZoneControl
             {
                 RefundFee(player, fee, "RareBreakdown");
                 log.Error($"[RareExchange] {player.Name}: could not destroy {name} (0x{guid:X8}); fee returned, nothing given");
-                Say(player, npc, "Something went wrong. Please tell an admin.");
+                Say(player, "Something went wrong. Please tell an admin.");
                 return;
             }
 
@@ -447,105 +412,34 @@ namespace ACE.Server.Managers.ZoneControl
             {
                 filingsItem.Destroy();
                 log.Error($"[RareExchange] {player.Name} (0x{player.Guid.Full:X8}): destroyed {name} (0x{guid:X8}) but could not give {filings} Filings - OWED BY HAND. Record was: {record}");
-                Say(player, npc, "Something went wrong. Please tell an admin.");
+                Say(player, "Something went wrong. Please tell an admin.");
                 return;
             }
 
             player.SavePlayerToDatabase();
             log.Info($"[RareExchange] BREAKDOWN {player.Name} (0x{player.Guid.Full:X8}, account {player.Account?.AccountName ?? "?"}): {ZoneRare.TierName(tier)} {name} (0x{guid:X8}) -> {filings} Filings, fee {fee}. Record was: {record}");
             Audit(player, $"[RARE] {player.Name} broke down the {name} ({ZoneRare.TierName(tier)}, 0x{guid:X8}) into {filings} Sunforged Filings.");
-            Say(player, npc, npc != null
-                ? $"It is done. Your {name} is now {filings} Sunforged Filings."
-                : $"You smash the {name} into {filings} Sunforged Filings.");
-        }
-
-        // ---------------------------------------------------------------- smelt
-
-        private static void OfferSmelt(Player player, WorldObject npc)
-        {
-            var perIngot = ServerConfig.rare_filings_per_ingot.Value;
-            var have = player.GetNumInventoryItemsOfWCID(FilingsWcid);
-            var ingots = IngotsFrom(have, perIngot);
-            if (perIngot > 0)
-                ingots = (int)Math.Min(ingots, 1000 / perIngot);   // the Filings used stay within one stack, so they can always be given back
-            if (ingots < 1)
-            {
-                Say(player, npc, perIngot > 0 ? $"An Ingot takes {perIngot} Sunforged Filings. You have {have}." : "I can't smelt today.");
-                return;
-            }
-            if (player.IsTrading)
-            {
-                Say(player, npc, "Finish your trade first.");
-                return;
-            }
-            var perFee = Math.Max(0, ServerConfig.rare_smelt_fee.Value);
-            if (perFee > 0)
-                ingots = (int)Math.Min(ingots, Math.Max(0, ForgeService.Funds(player) / perFee));   // smelt what the player can pay for
-            if (ingots < 1)
-            {
-                Say(player, npc, CheckFee(player, perFee));
-                return;
-            }
-            if (player.GetFreeInventorySlots() < 1)
-            {
-                Say(player, npc, NoRoom);
-                return;
-            }
-            var fee = TotalFee(perFee, ingots);
-            var feeRefusal = CheckFee(player, fee);
-            if (feeRefusal != null)
-            {
-                Say(player, npc, feeRefusal);
-                return;
-            }
-
-            var use = (int)(ingots * perIngot);
-            var price = fee > 0 ? $" for {fee:N0} pyreals" : "";
-            var question = $"Smelt {use} Sunforged Filings into {ingots} Sunforged Ingot{(ingots == 1 ? "" : "s")}{price}?";
-
-            Ask(player, npc, question, "smelt", () =>
-            {
-                if (player.GetNumInventoryItemsOfWCID(FilingsWcid) < use || player.IsTrading || CheckFee(player, fee) != null || player.GetFreeInventorySlots() < 1)
-                {
-                    Say(player, npc, "Nothing was done: your Filings, your trade or your pyreals changed. Hand me the Filings again.");
-                    return;
-                }
-                // an overburdened player cannot take the Ingot or the Filings back: check both fit before anything is consumed
-                var probe = MakeStack(IngotWcid, ingots);
-                var fits = probe != null && player.CanAddToInventory(probe);
-                probe?.Destroy();
-                if (!fits)
-                {
-                    Say(player, npc, "Nothing was done: you cannot carry the Ingots. Lighten your pack first.");
-                    return;
-                }
-                if (!ForgeService.ChargeFee(player, fee, "RareSmelt"))
-                {
-                    Say(player, npc, "Nothing was done: you could not pay the fee.");
-                    return;
-                }
-                if (!player.TryConsumeFromInventoryWithNetworking(FilingsWcid, use))
-                {
-                    RefundFee(player, fee, "RareSmelt");
-                    Say(player, npc, "Nothing was done: I could not take the Filings.");
-                    return;
-                }
-                if (!GiveStack(player, IngotWcid, ingots))
-                {
-                    // give the Filings back: a full pack must cost nothing
-                    var back = GiveStack(player, FilingsWcid, use);
-                    RefundFee(player, fee, "RareSmelt");
-                    log.Warn($"[RareExchange] {player.Name}: no room for {ingots} Ingots; {use} Filings {(back ? "returned" : "NOT returned - check by hand")}, fee returned");
-                    Say(player, npc, back ? "Nothing was done: make room in your pack first." : "Something went wrong. Please tell an admin.");
-                    return;
-                }
-                player.SavePlayerToDatabase();   // the reduced Filings stack and the fee persist with the Ingot
-                log.Info($"[RareExchange] SMELT {player.Name} (0x{player.Guid.Full:X8}): {use} Filings -> {ingots} Ingots, fee {fee}");
-                Say(player, npc, $"It is done: {ingots} Sunforged Ingot{(ingots == 1 ? "" : "s")}.");
-            });
+            Say(player, $"You smash the {name} into {filings} Sunforged Filings.");
         }
 
         // ---------------------------------------------------------------- redeem
+
+        /// <summary>A commission double-clicked (Player.HandleActionUseItem). The caller ends the client's use.</summary>
+        public static void HandleUseCommission(Player player, WorldObject commission)
+        {
+            try
+            {
+                if (!ServerConfig.rare_exchange_enabled.Value)
+                    Say(player, "The Sunforge is closed for now. Keep your commission and try again later.");
+                else
+                    OfferRedeem(player, commission);
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[RareExchange] {player.Name}: using 0x{commission.Guid.Full:X8} failed: {ex}");
+                Say(player, "Something went wrong. Please tell an admin.");
+            }
+        }
 
         private static long CommissionFee(ZoneRareTier tier) => Math.Max(0, tier == ZoneRareTier.Ascendant
             ? ServerConfig.rare_commission_fee_ascendant.Value : ServerConfig.rare_commission_fee_pristine.Value);
@@ -554,22 +448,22 @@ namespace ACE.Server.Managers.ZoneControl
         /// the same tier their rare drops count from. 0 = none (below tier 11 or no enabled zone).</summary>
         private static int RedeemTier(Player player) => ZoneRare.OwnTier(TierHitGate.PlayerTier(player), ZoneControlManager.EnabledZoneTiers);
 
-        private static void OfferRedeem(Player player, WorldObject npc, WorldObject commission)
+        private static void OfferRedeem(Player player, WorldObject commission)
         {
             var slot = (CommissionSlot)(commission.GetProperty(PropertyInt.ZcRareCommissionSlot) ?? 0);
             var rareTier = (ZoneRareTier)(commission.GetProperty(PropertyInt.ZcRareCommissionTier) ?? 0);
             var slotName = SlotName(slot);
             if (slotName == null || (rareTier != ZoneRareTier.Pristine && rareTier != ZoneRareTier.Ascendant))
             {
-                log.Warn($"[RareExchange] {player.Name} handed {commission.Name} (wcid {commission.WeenieClassId}) with slot {(int)slot} / tier {(int)rareTier}: not a valid commission");
-                Say(player, npc, "I can't read this commission. Please tell an admin.");
+                log.Warn($"[RareExchange] {player.Name} used {commission.Name} (wcid {commission.WeenieClassId}) with slot {(int)slot} / tier {(int)rareTier}: not a valid commission");
+                Say(player, "This commission can't be read. Please tell an admin.");
                 return;
             }
 
             var tier = RedeemTier(player);
             if (tier < ZoneRare.MinTier)
             {
-                Say(player, npc, $"I make these only for those who hunt tier {ZoneRare.MinTier} or higher. Give the commission to someone who does, or come back when you can.");
+                Say(player, $"Commissions are made only for those who hunt tier {ZoneRare.MinTier} or higher. Give it to someone who does, or come back when you can.");
                 return;
             }
 
@@ -577,7 +471,7 @@ namespace ACE.Server.Managers.ZoneControl
             var refusal = CheckInPack(player, commission) ?? CheckFee(player, fee) ?? (player.GetFreeInventorySlots() < 1 ? NoRoom : null);
             if (refusal != null)
             {
-                Say(player, npc, refusal);
+                Say(player, refusal);
                 return;
             }
 
@@ -590,25 +484,25 @@ namespace ACE.Server.Managers.ZoneControl
             var commissionGuid = commission.Guid.Full;
             var quotedItemTier = rareTier == ZoneRareTier.Ascendant ? ZoneRare.AscendantTier(tier, ServerConfig.zc_rare_ascendant_tier_bonus.Value) : tier;
 
-            Ask(player, npc, question, "commission", () =>
+            Ask(player, question, "commission", () =>
             {
                 var c = player.FindObject(commissionGuid, Player.SearchLocations.MyInventory | Player.SearchLocations.MyEquippedItems);
                 var why = c == null ? "the commission is gone." : RedeemTier(player) != tier ? "your tier changed." : (rareTier == ZoneRareTier.Ascendant ? ZoneRare.AscendantTier(tier, ServerConfig.zc_rare_ascendant_tier_bonus.Value) : tier) != quotedItemTier ? "the tier of the item changed." : CheckInPack(player, c) ?? CheckFee(player, fee) ?? (player.GetFreeInventorySlots() < 1 ? NoRoom : null);
                 if (why != null)
                 {
-                    Say(player, npc, $"Nothing was done: {why}");
+                    Say(player, $"Nothing was done: {why}");
                     return;
                 }
-                ExecuteRedeem(player, npc, c, slot, rareTier, tier, fee);
+                ExecuteRedeem(player, c, slot, rareTier, tier, fee);
             });
         }
 
-        private static void ExecuteRedeem(Player player, WorldObject npc, WorldObject commission, CommissionSlot slot, ZoneRareTier rareTier, int tier, long fee)
+        private static void ExecuteRedeem(Player player, WorldObject commission, CommissionSlot slot, ZoneRareTier rareTier, int tier, long fee)
         {
             var one = CountsFor(slot);
             if (one == null)
             {
-                Say(player, npc, "I can't read this commission. Please tell an admin.");
+                Say(player, "This commission can't be read. Please tell an admin.");
                 return;
             }
 
@@ -628,7 +522,7 @@ namespace ACE.Server.Managers.ZoneControl
             if (minted.Item == null)
             {
                 log.Error($"[RareExchange] {player.Name}: could not make a {rareTier} {slot} at tier {tier}: {minted.Error}; nothing charged, commission kept");
-                Say(player, npc, "The forge failed me. Nothing was used. Please tell an admin.");
+                Say(player, "The Sunforge failed. Nothing was used. Please tell an admin.");
                 return;
             }
 
@@ -639,7 +533,7 @@ namespace ACE.Server.Managers.ZoneControl
             if (!ForgeService.ChargeFee(player, fee, "RareCommission"))
             {
                 wo.Destroy();
-                Say(player, npc, "Nothing was done: you could not pay the fee.");
+                Say(player, "Nothing was done: you could not pay the fee.");
                 return;
             }
 
@@ -647,7 +541,7 @@ namespace ACE.Server.Managers.ZoneControl
             {
                 wo.Destroy();
                 RefundFee(player, fee, "RareCommission");
-                Say(player, npc, "Nothing was done: you cannot carry it. Make room first.");
+                Say(player, "Nothing was done: you cannot carry it. Make room first.");
                 return;
             }
 
@@ -660,7 +554,7 @@ namespace ACE.Server.Managers.ZoneControl
                 wo.Destroy();
                 RefundFee(player, fee, "RareCommission");
                 log.Error($"[RareExchange] {player.Name}: could not use up {commissionName}; fee returned, nothing made");
-                Say(player, npc, "Something went wrong. Please tell an admin.");
+                Say(player, "Something went wrong. Please tell an admin.");
                 return;
             }
 
@@ -674,7 +568,7 @@ namespace ACE.Server.Managers.ZoneControl
                 if (back)
                     RefundFee(player, fee, "RareCommission");
                 log.Error($"[RareExchange] {player.Name}: no room for the new rare; commission {(back ? "given back, fee returned" : "NOT given back - OWED BY HAND with the fee")}");
-                Say(player, npc, back ? "Nothing was done: make room in your pack first." : "Something went wrong. Please tell an admin.");
+                Say(player, back ? "Nothing was done: make room in your pack first." : "Something went wrong. Please tell an admin.");
                 return;
             }
 
@@ -683,17 +577,17 @@ namespace ACE.Server.Managers.ZoneControl
             log.Info($"[RareExchange] COMMISSION {player.Name} (0x{player.Guid.Full:X8}, account {player.Account?.AccountName ?? "?"}): {commissionName} -> {word} {wo.NameWithMaterial} (0x{wo.Guid.Full:X8}, wcid {wo.WeenieClassId}), "
                 + $"item tier {minted.ItemTier}, gate tier {minted.GateTier}, {minted.ProfileNote}, slayer {wo.SlayerCreatureType?.ToString() ?? "none"}, fee {fee}. Record: {wo.GetProperty(PropertyString.ZcModifiers)}");
             Audit(player, $"[RARE] {player.Name} redeemed {commissionName} for the {wo.NameWithMaterial} ({word}, tier {minted.ItemTier}, 0x{wo.Guid.Full:X8}).");
-            Say(player, npc, $"It is done. Wear your {wo.NameWithMaterial} well.");
+            Say(player, $"The Sunforge has made your {wo.NameWithMaterial}.");
         }
 
         // ---------------------------------------------------------------- helpers
 
         /// <summary>Opens a Yes / No popup under the forge's one-popup-per-character lock and runs <paramref name="onYes"/> on Yes.</summary>
-        private static void Ask(Player player, WorldObject npc, string question, string what, Action onYes)
+        private static void Ask(Player player, string question, string what, Action onYes)
         {
             if (!ForgeService.TryLock(player.Guid.Full, PopupSeconds, DateTime.UtcNow))
             {
-                Say(player, npc, "Answer the popup you already have open first.");
+                Say(player, "Answer the popup you already have open first.");
                 return;
             }
 
@@ -703,12 +597,12 @@ namespace ACE.Server.Managers.ZoneControl
                 {
                     if (!yes || timedOut)
                     {
-                        Say(player, npc, npc != null ? "As you wish. Nothing was done." : "Nothing was done.");
+                        Say(player, "Nothing was done.");
                         return;
                     }
                     if (!ServerConfig.rare_exchange_enabled.Value)
                     {
-                        Say(player, npc, npc != null ? "My forge is banked for now. Nothing was done." : "The Sunforge is closed for now. Nothing was done.");
+                        Say(player, "The Sunforge is closed for now. Nothing was done.");
                         return;
                     }
                     onYes();
@@ -716,7 +610,7 @@ namespace ACE.Server.Managers.ZoneControl
                 catch (Exception ex)
                 {
                     log.Error($"[RareExchange] {player.Name}: {what} failed: {ex}");
-                    Say(player, npc, "Something went wrong. Please tell an admin.");
+                    Say(player, "Something went wrong. Please tell an admin.");
                 }
                 finally
                 {
@@ -727,7 +621,7 @@ namespace ACE.Server.Managers.ZoneControl
             if (!sent)
             {
                 ForgeService.Unlock(player.Guid.Full);
-                Say(player, npc, "Answer the popup you already have open first.");
+                Say(player, "Answer the popup you already have open first.");
             }
         }
 
@@ -782,12 +676,7 @@ namespace ACE.Server.Managers.ZoneControl
             catch (Exception ex) { log.Error($"[RareExchange] audit line failed: {ex}"); }
         }
 
-        private static void Say(Player player, WorldObject npc, string text)
-        {
-            if (npc != null)
-                player.Session.Network.EnqueueSend(new GameEventTell(npc, text, player, ChatMessageType.Tell));
-            else
-                player.Session.Network.EnqueueSend(new GameMessageSystemChat(text, ChatMessageType.System));
-        }
+        private static void Say(Player player, string text)
+            => player.Session.Network.EnqueueSend(new GameMessageSystemChat(text, ChatMessageType.System));
     }
 }
