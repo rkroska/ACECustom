@@ -97,6 +97,7 @@ namespace ACE.Server.Managers
             SrcBank,
             PyrealLedger.SrcDeposit, PyrealLedger.SrcWithdraw, PyrealLedger.SrcTransfer, PyrealLedger.SrcTrade, PyrealLedger.SrcGive,
             PyrealLedger.SrcGround, PyrealLedger.SrcChest, PyrealLedger.SrcPlayerCorpse, PyrealLedger.SrcDeath, PyrealLedger.SrcOpening,
+            PyrealLedger.SrcMarket,
         };
 
         public static bool IsInternalSource(string source) => source != null && internalSources.Contains(source);

@@ -392,6 +392,15 @@ namespace ACE.Server.WorldObjects
 
             var wo = FindObject(objectGuid, SearchLocations.Everywhere, out _, out _, out _);
 
+            // Player market: an item shown in the broker's window is a display copy that only appraisal may see (no other
+            // lookup finds it, so it can never be moved, wielded or split). Full detail, no appraisal side effects.
+            if (wo == null && CurrentLandblock?.GetObject(LastOpenedContainerId) is Vendor shopBroker
+                && ACE.Server.Market.MarketService.TryGetShopItem(this, shopBroker, objectGuid, out var shopItem))
+            {
+                Session.Network.EnqueueSend(new GameEventIdentifyObjectResponse(Session, shopItem, true));
+                return;
+            }
+
             if (wo == null)
             {
                 //log.Debug($"{Name}.HandleActionIdentifyObject({objectGuid:X8}): couldn't find object");

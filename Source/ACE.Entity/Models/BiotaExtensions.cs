@@ -376,6 +376,34 @@ namespace ACE.Entity.Models
             }
         }
 
+        /// <summary>
+        /// Sets two int64 properties under one write lock, so a save that copies the biota sees both or neither (player
+        /// market: a bank balance and the op stamp that says it was applied). <paramref name="changed"/> and
+        /// <paramref name="previous"/> describe the first property; <paramref name="anyChanged"/> covers both.
+        /// </summary>
+        public static void SetPropertyPair(this Biota biota, PropertyInt64 property, long value, PropertyInt64 second, long secondValue, ReaderWriterLockSlim rwLock, out bool changed, out long previous, out bool anyChanged)
+        {
+            rwLock.EnterWriteLock();
+            try
+            {
+                biota.PropertiesInt64 ??= new Dictionary<PropertyInt64, long>();
+
+                changed = (!biota.PropertiesInt64.TryGetValue(property, out previous) || value != previous);
+                if (changed)
+                    biota.PropertiesInt64[property] = value;
+
+                var secondChanged = (!biota.PropertiesInt64.TryGetValue(second, out var existing) || secondValue != existing);
+                if (secondChanged)
+                    biota.PropertiesInt64[second] = secondValue;
+
+                anyChanged = changed || secondChanged;
+            }
+            finally
+            {
+                rwLock.ExitWriteLock();
+            }
+        }
+
         public static void SetProperty(this Biota biota, PropertyString property, string value, ReaderWriterLockSlim rwLock, out bool changed)
         {
             rwLock.EnterWriteLock();

@@ -8,7 +8,7 @@ namespace ACE.Server.Network.GameEvent.Events
 {
     public class GameEventApproachVendor : GameEventMessage
     {
-        public GameEventApproachVendor(Session session, Vendor vendor, long justSpentAmount)
+        public GameEventApproachVendor(Session session, Vendor vendor, long justSpentAmount, System.Collections.Generic.IReadOnlyList<WorldObject> items = null)
             : base(GameEventType.ApproachVendor, GameMessageGroup.UIQueue, session)
         {        
             Writer.Write(vendor.Guid.Full);
@@ -71,11 +71,12 @@ namespace ACE.Server.Network.GameEvent.Events
                 Writer.WriteString16L(string.Empty);
             }
 
-            var numItems = vendor.DefaultItemsForSale.Count + vendor.UniqueItemsForSale.Count;
+            // items: a list shown instead of the vendor's stock (the player market broker's per-player window)
+            var numItems = items?.Count ?? vendor.DefaultItemsForSale.Count + vendor.UniqueItemsForSale.Count;
 
             Writer.Write(numItems);
 
-            vendor.forEachItem((obj) =>
+            System.Action<WorldObject> write = (obj) =>
             {
                 int stackSize = obj.VendorShopCreateListStackSize ?? obj.StackSize ?? 1; // -1 = unlimited supply
 
@@ -84,7 +85,9 @@ namespace ACE.Server.Network.GameEvent.Events
                 Writer.Write(stackSize & 0xFFFFFF | -1 << 24);
 
                 obj.SerializeGameDataOnly(Writer);
-            });
+            };
+            if (items != null) { foreach (var obj in items) write(obj); }
+            else vendor.forEachItem(write);
 
             Writer.Align();
         }
