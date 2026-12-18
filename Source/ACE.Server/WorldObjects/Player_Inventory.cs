@@ -2526,11 +2526,13 @@ namespace ACE.Server.WorldObjects
                 return WeenieError.YouDoNotOwnThatItem; // Unsure of the exact message
 
             // A mule (IsTravelLockedMule: the Mule Boost Crystal, one way; not an Olthoi player) has every skill untrained, so it
-            // could never meet a wield requirement. It wears armor, shields, clothing and jewelry for their look: all four wield
-            // requirement slots are skipped there (level, skill, attribute, stat and aug-count gates, society and creature
-            // type). Weapons, casters and ammo keep every requirement; heritage armor and an item bound to another character
-            // (above) still apply. Item magic still needs Arcane Lore (CheckUseRequirements), so cantrips stay off.
-            if (IsTravelLockedMule && (item.ItemType & (ItemType.Armor | ItemType.Clothing | ItemType.Jewelry)) != 0)
+            // could never meet a wield requirement. It wields anything for its look (tailoring included): all four wield
+            // requirement slots are skipped on every item - armor, clothing, jewelry, weapons, casters, ammo (level, skill
+            // including Arcane Lore, attribute, stat and aug-count gates, society and creature type). Heritage armor and an item
+            // bound to another character (above) still apply, and so do the slot rules. A mule stays in the Marketplace, the
+            // apartments and its house (MuleMayBeAt) and earns nothing from kills (XP, luminance, ZC rewards and bounties skip
+            // mules). Item cantrips still need Arcane Lore; a caster's built-in spell works, as it does for anyone.
+            if (IsTravelLockedMule)
                 return WeenieError.None;
 
             var result = CheckWieldRequirement(item.WieldRequirements, item.WieldSkillType, item.WieldDifficulty);
