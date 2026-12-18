@@ -1,3 +1,4 @@
+using ACE.Server.Managers;
 
 namespace ACE.Server.Network.GameAction.Actions
 {
@@ -15,7 +16,8 @@ namespace ACE.Server.Network.GameAction.Actions
             uint stackId    = message.Payload.ReadUInt32();
             int amount      = message.Payload.ReadInt32();
 
-            session.Player.HandleActionStackableSplitTo3D(stackId, amount);
+            if (!VaultManager.OverStorageWindow(session.Player, stackId))
+                session.Player.HandleActionStackableSplitTo3D(stackId, amount);
         }
     }
 }

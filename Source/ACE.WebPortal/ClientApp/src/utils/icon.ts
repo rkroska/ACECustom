@@ -24,3 +24,8 @@ export function getIconBgClass(item: Partial<InventoryItem>): string {
   
   return 'bg-neutral-900/40 border border-neutral-800/40 shadow-inner rounded-sm';
 }
+
+/** The Storage tab's tile: the same plain one for every item, no red (weapons) or blue (armor) (owner 12-14). */
+export function getPlainIconBgClass(item: Partial<InventoryItem>): string {
+  return item.iconUnderlayId ? 'bg-transparent' : 'bg-neutral-900/40 border border-neutral-800/40 shadow-inner rounded-sm'
+}

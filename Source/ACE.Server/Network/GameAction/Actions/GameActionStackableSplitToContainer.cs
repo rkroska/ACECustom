@@ -1,3 +1,4 @@
+using ACE.Server.Managers;
 
 namespace ACE.Server.Network.GameAction.Actions
 {
@@ -18,7 +19,8 @@ namespace ACE.Server.Network.GameAction.Actions
             int place = message.Payload.ReadInt32();
             int amount = message.Payload.ReadInt32();
 
-            session.Player.HandleActionStackableSplitToContainer(stackId, containerId, place, amount);
+            if (!VaultManager.OverStorageWindow(session.Player, stackId))
+                session.Player.HandleActionStackableSplitToContainer(stackId, containerId, place, amount);
         }
     }
 }

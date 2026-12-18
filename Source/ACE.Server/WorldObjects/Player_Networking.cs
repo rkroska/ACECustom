@@ -97,6 +97,9 @@ namespace ACE.Server.WorldObjects
             // and the hunting numbers - before the description goes out, so the hunting numbers it carries match the moved counts
             ACE.Server.Managers.ZoneControl.AugMove.OnLogin(this);
 
+            // Account Vault: one more pack slot in what the client is told (VaultManager.Slot)
+            HasStorageSlot = VaultManager.SlotAvailable(this);
+
             // SendSelf will trigger the entrance into portal space
             SendSelf();
             MarkPortalSpaceEntered();
@@ -388,6 +391,13 @@ namespace ACE.Server.WorldObjects
                     }
                 }
             }
+
+            // Account Vault: the storage slot, after the player's own packs
+            actionChain.AddAction(this, ActionType.Vault_Page, () =>
+            {
+                if (Session?.Network == null) return;
+                VaultManager.SendSlot(this);
+            });
 
             int totalBatches = (itemCount + batchSize - 1) / batchSize;
             log.Debug($"[INVENTORY] {Name} (0x{Guid}) SendInventoryAndWieldedItems queued: " +

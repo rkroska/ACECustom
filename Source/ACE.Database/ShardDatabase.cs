@@ -431,6 +431,10 @@ namespace ACE.Database
             }
         }
 
+        /// <summary>Account Vault: is this row part of a change whose rows are written together (SaveBiotasTogether), and which is still to come? A
+        /// save of it alone leaves it to that one, which writes all of it.</summary>
+        public static Func<uint, bool> WrittenElsewhere;
+
         public virtual bool SaveBiota(ACE.Entity.Models.Biota biota, ReaderWriterLockSlim rwLock)
         {
             using (var context = new ShardDbContext())
@@ -461,6 +465,9 @@ namespace ACE.Database
                     rwLock.ExitReadLock();
                 }
 
+                if (WrittenElsewhere?.Invoke(biota.Id) == true)   // asked once it was read: a change made before that is known by now
+                    return true;
+
                 var saved = DoSaveBiota(context, existingBiota, out var persisted);
 
                 if (persisted && hasBankedPyreals)
@@ -484,6 +491,108 @@ namespace ACE.Database
             }).IsCompleted;
         }
 
+
+        /// <summary>The row as the database has it now - never a cached copy (ShardDatabaseWithCaching).</summary>
+        protected virtual Biota ReadBiotaRow(ShardDbContext context, uint id) => GetBiota(context, id);
+
+        /// <summary>Account Vault: writes every one of these biotas and removes every one of these ids, or does none of it (one
+        /// SaveChanges = one transaction). A stack split or merge is two rows: with a save each, a crash between them made or lost
+        /// part of the stack. False or an exception = nothing was written. <paramref name="what"/> is asked again once the biotas are read: the
+        /// game goes on meanwhile, and a split made in that moment (another version) means one row was read before it and one after.</summary>
+        public virtual bool SaveBiotasTogether(Func<(IReadOnlyList<(ACE.Entity.Models.Biota biota, ReaderWriterLockSlim rwLock)> biotas, IReadOnlyList<uint> removed, long version)> what)
+        {
+            for (var tries = 0; ; tries++)
+            {
+                var (biotas, removed, version) = what();
+
+                using (var context = new ShardDbContext())
+                {
+                    foreach (var (biota, rwLock) in biotas)
+                    {
+                        var row = ReadBiotaRow(context, biota.Id);
+
+                        rwLock.EnterReadLock();
+                        try
+                        {
+                            if (row == null)
+                            {
+                                row = ACE.Database.Adapter.BiotaConverter.ConvertFromEntityBiota(biota);
+
+                                context.Biota.Add(row);
+                            }
+                            else
+                            {
+                                ACE.Database.Adapter.BiotaUpdater.UpdateDatabaseBiota(context, biota, row);
+                            }
+                        }
+                        finally
+                        {
+                            rwLock.ExitReadLock();
+                        }
+
+                        SetBiotaPopulatedCollections(row);
+                    }
+
+                    foreach (var id in removed)
+                    {
+                        var row = context.Biota.AsNoTracking().FirstOrDefault(r => r.Id == id);
+
+                        if (row != null)
+                            context.Biota.Remove(row);
+                    }
+
+                    if (what().version != version)
+                    {
+                        // nothing of this try was written
+                        if (tries < 5)
+                            continue;
+                        return false;   // it goes on changing: the caller asks again later, never one row from before a change and one from after
+                    }
+
+                    context.SaveChanges();
+                    return true;
+                }
+            }
+        }
+
+        /// <summary>Account Vault, /storage sort: gives every item its container and its place there, all of them or none (one
+        /// transaction). Writes only those values, so a whole account (25,000 items) takes a second or two instead of most of a
+        /// minute, and a crash leaves every item where it was. The items must have a row already: one without fails it all.
+        /// Container 0 = only its place, the container stays as it is.</summary>
+        public virtual void MoveItems(IReadOnlyList<(uint item, uint container, int place)> moves)
+        {
+            const int rowsPerStatement = 1000;
+            const uint loadedCollections = (uint)(PopulatedCollectionFlags.BiotaPropertiesIID | PopulatedCollectionFlags.BiotaPropertiesInt);
+
+            using (var strategyContext = new ShardDbContext())
+            {
+                strategyContext.Database.CreateExecutionStrategy().Execute(() =>
+                {
+                    using (var context = new ShardDbContext())
+                    using (var transaction = context.Database.BeginTransaction())
+                    {
+                        foreach (var chunk in moves.Chunk(rowsPerStatement))
+                        {
+                            // numbers only: nothing in these statements comes from a player
+                            var toContainer = chunk.Where(m => m.container != 0).ToList();
+                            if (toContainer.Count > 0)
+                                context.Database.ExecuteSqlRaw("INSERT INTO biota_properties_i_i_d (object_Id, type, value) VALUES "
+                                    + string.Join(",", toContainer.Select(m => $"({m.item},{(ushort)PropertyInstanceId.Owner},{m.container}),({m.item},{(ushort)PropertyInstanceId.Container},{m.container})"))
+                                    + " ON DUPLICATE KEY UPDATE value = VALUES(value)");
+                            context.Database.ExecuteSqlRaw("INSERT INTO biota_properties_int (object_Id, type, value) VALUES "
+                                + string.Join(",", chunk.Select(m => $"({m.item},{(ushort)PropertyInt.PlacementPosition},{m.place})"))
+                                + " ON DUPLICATE KEY UPDATE value = VALUES(value)");
+                            // a collection whose flag is off is not read when the item loads (GetBiota)
+                            context.Database.ExecuteSqlRaw($"UPDATE biota SET populated_Collection_Flags = populated_Collection_Flags | {loadedCollections}"
+                                + $" WHERE (populated_Collection_Flags & {loadedCollections}) <> {loadedCollections} AND id IN ("
+                                + string.Join(",", chunk.Select(m => m.item)) + ")");
+                        }
+
+                        transaction.Commit();
+                    }
+                });
+            }
+        }
 
         public virtual bool RemoveBiota(uint id)
         {

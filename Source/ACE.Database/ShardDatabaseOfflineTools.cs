@@ -73,6 +73,18 @@ namespace ACE.Database
         }
 
 
+        /// <summary>Account Vault: a purged character's Personal Strongboxes keep their items but stop naming it. The id of a purged
+        /// character can be handed out again, and the next character with it must not open them. Staff can still find them (VaultPageNumber).</summary>
+        private static List<uint> ReleasePersonalStrongboxes(ShardDbContext context, uint characterId)
+        {
+            var rows = context.BiotaPropertiesIID.Where(r => r.Type == (ushort)PropertyInstanceId.VaultCharacter && r.Value == characterId).ToList();
+            context.BiotaPropertiesIID.RemoveRange(rows);
+            return rows.Select(r => r.ObjectId).ToList();
+        }
+
+        private static string PersonalStrongboxesNote(List<uint> boxes) =>
+            boxes.Count == 0 ? "" : $" {boxes.Count} Personal Strongbox(es) kept with their items, no longer theirs: {string.Join(", ", boxes.Select(b => $"0x{b:X8}"))}.";
+
         public static void PurgeCharacter(ShardDbContext context, uint characterId, out int charactersPurged, out int playerBiotasPurged, out int possessionsPurged, string reason = null)
         {
             charactersPurged = 0;
@@ -101,6 +113,8 @@ namespace ACE.Database
                 possessionsPurged++;
             }
 
+            var personalBoxes = ReleasePersonalStrongboxes(context, characterId);
+
             // Second to last, the payer biota
             if (context.Biota.Any(r => r.Id == characterId))
             {
@@ -127,6 +141,8 @@ namespace ACE.Database
                message += $":{character.Name}, deleted on {Time.GetDateTimeFromTimestamp(character.DeleteTime).ToLocalTime()}";
 
             message += $", and {possessionsPurged} of their possessions has been purged.";
+
+            message += PersonalStrongboxesNote(personalBoxes);
 
             if (!string.IsNullOrWhiteSpace(reason))
                 message += $" Reason: {reason}.";
@@ -231,6 +247,8 @@ namespace ACE.Database
                 playerBiotasPurged++;
             }
 
+            var personalBoxes = ReleasePersonalStrongboxes(context, playerId);
+
             var message = $"[DATABASE][PURGE] Player 0x{playerId:X8}";
 
             if (player != null)
@@ -242,6 +260,7 @@ namespace ACE.Database
             }
 
             message += $", and {possessionsPurged} of their possessions has been purged.";
+            message += PersonalStrongboxesNote(personalBoxes);
 
             if (!string.IsNullOrWhiteSpace(reason))
                 message += $" Reason: {reason}.";
@@ -508,6 +527,9 @@ namespace ACE.Database
             {
                 var locationPointers = context.BiotaPropertiesPosition.AsNoTracking().Where(i => i.PositionType == (ushort)PositionType.Location).Select(i => i.ObjectId).ToHashSet();
 
+                // Account Vault storage pages rest out of the world (no Container, Wielder or Location) - their items point at them
+                var vaultPages = context.BiotaPropertiesInt.AsNoTracking().Where(i => i.Type == (ushort)PropertyInt.VaultPageNumber).Select(i => i.ObjectId).ToHashSet();
+
                 var results = new List<uint>();
 
                 foreach (var kvp in biotas)
@@ -517,7 +539,7 @@ namespace ACE.Database
                         continue;
 
                     // exclude objects that have either a container, wielder, or location
-                    if (containerPointers.ContainsKey(kvp.Key) || wielderPointers.ContainsKey(kvp.Key) || locationPointers.Contains(kvp.Key))
+                    if (containerPointers.ContainsKey(kvp.Key) || wielderPointers.ContainsKey(kvp.Key) || locationPointers.Contains(kvp.Key) || vaultPages.Contains(kvp.Key))
                         continue;
 
                     results.Add(kvp.Key);

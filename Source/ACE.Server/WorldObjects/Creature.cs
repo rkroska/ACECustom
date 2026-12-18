@@ -367,6 +367,10 @@ namespace ACE.Server.WorldObjects
             // Dressing Room: an attendant offers to lock in what the player is wearing as their look.
             if (worldObject is Player dressingRoomPlayer && GetProperty(PropertyBool.DressingRoomAttendant) == true)
                 DressingRoom.HandleUse(dressingRoomPlayer, this);
+
+            // Account Vault: the storage NPC opens the plugin's window, or tells where the storage slot is.
+            if (worldObject is Player vaultPlayer && GetProperty(PropertyBool.VaultButler) == true)
+                VaultManager.OpenStorage(vaultPlayer);
         }
 
         public override void OnCollideObject(WorldObject target)
