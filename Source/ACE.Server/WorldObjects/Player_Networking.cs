@@ -32,6 +32,18 @@ namespace ACE.Server.WorldObjects
                 Location = IsInJail() ? GetJailTeleportLocationSafe() : GetJailReleaseLocation();
             }
 
+            // A mule logs in where mules may be (Player.MuleMayBeAt): one left anywhere else starts in the Marketplace
+            if (IsTravelLockedMule && !MuleMayBeAt(Location, atLogin: true))
+            {
+                Location = new Position(MarketplaceDrop);
+
+                var muleMoveChain = new ActionChain();
+                muleMoveChain.AddDelaySeconds(5.0f);
+                muleMoveChain.AddAction(this, ActionType.PlayerNetworking_EnqueueSend, () =>
+                    Session?.Network.EnqueueSend(new GameMessageSystemChat(MuleTravelLine + " You start in the Marketplace.", ChatMessageType.Broadcast)));
+                muleMoveChain.EnqueueChain();
+            }
+
             // Log character login to char_tracker table
             CharacterTracker.LogCharacterLogin(this);
 

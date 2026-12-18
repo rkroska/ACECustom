@@ -26,6 +26,167 @@ namespace ACE.Server.WorldObjects
         private static readonly Position MarketplaceDrop = DatabaseManager.World.GetCachedWeenie("portalmarketplace")?.GetPosition(PositionType.Destination) ?? new Position(0x016C01BC, 49.206f, -31.935f, 0.005f, 0, 0, -0.707107f, 0.707107f);
 
         /// <summary>
+        /// A mule kept to the places that use no login slot: PropertyBool.IsMule, set by the Mule Boost Crystal (one way).
+        /// Olthoi player characters carry IsMule too (the Olthoi vat sets it) and are not kept anywhere by this.
+        /// </summary>
+        public bool IsTravelLockedMule => IsMule && !IsOlthoiPlayer;
+
+        /// <summary>What a mule is told when a trip is refused or turned into the Marketplace (ASCII, no numbers).</summary>
+        public const string MuleTravelLine = "Mules stay in the Marketplace, the apartments and their house.";
+
+        /// <summary>
+        /// A staff move of a mule (/tele and the commands that forward to it, /teleallto): the landblock and layer staff chose.
+        /// The move itself (and its fog re-send about a second later, so the pass lasts a few seconds) goes through unchanged,
+        /// and the mule may stay on that landblock until its own next trip or a relog - walking off it counts as leaving.
+        /// </summary>
+        private DateTime muleStaffMoveUntil;
+        private ushort? muleStaffLandblock;
+        private int? muleStaffVariation;
+
+        public void MarkMuleStaffMove(Position dest)
+        {
+            if (dest == null || !IsTravelLockedMule)
+                return;
+
+            muleStaffLandblock = (ushort)(dest.LandblockId.Raw >> 16);
+            muleStaffVariation = VariationManager.NormalizeBase(dest.Variation);
+            muleStaffMoveUntil = DateTime.UtcNow.AddSeconds(10);
+        }
+
+        private bool IsMuleStaffSpot(Position pos)
+        {
+            return pos != null && muleStaffLandblock != null && (ushort)(pos.LandblockId.Raw >> 16) == muleStaffLandblock
+                && VariationManager.NormalizeBase(pos.Variation) == muleStaffVariation;
+        }
+
+        /// <summary>
+        /// The last landblock and layer the heartbeat found allowed: not checked again until the mule moves on or a minute has
+        /// passed (a house lost or a jail sentence ended while standing there is caught then).
+        /// </summary>
+        private ushort? muleCheckedLandblock;
+        private int? muleCheckedVariation;
+        private DateTime muleCheckedUntil;
+
+        /// <summary>
+        /// Where a mule may be, on the base layer only: the landblocks that use no login slot (Marketplace, apartments,
+        /// Landblock.connectionExemptLandblocks), its house (the account's house, as house recall uses) - the house's
+        /// landblock and its basement - and the jail while it is jailed. atLogin: the house is loaded here when not held yet
+        /// (HandleHouseOnLogin loads it later in the same login anyway); elsewhere only the held house is read, never loaded.
+        /// </summary>
+        public bool MuleMayBeAt(Position pos, bool atLogin = false)
+        {
+            if (pos == null)
+                return true;
+
+            // jailed: the jail code places and holds the character (SendToJail / TickJail / the escape trials)
+            if (JailEscapeActive || IsInJail())
+                return true;
+
+            // a layer copy is never one of these places (the Marketplace has layers with monsters)
+            if (VariationManager.NormalizeBase(pos.Variation) != null)
+                return false;
+
+            var landblock = (ushort)(pos.LandblockId.Raw >> 16);
+            if (Landblock.connectionExemptLandblocks.Contains(landblock))
+                return true;
+
+            // the mule's own house, held since login, without a lookup (GetHouseInstance scans the account's characters when the
+            // house is another character's; the heartbeat remembers an allowed landblock, so that scan is not repeated there)
+            if (House != null && House.Guid.Full == HouseInstance && IsHouseLandblock(House, landblock))
+                return true;
+
+            var houseInstance = GetHouseInstance();
+            if (houseInstance == null)
+                return false;
+
+            if (landblock == (ushort)((houseInstance.Value >> 12) & 0xFFFF))   // the house guid carries its landblock
+                return true;
+
+            if (atLogin && House == null)
+            {
+                try
+                {
+                    LoadHouse(houseInstance);
+                }
+                catch (Exception ex)
+                {
+                    log.Warn($"[MULE] {Name}: house 0x{houseInstance.Value:X8} did not load at login, so its basement is not counted: {ex.Message}");
+                    return false;
+                }
+            }
+
+            var house = House;
+            return house != null && house.Guid.Full == houseInstance.Value && IsHouseLandblock(house, landblock);
+        }
+
+        /// <summary>The house's own landblock or, for a house with one, its basement landblock.</summary>
+        private static bool IsHouseLandblock(House house, ushort landblock)
+        {
+            if (house == null)
+                return false;
+
+            if (landblock == (ushort)((house.Guid.Full >> 12) & 0xFFFF))
+                return true;
+
+            return house.HasDungeon && (ushort)(house.DungeonLandblockID >> 16) == landblock;
+        }
+
+        /// <summary>
+        /// Heartbeat (every few seconds): a mule standing where mules may not be - walked off its house's outdoor landblock -
+        /// is taken to the Marketplace. A mule staff placed is left alone while it stays on that landblock.
+        /// </summary>
+        private void MuleWhereaboutsTick()
+        {
+            // the staff move window too: a staff move held by the fog step has not landed yet
+            if (!IsTravelLockedMule || Teleporting || IsDead || IsLoggingOut || PKLogout || DateTime.UtcNow < muleStaffMoveUntil)
+                return;
+
+            var location = Location;
+            if (location == null || IsMuleStaffSpot(location))
+                return;
+
+            var landblock = (ushort)(location.LandblockId.Raw >> 16);
+            var variation = VariationManager.NormalizeBase(location.Variation);
+            if (landblock == muleCheckedLandblock && variation == muleCheckedVariation && DateTime.UtcNow < muleCheckedUntil)
+                return;
+
+            if (MuleMayBeAt(location))
+            {
+                muleCheckedLandblock = landblock;
+                muleCheckedVariation = variation;
+                muleCheckedUntil = DateTime.UtcNow.AddMinutes(1);
+                return;
+            }
+
+            Teleport(location);   // MuleTravelDestination turns it into the Marketplace and says why
+        }
+
+        /// <summary>
+        /// The destination a teleport really uses: the asked one, or the Marketplace when a mule may not go there. Portals
+        /// and portal recalls are refused before this (Portal.CheckUseRequirements); this is the backstop for everything
+        /// else - a lifestone after death, a lifestone or house recall, a house portal, an emote - and sends it to the
+        /// Marketplace instead of refusing, so a teleport that something waits for (death, a recall) still lands. A staff
+        /// move (MarkMuleStaffMove) goes through unchanged; any other trip ends the staff placement.
+        /// </summary>
+        public Position MuleTravelDestination(Position dest)
+        {
+            if (!IsTravelLockedMule)
+                return dest;
+
+            if (DateTime.UtcNow < muleStaffMoveUntil && IsMuleStaffSpot(dest))
+                return dest;   // the staff move, or its fog re-send
+
+            muleStaffLandblock = null;
+            muleCheckedLandblock = null;
+
+            if (MuleMayBeAt(dest))
+                return dest;
+
+            Session?.Network.EnqueueSend(new GameMessageSystemChat(MuleTravelLine + " You are taken to the Marketplace.", ChatMessageType.Broadcast));
+            return MarketplaceDrop;
+        }
+
+        /// <summary>
         /// Teleports the player to position
         /// </summary>
         /// <param name="positionType">PositionType to be teleported to</param>

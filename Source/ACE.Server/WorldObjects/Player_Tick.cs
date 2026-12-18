@@ -199,6 +199,9 @@ namespace ACE.Server.WorldObjects
 
             ValidateCurrentLandblockTick();
 
+            // a mule walked off where mules may be (its house's outdoor landblock): to the Marketplace
+            MuleWhereaboutsTick();
+
             ZoneLockMaxHealthTick();
 
             // T11+ gear lines on the character panel: catches what no equip event marks - the zone lock flipping at a
