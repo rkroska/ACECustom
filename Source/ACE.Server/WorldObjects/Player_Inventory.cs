@@ -4318,15 +4318,6 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
-            // T11+ rares exchange (2026-12-11): the Sunforger never takes the item. A rare is offered for break-down, Filings for
-            // smelting, a commission for redemption, each in a popup (ZoneRareExchange.HandleGive).
-            if (target.GetProperty(PropertyBool.RareSunforger) == true)
-            {
-                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
-                ACE.Server.Managers.ZoneControl.ZoneRareExchange.HandleGive(this, target, item);
-                return;
-            }
-
             // Paragon Collector: the item stays with the player; a finished Paragon / Illuminated / Quiddity item is offered
             // for luminance in a popup and only taken on Yes.
             if (target.GetProperty(PropertyBool.ParagonCollector) == true)
@@ -4951,7 +4942,7 @@ namespace ACE.Server.WorldObjects
         /// a new stack does (TryCreateInInventoryWithNetworking): ledger record, burden update, coin value,
         /// immediate save. The caller sends the "gives you" line. Returns how many units were merged.
         /// </summary>
-        private int GiveIntoCarriedStacks(uint weenieClassId, int amount)
+        internal int GiveIntoCarriedStacks(uint weenieClassId, int amount)
         {
             var merged = 0;
             var isCoin = false;
