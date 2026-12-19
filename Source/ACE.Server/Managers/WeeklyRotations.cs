@@ -42,6 +42,7 @@ namespace ACE.Server.Managers
         private static readonly TimeSpan FirstReadWait = TimeSpan.FromSeconds(3);
         private static readonly object _lock = new();
         private static DateTime _nextReadUtc = DateTime.MinValue;
+        private static Task _read = Task.CompletedTask;
         private static volatile Names _names;
 
         /// <summary>The rows for the weeks the server has on now. Empty until the names have been read once.</summary>
@@ -49,12 +50,12 @@ namespace ACE.Server.Managers
         {
             lock (_lock)
             {
-                if (nowUtc >= _nextReadUtc)
+                if (nowUtc >= _nextReadUtc && _read.IsCompleted)   // one at a time, so a slow read cannot finish after a newer one
                 {
                     _nextReadUtc = nowUtc + NamesKept;
-                    var read = Task.Run(ReadNames);
+                    _read = Task.Run(ReadNames);
                     if (_names == null)
-                        read.Wait(FirstReadWait);   // so the first card after a restart has its rows
+                        _read.Wait(FirstReadWait);   // so the first card after a restart has its rows
                 }
             }
             return _names is { } names ? Build(nowUtc, week => EventManager.GetEventStatus(week) == GameEventState.On, names) : new List<Rotation>();
@@ -133,7 +134,7 @@ namespace ACE.Server.Managers
                     && portal.Type == (int)WeenieType.Portal
                     && name.Type == (ushort)PropertyString.Name
                 select new { Event = gate.Value, Name = name.Value })
-                .Distinct().ToLookup(r => r.Event, r => r.Name, StringComparer.OrdinalIgnoreCase);
+                .Distinct().ToLookup(r => EventManager.GetEventName(r.Event), r => r.Name, StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Placed master -> week controller -> invasion generator -> creature.</summary>
         internal static ILookup<string, string> ReadInvaders(WorldDbContext world)
@@ -147,6 +148,6 @@ namespace ACE.Server.Managers
                     && gate.Type == (ushort)PropertyString.GeneratorEvent
                     && name.Type == (ushort)PropertyString.Name
                 select new { Event = gate.Value, Name = name.Value })
-                .Distinct().ToLookup(r => r.Event, r => r.Name, StringComparer.OrdinalIgnoreCase);
+                .Distinct().ToLookup(r => EventManager.GetEventName(r.Event), r => r.Name, StringComparer.OrdinalIgnoreCase);
     }
 }
