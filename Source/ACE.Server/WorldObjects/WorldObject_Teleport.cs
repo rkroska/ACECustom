@@ -20,7 +20,7 @@ namespace ACE.Server.WorldObjects
         {
             var player = this as Player; // null if not a player
 
-            // a mule only goes to the Marketplace, the apartments or its own house (Player.MuleTravelDestination)
+            // a mule only goes to the Marketplace, the apartments, its own house or the Linvak Extas camp (Player.MuleTravelDestination)
             if (player != null)
                 _newPosition = player.MuleTravelDestination(_newPosition);
 

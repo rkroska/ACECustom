@@ -389,6 +389,9 @@ namespace ACE.Server.WorldObjects
             // Jailed players shouldn't drop normal items.
             if (IsInJail()) return [];
 
+            // A mule never drops anything, items or coins (Olthoi players keep their own rules: CalculateDeathItems_Olthoi)
+            if (IsTravelLockedMule) return [];
+
             // If cloaked as a creature, do not drop player items
             if (CloakStatus == CloakStatus.Creature || CloakStatus == CloakStatus.Hybrid) return [];
 

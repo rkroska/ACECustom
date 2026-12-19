@@ -57,6 +57,13 @@ namespace ACE.Server.Entity
         /// </summary>
         private static readonly uint[] Robes = { 5850, 5851, 5852, 5853, 5854, 5855, 28615, 28614, 22123 };
         private const int MulePacks = 8;
+
+        /// <summary>The Linvak Extas Recall Gem: every new mule gets one (near its drop spot is a mule place: Player.MuleCampDrop).</summary>
+        public const uint MuleGemWcid = 777711001;
+
+        /// <summary>The Marketplace Mule Boost Crystal (emotes only): a mule using it also gets the gem when it carries none
+        /// (GiveGemIfMissing); the crystal's own emotes still run.</summary>
+        public const uint MarketplaceCrystalWcid = 260005;
         private const int MuleStrength = 5000;
         private const int MuleLevel = 180;
         private const int MuleCarryAugs = 5;
@@ -75,7 +82,7 @@ namespace ACE.Server.Entity
 
         public static readonly string Question =
             "Become a mule? This cannot be undone. Your skills are reset and your starter items, bags and pyreals are removed. "
-            + $"You get {MulePacks} Mule Packs and an 8th pack slot. You are then logged out: log back in to find yourself in the "
+            + $"You get {MulePacks} Mule Packs, an 8th pack slot and a recall gem to Linvak Extas. You are then logged out: log back in to find yourself in the "
             + $"Marketplace with all {MulePacks} bags.";
 
         /// <summary>A single item a new character can get two of (dual wield gives the starter weapon twice).</summary>
@@ -155,6 +162,40 @@ namespace ACE.Server.Entity
                     log.Info($"{Tag} starter item list built: {limits.Count} weenies");
                     return starterLimits;
                 }
+            }
+        }
+
+        /// <summary>
+        /// A mule using the Marketplace crystal gets a Linvak Extas Recall Gem when none is on it (worn, packs or side packs),
+        /// so mules made before the gem existed, or that lost theirs, can have one. Anything else is left to the crystal's emotes.
+        /// </summary>
+        public static void GiveGemIfMissing(Player player)
+        {
+            try
+            {
+                if (!player.IsTravelLockedMule || player.GetAllPossessionsDeep().Any(i => i.WeenieClassId == MuleGemWcid))
+                    return;
+
+                var gem = WorldObjectFactory.CreateNewWorldObject(MuleGemWcid);
+                if (gem == null)
+                {
+                    log.Error($"{Tag} {player.Name}: no recall gem could be created (wcid {MuleGemWcid} missing from the world database?)");
+                    return;
+                }
+
+                if (!player.TryCreateInInventoryWithNetworking(gem))
+                {
+                    gem.Destroy();
+                    Say(player, "Make room in your pack for your recall gem to Linvak Extas, then use the crystal again.");
+                    return;
+                }
+
+                log.Info($"{Tag} {player.Name} (0x{player.Guid.Full:X8}) got a recall gem from the Marketplace crystal");
+                Say(player, "Here is your recall gem to Linvak Extas.");
+            }
+            catch (Exception ex)
+            {
+                log.Error($"{Tag} GiveGemIfMissing failed for {player?.Name}: {ex}");
             }
         }
 
@@ -359,7 +400,31 @@ namespace ACE.Server.Entity
                 else
                     log.Error($"{Tag} {player.Name}: no robe could be created (wcid missing from the world database?)");
 
-                // 5. the stamp, and the Run bonus (a new mule)
+                // 5. the recall gem to Linvak Extas, in the main pack (emptied above); a gem that could not be given never stops
+                // the change: the player is told, and the Marketplace crystal gives one to a mule without it (GiveGemIfMissing)
+                step = "the gem";
+                var gemGiven = false;
+                try
+                {
+                    var gem = WorldObjectFactory.CreateNewWorldObject(MuleGemWcid);
+                    if (gem == null)
+                        log.Error($"{Tag} {player.Name}: no recall gem could be created (wcid {MuleGemWcid} missing from the world database?)");
+                    else if (player.TryCreateInInventoryWithNetworking(gem))
+                        gemGiven = true;
+                    else
+                    {
+                        log.Error($"{Tag} {player.Name}: the recall gem did not fit");
+                        gem.Destroy();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"{Tag} {player.Name}: the recall gem failed: {ex}");
+                }
+                if (!gemGiven)
+                    Say(player, "Your recall gem to Linvak Extas could not be given: use the Mule Boost Crystal in the Marketplace to get one.");
+
+                // 6. the stamp, and the Run bonus (a new mule)
                 step = "the stamp";
                 player.QuestManager.Stamp(MuleStamp);
                 player.EnsureMuleRun();
@@ -372,7 +437,7 @@ namespace ACE.Server.Entity
                     Say(player, $"You are a mule, but only {packs} of {MulePacks} Mule Packs fit. Please tell the staff.");
                 }
 
-                // 6. save, and log out only once the save is confirmed
+                // 7. save, and log out only once the save is confirmed
                 step = "save";
                 SaveThenLogOut(player, packs, 1);
             }

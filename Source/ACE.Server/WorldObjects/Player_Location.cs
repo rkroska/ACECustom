@@ -32,7 +32,27 @@ namespace ACE.Server.WorldObjects
         public bool IsTravelLockedMule => IsMule && !IsOlthoiPlayer;
 
         /// <summary>What a mule is told when a trip is refused or turned into the Marketplace (ASCII, no numbers).</summary>
-        public const string MuleTravelLine = "Mules stay in the Marketplace, the apartments and their house.";
+        public const string MuleTravelLine = "Mules stay in the Marketplace, the apartments, their house and near the tailors of Linvak Extas.";
+
+        /// <summary>
+        /// Linvak Extas, the tailoring camp (landblock 0x2399): a mule may be within MuleCampRadius metres of this spot, base
+        /// layer (the circle is measured across landblock edges and reaches into 0x2299; the height counts too, so nothing
+        /// underground). It is where the academy crystal's recall gem drops a mule (MuleAcademyCrystal.MuleGemWcid - the same
+        /// spot in its SQL), and where a mule that walks out of the camp is put back (MuleCampNear).
+        /// </summary>
+        public static readonly Position MuleCampDrop = new Position(0x2399000B, 35.130829f, 61.864521f, 130.561005f, 0f, 0f, 0.460113f, 0.887860f);
+        private const float MuleCampRadius = 40f;
+        // a refused spot this close to the drop spot goes back there, not to the Marketplace: a mule runs about 18 m/s (Run
+        // 1000, capped) and the heartbeat looks every 5 s, so one that ran out is up to about 130 m away when it is found
+        // (or when it logs back in, having logged out before that)
+        private const float MuleCampNear = 200f;
+        public const string MuleCampLine = "Mules stay near the tailors of Linvak Extas. You are put back.";
+
+        private static bool InMuleCamp(Position pos, float radius) => pos.SquaredDistanceTo(MuleCampDrop) <= radius * radius;
+
+        /// <summary>The last MuleMayBeAt answer was "in the Linvak Extas camp": the heartbeat checks such a spot every beat
+        /// (it depends on where in the landblock the mule stands, not only on the landblock).</summary>
+        private bool muleCheckUsedCamp;
 
         /// <summary>
         /// A staff move of a mule (/tele and the commands that forward to it, /teleallto): the landblock and layer staff chose.
@@ -90,7 +110,7 @@ namespace ACE.Server.WorldObjects
 
         /// <summary>
         /// Where a mule may be, on the base layer only: the landblocks that use no login slot (Marketplace, apartments,
-        /// Landblock.connectionExemptLandblocks), its house (the account's house, as house recall uses) - the house's
+        /// Landblock.connectionExemptLandblocks), near the tailors of Linvak Extas (MuleCampDrop), its house (the account's house, as house recall uses) - the house's
         /// landblock and its basement - and, while jailed, the jail spot's landblock and layer (GetJailTeleportLocationSafe: the
         /// Marketplace here, a town on a server without the setting), never the jail-escape trials (a mule never fights:
         /// StartJailEscape refuses it). atLogin: the house is loaded here when not held yet
@@ -99,6 +119,7 @@ namespace ACE.Server.WorldObjects
         public bool MuleMayBeAt(Position pos, bool atLogin = false)
         {
             muleCheckUsedAccountHouse = false;
+            muleCheckUsedCamp = false;
 
             if (pos == null)
                 return true;
@@ -120,6 +141,13 @@ namespace ACE.Server.WorldObjects
             var landblock = (ushort)(pos.LandblockId.Raw >> 16);
             if (Landblock.connectionExemptLandblocks.Contains(landblock))
                 return true;
+
+            // Linvak Extas: near the drop spot only
+            if (InMuleCamp(pos, MuleCampRadius))
+            {
+                muleCheckUsedCamp = true;
+                return true;
+            }
 
             // the mule's own house, held since login, without a lookup (GetHouseInstance scans the account's characters when the
             // house is another character's; the heartbeat remembers an allowed landblock, so that scan is not repeated there)
@@ -233,7 +261,8 @@ namespace ACE.Server.WorldObjects
 
             if (MuleMayBeAt(location))
             {
-                muleCheckedLandblock = landblock;
+                // the camp is a circle, not a landblock: checked again every beat
+                muleCheckedLandblock = muleCheckUsedCamp ? null : landblock;
                 muleCheckedVariation = variation;
                 // an answer that used the account's house is kept no longer than that lookup (even one that has just run out:
                 // then it is checked again at the next beat, with a new lookup), so a house lost meanwhile is found then
@@ -267,6 +296,13 @@ namespace ACE.Server.WorldObjects
 
             if (MuleMayBeAt(dest))
                 return dest;
+
+            // just outside the Linvak Extas camp (walked out, or sent there): back to its drop spot
+            if (VariationManager.NormalizeBase(dest.Variation) == null && InMuleCamp(dest, MuleCampNear))
+            {
+                Session?.Network.EnqueueSend(new GameMessageSystemChat(MuleCampLine, ChatMessageType.Broadcast));
+                return new Position(MuleCampDrop);
+            }
 
             Session?.Network.EnqueueSend(new GameMessageSystemChat(MuleTravelLine + " You are taken to the Marketplace.", ChatMessageType.Broadcast));
             return MarketplaceDrop;

@@ -2526,7 +2526,7 @@ namespace ACE.Server.WorldObjects
             // another character (AllowedWielder, often a main's gear stored on the mule) and all four wield requirement slots
             // are skipped on every item - armor, clothing, jewelry, weapons, casters, ammo (level, skill including Arcane Lore,
             // attribute, stat and aug-count gates, society and creature type). Heritage armor (above: Olthoi body armor) and the
-            // slot rules still apply. A mule stays in the Marketplace, the apartments and its house (MuleMayBeAt) and earns
+            // slot rules still apply. A mule stays in the Marketplace, the apartments, its house and the Linvak Extas camp (MuleMayBeAt) and earns
             // nothing from kills (XP, luminance, ZC rewards and bounties skip mules). A mule cannot attack or cast at all
             // (MuleRefusesCombat), so a worn weapon is for show. Item cantrips still need Arcane Lore.
             if (IsTravelLockedMule)
