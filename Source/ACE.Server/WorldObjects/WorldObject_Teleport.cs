@@ -19,6 +19,11 @@ namespace ACE.Server.WorldObjects
         public void Teleport(ACE.Entity.Position _newPosition, bool fromPortal = false)
         {
             var player = this as Player; // null if not a player
+
+            // a mule only goes to the Marketplace, the apartments, its own house or the Linvak Extas camp (Player.MuleTravelDestination)
+            if (player != null)
+                _newPosition = player.MuleTravelDestination(_newPosition);
+
             var newPosition = new ACE.Entity.Position(_newPosition);
             newPosition.PositionZ += 0.005f * (ObjScale ?? 1.0f);
 

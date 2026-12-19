@@ -81,6 +81,8 @@ namespace ACE.Server.Command.Handlers
             if (!ResolveDestination(session, target, type, args, out Position destPos, out string destName)) return;
             if (!ValidateDestination(session, destPos)) return;
             target.SetPosition(PositionType.TeleportedCharacter, target.Location);
+            if (target is Player movedPlayer)
+                movedPlayer.MarkMuleStaffMove(destPos);   // staff move a mule anywhere; it may stay on that landblock
             target.Teleport(destPos);
             // A moved mob needs its home cleared or it will immediately run home.
             if (target is not Player && target is Creature) target.Home = destPos;
@@ -213,6 +215,7 @@ namespace ACE.Server.Command.Handlers
 
                 player.SetPosition(PositionType.TeleportedCharacter, new Position(player.Location));
 
+                player.MarkMuleStaffMove(destinationPlayer.Location);   // staff move a mule anywhere; it may stay on that landblock
                 player.Teleport(new Position(destinationPlayer.Location));
             }
 
