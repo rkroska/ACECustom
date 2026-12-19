@@ -1,8 +1,9 @@
 -- 2026-12-18: the academy Mule Boost Crystal (wcid 777711000), for the four Training Academies.
 -- A look-alike of the Marketplace crystal (260005) with no emotes: the server does all of it (MuleAcademyCrystal.cs).
--- One crystal in each academy's arrival room, placed by the owner in game on TEST. Safe to run again (deletes first).
+-- One crystal in each academy's arrival room (spots placed in game on TEST). Safe to run again (deletes first). Each crystal
+-- takes the next free instance id of its own landblock (0x7LLLLnnn), so it never collides with what that database holds.
 
-DELETE FROM `landblock_instance` WHERE `weenie_Class_Id` = 777711000 AND `guid` IN (0x772020B6, 0x77F030B5, 0x786020AF, 0x78C040B5);
+DELETE FROM `landblock_instance` WHERE `weenie_Class_Id` = 777711000;
 DELETE FROM `weenie` WHERE `class_Id` = 777711000;
 
 INSERT INTO `weenie` (`class_Id`, `class_Name`, `type`, `last_Modified`)
@@ -59,7 +60,17 @@ INSERT INTO `weenie_properties_create_list` (`object_Id`, `destination_Type`, `w
 VALUES (777711000, 2, 6061, 0, 6, 0.5882, False) /* Wield */;
 
 INSERT INTO `landblock_instance` (`guid`, `weenie_Class_Id`, `obj_Cell_Id`, `origin_X`, `origin_Y`, `origin_Z`, `angles_W`, `angles_X`, `angles_Y`, `angles_Z`, `is_Link_Child`, `last_Modified`, `variation_Id`)
-VALUES (0x772020B6, 777711000, 0x720201AD, 12.6704, -33.803,   -0.00133717, 0.666893, 0, 0, -0.745154, False, '2026-12-18 00:00:00', NULL)
-     , (0x77F030B5, 777711000, 0x7F0301AD, 12.59,   -33.5392,  -0.00133717, 0.702741, 0, 0, -0.711446, False, '2026-12-18 00:00:00', NULL)
-     , (0x786020AF, 777711000, 0x860201AD, 12.5015, -33.8091,  -0.0013372,  0.702725, 0, 0, -0.711461, False, '2026-12-18 00:00:00', NULL)
-     , (0x78C040B5, 777711000, 0x8C0401AD, 12.6028, -33.7987,  -0.0013372,  0.703037, 0, 0, -0.711153, False, '2026-12-18 00:00:00', NULL);
+SELECT COALESCE(MAX(`guid`), 0x77202000) + 1, 777711000, 0x720201AD, 12.6704, -33.803, -0.00133717, 0.666893, 0, 0, -0.745154, False, '2026-12-18 00:00:00', NULL
+FROM `landblock_instance` WHERE `guid` BETWEEN 0x77202000 AND 0x77202FFF;
+
+INSERT INTO `landblock_instance` (`guid`, `weenie_Class_Id`, `obj_Cell_Id`, `origin_X`, `origin_Y`, `origin_Z`, `angles_W`, `angles_X`, `angles_Y`, `angles_Z`, `is_Link_Child`, `last_Modified`, `variation_Id`)
+SELECT COALESCE(MAX(`guid`), 0x77F03000) + 1, 777711000, 0x7F0301AD, 12.59, -33.5392, -0.00133717, 0.702741, 0, 0, -0.711446, False, '2026-12-18 00:00:00', NULL
+FROM `landblock_instance` WHERE `guid` BETWEEN 0x77F03000 AND 0x77F03FFF;
+
+INSERT INTO `landblock_instance` (`guid`, `weenie_Class_Id`, `obj_Cell_Id`, `origin_X`, `origin_Y`, `origin_Z`, `angles_W`, `angles_X`, `angles_Y`, `angles_Z`, `is_Link_Child`, `last_Modified`, `variation_Id`)
+SELECT COALESCE(MAX(`guid`), 0x78602000) + 1, 777711000, 0x860201AD, 12.5015, -33.8091, -0.0013372, 0.702725, 0, 0, -0.711461, False, '2026-12-18 00:00:00', NULL
+FROM `landblock_instance` WHERE `guid` BETWEEN 0x78602000 AND 0x78602FFF;
+
+INSERT INTO `landblock_instance` (`guid`, `weenie_Class_Id`, `obj_Cell_Id`, `origin_X`, `origin_Y`, `origin_Z`, `angles_W`, `angles_X`, `angles_Y`, `angles_Z`, `is_Link_Child`, `last_Modified`, `variation_Id`)
+SELECT COALESCE(MAX(`guid`), 0x78C04000) + 1, 777711000, 0x8C0401AD, 12.6028, -33.7987, -0.0013372, 0.703037, 0, 0, -0.711153, False, '2026-12-18 00:00:00', NULL
+FROM `landblock_instance` WHERE `guid` BETWEEN 0x78C04000 AND 0x78C04FFF;

@@ -220,7 +220,11 @@ namespace ACE.Server.WorldObjects
             {
                 muleCheckedLandblock = landblock;
                 muleCheckedVariation = variation;
-                muleCheckedUntil = System.Environment.TickCount64 + 60_000;
+                // no longer than the account's house is remembered: a house lost meanwhile is found at the next lookup
+                var until = System.Environment.TickCount64 + 60_000;
+                if (muleAccountHouseUntil > System.Environment.TickCount64 && muleAccountHouseUntil < until)
+                    until = muleAccountHouseUntil;
+                muleCheckedUntil = until;
                 return;
             }
 

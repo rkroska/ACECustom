@@ -9,6 +9,7 @@ using ACE.Database;
 using ACE.DatLoader;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
+using ACE.Server.Entity.Actions;
 using ACE.Server.Factories;
 using ACE.Server.Managers;
 using ACE.Server.Network.GameEvent.Events;
@@ -25,7 +26,7 @@ namespace ACE.Server.Entity
     /// Everything is done here, on the server; the weenie carries no emotes.
     /// Protections: only in a Training Academy (base layer), only level 5 or lower, never a mule already, never an Olthoi
     /// player, never twice (the Marketplace crystal's quest stamp), and only when everything the character owns is a starter
-    /// item - anything else is named and nothing changes. The plan is checked again after the Yes, against the same items.
+    /// item or pyreals (removed whatever the amount) - anything else is named and nothing changes. The plan is checked again after the Yes, against the same items.
     /// </summary>
     public static class MuleAcademyCrystal
     {
@@ -45,6 +46,9 @@ namespace ACE.Server.Entity
         private const string MuleStamp = "ThisIsTheMuleCrystalStamp";
 
         private const uint MulePackWcid = 310056;     // Mule Pack (Red108SlotPackAttunedBonded)
+
+        /// <summary>Pyreals: any amount is removed (owner 2026-12-18), so they are not held to a starter amount.</summary>
+        private const uint PyrealWcid = 273;
 
         /// <summary>
         /// The new mule is not left bare: it wears one of these plain robes (no spells, no requirements), picked at random,
@@ -70,7 +74,7 @@ namespace ACE.Server.Entity
         };
 
         public static readonly string Question =
-            "Become a mule? This cannot be undone. Your skills are untrained and your starter items and bags are removed. "
+            "Become a mule? This cannot be undone. Your skills are reset and your starter items, bags and pyreals are removed. "
             + $"You get {MulePacks} Mule Packs and an 8th pack slot. You are then logged out: log back in to find yourself in the "
             + $"Marketplace with all {MulePacks} bags.";
 
@@ -84,7 +88,8 @@ namespace ACE.Server.Entity
         /// Every item a new character can start with, and the most of it (all stacks together) character creation can hand
         /// out: starterGear.json per skill plus the most any one heritage adds (stack sizes added up; a single item counts 2), the character
         /// creation clothing of every heritage and sex (hat, shirt, pants, shoes) and the academy items above (2 each).
-        /// More than that (pyreals given by another character, bought kits) is not a starter item and is never destroyed.
+        /// More than that (a bought kit, a third copy given by another character) is not a starter item and is never
+        /// destroyed. Pyreals are not held to this: any amount is removed (Check).
         /// Built once.
         /// </summary>
         private static Dictionary<uint, long> StarterLimits
@@ -201,6 +206,10 @@ namespace ACE.Server.Entity
             if (player.IsTrading)
                 return "Finish or close your trade first.";
 
+            // a swing or shot already under way would still land after the change (it is not checked again)
+            if (player.Attacking || player.CombatMode != CombatMode.NonCombat)
+                return "Leave combat mode first.";
+
             // the packs it hands out must exist before anything is destroyed
             if (DatabaseManager.World.GetCachedWeenie(MulePackWcid) == null)
                 return "The crystal is not ready. Please tell the staff.";
@@ -228,6 +237,9 @@ namespace ACE.Server.Entity
             var others = new List<string>();
             foreach (var group in items.GroupBy(i => i.WeenieClassId))
             {
+                if (group.Key == PyrealWcid)
+                    continue;   // removed whatever the amount
+
                 var total = group.Sum(i => (long)(i.StackSize ?? 1));
                 if (!limits.TryGetValue(group.Key, out var limit) || total > limit)
                     others.Add(group.First().Name);
@@ -287,8 +299,14 @@ namespace ACE.Server.Entity
                         failed.Add(item.Name);
                 }
 
+                // a removal that failed stops here, before anything else changes: still a new character holding only starter
+                // items, so the crystal can simply be used again (no half-made mule, no pack slot left taken)
                 if (failed.Count > 0)
-                    log.Error($"{Tag} {player.Name}: could not remove {string.Join(", ", failed)} - going on (starter items only)");
+                {
+                    log.Error($"{Tag} {player.Name}: could not remove {string.Join(", ", failed)} - stopped before the change");
+                    Say(player, $"These could not be removed: {string.Join(", ", failed)}. Nothing else was changed: use the crystal again, and tell the staff if this repeats.");
+                    return;
+                }
 
                 // 2. the mule, as the Marketplace crystal makes it (260005's Yes branch, less the aetheria mana stone). IsMule
                 // first: should a later step fail, the character is a mule already (kept to the Marketplace, cannot fight),
@@ -345,29 +363,104 @@ namespace ACE.Server.Entity
                 player.QuestManager.Stamp(MuleStamp);
                 player.EnsureMuleRun();
 
-                log.Info($"{Tag} {player.Name} (0x{player.Guid.Full:X8}) is a mule: {packs} Mule Pack(s), capacity {player.ContainerCapacity}; logging out");
+                log.Info($"{Tag} {player.Name} (0x{player.Guid.Full:X8}) is a mule: {packs} Mule Pack(s), capacity {player.ContainerCapacity}; saving");
 
                 if (packs < MulePacks)
                 {
                     log.Error($"{Tag} {player.Name}: only {packs} of {MulePacks} Mule Packs fit");
                     Say(player, $"You are a mule, but only {packs} of {MulePacks} Mule Packs fit. Please tell the staff.");
                 }
-                if (failed.Count > 0)
-                    Say(player, $"These could not be removed: {string.Join(", ", failed)}. Please tell the staff.");
 
-                Say(player, $"Best of luck to you. You are logged out now: log back in to find yourself in the Marketplace with {(packs == MulePacks ? $"all {MulePacks} bags" : $"{packs} bags")}.");
-
-                // 6. save now, then log out at once: the line above and the new packs are already queued ahead of the logout,
-                // and a player logging out is skipped by the mule heartbeat (no Marketplace teleport in between)
-                step = "save and logout";
-                player.SavePlayerToDatabase();
-                player.Session?.LogOffPlayer(true);
+                // 6. save, and log out only once the save is confirmed
+                step = "save";
+                SaveThenLogOut(player, packs, 1);
             }
             catch (Exception ex)
             {
                 log.Error($"{Tag} Execute failed for {player?.Name} at step '{step}': {ex}");
                 Say(player, "Something went wrong. Please tell the staff.");
             }
+        }
+
+        private const int SaveTries = 5;
+        private const double SaveRetrySeconds = 2;
+
+        /// <summary>
+        /// Saves the new mule, then logs it out once the save is confirmed. A save is never started while another one runs
+        /// (it waits and tries again), nor once the character has gone or is leaving (its own logout saves it). A save the
+        /// database refused ends the session the usual way (Player.BiotaSaveFailed), and that logout saves the mule again.
+        /// Only a save still blocked after a few tries leaves the mule logged in, a mule in memory, for the regular saves and
+        /// the staff. The save reports back on the database thread; everything else runs on the world queue.
+        /// </summary>
+        private static void SaveThenLogOut(Player player, int packs, int tries)
+        {
+            if (Gone(player))
+            {
+                log.Info($"{Tag} {player.Name} (0x{player.Guid.Full:X8}) left before the new mule's save (its logout saves it)");
+                return;
+            }
+
+            if (player.SaveInProgress)
+            {
+                RetryOrGiveUp(player, packs, tries);
+                return;
+            }
+
+            player.SaveBiotaToDatabase(true, saved => WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.MuleAcademy_Saved, () =>
+            {
+                try
+                {
+                    if (Gone(player))
+                    {
+                        log.Info($"{Tag} {player.Name} (0x{player.Guid.Full:X8}) left before the save was confirmed (saved={saved})");
+                        return;
+                    }
+
+                    if (!saved)
+                    {
+                        RetryOrGiveUp(player, packs, tries);
+                        return;
+                    }
+
+                    Say(player, $"Best of luck to you. You are logged out now: log back in to find yourself in the Marketplace with {(packs == MulePacks ? $"all {MulePacks} bags" : $"{packs} bags")}.");
+                    player.SavePlayerToDatabase();   // the packs, the robe and the stamp too
+                    player.Session?.LogOffPlayer(true);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"{Tag} SaveThenLogOut failed for {player?.Name}: {ex}");
+                }
+            })));
+        }
+
+        /// <summary>No longer the online character, or on its way out.</summary>
+        private static bool Gone(Player player) =>
+            !ReferenceEquals(PlayerManager.GetOnlinePlayer(player.Guid.Full), player) || player.IsLoggingOut || player.HasLeftWorldToLogOut;
+
+        private static void RetryOrGiveUp(Player player, int packs, int tries)
+        {
+            if (tries < SaveTries)
+            {
+                log.Warn($"{Tag} {player.Name} (0x{player.Guid.Full:X8}): save {tries} could not run or did not go through, trying again");
+                var chain = new ActionChain();
+                chain.AddDelaySeconds(SaveRetrySeconds);
+                chain.AddAction(WorldManager.ActionQueue, ActionType.MuleAcademy_Saved, () =>
+                {
+                    try
+                    {
+                        SaveThenLogOut(player, packs, tries + 1);
+                    }
+                    catch (Exception ex)
+                    {
+                        log.Error($"{Tag} SaveThenLogOut failed for {player?.Name}: {ex}");
+                    }
+                });
+                chain.EnqueueChain();
+                return;
+            }
+
+            log.Error($"{Tag} {player.Name} (0x{player.Guid.Full:X8}): the new mule could not be saved after {tries} tries - left logged in");
+            Say(player, "Your new mule could not be saved yet. Stay logged in and tell the staff.");
         }
 
         /// <summary>A random color from the item's own clothing table, as loot does (LootGenerationFactory.RandomizeColorTotallyRandom).</summary>
