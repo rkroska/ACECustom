@@ -33,7 +33,7 @@ namespace ACE.Server.Entity
         private const string Tag = "[MULE-ACADEMY]";
 
         /// <summary>The academy crystal weenie (a look-alike of 260005 with no emotes).</summary>
-        public const uint Wcid = 98762000;
+        public const uint Wcid = 777711000;
 
         /// <summary>The four Training Academy dungeons (where new characters start).</summary>
         private static readonly HashSet<ushort> AcademyLandblocks = new HashSet<ushort> { 0x7202, 0x7F03, 0x8602, 0x8C04 };
