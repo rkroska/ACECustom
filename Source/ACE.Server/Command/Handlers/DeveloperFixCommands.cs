@@ -293,7 +293,8 @@ namespace ACE.Server.Command.Handlers
 
                     if (sac != SkillAdvancementClass.Specialized)
                     {
-                        if (skill.Value.InitLevel > 0)
+                        // a mule's Run carries a starting bonus on purpose (Player.EnsureMuleRun)
+                        if (skill.Value.InitLevel > 0 && !(skill.Key == Skill.Run && player.GetProperty(PropertyBool.IsMule) == true))
                         {
                             Console.WriteLine($"{player.Name} has {sac} skill {skill.Key} with {skill.Value.InitLevel:N0} InitLevel{fixStr}");
                             foundIssues = true;

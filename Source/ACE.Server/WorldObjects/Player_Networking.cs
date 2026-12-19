@@ -32,6 +32,9 @@ namespace ACE.Server.WorldObjects
                 Location = IsInJail() ? GetJailTeleportLocationSafe() : GetJailReleaseLocation();
             }
 
+            // A mule runs at top speed (Player.EnsureMuleRun; the player description below carries the skill)
+            EnsureMuleRun(send: false);
+
             // A mule logs in where mules may be (Player.MuleMayBeAt): one left anywhere else starts in the Marketplace
             if (IsTravelLockedMule && !MuleMayBeAt(Location, atLogin: true))
             {

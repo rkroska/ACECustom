@@ -132,13 +132,44 @@ namespace ACE.Server.WorldObjects
         }
 
         /// <summary>
+        /// Mule run speed: a Run skill of 800 is top speed (MovementSystem.GetRunRate). A mule's Run (always trained) gets a
+        /// starting bonus (InitLevel, sent to the client in the skill update, so its own run speed agrees) of 1000: top speed
+        /// whatever its Quickness, with room for light vitae or a Run debuff. Training, specializing or resetting Run overwrites
+        /// InitLevel, so this runs at login and on the heartbeat. No code turns a mule back (staff could, by a property
+        /// edit; the bonus then stays).
+        /// </summary>
+        private const uint MuleRunInitLevel = 1000;
+
+        /// <param name="send">false at login: the player description sent later already carries the skill</param>
+        public void EnsureMuleRun(bool send = true)
+        {
+            if (!IsTravelLockedMule)
+                return;
+
+            var run = GetCreatureSkill(Skill.Run, false);
+            if (run == null || run.InitLevel >= MuleRunInitLevel)
+                return;
+
+            run.InitLevel = MuleRunInitLevel;
+            ChangesDetected = true;
+
+            if (send)
+                Session?.Network.EnqueueSend(new GameMessagePrivateUpdateSkill(this, run));
+        }
+
+        /// <summary>
         /// Heartbeat (every few seconds): a mule standing where mules may not be - walked off its house's outdoor landblock -
         /// is taken to the Marketplace. A mule staff placed is left alone while it stays on that landblock.
         /// </summary>
         private void MuleWhereaboutsTick()
         {
             // the staff move window too: a staff move held by the fog step has not landed yet
-            if (!IsTravelLockedMule || Teleporting || IsDead || IsLoggingOut || PKLogout || DateTime.UtcNow < muleStaffMoveUntil)
+            if (!IsTravelLockedMule)
+                return;
+
+            EnsureMuleRun();   // a new mule, or Run reset since
+
+            if (Teleporting || IsDead || IsLoggingOut || PKLogout || DateTime.UtcNow < muleStaffMoveUntil)
                 return;
 
             var location = Location;
