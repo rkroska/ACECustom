@@ -39,7 +39,7 @@ namespace ACE.Server.WorldObjects
         /// The move itself (and its fog re-send about a second later, so the pass lasts a few seconds) goes through unchanged,
         /// and the mule may stay on that landblock until its own next trip or a relog - walking off it counts as leaving.
         /// </summary>
-        private DateTime muleStaffMoveUntil;
+        private long muleStaffMoveUntil;   // System.Environment.TickCount64 (a steady clock, not the wall clock)
         private ushort? muleStaffLandblock;
         private int? muleStaffVariation;
 
@@ -50,7 +50,7 @@ namespace ACE.Server.WorldObjects
 
             muleStaffLandblock = (ushort)(dest.LandblockId.Raw >> 16);
             muleStaffVariation = VariationManager.NormalizeBase(dest.Variation);
-            muleStaffMoveUntil = DateTime.UtcNow.AddSeconds(10);
+            muleStaffMoveUntil = System.Environment.TickCount64 + 10_000;
         }
 
         private bool IsMuleStaffSpot(Position pos)
@@ -65,7 +65,24 @@ namespace ACE.Server.WorldObjects
         /// </summary>
         private ushort? muleCheckedLandblock;
         private int? muleCheckedVariation;
-        private DateTime muleCheckedUntil;
+        private long muleCheckedUntil;   // System.Environment.TickCount64
+
+        /// <summary>The account's house (GetHouseInstance) as last looked up: kept a minute, so a mule touching portals
+        /// does not repeat the account scan each time. A house the account gains or loses mid-session counts within that
+        /// minute (login starts with a new Player, so nothing stale carries over).</summary>
+        private uint? muleAccountHouse;
+        private long muleAccountHouseUntil;   // System.Environment.TickCount64
+
+        private uint? MuleAccountHouse()
+        {
+            var now = System.Environment.TickCount64;
+            if (now >= muleAccountHouseUntil)
+            {
+                muleAccountHouse = GetHouseInstance();
+                muleAccountHouseUntil = now + 60_000;
+            }
+            return muleAccountHouse;
+        }
 
         /// <summary>
         /// Where a mule may be, on the base layer only: the landblocks that use no login slot (Marketplace, apartments,
@@ -95,7 +112,7 @@ namespace ACE.Server.WorldObjects
             if (House != null && House.Guid.Full == HouseInstance && IsHouseLandblock(House, landblock))
                 return true;
 
-            var houseInstance = GetHouseInstance();
+            var houseInstance = MuleAccountHouse();
             if (houseInstance == null)
                 return false;
 
@@ -128,17 +145,33 @@ namespace ACE.Server.WorldObjects
             if (landblock == (ushort)((house.Guid.Full >> 12) & 0xFFFF))
                 return true;
 
-            return house.HasDungeon && (ushort)(house.DungeonLandblockID >> 16) == landblock;
+            // the basement: a house portal leading to another landblock (the cached house portal list, not
+            // DungeonLandblockID, whose RootHouse can load the outdoor house from the database on this thread)
+            return house.HasDungeon && house.HouseId != null
+                && DatabaseManager.World.GetCachedHousePortals(house.HouseId.Value).Any(i => (ushort)(i.ObjCellId >> 16) == landblock);
+        }
+
+        /// <summary>
+        /// Mules do not fight: they wear anything (CheckWieldRequirements) for show and tailoring, and with Strength 5000 a
+        /// worn weapon would hit very hard. Melee, missile and every spell cast are refused (Olthoi players are not mules here).
+        /// </summary>
+        public bool MuleRefusesCombat()
+        {
+            if (!IsTravelLockedMule)
+                return false;
+
+            Session?.Network.EnqueueSend(new GameMessageSystemChat("Mules do not fight.", ChatMessageType.Broadcast));
+            return true;
         }
 
         /// <summary>
         /// Mule run speed: a Run skill of 800 is top speed (MovementSystem.GetRunRate). A mule's Run (always trained) gets a
         /// starting bonus (InitLevel, sent to the client in the skill update, so its own run speed agrees) of 1000: top speed
-        /// whatever its Quickness, with room for light vitae or a Run debuff. Training, specializing or resetting Run overwrites
+        /// whatever its Quickness, with room for light vitae or a Run debuff. Specializing Run, or resetting a specialized Run, overwrites
         /// InitLevel, so this runs at login and on the heartbeat. No code turns a mule back (staff could, by a property
         /// edit; the bonus then stays).
         /// </summary>
-        private const uint MuleRunInitLevel = 1000;
+        public const uint MuleRunInitLevel = 1000;
 
         /// <param name="send">false at login: the player description sent later already carries the skill</param>
         public void EnsureMuleRun(bool send = true)
@@ -169,23 +202,25 @@ namespace ACE.Server.WorldObjects
 
             EnsureMuleRun();   // a new mule, or Run reset since
 
-            if (Teleporting || IsDead || IsLoggingOut || PKLogout || DateTime.UtcNow < muleStaffMoveUntil)
+            if (Teleporting || IsDead || IsLoggingOut || PKLogout || System.Environment.TickCount64 < muleStaffMoveUntil)
                 return;
 
             var location = Location;
             if (location == null || IsMuleStaffSpot(location))
                 return;
 
+            muleStaffLandblock = null;   // walked off the staff spot: that counts as leaving it
+
             var landblock = (ushort)(location.LandblockId.Raw >> 16);
             var variation = VariationManager.NormalizeBase(location.Variation);
-            if (landblock == muleCheckedLandblock && variation == muleCheckedVariation && DateTime.UtcNow < muleCheckedUntil)
+            if (landblock == muleCheckedLandblock && variation == muleCheckedVariation && System.Environment.TickCount64 < muleCheckedUntil)
                 return;
 
             if (MuleMayBeAt(location))
             {
                 muleCheckedLandblock = landblock;
                 muleCheckedVariation = variation;
-                muleCheckedUntil = DateTime.UtcNow.AddMinutes(1);
+                muleCheckedUntil = System.Environment.TickCount64 + 60_000;
                 return;
             }
 
@@ -204,7 +239,7 @@ namespace ACE.Server.WorldObjects
             if (!IsTravelLockedMule)
                 return dest;
 
-            if (DateTime.UtcNow < muleStaffMoveUntil && IsMuleStaffSpot(dest))
+            if (System.Environment.TickCount64 < muleStaffMoveUntil && IsMuleStaffSpot(dest))
                 return dest;   // the staff move, or its fog re-send
 
             muleStaffLandblock = null;

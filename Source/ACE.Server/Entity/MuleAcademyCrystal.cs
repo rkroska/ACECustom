@@ -5,6 +5,7 @@ using System.Linq;
 using log4net;
 
 using ACE.Common;
+using ACE.Database;
 using ACE.DatLoader;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
@@ -68,10 +69,10 @@ namespace ACE.Server.Entity
             29328, 29335, 30999, 31000, 31001, 49563, 694200109,
         };
 
-        public const string Question =
+        public static readonly string Question =
             "Become a mule? This cannot be undone. Your skills are untrained and your starter items and bags are removed. "
-            + "You get 8 Mule Packs and an 8th pack slot. You are then logged out: log back in to find yourself in the "
-            + "Marketplace with all 8 bags.";
+            + $"You get {MulePacks} Mule Packs and an 8th pack slot. You are then logged out: log back in to find yourself in the "
+            + $"Marketplace with all {MulePacks} bags.";
 
         /// <summary>A single item a new character can get two of (dual wield gives the starter weapon twice).</summary>
         private const long SingleItemLimit = 2;
@@ -151,7 +152,6 @@ namespace ACE.Server.Entity
                 }
 
                 var signature = Signature(items);
-                log.Info($"{Tag} {player.Name} (0x{player.Guid.Full:X8}) offered the academy Mule Boost at 0x{player.Location.Cell:X8}: {items.Count} starter item(s)");
 
                 var sent = player.ConfirmationManager.EnqueueSend(new Confirmation_Custom(player.Guid, (yes, timedOut) =>
                 {
@@ -166,6 +166,8 @@ namespace ACE.Server.Entity
 
                 if (!sent)
                     Say(player, "Answer the question already in front of you first.");
+                else
+                    log.Info($"{Tag} {player.Name} (0x{player.Guid.Full:X8}) offered the academy Mule Boost at 0x{player.Location.Cell:X8}: {items.Count} starter item(s)");
             }
             catch (Exception ex)
             {
@@ -184,6 +186,10 @@ namespace ACE.Server.Entity
 
             if (player.IsTrading)
                 return "Finish or close your trade first.";
+
+            // the packs it hands out must exist before anything is destroyed
+            if (DatabaseManager.World.GetCachedWeenie(MulePackWcid) == null)
+                return "The crystal is not ready. Please tell the staff.";
 
             if (player.IsMule)
                 return player.IsOlthoiPlayer ? "The Olthoi cannot become mules." : "You are already a mule.";
@@ -228,17 +234,20 @@ namespace ACE.Server.Entity
 
         private static void Execute(Player player, string signature)
         {
+            var step = "check";
             try
             {
                 // checked again after the Yes: the same place, the same rules, the same items
                 var refusal = Check(player, out var items);
                 if (refusal != null)
                 {
+                    log.Info($"{Tag} {player.Name} (0x{player.Guid.Full:X8}) said Yes, refused: {refusal}");
                     Say(player, refusal + " Nothing was changed.");
                     return;
                 }
                 if (Signature(items) != signature)
                 {
+                    log.Info($"{Tag} {player.Name} (0x{player.Guid.Full:X8}) said Yes, but what it carries changed");
                     Say(player, "What you carry changed. Nothing was changed: use the crystal again.");
                     return;
                 }
@@ -247,6 +256,7 @@ namespace ACE.Server.Entity
                     + string.Join(", ", items.Select(i => $"{i.Name} x{i.StackSize ?? 1} (0x{i.Guid.Full:X8} wcid {i.WeenieClassId})")));
 
                 // 1. the starter items: worn ones, then everything inside a side pack, then the top-level items and packs
+                step = "removing the starter items";
                 var failed = new List<string>();
 
                 foreach (var worn in player.EquippedObjects.Values.Distinct().ToList())
@@ -266,7 +276,11 @@ namespace ACE.Server.Entity
                 if (failed.Count > 0)
                     log.Error($"{Tag} {player.Name}: could not remove {string.Join(", ", failed)} - going on (starter items only)");
 
-                // 2. the mule, as the Marketplace crystal makes it (260005's Yes branch, less the aetheria mana stone)
+                // 2. the mule, as the Marketplace crystal makes it (260005's Yes branch, less the aetheria mana stone). IsMule
+                // first: should a later step fail, the character is a mule already (kept to the Marketplace, cannot fight),
+                // never a strong character free to roam; the stamp comes last (step 5).
+                step = "skills and properties";
+                player.UpdateProperty(player, PropertyBool.IsMule, true);
                 for (var skill = 1; skill <= 54; skill++)
                 {
                     if (Enum.IsDefined(typeof(Skill), skill))
@@ -277,18 +291,15 @@ namespace ACE.Server.Entity
                 player.UpdateProperty(player, PropertyInt.Level, MuleLevel);
                 player.UpdateProperty(player, PropertyInt.AugmentationExtraPackSlot, 1);
                 player.UpdateProperty(player, PropertyInt.AvailableSkillCredits, 0);
-                player.UpdateProperty(player, PropertyBool.IsMule, true);
 
                 player.Strength.Ranks = Player.CalcAttributeRank(Player.GetXPCostByRank((uint)MuleStrength));
                 player.Session?.Network.EnqueueSend(new GameMessagePrivateUpdateAttribute(player, player.Strength));
-
-                player.QuestManager.Stamp(MuleStamp);
-                player.EnsureMuleRun();
 
                 // 3. all 8 side slots: the server's slot count goes up now (the client's after the relog below)
                 player.ContainerCapacity = (byte)(7 + player.AugmentationExtraPackSlot);
                 player.Session?.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(player, PropertyInt.ContainersCapacity, (int)player.ContainerCapacity));
 
+                step = "the packs";
                 var packs = 0;
                 for (var i = 0; i < MulePacks; i++)
                 {
@@ -299,7 +310,7 @@ namespace ACE.Server.Entity
                         pack?.Destroy();
                 }
 
-                // a robe instead of nothing: worn as character creation does it (the client sees it at the relog below)
+                // 4. a robe instead of nothing: worn as character creation does it (the client sees it at the relog below)
                 var robe = WorldObjectFactory.CreateNewWorldObject(Robes[ThreadSafeRandom.Next(0, Robes.Length - 1)]);
                 if (robe != null)
                 {
@@ -315,6 +326,11 @@ namespace ACE.Server.Entity
                 else
                     log.Error($"{Tag} {player.Name}: no robe could be created (wcid missing from the world database?)");
 
+                // 5. the stamp, and the Run bonus (a new mule)
+                step = "the stamp";
+                player.QuestManager.Stamp(MuleStamp);
+                player.EnsureMuleRun();
+
                 log.Info($"{Tag} {player.Name} (0x{player.Guid.Full:X8}) is a mule: {packs} Mule Pack(s), capacity {player.ContainerCapacity}; logging out");
 
                 if (packs < MulePacks)
@@ -325,16 +341,17 @@ namespace ACE.Server.Entity
                 if (failed.Count > 0)
                     Say(player, $"These could not be removed: {string.Join(", ", failed)}. Please tell the staff.");
 
-                Say(player, $"Best of luck to you. You are logged out now: log back in to find yourself in the Marketplace with {(packs == MulePacks ? "all 8 bags" : $"{packs} bags")}.");
+                Say(player, $"Best of luck to you. You are logged out now: log back in to find yourself in the Marketplace with {(packs == MulePacks ? $"all {MulePacks} bags" : $"{packs} bags")}.");
 
-                // 4. save now, then log out at once: the line above and the new packs are already queued ahead of the logout,
+                // 6. save now, then log out at once: the line above and the new packs are already queued ahead of the logout,
                 // and a player logging out is skipped by the mule heartbeat (no Marketplace teleport in between)
+                step = "save and logout";
                 player.SavePlayerToDatabase();
                 player.Session?.LogOffPlayer(true);
             }
             catch (Exception ex)
             {
-                log.Error($"{Tag} Execute failed for {player?.Name}: {ex}");
+                log.Error($"{Tag} Execute failed for {player?.Name} at step '{step}': {ex}");
                 Say(player, "Something went wrong. Please tell the staff.");
             }
         }

@@ -291,10 +291,13 @@ namespace ACE.Server.Command.Handlers
                         continue;
                     }
 
+                    // a mule's Run carries a starting bonus on purpose (Player.EnsureMuleRun; Olthoi carry IsMule but get none)
+                    var muleRun = skill.Key == Skill.Run && skill.Value.InitLevel == Player.MuleRunInitLevel && player.GetProperty(PropertyBool.IsMule) == true
+                        && player.GetProperty(PropertyInt.HeritageGroup) is not ((int)HeritageGroup.Olthoi or (int)HeritageGroup.OlthoiAcid);
+
                     if (sac != SkillAdvancementClass.Specialized)
                     {
-                        // a mule's Run carries a starting bonus on purpose (Player.EnsureMuleRun)
-                        if (skill.Value.InitLevel > 0 && !(skill.Key == Skill.Run && player.GetProperty(PropertyBool.IsMule) == true))
+                        if (skill.Value.InitLevel > 0 && !muleRun)
                         {
                             Console.WriteLine($"{player.Name} has {sac} skill {skill.Key} with {skill.Value.InitLevel:N0} InitLevel{fixStr}");
                             foundIssues = true;
@@ -309,7 +312,7 @@ namespace ACE.Server.Command.Handlers
                     }
                     else
                     {
-                        if (skill.Value.InitLevel != 10)
+                        if (skill.Value.InitLevel != 10 && !muleRun)
                         {
                             Console.WriteLine($"{player.Name} has {sac} skill {skill.Key} with {skill.Value.InitLevel:N0} InitLevel{fixStr}");
                             foundIssues = true;

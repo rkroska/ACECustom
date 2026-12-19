@@ -2,7 +2,7 @@
 -- A look-alike of the Marketplace crystal (260005) with no emotes: the server does all of it (MuleAcademyCrystal.cs).
 -- One crystal in each academy's arrival room, placed by the owner in game on TEST. Safe to run again (deletes first).
 
-DELETE FROM `landblock_instance` WHERE `guid` IN (0x772020B6, 0x77F030B5, 0x786020AF, 0x78C040B5);
+DELETE FROM `landblock_instance` WHERE `weenie_Class_Id` = 777711000 AND `guid` IN (0x772020B6, 0x77F030B5, 0x786020AF, 0x78C040B5);
 DELETE FROM `weenie` WHERE `class_Id` = 777711000;
 
 INSERT INTO `weenie` (`class_Id`, `class_Name`, `type`, `last_Modified`)

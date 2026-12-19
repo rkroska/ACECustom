@@ -200,7 +200,14 @@ namespace ACE.Server.WorldObjects
             ValidateCurrentLandblockTick();
 
             // a mule walked off where mules may be (its house's outdoor landblock): to the Marketplace
-            MuleWhereaboutsTick();
+            try
+            {
+                MuleWhereaboutsTick();
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[MULE] {Name} (0x{Guid}): heartbeat whereabouts check failed", ex);
+            }
 
             ZoneLockMaxHealthTick();
 
