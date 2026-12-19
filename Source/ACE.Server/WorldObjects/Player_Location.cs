@@ -61,7 +61,7 @@ namespace ACE.Server.WorldObjects
 
         /// <summary>
         /// The last landblock and layer the heartbeat found allowed: not checked again until the mule moves on or a minute has
-        /// passed (a house lost or a jail sentence ended while standing there is caught then).
+        /// passed (a house lost while standing there is caught then).
         /// </summary>
         private ushort? muleCheckedLandblock;
         private int? muleCheckedVariation;
@@ -72,6 +72,10 @@ namespace ACE.Server.WorldObjects
         /// minute (login starts with a new Player, so nothing stale carries over).</summary>
         private uint? muleAccountHouse;
         private long muleAccountHouseUntil;   // System.Environment.TickCount64
+
+        /// <summary>The last MuleMayBeAt answer used the account's house lookup (the heartbeat keeps such an answer no longer
+        /// than that lookup, even one that ran out meanwhile).</summary>
+        private bool muleCheckUsedAccountHouse;
 
         private uint? MuleAccountHouse()
         {
@@ -87,17 +91,27 @@ namespace ACE.Server.WorldObjects
         /// <summary>
         /// Where a mule may be, on the base layer only: the landblocks that use no login slot (Marketplace, apartments,
         /// Landblock.connectionExemptLandblocks), its house (the account's house, as house recall uses) - the house's
-        /// landblock and its basement - and the jail while it is jailed. atLogin: the house is loaded here when not held yet
+        /// landblock and its basement - and, while jailed, the jail spot's landblock and layer (GetJailTeleportLocationSafe: the
+        /// Marketplace here, a town on a server without the setting), never the jail-escape trials (a mule never fights:
+        /// StartJailEscape refuses it). atLogin: the house is loaded here when not held yet
         /// (HandleHouseOnLogin loads it later in the same login anyway); elsewhere only the held house is read, never loaded.
         /// </summary>
         public bool MuleMayBeAt(Position pos, bool atLogin = false)
         {
+            muleCheckUsedAccountHouse = false;
+
             if (pos == null)
                 return true;
 
-            // jailed: the jail code places and holds the character (SendToJail / TickJail / the escape trials)
-            if (JailEscapeActive || IsInJail())
-                return true;
+            // jailed: the jail spot itself - its landblock and layer (a server without the jail setting uses the lifestone,
+            // which may be on a layer) - where the jail code sends and holds a prisoner (TickJail)
+            if (IsInJail())
+            {
+                var jail = GetJailTeleportLocationSafe();
+                if (pos.LandblockId.Raw >> 16 == jail.LandblockId.Raw >> 16
+                    && VariationManager.NormalizeBase(pos.Variation) == VariationManager.NormalizeBase(jail.Variation))
+                    return true;
+            }
 
             // a layer copy is never one of these places (the Marketplace has layers with monsters)
             if (VariationManager.NormalizeBase(pos.Variation) != null)
@@ -112,6 +126,7 @@ namespace ACE.Server.WorldObjects
             if (House != null && House.Guid.Full == HouseInstance && IsHouseLandblock(House, landblock))
                 return true;
 
+            muleCheckUsedAccountHouse = true;
             var houseInstance = MuleAccountHouse();
             if (houseInstance == null)
                 return false;
@@ -220,9 +235,10 @@ namespace ACE.Server.WorldObjects
             {
                 muleCheckedLandblock = landblock;
                 muleCheckedVariation = variation;
-                // no longer than the account's house is remembered: a house lost meanwhile is found at the next lookup
+                // an answer that used the account's house is kept no longer than that lookup (even one that has just run out:
+                // then it is checked again at the next beat, with a new lookup), so a house lost meanwhile is found then
                 var until = System.Environment.TickCount64 + 60_000;
-                if (muleAccountHouseUntil > System.Environment.TickCount64 && muleAccountHouseUntil < until)
+                if (muleCheckUsedAccountHouse && muleAccountHouseUntil < until)
                     until = muleAccountHouseUntil;
                 muleCheckedUntil = until;
                 return;

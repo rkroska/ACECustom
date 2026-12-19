@@ -299,12 +299,13 @@ namespace ACE.Server.Entity
                         failed.Add(item.Name);
                 }
 
-                // a removal that failed stops here, before anything else changes: still a new character holding only starter
-                // items, so the crystal can simply be used again (no half-made mule, no pack slot left taken)
+                // a removal that failed stops here, before the mule change starts: the items removed so far are starter items and
+                // pyreals the player said Yes to giving up, the rest are still carried, so the crystal can simply be used again
+                // to finish (no half-made mule, no pack slot left taken)
                 if (failed.Count > 0)
                 {
-                    log.Error($"{Tag} {player.Name}: could not remove {string.Join(", ", failed)} - stopped before the change");
-                    Say(player, $"These could not be removed: {string.Join(", ", failed)}. Nothing else was changed: use the crystal again, and tell the staff if this repeats.");
+                    log.Error($"{Tag} {player.Name}: could not remove {string.Join(", ", failed)} - stopped before the mule change");
+                    Say(player, $"These could not be removed: {string.Join(", ", failed)}. Everything else was removed, but you are not a mule yet: use the crystal again to finish, and tell the staff if this repeats.");
                     return;
                 }
 
