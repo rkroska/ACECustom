@@ -1102,6 +1102,10 @@ namespace ACE.Server.WorldObjects
         /// </summary>
         public List<WorldObject> CalculateDeathItems_Olthoi(Corpse corpse, bool hadVitae, bool killerIsOlthoiPlayer, bool killerIsPkPlayer)
         {
+            // a mule drops nothing on death (as CalculateDeathItems), slag from an Olthoi kill included
+            if (IsTravelLockedMule)
+                return [];
+
             if (killerIsOlthoiPlayer)
             {
                 var slag = LootGenerationFactory.RollSlag(this, hadVitae);

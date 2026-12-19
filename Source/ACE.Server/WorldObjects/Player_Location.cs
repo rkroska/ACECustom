@@ -52,7 +52,7 @@ namespace ACE.Server.WorldObjects
 
         /// <summary>The last MuleMayBeAt answer was "in the Linvak Extas camp": the heartbeat checks such a spot every beat
         /// (it depends on where in the landblock the mule stands, not only on the landblock).</summary>
-        private bool muleCheckUsedCamp;
+        private bool muleCheckUsedCamp;   // the answer depends on the spot (the camp circle, the jail box): never cached by landblock
 
         /// <summary>
         /// A staff move of a mule (/tele and the commands that forward to it, /teleallto): the landblock and layer staff chose.
@@ -111,8 +111,8 @@ namespace ACE.Server.WorldObjects
         /// <summary>
         /// Where a mule may be, on the base layer only: the landblocks that use no login slot (Marketplace, apartments,
         /// Landblock.connectionExemptLandblocks), near the tailors of Linvak Extas (MuleCampDrop), its house (the account's house, as house recall uses) - the house's
-        /// landblock and its basement - and, while jailed, the jail spot's landblock and layer (GetJailTeleportLocationSafe: the
-        /// Marketplace here, a town on a server without the setting), never the jail-escape trials (a mule never fights:
+        /// landblock and its basement - and, while jailed, the jail itself: the jail spot (GetJailTeleportLocationSafe: the
+        /// Marketplace here, a town on a server without the setting) or the jail box TickJail holds a prisoner in, never the jail-escape trials (a mule never fights:
         /// StartJailEscape refuses it). atLogin: the house is loaded here when not held yet
         /// (HandleHouseOnLogin loads it later in the same login anyway); elsewhere only the held house is read, never loaded.
         /// </summary>
@@ -124,14 +124,23 @@ namespace ACE.Server.WorldObjects
             if (pos == null)
                 return true;
 
-            // jailed: the jail spot itself - its landblock and layer (a server without the jail setting uses the lifestone,
-            // which may be on a layer) - where the jail code sends and holds a prisoner (TickJail)
+            // jailed: the jail itself - the jail spot (its landblock and layer: a server without the jail setting uses the
+            // lifestone, which may be on a layer), or inside the jail box, tested exactly as TickJail tests it (ucm_jail_size
+            // around the jail center), so the two never disagree; anywhere else falls through to the rules below. The answer
+            // depends on the spot, not just the landblock, so the heartbeat does not cache it (as the camp)
             if (IsInJail())
             {
                 var jail = GetJailTeleportLocationSafe();
-                if (pos.LandblockId.Raw >> 16 == jail.LandblockId.Raw >> 16
-                    && VariationManager.NormalizeBase(pos.Variation) == VariationManager.NormalizeBase(jail.Variation))
+                var atJailSpot = pos.LandblockId.Raw >> 16 == jail.LandblockId.Raw >> 16
+                    && VariationManager.NormalizeBase(pos.Variation) == VariationManager.NormalizeBase(jail.Variation)
+                    && pos.SquaredDistanceTo(jail) <= 25f;
+                var offset = pos.GetOffset(GetJailCenterLocation());
+                var half = ServerConfig.ucm_jail_size.Value / 2.0;
+                if (atJailSpot || (Math.Abs(offset.X) <= half && Math.Abs(offset.Y) <= half))
+                {
+                    muleCheckUsedCamp = true;
                     return true;
+                }
             }
 
             // a layer copy is never one of these places (the Marketplace has layers with monsters)
@@ -297,14 +306,25 @@ namespace ACE.Server.WorldObjects
             if (MuleMayBeAt(dest))
                 return dest;
 
-            // just outside the Linvak Extas camp (walked out, or sent there): back to its drop spot
-            if (VariationManager.NormalizeBase(dest.Variation) == null && InMuleCamp(dest, MuleCampNear))
+            var fallback = MuleFallbackFor(dest, out var line);
+            Session?.Network.EnqueueSend(new GameMessageSystemChat(line, ChatMessageType.Broadcast));
+            return fallback;
+        }
+
+        /// <summary>
+        /// Where a mule goes from a spot it may not be at (MuleMayBeAt false), and the line it is told: just outside the
+        /// Linvak Extas camp (walked out, or sent there) back to its drop spot, anywhere else the Marketplace. Used by the
+        /// travel check (MuleTravelDestination) and at login (PlayerEnterWorld, which adds its own "You start" wording).
+        /// </summary>
+        public static Position MuleFallbackFor(Position pos, out string line)
+        {
+            if (pos != null && VariationManager.NormalizeBase(pos.Variation) == null && InMuleCamp(pos, MuleCampNear))
             {
-                Session?.Network.EnqueueSend(new GameMessageSystemChat(MuleCampLine, ChatMessageType.Broadcast));
+                line = MuleCampLine;
                 return new Position(MuleCampDrop);
             }
 
-            Session?.Network.EnqueueSend(new GameMessageSystemChat(MuleTravelLine + " You are taken to the Marketplace.", ChatMessageType.Broadcast));
+            line = MuleTravelLine + " You are taken to the Marketplace.";
             return MarketplaceDrop;
         }
 
