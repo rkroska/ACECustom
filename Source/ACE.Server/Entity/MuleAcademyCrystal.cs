@@ -82,7 +82,7 @@ namespace ACE.Server.Entity
 
         /// <summary>
         /// Every item a new character can start with, and the most of it (all stacks together) character creation can hand
-        /// out: starterGear.json per skill and per heritage (stack sizes added up; a single item counts 2), the character
+        /// out: starterGear.json per skill plus the most any one heritage adds (stack sizes added up; a single item counts 2), the character
         /// creation clothing of every heritage and sex (hat, shirt, pants, shoes) and the academy items above (2 each).
         /// More than that (pyreals given by another character, bought kits) is not a starter item and is never destroyed.
         /// Built once.
@@ -98,23 +98,37 @@ namespace ACE.Server.Entity
 
                     var limits = new Dictionary<uint, long>();
 
-                    void AddGear(IEnumerable<StarterItem> gear)
+                    static void AddGear(Dictionary<uint, long> totals, IEnumerable<StarterItem> gear)
                     {
                         foreach (var item in gear ?? Enumerable.Empty<StarterItem>())
                         {
                             if (item == null || item.WeenieId == 0)
                                 continue;
-                            limits.TryGetValue(item.WeenieId, out var limit);
-                            limits[item.WeenieId] = limit + (item.StackSize > 1 ? item.StackSize : SingleItemLimit);
+                            totals.TryGetValue(item.WeenieId, out var total);
+                            totals[item.WeenieId] = total + (item.StackSize > 1 ? item.StackSize : SingleItemLimit);
                         }
                     }
 
+                    // a character gets each trained skill's gear plus that skill's gear for its OWN heritage only
+                    // (PlayerFactory): all skills added up, then the most any one heritage adds on top
+                    var heritageTotals = new Dictionary<ushort, Dictionary<uint, long>>();
                     var config = StarterGearFactory.GetStarterGearConfiguration();
                     foreach (var skill in config?.Skills ?? new List<StarterGearSkill>())
                     {
-                        AddGear(skill.Gear);
+                        AddGear(limits, skill.Gear);
                         foreach (var heritage in skill.Heritage ?? new List<StarterHeritage>())
-                            AddGear(heritage.Gear);
+                        {
+                            if (heritage == null)
+                                continue;
+                            if (!heritageTotals.TryGetValue(heritage.HeritageId, out var totals))
+                                heritageTotals[heritage.HeritageId] = totals = new Dictionary<uint, long>();
+                            AddGear(totals, heritage.Gear);
+                        }
+                    }
+                    foreach (var wcid in heritageTotals.Values.SelectMany(t => t.Keys).Distinct().ToList())
+                    {
+                        limits.TryGetValue(wcid, out var common);
+                        limits[wcid] = common + heritageTotals.Values.Max(t => t.TryGetValue(wcid, out var n) ? n : 0);
                     }
 
                     var singles = new List<uint>(AcademyItems);
