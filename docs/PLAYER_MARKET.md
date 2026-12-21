@@ -2,6 +2,49 @@
 
 Status file for feature/player-market. Mockup: https://claude.ai/artifact/CBbe71zuEw7U6p5HcpPktn
 
+## Production rollout
+
+Short version of `Source/ACE.Server/readme_server_operations.md` section 6 with the market steps added. The market
+ships switched off (`market_enabled` defaults to FALSE), so the deploy itself changes nothing for players.
+
+0. Pre-check on prod (read-only): both queries must return nothing, or only Tamsin's own row
+   (`npc-market-broker`). Anything else means the id is taken: stop and pick a new wcid or guid.
+   ```sql
+   SELECT class_Id, class_Name FROM ace_world.weenie WHERE class_Id = 78781900;
+   SELECT guid, weenie_Class_Id FROM ace_world.landblock_instance WHERE guid = 0x7016C0B0;
+   ```
+1. Pull: `cd /ace/Server && git pull` (after PR 687 is merged).
+2. Build: the usual `dotnet publish ... -o /ace/serverbuildstaging` (it builds the portal too).
+3. Link Config.js into staging.
+4. Maintenance on: `sudo touch /run/ace/maintenance`.
+5. Backup: `sudo /usr/local/bin/backup-mysql-all.sh`.
+6. SQL, both files are safe to re-run:
+   ```bash
+   mysql ace_shard < /ace/Server/Database/Updates/Shard/2026-12-08-00-Player-Market.sql
+   mysql ace_world < /ace/Server/Database/Updates/World/2026-12-10-00-Market-Broker-NPC.sql
+   ```
+   The shard file is optional: the server creates the market tables at startup if they are missing, and adds the
+   `unpaid` column to an older `market_wallet`. The world file adds Tamsin and places her in the Marketplace.
+7. Swap the build in and `sudo systemctl restart ace-watchdog`.
+8. Check the log is clean (`tail -n 50 /ace/logs/ace.console.log`). In game as an admin:
+   - Tamsin (Market Stash) stands in the Marketplace entry room.
+   - `@marketadmin books` reports the books balanced.
+   - `@showprops` shows: market_enabled False, market_withdraw_enabled True, market_tax_rate 0,
+     market_max_listings_per_account 25, market_max_stash_per_account 100, market_min_level 50,
+     market_max_listing_days 14, market_new_listing_delay_seconds 60. Change any of these now if wanted.
+9. Turn it on: `@modifybool market_enabled true`.
+10. Maintenance off: `sudo rm -f /run/ace/maintenance`.
+11. Smoke test with two accounts on different IPs: hand Tamsin a cheap item, list it for a few pyreals, buy it from
+    the other account (once in game, once on the website with "pay from the bank"), `/market claim` it, and check
+    the seller's bank was paid.
+
+Rollback:
+- To stop trading, use `@modifybool market_enabled false`. Withdrawals and claims keep working, so nothing gets stuck.
+  `@marketadmin freeze` stops everything, withdrawals and claims included.
+- If the code itself must go back, swap `/ace/serverbuildold` back in. Do not drop the market tables. Stashed items and wallet
+  money stay in the shard DB (items sit in the escrow holder, money in `market_wallet`) and come back when the market
+  build is redeployed. On the old build Tamsin is a vendor with an empty shop; leave her or remove her later.
+
 ## Rulings (Caleb, 2026-12-08)
 - Market wallet: currency moves bank <-> wallet only in game; buys, holds and payouts touch market tables only.
 - Listings start in game OR on the website.
