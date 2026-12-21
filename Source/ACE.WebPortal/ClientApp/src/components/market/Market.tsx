@@ -248,11 +248,12 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
     setBusy(true)
     try {
       const fromBank = free != null && free < l.price && payer !== 0
-      const r = await api.post<{ message: string }>('/api/market/buy', {
+      const r = await api.post<{ message: string; pending?: boolean }>('/api/market/buy', {
         listingId: l.id, expectedPrice: l.price, expectedCurrency: l.currency,
         ...(fromBank ? { charId: payer, payFromBank: true } : {}),
       })
       setMsg({ kind: 'ok', text: r?.message ?? 'Bought.' })
+      if (r?.pending) setTimeout(load, 30000) // the bank buy is still running: refresh again once it has finished
     } catch (e) {
       setMsg({ kind: 'bad', text: errText(e, 'The purchase failed.') })
     } finally {

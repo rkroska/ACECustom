@@ -331,7 +331,7 @@ namespace ACE.Server.Web.Controllers
                 var done = await MarketService.BuyWithBankFromWeb(p, listing.Id, listing.Price, listing.Currency, shortfall,
                     HttpContext.Connection.RemoteIpAddress, TimeSpan.FromSeconds(20));
                 if (done == null)
-                    return Accepted(new { message = $"Still paying from {name}'s bank. {name} hears the result in game; check My listings and your wallet in a minute." });
+                    return Accepted(new { pending = true, message = $"Still paying from {name}'s bank. {name} hears the result in game; check My listings and your wallet in a minute." });
                 return done.Value.Ok ? Ok(new { message = done.Value.Message }) : BadRequest(new { message = done.Value.Message, result = "BankFailed" });
             }
             var message = r == BuyResult.Failed && priceChanged
