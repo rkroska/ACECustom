@@ -248,6 +248,8 @@ namespace ACE.Server.WorldObjects
             {
                 Rotate(player);
                 ACE.Server.Market.MarketService.OpenShop(player, this);
+                // same close check as a normal vendor, so walking away clears LastOpenedContainerId (no far-away reopen)
+                StartCloseCheck(player);
                 return;
             }
 
@@ -262,6 +264,11 @@ namespace ACE.Server.WorldObjects
             actionChain.AddAction(this, ActionType.Vendor_Approach, () => ApproachVendor(player, VendorType.Open));
             actionChain.EnqueueChain();
 
+            StartCloseCheck(player);
+        }
+
+        private void StartCloseCheck(Player player)
+        {
             if (lastPlayerInfo == null)
             {
                 var closeChain = new ActionChain();

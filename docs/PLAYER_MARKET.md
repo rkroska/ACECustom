@@ -46,9 +46,12 @@ Rollback:
   build is redeployed. On the old build Tamsin is a vendor with an empty shop; leave her or remove her later.
 
 ## Rulings (Caleb, 2026-12-08)
-- Market wallet: currency moves bank <-> wallet only in game; buys, holds and payouts touch market tables only.
-- Listings start in game OR on the website.
-- 1% tax, no listing fee. Buyouts at launch, auctions later.
+Later rulings replaced three of these (marked "now"); the rest still hold.
+- Market wallet: currency moves bank <-> wallet only in game. Now (2026-12-13): sale money pays straight into the
+  seller's bank, and buys pay from the bank (in game, or on the website from a logged-in character's bank).
+- Listings start in game OR on the website. Now (2026-12-10): items enter only through Tamsin (Market Stash); listing
+  a stashed item works in game or on the website.
+- No listing fee. Buyouts at launch, auctions later. Tax was 1%; now 0 (2026-12-10, `market_tax_rate`).
 - Suggested price from comparable sales, per currency.
 - Currencies at launch: pyreals, luminance, Enlightened Coins. Market lum payouts are NOT subject to the T16+ bank cap.
 

@@ -150,6 +150,7 @@ export function Mine({ closed }: { closed: boolean }) {
   useMinuteTick()
   const [wallet, setWallet] = useState<WalletInfo | null>(null)
   const [mine, setMine] = useState<Listing[]>([])
+  const [mineLoaded, setMineLoaded] = useState(false) // "no listings yet" only after a real answer
   const [err, setErr] = useState<string | null>(null)
   const [msg, setMsg] = useState<Msg | null>(null)
 
@@ -158,7 +159,7 @@ export function Mine({ closed }: { closed: boolean }) {
     const g = ++gen.current // only the newest refresh may update the page
     setErr(null)
     api.get<WalletInfo>('/api/market/wallet').then(w => { if (g === gen.current) setWallet(w) }).catch(e => { if (g === gen.current) setErr(errText(e, 'Could not load your wallet.')) })
-    api.get<Listing[]>('/api/market/mine').then(m => { if (g === gen.current) setMine(m ?? []) }).catch(e => { if (g === gen.current) setErr(errText(e, 'Could not load your listings.')) })
+    api.get<Listing[]>('/api/market/mine').then(m => { if (g === gen.current) { setMine(m ?? []); setMineLoaded(true) } }).catch(e => { if (g === gen.current) setErr(errText(e, 'Could not load your listings.')) })
   }, [])
   useEffect(load, [load])
 
@@ -241,7 +242,7 @@ export function Mine({ closed }: { closed: boolean }) {
           </div>
         </div>
       ))}
-      {wallet && mine.length === 0 && <div className="text-sm text-neutral-500 flex items-center gap-2"><Hammer className="w-4 h-4" />You have no listings yet.</div>}
+      {mineLoaded && mine.length === 0 && <div className="text-sm text-neutral-500 flex items-center gap-2"><Hammer className="w-4 h-4" />You have no listings yet.</div>}
     </div>
   )
 }
