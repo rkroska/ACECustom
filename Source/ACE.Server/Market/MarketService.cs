@@ -534,7 +534,7 @@ namespace ACE.Server.Market
             if (r == MarketDb.ListResult.Ok) Background("listing price check", () => CheckListing(id, price, currency));
             return (r == MarketDb.ListResult.Ok, r switch
             {
-                MarketDb.ListResult.Ok => $"#{id} is for sale at {MarketCurrencies.Format(price, currency)} until {ends:yyyy-MM-dd HH:mm} UTC. When it sells, the money goes to your market wallet.",
+                MarketDb.ListResult.Ok => $"#{id} is for sale at {MarketCurrencies.Format(price, currency)} until {ends:yyyy-MM-dd HH:mm} UTC. When it sells, the money goes to the bank of whichever of your characters is online, or waits in your market wallet until one logs in.",
                 MarketDb.ListResult.NotFound => "No such item.",
                 MarketDb.ListResult.NotYours => "That item isn't in your stash.",
                 MarketDb.ListResult.NotInStash => "That item isn't in your stash. If it is for sale, unlist it first (/market unlist).",
