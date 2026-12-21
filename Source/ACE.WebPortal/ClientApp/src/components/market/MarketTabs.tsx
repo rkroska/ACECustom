@@ -203,8 +203,8 @@ export function Mine({ closed }: { closed: boolean }) {
       </div>
       <div className={`${cardCls} text-sm text-neutral-300 space-y-1`}>
         <div className="font-semibold text-white">Your bank pays and gets paid</div>
-        <div>When something of yours sells, the money goes to your bank by itself, on whichever character of yours is online. Buying in game, or here while one of your characters is logged in, pays from your bank.</div>
-        <div>This wallet is only for buying here when none of your characters is logged in: <code className="text-blue-300">/market deposit &lt;amount&gt; &lt;py|lum|ec&gt;</code> fills it from your bank, <code className="text-blue-300">/market withdraw</code> takes it back.</div>
+        <div>When something of yours sells, the money goes to your bank by itself, on whichever character of yours is online. Buying in game pays from your bank. Buying here pays from this wallet first; if it is short, the bank of a character you have logged in covers the rest.</div>
+        <div>Keep money here to buy on the website while none of your characters is logged in: <code className="text-blue-300">/market deposit &lt;amount&gt; &lt;py|lum|ec&gt;</code> fills it from your bank, <code className="text-blue-300">/market withdraw</code> takes it back.</div>
         <div>To sell, sell items to Tamsin (Market Stash) in the Marketplace: she pays nothing then, and they wait in your stash until you list them. Her window, or <code className="text-blue-300">/market claim all</code>, gives you what you bought.</div>
       </div>
       {wallet && wallet.waiting.some(l => l.boughtByMe) && (

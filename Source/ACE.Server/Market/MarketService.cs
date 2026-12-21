@@ -336,22 +336,24 @@ namespace ACE.Server.Market
             {
                 Background("finish withdraw", () =>
                 {
+                    // release the gate before the callback: a payout callback queues the next currency at once
+                    void Fin(string m) { NotBusy(p.Guid.Full, busyToken); Say(m); }
                     try
                     {
                         // only the stamp on the saved row proves the bank credit landed (see Deposit)
                         var saved = ok && (MarketDb.ReadSavedStamp(p.Guid.Full) ?? 0) >= id;
                         var what = payout ? $"{PayoutSaid}{MarketCurrencies.Format(amount, c)} into your bank" : null;
                         if (saved && MarketDb.FinishWithdraw(id))
-                            Say(payout ? what + "." : $"Withdrew {MarketCurrencies.Format(amount, c)} to your bank.");
+                            Fin(payout ? what + "." : $"Withdrew {MarketCurrencies.Format(amount, c)} to your bank.");
                         else if (!saved)
-                            Say(payout ? what + " (it saves within a few minutes)." : $"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank and saves within a few minutes.");
+                            Fin(payout ? what + " (it saves within a few minutes)." : $"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank and saves within a few minutes.");
                         else
-                            Say(payout ? what + "." : $"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank; the market finishes its books within a few minutes.");
+                            Fin(payout ? what + "." : $"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank; the market finishes its books within a few minutes.");
                     }
                     catch (Exception ex)
                     {
                         log.Error($"{Tag} finish withdraw {id} failed: {ex}");
-                        Say(payout ? $"{PayoutSaid}{MarketCurrencies.Format(amount, c)} into your bank."
+                        Fin(payout ? $"{PayoutSaid}{MarketCurrencies.Format(amount, c)} into your bank."
                             : $"Withdrawal of {MarketCurrencies.Format(amount, c)} is in your bank; the market finishes its books within a few minutes.");
                     }
                     finally { NotBusy(p.Guid.Full, busyToken); }
@@ -716,6 +718,8 @@ namespace ACE.Server.Market
                                 || MarketDb.SetState(listingId, ListingState.Failed, ListingState.Stashed)
                                 || MarketDb.GetListing(listingId)?.State is string st
                                    && st != ListingState.PendingEscrow && st != ListingState.Failed && st != ListingState.Frozen;
+                        // release the gate before done(): StashEach queues the next hand-in from it
+                        NotBusy(p.Guid.Full, busyToken);
                         if (open)
                             done(listingId, $"I am holding your {MarketText.NoArticle(item.Name)} as #{listingId}. To sell it, type /market list {listingId} <price> <py|lum|ec>, or use the Market page on the website. /market price {listingId} suggests a price.");
                         else

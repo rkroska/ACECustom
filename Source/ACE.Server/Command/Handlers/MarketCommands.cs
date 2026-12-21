@@ -417,14 +417,16 @@ namespace ACE.Server.Command.Handlers
                     });
                     return;
                 case "freeze":
-                    ServerConfig.SetValue("market_enabled", false);
-                    ServerConfig.SetValue("market_withdraw_enabled", false);
+                    // TryChange holds the config flush lock, so a reload can't put the old values back
+                    if (!ServerConfig.TryChange(() => { ServerConfig.SetValue("market_enabled", false); ServerConfig.SetValue("market_withdraw_enabled", false); }))
+                    { Out("[Market] Settings are being saved or reloaded; try again in a moment."); return; }
                     log.Warn($"{MarketService.Tag} frozen by {session?.Player?.Name ?? "console"}");
                     Out("[Market] Frozen: no buying, listing, deposits, withdrawals or claims.");
                     return;
                 case "open":
-                    ServerConfig.SetValue("market_enabled", true);
-                    ServerConfig.SetValue("market_withdraw_enabled", true);
+                    // TryChange holds the config flush lock, so a reload can't put the old values back
+                    if (!ServerConfig.TryChange(() => { ServerConfig.SetValue("market_enabled", true); ServerConfig.SetValue("market_withdraw_enabled", true); }))
+                    { Out("[Market] Settings are being saved or reloaded; try again in a moment."); return; }
                     log.Warn($"{MarketService.Tag} opened by {session?.Player?.Name ?? "console"}");
                     Out("[Market] Open.");
                     return;
