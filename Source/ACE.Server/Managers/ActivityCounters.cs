@@ -77,9 +77,19 @@ namespace ACE.Server.Managers
         internal static Func<Dictionary<string, long>> LoadHook;
         internal static Action<string, long> SaveHook;
 
+        private static System.Threading.CancellationTokenSource timers = new();
+
+        /// <summary>For tests: stop every waiting retry timer, so nothing new starts after the hooks go.</summary>
+        internal static void CancelTimers()
+        {
+            var old = System.Threading.Interlocked.Exchange(ref timers, new System.Threading.CancellationTokenSource());
+            old.Cancel();
+        }
+
         /// <summary>For tests: forget everything in memory so the next call loads again.</summary>
         internal static void ResetForTest()
         {
+            CancelTimers();
             lock (persistLock)
             {
                 world.Clear();
@@ -103,6 +113,9 @@ namespace ACE.Server.Managers
             lock (persistLock)
             {
                 if (loaded != 0)
+                    return;
+                // callers that passed the check above while another thread's read was failing must not each read again
+                if (DateTime.UtcNow.Ticks < System.Threading.Interlocked.Read(ref nextLoadAttemptTicks))
                     return;
                 try
                 {
@@ -285,13 +298,19 @@ namespace ACE.Server.Managers
             if (System.Threading.Interlocked.Exchange(ref loadRetryQueued, 1) != 0)
                 return;
             var gen = System.Threading.Volatile.Read(ref generation);
-            Task.Delay(RetryDelay).ContinueWith(_ =>
+            var token = timers.Token;
+            System.Threading.Interlocked.Increment(ref pending);
+            Task.Delay(RetryDelay, token).ContinueWith(_ =>
             {
-                if (gen != System.Threading.Volatile.Read(ref generation))
-                    return;
-                System.Threading.Volatile.Write(ref loadRetryQueued, 0);
-                System.Threading.Volatile.Write(ref nextLoadAttemptTicks, 0);
-                EnsureLoaded();
+                try
+                {
+                    if (token.IsCancellationRequested || gen != System.Threading.Volatile.Read(ref generation))
+                        return;
+                    System.Threading.Volatile.Write(ref loadRetryQueued, 0);
+                    System.Threading.Volatile.Write(ref nextLoadAttemptTicks, 0);
+                    EnsureLoaded();
+                }
+                finally { System.Threading.Interlocked.Decrement(ref pending); }
             });
         }
 
@@ -300,14 +319,20 @@ namespace ACE.Server.Managers
             if (System.Threading.Interlocked.Exchange(ref retryQueued, 1) != 0)
                 return;
             var gen = System.Threading.Volatile.Read(ref generation);
-            Task.Delay(RetryDelay).ContinueWith(_ =>
+            var token = timers.Token;
+            System.Threading.Interlocked.Increment(ref pending);
+            Task.Delay(RetryDelay, token).ContinueWith(_ =>
             {
-                if (gen != System.Threading.Volatile.Read(ref generation))
-                    return;
-                System.Threading.Volatile.Write(ref retryQueued, 0);
-                var key = unsaved.Keys.FirstOrDefault();
-                if (key != null)
-                    Persist(key);
+                try
+                {
+                    if (token.IsCancellationRequested || gen != System.Threading.Volatile.Read(ref generation))
+                        return;
+                    System.Threading.Volatile.Write(ref retryQueued, 0);
+                    var key = unsaved.Keys.FirstOrDefault();
+                    if (key != null)
+                        Persist(key);
+                }
+                finally { System.Threading.Interlocked.Decrement(ref pending); }
             });
         }
 

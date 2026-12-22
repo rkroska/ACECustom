@@ -29,12 +29,24 @@ namespace ACE.Server.Tests
         [TestCleanup]
         public void Cleanup()
         {
-            ActivityCounters.RetryDelay = System.TimeSpan.FromSeconds(30);
-            ActivityCounters.WaitForIdle();   // queued write-behind tasks finish before the hooks go
-            ActivityCounters.LoadHook = null;
-            ActivityCounters.SaveHook = null;
-            ActivityCounters.ResetForTest();
-            Monitor.Exit(Gate);
+            try
+            {
+                ActivityCounters.RetryDelay = System.TimeSpan.FromSeconds(30);
+                ActivityCounters.CancelTimers();
+                // queued writes and running retry continuations finish before the hooks go; if they do not, leave the hooks in place
+                var idle = ActivityCounters.WaitForIdle();
+                if (idle)
+                {
+                    ActivityCounters.LoadHook = null;
+                    ActivityCounters.SaveHook = null;
+                    ActivityCounters.ResetForTest();
+                }
+                Assert.IsTrue(idle, "write-behind work was still running at cleanup");
+            }
+            finally
+            {
+                Monitor.Exit(Gate);
+            }
         }
 
         [TestMethod]
@@ -153,6 +165,28 @@ namespace ACE.Server.Tests
                 Assert.AreEqual(1, saved["a"]);
                 Assert.AreEqual(2, saved["b"]);
             }
+        }
+
+        [TestMethod]
+        public void World_ConcurrentCallersDuringAFailingLoadReadOnce()
+        {
+            var reads = 0;
+            ActivityCounters.LoadHook = () => { Interlocked.Increment(ref reads); Thread.Sleep(50); throw new System.Exception("db down"); };
+            Parallel.For(0, 8, _ => ActivityCounters.AddWorld("c"));
+            Assert.AreEqual(1, Volatile.Read(ref reads), "only one caller reads while the back-off holds");
+        }
+
+        [TestMethod]
+        public void World_FlushRightAfterRecoveryKeepsBufferedCounts()
+        {
+            var failing = true;
+            ActivityCounters.LoadHook = () => failing ? throw new System.Exception("db down") : new Dictionary<string, long> { ["f"] = 10 };
+            ActivityCounters.AddWorld("f", 5);        // buffered; the back-off (30 s) now blocks reads
+            failing = false;                          // the database is back, the back-off has not run out
+            Assert.IsTrue(ActivityCounters.FlushAll());
+            ActivityCounters.WaitForIdle();
+            lock (saved)
+                Assert.AreEqual(15, saved["f"]);
         }
 
         [TestMethod]
