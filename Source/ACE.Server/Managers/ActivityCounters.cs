@@ -49,6 +49,16 @@ namespace ACE.Server.Managers
         private static readonly object persistLock = new();
         private static int loaded;
 
+        /// <summary>Counts made while the stored totals could not be read; added once they can be, so none is lost.</summary>
+        private static readonly ConcurrentDictionary<string, long> unloaded = new(StringComparer.Ordinal);
+
+        /// <summary>Keys whose last write failed; every later write and a timed retry try them again.</summary>
+        private static readonly ConcurrentDictionary<string, byte> unsaved = new(StringComparer.Ordinal);
+        private static int retryQueued;
+
+        /// <summary>Test seam: how long a failed write waits before its timed retry.</summary>
+        internal static TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
+
         /// <summary>Test seams: how world counts are read at first use and written behind. Null = the shard config.</summary>
         internal static Func<Dictionary<string, long>> LoadHook;
         internal static Action<string, long> SaveHook;
@@ -59,6 +69,8 @@ namespace ACE.Server.Managers
             lock (persistLock)
             {
                 world.Clear();
+                unloaded.Clear();
+                unsaved.Clear();
                 System.Threading.Volatile.Write(ref loaded, 0);
             }
         }
@@ -67,6 +79,7 @@ namespace ACE.Server.Managers
         {
             if (System.Threading.Volatile.Read(ref loaded) != 0)
                 return;
+            List<string> merged = null;
             lock (persistLock)
             {
                 if (loaded != 0)
@@ -91,8 +104,15 @@ namespace ACE.Server.Managers
                     log.Error($"[ActivityCounters] world counts could not be read; world counting is paused until they can: {ex.Message}");
                     return;
                 }
+                // counts made while the read was failing go on top of the stored totals, then get saved
+                merged = unloaded.Keys.ToList();
+                foreach (var key in merged)
+                    if (unloaded.TryRemove(key, out var delta))
+                        world.AddOrUpdate(key, delta, (_, old) => old > long.MaxValue - delta ? long.MaxValue : old + delta);
                 System.Threading.Volatile.Write(ref loaded, 1);
             }
+            foreach (var key in merged)
+                Task.Run(() => Persist(key));
         }
 
         /// <summary>The server-wide count for a key (0 for an unknown or invalid key).</summary>
@@ -119,7 +139,11 @@ namespace ACE.Server.Managers
                 return -1;
             EnsureLoaded();
             if (System.Threading.Volatile.Read(ref loaded) == 0)
+            {
+                // the stored totals cannot be read yet: keep the count aside, it is added when they can
+                unloaded.AddOrUpdate(key, amount, (_, old) => old > long.MaxValue - amount ? long.MaxValue : old + amount);
                 return -1;
+            }
             var total = world.AddOrUpdate(key, amount, (_, old) => old > long.MaxValue - amount ? long.MaxValue : old + amount);
 
             // write behind, off the calling thread: a clear is rare, but the player thread never waits on the database
@@ -129,29 +153,60 @@ namespace ACE.Server.Managers
 
         private static void Persist(string key)
         {
+            lock (persistLock)
+            {
+                // the live value is read under the lock: the last writer always stores the highest count
+                if (!TryWrite(key))
+                {
+                    unsaved[key] = 0;
+                    QueueRetry();
+                    return;
+                }
+                unsaved.TryRemove(key, out _);
+
+                // a database that is back takes the keys that failed before too
+                foreach (var other in unsaved.Keys.ToList())
+                    if (TryWrite(other))
+                        unsaved.TryRemove(other, out _);
+            }
+        }
+
+        private static bool TryWrite(string key)
+        {
             try
             {
-                lock (persistLock)
+                var value = world.TryGetValue(key, out var n) ? n : 0;
+                if (SaveHook != null)
                 {
-                    // read the live value under the lock: the last writer always stores the highest count
-                    var value = world.TryGetValue(key, out var n) ? n : 0;
-                    if (SaveHook != null)
-                    {
-                        SaveHook(key, value);
-                        return;
-                    }
-                    var dbKey = WorldPrefix + key;
-                    var description = "Activity counter (world total), see ActivityCounters";
-                    if (DatabaseManager.ShardConfig.LongExists(dbKey))
-                        DatabaseManager.ShardConfig.SaveLong(new ConfigPropertiesLong { Key = dbKey, Value = value, Description = description });
-                    else
-                        DatabaseManager.ShardConfig.AddLong(dbKey, value, description);
+                    SaveHook(key, value);
+                    return true;
                 }
+                var dbKey = WorldPrefix + key;
+                var description = "Activity counter (world total), see ActivityCounters";
+                if (DatabaseManager.ShardConfig.LongExists(dbKey))
+                    DatabaseManager.ShardConfig.SaveLong(new ConfigPropertiesLong { Key = dbKey, Value = value, Description = description });
+                else
+                    DatabaseManager.ShardConfig.AddLong(dbKey, value, description);
+                return true;
             }
             catch (Exception ex)
             {
-                log.Error($"[ActivityCounters] could not save the world count for {key}: {ex.Message}");
+                log.Error($"[ActivityCounters] could not save the world count for {key}, will retry: {ex.Message}");
+                return false;
             }
+        }
+
+        private static void QueueRetry()
+        {
+            if (System.Threading.Interlocked.Exchange(ref retryQueued, 1) != 0)
+                return;
+            Task.Delay(RetryDelay).ContinueWith(_ =>
+            {
+                System.Threading.Volatile.Write(ref retryQueued, 0);
+                var key = unsaved.Keys.FirstOrDefault();
+                if (key != null)
+                    Persist(key);
+            });
         }
 
         // ------------------------------------------------------------------ player counters

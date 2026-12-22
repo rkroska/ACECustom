@@ -29,6 +29,7 @@ namespace ACE.Server.Tests
         [TestCleanup]
         public void Cleanup()
         {
+            Thread.Sleep(50);   // let queued write-behind tasks finish before the hooks go
             ActivityCounters.LoadHook = null;
             ActivityCounters.SaveHook = null;
             ActivityCounters.ResetForTest();
@@ -82,6 +83,45 @@ namespace ACE.Server.Tests
                 Thread.Sleep(10);
             }
             Assert.Fail("the full total was never stored");
+        }
+
+        [TestMethod]
+        public void World_KeepsCountsMadeWhileTheLoadFails()
+        {
+            var failing = true;
+            ActivityCounters.LoadHook = () => failing ? throw new System.Exception("db down") : new Dictionary<string, long> { ["k"] = 10 };
+            Assert.AreEqual(-1, ActivityCounters.AddWorld("k", 2));
+            Assert.AreEqual(-1, ActivityCounters.AddWorld("k", 3));
+            Assert.AreEqual(0, saved.Count, "nothing is written from an unread total");
+            failing = false;
+            Assert.AreEqual(15, ActivityCounters.GetWorld("k"));
+            WaitFor("k", 15);
+        }
+
+        [TestMethod]
+        public void World_RetriesAFailedWrite()
+        {
+            ActivityCounters.RetryDelay = System.TimeSpan.FromMilliseconds(20);
+            var fail = true;
+            ActivityCounters.SaveHook = (k, v) => { if (fail) throw new System.Exception("db down"); lock (saved) saved[k] = v; };
+            ActivityCounters.AddWorld("r", 4);
+            Thread.Sleep(100);
+            fail = false;
+            WaitFor("r", 4);
+            ActivityCounters.RetryDelay = System.TimeSpan.FromSeconds(30);
+        }
+
+        private void WaitFor(string key, long expected)
+        {
+            var deadline = System.DateTime.UtcNow.AddSeconds(5);
+            while (System.DateTime.UtcNow < deadline)
+            {
+                lock (saved)
+                    if (saved.TryGetValue(key, out var v) && v == expected)
+                        return;
+                Thread.Sleep(10);
+            }
+            Assert.Fail("the total was never stored");
         }
 
         [TestMethod]
