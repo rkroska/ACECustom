@@ -35,7 +35,7 @@ namespace ACE.Server.Managers
 
         public const int MaxKeyLength = 40;
 
-        private static readonly Regex KeyRegex = new Regex("^[a-z][a-z0-9_]{0," + (MaxKeyLength - 1) + "}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        private static readonly Regex KeyRegex = new Regex("^[a-z][a-z0-9_]{0," + (MaxKeyLength - 1) + "}\\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         /// <summary>Lowercase ASCII letters, digits and underscores, starting with a letter, up to 40 characters.</summary>
         public static bool IsValidKey(string key) => key != null && KeyRegex.IsMatch(key);

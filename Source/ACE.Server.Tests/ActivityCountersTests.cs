@@ -40,7 +40,7 @@ namespace ACE.Server.Tests
         {
             foreach (var ok in new[] { "tiered_colo_clears", "a", "x1_y2", new string('a', 40) })
                 Assert.IsTrue(ActivityCounters.IsValidKey(ok), ok);
-            foreach (var bad in new[] { null, "", "Upper", "1abc", "_abc", "has space", "dash-ed", "caf\u00e9", "a@b", "a~v11", new string('a', 41) })
+            foreach (var bad in new[] { null, "", "Upper", "1abc", "_abc", "has space", "dash-ed", "caf\u00e9", "a@b", "a~v11", "abc\n", new string('a', 41) })
                 Assert.IsFalse(ActivityCounters.IsValidKey(bad), bad ?? "null");
             Assert.AreEqual("ActivityCount_tiered_colo_clears", ActivityCounters.QuestName("tiered_colo_clears"));
             Assert.IsNull(ActivityCounters.QuestName("Bad Key"));
