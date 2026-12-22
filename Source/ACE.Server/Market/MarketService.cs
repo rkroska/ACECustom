@@ -218,6 +218,13 @@ namespace ACE.Server.Market
             catch { return null; }
         }
 
+        /// <summary>A spell's name and description from the portal dat, for the ID panel; nulls when unknown.</summary>
+        internal static (string Name, string Description) SpellText(int id)
+        {
+            try { var sp = new Entity.Spell(id, false); return sp._spellBase == null ? (null, null) : (sp.Name, sp.Description); }
+            catch { return (null, null); }
+        }
+
         public static uint AccountOf(Player p) => p?.Account?.AccountId ?? 0;
 
         // ---------------------------------------------------------------------------------------------------------
@@ -634,6 +641,9 @@ namespace ACE.Server.Market
             try
             {
                 var snap = MarketSnapshot.From(item.Biota, item.BiotaDatabaseLock, SpellName);
+                // the game's own appraisal, for the portal's ID panel; a failure here never stops the hand-in
+                try { snap.Appraisal = MarketSnapshot.CopyOf(new ACE.Server.Network.Structure.AppraiseInfo(item, p)); }
+                catch (Exception ex) { log.Warn($"{Tag} appraisal copy for 0x{item.Guid.Full:X8} failed: {ex.Message}"); }
                 var id = MarketDb.InsertListing(Draft(item.Guid.Full, snap, account, p.Guid.Full, p.Name), (int)ServerConfig.market_max_stash_per_account.Value);
                 if (id == null)
                 {

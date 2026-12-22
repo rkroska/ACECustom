@@ -810,6 +810,14 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             public MarketCurrency? Currency;
             public long? MaxPrice;
             public int? MaxWieldReq;
+            // item filters, read from the listing's snapshot (Caleb, 2026-12-22: "add in filters so players can search easier")
+            public int? Slayer;       // CreatureType
+            public uint? Imbue;       // ImbuedEffectType bits: any of them
+            public uint? DamageType;  // DamageType bits: any of them
+            public int? WeaponSkill;  // Skill
+            public int? SetId;        // EquipmentSet
+            public int? MinWorkmanship;
+            public string Spell;      // part of a spell name
             public string Sort; // "new", "price", "price_desc", "ending"
             public int Offset;
             public int Limit = 50;
@@ -831,6 +839,17 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             // prices in different currencies can't be compared: a price ceiling needs a currency
             if (f.MaxPrice.HasValue && f.Currency.HasValue) { where.Add("price<=@mp"); args.Add(("@mp", f.MaxPrice.Value)); }
             if (f.MaxWieldReq.HasValue) { where.Add("(wield_req IS NULL OR wield_req<=@wr)"); args.Add(("@wr", f.MaxWieldReq.Value)); }
+            if (f.Slayer.HasValue) { where.Add($"{SnapInt("SlayerCreatureType")}=@sl"); args.Add(("@sl", f.Slayer.Value)); }
+            if (f.Imbue.HasValue) { where.Add($"({SnapInt("ImbuedEffect")} & @imb)<>0"); args.Add(("@imb", (long)f.Imbue.Value)); }
+            if (f.DamageType.HasValue) { where.Add($"({SnapInt("DamageType")} & @dt)<>0"); args.Add(("@dt", (long)f.DamageType.Value)); }
+            if (f.WeaponSkill.HasValue) { where.Add($"{SnapInt("WeaponSkill")}=@ws"); args.Add(("@ws", f.WeaponSkill.Value)); }
+            if (f.SetId.HasValue) { where.Add("set_id=@set"); args.Add(("@set", f.SetId.Value)); }
+            if (f.MinWorkmanship.HasValue) { where.Add($"{SnapInt("ItemWorkmanship")}>=@wk"); args.Add(("@wk", f.MinWorkmanship.Value)); }
+            if (!string.IsNullOrWhiteSpace(f.Spell))
+            {
+                where.Add("JSON_SEARCH(snapshot_json, 'one', @sp, NULL, '$.Spells[*].Name') IS NOT NULL");
+                args.Add(("@sp", "%" + f.Spell.Trim().Replace("%", "").Replace("_", "") + "%"));
+            }
             var order = f.Sort switch
             {
                 // without a currency filter, price sorts group by currency first; id breaks ties so pages never overlap
@@ -845,6 +864,26 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             var limit = Math.Clamp(f.Limit, 1, 200);
             var offset = Math.Max(0, f.Offset);
             return ReadListings(con, null, $"SELECT {ListingCols} FROM market_listing WHERE {w} ORDER BY {order} LIMIT {limit} OFFSET {offset}", args.ToArray());
+        }
+
+        /// <summary>A whole-number property from the listing's snapshot (0 when absent), for search filters.</summary>
+        private static string SnapInt(string prop) => $"CAST(COALESCE(JSON_EXTRACT(snapshot_json, '$.Ints.{prop}'), 0) AS SIGNED)";
+
+        /// <summary>Which slayers, weapon skills and sets the listings for sale carry, so the portal offers only filters
+        /// that find something.</summary>
+        public static (List<int> Slayers, List<int> Skills, List<int> Sets) FilterValues()
+        {
+            using var con = Open();
+            List<int> Distinct(string expr)
+            {
+                var list = new List<int>();
+                using var cmd = Cmd(con, null, $"SELECT DISTINCT {expr} FROM market_listing WHERE state='active' AND ends_at > @now", ("@now", Now));
+                using var r = cmd.ExecuteReader();
+                while (r.Read()) if (!r.IsDBNull(0) && Convert.ToInt32(r.GetValue(0)) is int v && v > 0) list.Add(v);
+                list.Sort();
+                return list;
+            }
+            return (Distinct(SnapInt("SlayerCreatureType")), Distinct(SnapInt("WeaponSkill")), Distinct("set_id"));
         }
 
         /// <summary>Recent sales for the sold-history page and price suggestions.</summary>

@@ -23,6 +23,8 @@ export interface MarketSnapshot {
 }
 
 export interface Listing {
+  /** The item's ID panel text as the game shows it (detail view only). */
+  idText?: string | null
   id: number
   wcid: number
   name: string
@@ -86,7 +88,8 @@ export interface WalletInfo {
   waiting: Listing[]
 }
 
-export interface MarketCharacter { id: number; name: string; online: boolean }
+/** bank is set only for online characters: their bank balance per currency code (py, lum, EC). */
+export interface MarketCharacter { id: number; name: string; online: boolean; bank?: Record<string, number> | null }
 
 export const CURRENCIES = [
   { code: 'py', name: 'Pyreals' },

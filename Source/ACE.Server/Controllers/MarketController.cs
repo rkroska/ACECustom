@@ -74,6 +74,8 @@ namespace ACE.Server.Web.Controllers
             public uint IconUnderlay { get; set; }
             public uint IconOverlay { get; set; }
             public MarketSnapshot Item { get; set; }
+            /// <summary>The item's ID panel as the game shows it (MarketIdText), on the detail view only.</summary>
+            public string IdText { get; set; }
         }
 
         private static ListingDto Dto(MarketListing l, uint? me, bool withItem)
@@ -104,6 +106,7 @@ namespace ACE.Server.Web.Controllers
                 IconUnderlay = snap?.IconUnderlay ?? 0,
                 IconOverlay = snap?.IconOverlay ?? 0,
                 Item = withItem ? snap : null,
+                IdText = withItem ? MarketIdText.Build(snap, MarketService.SpellText) : null,
             };
             // Buyer names and tax are shown only to the two sides of the sale.
             if (dto.Mine || dto.BoughtByMe) { dto.Buyer = l.BuyerName; dto.Tax = dto.Mine ? l.Tax : null; }
@@ -143,7 +146,9 @@ namespace ACE.Server.Web.Controllers
 
         [HttpGet("search")]
         public IActionResult Search([FromQuery] string q, [FromQuery] int? itemType, [FromQuery] int? tier, [FromQuery] string currency,
-            [FromQuery] long? maxPrice, [FromQuery] int? maxWieldReq, [FromQuery] string sort, [FromQuery] int offset = 0, [FromQuery] int limit = 50)
+            [FromQuery] long? maxPrice, [FromQuery] int? maxWieldReq, [FromQuery] string sort,
+            [FromQuery] int? slayer, [FromQuery] uint? imbue, [FromQuery] uint? damageType, [FromQuery] int? weaponSkill, [FromQuery] int? setId,
+            [FromQuery] int? minWork, [FromQuery] string spell, [FromQuery] int offset = 0, [FromQuery] int limit = 50)
         {
             if (!MarketService.Ready) return Closed();
             MarketCurrency? cur = null;
@@ -151,6 +156,8 @@ namespace ACE.Server.Web.Controllers
             var f = new MarketDb.SearchFilter
             {
                 Text = q, ItemType = itemType, Tier = tier, Currency = cur, MaxPrice = maxPrice, MaxWieldReq = maxWieldReq,
+                Slayer = slayer, Imbue = imbue, DamageType = damageType, WeaponSkill = weaponSkill, SetId = setId, MinWorkmanship = minWork,
+                Spell = spell is { Length: > 64 } ? spell[..64] : spell,
                 Sort = sort, Offset = Math.Max(0, offset), Limit = Math.Clamp(limit, 1, 100),
             };
             List<MarketListing> rows;
@@ -159,6 +166,27 @@ namespace ACE.Server.Web.Controllers
             catch (Exception ex) { return ReadFailed("search", ex); }
             var me = CurrentAccountId;
             return Ok(new { total, items = rows.Select(l => Dto(l, me, false)) });
+        }
+
+        /// <summary>The slayers, weapon skills and sets found on listings for sale, named, for the search filters.</summary>
+        [HttpGet("filters")]
+        public IActionResult Filters()
+        {
+            if (!MarketService.Ready) return Closed();
+            try
+            {
+                var (slayers, skills, sets) = MarketDb.FilterValues();
+                static string Spaced(string s) => System.Text.RegularExpressions.Regex.Replace(s, "(?<=[a-z0-9])(?=[A-Z])", " ");
+                return Ok(new
+                {
+                    slayers = slayers.Where(v => Enum.IsDefined(typeof(ACE.Entity.Enum.CreatureType), v))
+                        .Select(v => new { id = v, name = Spaced(((ACE.Entity.Enum.CreatureType)v).ToString()) }).OrderBy(x => x.name),
+                    skills = skills.Where(v => Enum.IsDefined(typeof(ACE.Entity.Enum.Skill), v))
+                        .Select(v => new { id = v, name = ACE.Entity.Enum.SkillExtensions.ToSentence((ACE.Entity.Enum.Skill)v) }).OrderBy(x => x.name),
+                    sets = sets.Select(v => new { id = v, name = SetName(v) ?? $"Set {v}" }).OrderBy(x => x.name),
+                });
+            }
+            catch (Exception ex) { return ReadFailed("filters", ex); }
         }
 
         [HttpGet("listing/{id:long}")]
@@ -235,7 +263,13 @@ namespace ACE.Server.Web.Controllers
             {
                 var chars = DatabaseManager.Shard.BaseDatabase.GetCharacters(me.Value, false)
                     .Where(c => !c.IsDeleted)
-                    .Select(c => new { id = c.Id, name = c.Name, online = PlayerManager.GetOnlinePlayer(c.Id) != null })
+                    .Select(c => (c, p: PlayerManager.GetOnlinePlayer(c.Id)))
+                    // bank balances only for online characters: only their bank can pay, and only while loaded is it current
+                    .Select(x => new
+                    {
+                        id = x.c.Id, name = x.c.Name, online = x.p != null,
+                        bank = x.p == null ? null : MarketCurrencies.All.ToDictionary(MarketCurrencies.Unit, cur => x.p.GetProperty(MarketCurrencies.BankProperty(cur)) ?? 0L),
+                    })
                     .OrderBy(c => c.name)
                     .ToList();
                 return Ok(chars);

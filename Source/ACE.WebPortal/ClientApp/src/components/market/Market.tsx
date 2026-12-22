@@ -72,13 +72,29 @@ function Browse() {
   const [maxPrice, setMaxPrice] = useState('')
   const dMax = useDebounce(maxPrice, 450)
   const [sort, setSort] = useState('new')
+  // item filters (Caleb, 2026-12-22); the slayer, skill and set lists come from what is for sale right now
+  const [more, setMore] = useState(false)
+  const [slayer, setSlayer] = useState('')
+  const [imbue, setImbue] = useState('')
+  const [element, setElement] = useState('')
+  const [skill, setSkill] = useState('')
+  const [setId, setSetId] = useState('')
+  const [minWork, setMinWork] = useState('')
+  const [maxWield, setMaxWield] = useState('')
+  const dWield = useDebounce(maxWield, 450)
+  const [spell, setSpell] = useState('')
+  const dSpell = useDebounce(spell, 350)
+  const [choices, setChoices] = useState<FilterChoices | null>(null)
+  useEffect(() => { api.get<FilterChoices>('/api/market/filters').then(setChoices).catch(() => setChoices(null)) }, [])
+  const moreCount = [slayer, imbue, element, skill, setId, minWork, maxWield, spell].filter(v => v.trim() !== '').length
+  const clearMore = () => { setSlayer(''); setImbue(''); setElement(''); setSkill(''); setSetId(''); setMinWork(''); setMaxWield(''); setSpell('') }
   const [page, setPage] = useState(0)
   const [rows, setRows] = useState<Listing[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
-  useEffect(() => { setPage(0) }, [dq, itemType, tier, currency, dMax, sort])
+  useEffect(() => { setPage(0) }, [dq, itemType, tier, currency, dMax, sort, slayer, imbue, element, skill, setId, minWork, dWield, dSpell])
 
   useEffect(() => {
     const p = new URLSearchParams()
@@ -89,6 +105,14 @@ function Browse() {
     // a price ceiling means nothing across currencies: it applies once a currency is picked
     const mp = currency && dMax.trim() ? parseAmount(dMax) : null
     if (mp) p.set('maxPrice', String(mp))
+    if (slayer) p.set('slayer', slayer)
+    if (imbue) p.set('imbue', imbue)
+    if (element) p.set('damageType', element)
+    if (skill) p.set('weaponSkill', skill)
+    if (setId) p.set('setId', setId)
+    if (minWork) p.set('minWork', minWork)
+    if (dWield.trim() && Number(dWield) > 0) p.set('maxWieldReq', String(Math.floor(Number(dWield))))
+    if (dSpell.trim()) p.set('spell', dSpell.trim())
     p.set('sort', sort)
     p.set('offset', String(page * PAGE))
     p.set('limit', String(PAGE))
@@ -100,7 +124,9 @@ function Browse() {
       .catch(e => { if (e?.name !== 'AbortError') { setErr(errText(e, 'Search failed.')); setRows([]); setTotal(0) } })
       .finally(() => { if (!ctrl.signal.aborted) setLoading(false) })
     return () => ctrl.abort()
-  }, [dq, itemType, tier, currency, dMax, sort, page])
+  }, [dq, itemType, tier, currency, dMax, sort, page, slayer, imbue, element, skill, setId, minWork, dWield, dSpell])
+
+  const badMax = !!currency && maxPrice.trim() !== '' && !parseAmount(maxPrice)
 
   const pages = Math.max(1, Math.ceil(total / PAGE))
   return (
@@ -116,7 +142,7 @@ function Browse() {
           <option value="">Any currency</option>
           {CURRENCIES.map(c => <option key={c.code} value={c.code}>{c.name}</option>)}
         </select>
-        <input className={inputCls} placeholder={currency ? 'Max price (1.5b)' : 'Max price (pick a currency)'} disabled={!currency} value={maxPrice} onChange={e => setMaxPrice(e.target.value)} />
+        <input className={`${inputCls} ${badMax ? 'border-red-500' : ''}`} title={badMax ? 'Not a price: use a whole number, or 1.5k, 2m, 1.5b' : undefined} placeholder={currency ? 'Max price (1.5b)' : 'Max price (pick a currency)'} disabled={!currency} value={maxPrice} onChange={e => setMaxPrice(e.target.value)} />
         <select className={inputCls} value={sort} onChange={e => setSort(e.target.value)} aria-label="Sort">
           <option value="new">Newest</option>
           <option value="price">Price, low to high</option>
@@ -124,6 +150,41 @@ function Browse() {
           <option value="ending">Ending soon</option>
         </select>
       </div>
+      <div className="flex items-center gap-3 text-xs">
+        <button className="text-neutral-400 hover:text-white" onClick={() => setMore(m => !m)}>{more ? 'Fewer filters' : 'More filters'}{moreCount > 0 ? ` (${moreCount} on)` : ''}</button>
+        {moreCount > 0 && <button className="text-neutral-500 hover:text-white" onClick={clearMore}>Clear them</button>}
+        {badMax && <span className="text-red-400">That max price isn't a number, so it isn't used.</span>}
+      </div>
+      {more && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
+          <input className={inputCls} placeholder="Has spell (e.g. Legendary Mana)" value={spell} onChange={e => setSpell(e.target.value)} />
+          <select className={inputCls} value={slayer} onChange={e => setSlayer(e.target.value)} aria-label="Slayer">
+            <option value="">Any slayer</option>
+            {choices?.slayers.map(c => <option key={c.id} value={c.id}>{c.name} slayer</option>)}
+          </select>
+          <select className={inputCls} value={imbue} onChange={e => setImbue(e.target.value)} aria-label="Imbue">
+            <option value="">Any imbue</option>
+            {IMBUES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+          </select>
+          <select className={inputCls} value={element} onChange={e => setElement(e.target.value)} aria-label="Damage type">
+            <option value="">Any damage type</option>
+            {ELEMENTS.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+          </select>
+          <select className={inputCls} value={skill} onChange={e => setSkill(e.target.value)} aria-label="Weapon skill">
+            <option value="">Any weapon skill</option>
+            {choices?.skills.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+          <select className={inputCls} value={setId} onChange={e => setSetId(e.target.value)} aria-label="Armor set">
+            <option value="">Any set</option>
+            {choices?.sets.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+          <select className={inputCls} value={minWork} onChange={e => setMinWork(e.target.value)} aria-label="Workmanship">
+            <option value="">Any workmanship</option>
+            {[5, 6, 7, 8, 9, 10].map(v => <option key={v} value={v}>Workmanship {v}+</option>)}
+          </select>
+          <input className={inputCls} type="number" min={1} placeholder="I am level (hide higher wield reqs)" value={maxWield} onChange={e => setMaxWield(e.target.value)} />
+        </div>
+      )}
       {err && <Notice kind="bad">{err}</Notice>}
       <div className="overflow-x-auto border border-neutral-800 rounded-xl">
         <table className="w-full min-w-[720px]">
@@ -159,6 +220,26 @@ function Browse() {
   )
 }
 
+interface FilterChoices {
+  slayers: { id: number; name: string }[]
+  skills: { id: number; name: string }[]
+  sets: { id: number; name: string }[]
+}
+
+// ImbuedEffectType and DamageType bits, worded as the game's ID panel words them
+const IMBUES = [
+  { value: 0x1, label: 'Biting Strike' }, { value: 0x2, label: 'Crushing Blow' }, { value: 0x4, label: 'Armor Rending' },
+  { value: 0x8, label: 'Slash Rending' }, { value: 0x10, label: 'Pierce Rending' }, { value: 0x20, label: 'Bludgeon Rending' },
+  { value: 0x40, label: 'Acid Rending' }, { value: 0x80, label: 'Cold Rending' }, { value: 0x100, label: 'Lightning Rending' },
+  { value: 0x200, label: 'Fire Rending' }, { value: 0x4000, label: 'Nether Rending' },
+  { value: 0x400, label: 'Melee Defense' }, { value: 0x800, label: 'Missile Defense' }, { value: 0x1000, label: 'Magic Defense' },
+]
+const ELEMENTS = [
+  { value: 0x1, label: 'Slashing' }, { value: 0x2, label: 'Piercing' }, { value: 0x4, label: 'Bludgeoning' },
+  { value: 0x8, label: 'Cold' }, { value: 0x10, label: 'Fire' }, { value: 0x20, label: 'Acid' },
+  { value: 0x40, label: 'Lightning' }, { value: 0x400, label: 'Nether' },
+]
+
 function StatTable({ title, data, fmt }: { title: string; data: Record<string, unknown> | undefined; fmt?: (v: unknown) => string }) {
   const entries = Object.entries(data ?? {})
   if (entries.length === 0) return null
@@ -179,7 +260,31 @@ function StatTable({ title, data, fmt }: { title: string; data: Record<string, u
 
 const numFmt = (v: unknown) => typeof v === 'number' ? (Number.isInteger(v) ? fmtNum(v) : String(Math.round(v * 1000) / 1000)) : String(v)
 
-function ItemStats({ item, setName }: { item: MarketSnapshot; setName?: string | null }) {
+/** The item's ID panel as the game draws it: the client's dark parchment box, its font size, the same lines. */
+function IdPanel({ name, text }: { name: string; text: string }) {
+  return (
+    <div className="rounded-md border border-[#6b5a3a] bg-black shadow-inner">
+      <div className="text-center text-sm font-serif text-[#e8d9b0] border-b border-[#6b5a3a] py-1">{name}</div>
+      <pre className="whitespace-pre-wrap break-words font-serif text-[13px] leading-snug text-neutral-100 px-3 py-2 max-h-[70vh] overflow-y-auto">{text}</pre>
+    </div>
+  )
+}
+
+function ItemStats({ item, setName, idText }: { item: MarketSnapshot; setName?: string | null; idText?: string | null }) {
+  if (idText)
+    return (
+      <div className="space-y-3">
+        <IdPanel name={item.name} text={idText} />
+        <details className="text-sm">
+          <summary className="cursor-pointer text-xs text-neutral-500 hover:text-neutral-300">All stored numbers</summary>
+          <div className="mt-3"><ItemStatsRaw item={item} setName={setName} /></div>
+        </details>
+      </div>
+    )
+  return <ItemStatsRaw item={item} setName={setName} />
+}
+
+function ItemStatsRaw({ item, setName }: { item: MarketSnapshot; setName?: string | null }) {
   return (
     <div className="space-y-4">
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
@@ -228,6 +333,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
   const price = data?.price
   const open = l?.state === 'active'
 
+  const cur = l?.currency ?? ''
   const openConfirm = () => {
     setConfirm(true)
     setWalletErr(null)
@@ -238,7 +344,9 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
       .then(cs => {
         const on = (cs ?? []).filter(c => c.online)
         setOnline(on)
-        setPayer(p => (on.some(c => c.id === p) ? p : on[0]?.id ?? 0))
+        // keep the last pick if it is still online, else the character with the most in the bank for this currency
+        const best = [...on].sort((x, y) => (y.bank?.[cur] ?? 0) - (x.bank?.[cur] ?? 0))[0]
+        setPayer(p => (on.some(c => c.id === p) ? p : best?.id ?? 0))
       })
       .catch(() => setOnline([]))
   }
@@ -301,7 +409,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
             </div>
           </div>
           <div className="grid lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-4 items-start">
-            <div className={cardCls}>{l.item ? <ItemStats item={l.item} setName={l?.setName} /> : <div className="text-sm text-neutral-500">No item details were saved.</div>}</div>
+            <div className={cardCls}>{l.item ? <ItemStats item={l.item} setName={l?.setName} idText={l.idText} /> : <div className="text-sm text-neutral-500">No item details were saved.</div>}</div>
             <div className="space-y-4">
               <div className={cardCls}>
                 <div className="text-[10px] font-bold text-neutral-500 uppercase tracking-wider">Price</div>
@@ -333,31 +441,60 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
               </div>
             </div>
           </div>
-          <Modal isOpen={confirm} onClose={() => setConfirm(false)} title="Confirm purchase">
-            <div className="space-y-3 text-sm text-neutral-200">
-              <p>Buy <ItemName name={l.name} stack={l.stackSize} /> for <Price value={l.price} cur={l.currency} />?</p>
-              {walletErr ? <Notice kind="bad">{walletErr}</Notice> : (
-                <p className="text-neutral-400">Your free balance: {free == null ? '...' : <Price value={free} cur={l.currency} />}</p>
-              )}
-              {free != null && free < l.price && (
-                online == null ? <p className="text-neutral-400">Checking which of your characters are logged in...</p>
-                : online.length > 0 ? (
-                  <div className="space-y-1">
-                    <label className="block text-neutral-400">
-                      Your wallet is short by <Price value={l.price - Math.max(0, free)} cur={l.currency} />. Pay that from the bank of
-                      <select className={`${inputCls} mt-1 w-full`} value={payer} onChange={e => setPayer(Number(e.target.value))}>
-                        {online.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                      </select>
-                    </label>
-                    <p className="text-xs text-neutral-500">That character must stay logged in until the buy finishes. It also hears the result in game.</p>
+          <Modal isOpen={confirm} onClose={() => setConfirm(false)} title="Confirm purchase" hideFooter>
+            {(() => {
+              const short = free == null ? null : Math.max(0, l.price - Math.max(0, free))
+              const fromWallet = free == null ? null : Math.min(l.price, Math.max(0, free))
+              const who = online?.find(c => c.id === payer)
+              const bank = who?.bank?.[l.currency]
+              const canPay = (c: MarketCharacter) => short != null && (c.bank?.[l.currency] ?? 0) >= short
+              const anyCan = !!online?.some(canPay)
+              const ok = free != null && (short === 0 || (!!who && canPay(who)))
+              return (
+                <div className="space-y-3 text-sm text-neutral-200">
+                  <p>Buy <ItemName name={l.name} stack={l.stackSize} /> for <Price value={l.price} cur={l.currency} />?</p>
+                  {walletErr && <Notice kind="bad">{walletErr}</Notice>}
+                  {free == null && !walletErr && <p className="text-neutral-400">Checking your balances...</p>}
+                  {free != null && (
+                    <div className="rounded-lg border border-neutral-800 divide-y divide-neutral-800">
+                      <div className="flex justify-between gap-3 px-3 py-2">
+                        <span className="text-neutral-400">From your market wallet</span>
+                        <span><Price value={fromWallet ?? 0} cur={l.currency} /></span>
+                      </div>
+                      {short != null && short > 0 && (
+                        <div className="px-3 py-2 space-y-2">
+                          <div className="flex justify-between gap-3">
+                            <span className="text-neutral-400">From a bank</span>
+                            <span><Price value={short} cur={l.currency} /></span>
+                          </div>
+                          {online == null ? <p className="text-neutral-400">Checking which of your characters are logged in...</p>
+                          : online.length === 0 ? <Notice kind="warn">None of your characters is logged in. Log one in and its bank can pay, or fill your market wallet with /market deposit.</Notice>
+                          : (
+                            <>
+                              <select className={`${inputCls} w-full`} value={payer} onChange={e => setPayer(Number(e.target.value))}>
+                                {online.map(c => (
+                                  <option key={c.id} value={c.id} disabled={!canPay(c)}>
+                                    {c.name} - bank {fmtNum(c.bank?.[l.currency] ?? 0)} {l.currency}{canPay(c) ? '' : ' (not enough)'}
+                                  </option>
+                                ))}
+                              </select>
+                              {who && bank != null && canPay(who) && (
+                                <p className="text-xs text-neutral-500">{who.name}'s bank goes from {fmtNum(bank)} to {fmtNum(bank - short)} {l.currency}. Stay logged in until the buy finishes; {who.name} hears the result in game.</p>
+                              )}
+                              {!anyCan && <Notice kind="warn">None of your logged-in characters has {fmtNum(short)} {l.currency} in the bank.</Notice>}
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <div className="flex gap-2 justify-end pt-2">
+                    <button className={ghostCls} onClick={() => setConfirm(false)}>Not now</button>
+                    <button className={btnCls} disabled={busy || !enabled || !ok} onClick={buy}>{busy ? 'Buying...' : 'Buy it'}</button>
                   </div>
-                ) : <Notice kind="warn">Not enough in your market wallet. Log in a character and its bank can pay, or move money here with /market deposit.</Notice>
-              )}
-              <div className="flex gap-2 justify-end pt-2">
-                <button className={ghostCls} onClick={() => setConfirm(false)}>Not now</button>
-                <button className={btnCls} disabled={busy || !enabled || free == null || (l.price > free && !online?.length)} onClick={buy}>{busy ? 'Buying...' : 'Buy it'}</button>
-              </div>
-            </div>
+                </div>
+              )
+            })()}
           </Modal>
         </>
       )}

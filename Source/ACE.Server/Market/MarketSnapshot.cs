@@ -40,6 +40,74 @@ namespace ACE.Server.Market
         public Dictionary<string, string> Strings { get; set; } = new();
         public List<SpellEntry> Spells { get; set; } = new();
         public DateTime TakenAtUtc { get; set; }
+        /// <summary>The game's own appraisal of the item as the seller handed it in (MarketService.Stash), so the portal can
+        /// print the same ID panel the client shows. Null on listings made before it existed.</summary>
+        public AppraisalCopy Appraisal { get; set; }
+
+        /// <summary>What AppraiseInfo sent for the item: the properties as the client receives them (Zone Control values
+        /// resolved, staff strings dropped), the spell ids, and the weapon and armor profiles at their base values.</summary>
+        public sealed class AppraisalCopy
+        {
+            public Dictionary<string, int> Ints { get; set; } = new();
+            public Dictionary<string, long> Int64s { get; set; } = new();
+            public Dictionary<string, double> Floats { get; set; } = new();
+            public Dictionary<string, bool> Bools { get; set; } = new();
+            public Dictionary<string, string> Strings { get; set; } = new();
+            public List<int> Spells { get; set; } = new();
+            public WeaponCopy Weapon { get; set; }
+            public ArmorCopy Armor { get; set; }
+        }
+
+        public sealed class WeaponCopy
+        {
+            public int DamageType { get; set; }
+            public uint Speed { get; set; }
+            public uint MaxDamage { get; set; }
+            public double Variance { get; set; }
+            public double DamageMod { get; set; }
+            public double Offense { get; set; }
+            public double Defense { get; set; }
+        }
+
+        public sealed class ArmorCopy
+        {
+            public double Slashing { get; set; }
+            public double Piercing { get; set; }
+            public double Bludgeoning { get; set; }
+            public double Cold { get; set; }
+            public double Fire { get; set; }
+            public double Acid { get; set; }
+            public double Nether { get; set; }
+            public double Lightning { get; set; }
+        }
+
+        /// <summary>Copies an appraisal built for the live item. Strings are made plain ASCII here, once.</summary>
+        public static AppraisalCopy CopyOf(ACE.Server.Network.Structure.AppraiseInfo a)
+        {
+            var c = new AppraisalCopy();
+            if (a.PropertiesInt != null) foreach (var kv in a.PropertiesInt) c.Ints[kv.Key.ToString()] = kv.Value;
+            if (a.PropertiesInt64 != null) foreach (var kv in a.PropertiesInt64) c.Int64s[kv.Key.ToString()] = kv.Value;
+            if (a.PropertiesFloat != null) foreach (var kv in a.PropertiesFloat) c.Floats[kv.Key.ToString()] = kv.Value;
+            if (a.PropertiesBool != null) foreach (var kv in a.PropertiesBool) c.Bools[kv.Key.ToString()] = kv.Value;
+            if (a.PropertiesString != null)
+                foreach (var kv in a.PropertiesString.Where(kv => !StaffOnlyStrings.Contains(kv.Key)))
+                    c.Strings[kv.Key.ToString()] = MarketText.Ascii(kv.Value, 8000);
+            if (a.SpellBook != null) c.Spells.AddRange(a.SpellBook.Select(id => (int)(id & 0x7FFFFFFF)));
+            if (a.WeaponProfile is { } w)
+                c.Weapon = new WeaponCopy
+                {
+                    DamageType = (int)w.DamageType, Speed = w.WeaponTime, MaxDamage = w.Damage, Variance = w.DamageVariance,
+                    DamageMod = w.DamageMod, Offense = w.WeaponOffense, Defense = w.WeaponDefense,
+                };
+            if (a.ArmorProfile is { } ar)
+                c.Armor = new ArmorCopy
+                {
+                    Slashing = ar.SlashingProtection, Piercing = ar.PiercingProtection, Bludgeoning = ar.BludgeoningProtection,
+                    Cold = ar.ColdProtection, Fire = ar.FireProtection, Acid = ar.AcidProtection, Nether = ar.NetherProtection,
+                    Lightning = ar.LightningProtection,
+                };
+            return c;
+        }
 
         public sealed class SpellEntry
         {
