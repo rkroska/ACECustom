@@ -1197,7 +1197,7 @@ namespace ACE.Server.Services
                                         indexTextureSwaps[objEffect.Index] = texEffect.NewTexture;
                                     }
                                     if (log.IsDebugEnabled)
-                                    log.Debug($"[VISUALIZER DEBUG] Registered Texture Swap: Old=0x{texEffect.OldTexture:X8} ({texEffect.OldTexture}) -> New=0x{texEffect.NewTexture:X8} ({texEffect.NewTexture}) [ModelId=0x{objEffect.ModelId:X8}, Index={objEffect.Index}]");
+                                        log.Debug($"[VISUALIZER DEBUG] Registered Texture Swap: Old=0x{texEffect.OldTexture:X8} ({texEffect.OldTexture}) -> New=0x{texEffect.NewTexture:X8} ({texEffect.NewTexture}) [ModelId=0x{objEffect.ModelId:X8}, Index={objEffect.Index}]");
                                 }
                             }
                         }
