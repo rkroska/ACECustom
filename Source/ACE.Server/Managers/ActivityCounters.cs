@@ -56,6 +56,10 @@ namespace ACE.Server.Managers
         private static readonly ConcurrentDictionary<string, byte> unsaved = new(StringComparer.Ordinal);
         private static int retryQueued;
 
+        /// <summary>Taken for the check-and-buffer of an early count and for the merge that ends buffering, so a count
+        /// is either buffered before the merge or added after it, never stranded.</summary>
+        private static readonly object bufferLock = new();
+
         /// <summary>Test seam: how long a failed write waits before its timed retry.</summary>
         internal static TimeSpan RetryDelay = TimeSpan.FromSeconds(30);
 
@@ -105,11 +109,14 @@ namespace ACE.Server.Managers
                     return;
                 }
                 // counts made while the read was failing go on top of the stored totals, then get saved
-                merged = unloaded.Keys.ToList();
-                foreach (var key in merged)
-                    if (unloaded.TryRemove(key, out var delta))
-                        world.AddOrUpdate(key, delta, (_, old) => old > long.MaxValue - delta ? long.MaxValue : old + delta);
-                System.Threading.Volatile.Write(ref loaded, 1);
+                lock (bufferLock)
+                {
+                    merged = unloaded.Keys.ToList();
+                    foreach (var key in merged)
+                        if (unloaded.TryRemove(key, out var delta))
+                            world.AddOrUpdate(key, delta, (_, old) => old > long.MaxValue - delta ? long.MaxValue : old + delta);
+                    System.Threading.Volatile.Write(ref loaded, 1);
+                }
             }
             foreach (var key in merged)
                 Task.Run(() => Persist(key));
@@ -138,11 +145,14 @@ namespace ACE.Server.Managers
             if (!IsValidKey(key) || amount <= 0)
                 return -1;
             EnsureLoaded();
-            if (System.Threading.Volatile.Read(ref loaded) == 0)
+            lock (bufferLock)
             {
-                // the stored totals cannot be read yet: keep the count aside, it is added when they can
-                unloaded.AddOrUpdate(key, amount, (_, old) => old > long.MaxValue - amount ? long.MaxValue : old + amount);
-                return -1;
+                if (System.Threading.Volatile.Read(ref loaded) == 0)
+                {
+                    // the stored totals cannot be read yet: keep the count aside, it is added when they can
+                    unloaded.AddOrUpdate(key, amount, (_, old) => old > long.MaxValue - amount ? long.MaxValue : old + amount);
+                    return -1;
+                }
             }
             var total = world.AddOrUpdate(key, amount, (_, old) => old > long.MaxValue - amount ? long.MaxValue : old + amount);
 
@@ -168,6 +178,8 @@ namespace ACE.Server.Managers
                 foreach (var other in unsaved.Keys.ToList())
                     if (TryWrite(other))
                         unsaved.TryRemove(other, out _);
+                if (!unsaved.IsEmpty)
+                    QueueRetry();
             }
         }
 
