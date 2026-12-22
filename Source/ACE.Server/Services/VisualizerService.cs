@@ -1360,7 +1360,7 @@ namespace ACE.Server.Services
                                         var surfTex = portalDb.ReadFromDat<SurfaceTexture>(actualTexId);
                                         if (surfTex == null && DatManager.HighResDat != null)
                                         {
-                                            var highResDb = new PortalDatDatabase(DatManager.HighResDat.FilePath, keepOpen: false);
+                                            var highResDb = new DatDatabase(DatManager.HighResDat.FilePath, keepOpen: false);
                                             surfTex = highResDb.ReadFromDat<SurfaceTexture>(actualTexId);
                                         }
 
@@ -1390,7 +1390,7 @@ namespace ACE.Server.Services
                                         {
                                             if (DatManager.HighResDat != null)
                                             {
-                                                var highResDb = new PortalDatDatabase(DatManager.HighResDat.FilePath, keepOpen: false);
+                                                var highResDb = new DatDatabase(DatManager.HighResDat.FilePath, keepOpen: false);
                                                 texture = highResDb.ReadFromDat<Texture>(actualTexId);
                                             }
                                         }
@@ -1737,7 +1737,7 @@ namespace ACE.Server.Services
                     var surfTex = portalDb.ReadFromDat<SurfaceTexture>(textureId);
                     if (surfTex == null && DatManager.HighResDat != null)
                     {
-                        var highResDb = new PortalDatDatabase(DatManager.HighResDat.FilePath, keepOpen: false);
+                        var highResDb = new DatDatabase(DatManager.HighResDat.FilePath, keepOpen: false);
                         surfTex = highResDb.ReadFromDat<SurfaceTexture>(textureId);
                     }
 
@@ -1757,7 +1757,7 @@ namespace ACE.Server.Services
                             }
                             if (DatManager.HighResDat != null)
                             {
-                                var highResDb = new PortalDatDatabase(DatManager.HighResDat.FilePath, keepOpen: false);
+                                var highResDb = new DatDatabase(DatManager.HighResDat.FilePath, keepOpen: false);
                                 var ht = highResDb.ReadFromDat<Texture>(texLayerId);
                                 if (ht != null && ht.Format != SurfacePixelFormat.PFID_UNKNOWN)
                                 {
@@ -1776,7 +1776,7 @@ namespace ACE.Server.Services
                 string highResPath = DatManager.HighResDat?.FilePath ?? @"c:\ACE\Dats\client_highres.dat";
                 if (File.Exists(highResPath))
                 {
-                    var highResDb = new PortalDatDatabase(highResPath, keepOpen: false);
+                    var highResDb = new DatDatabase(highResPath, keepOpen: false);
                     var hrTex = highResDb.ReadFromDat<Texture>(textureId);
                     if (hrTex != null && hrTex.Width > 0 && hrTex.Height > 0 && hrTex.Format != SurfacePixelFormat.PFID_UNKNOWN)
                     {
