@@ -20,6 +20,8 @@ namespace ACE.Server.Tests
         public void Setup()
         {
             Monitor.Enter(Gate);
+            // fail fast if an earlier test left work running, instead of replacing hooks under it
+            Assert.IsTrue(ActivityCounters.WaitForIdle(), "an earlier test left counter work running");
             saved = new Dictionary<string, long>();
             ActivityCounters.ResetForTest();
             ActivityCounters.LoadHook = () => new Dictionary<string, long> { ["old_key"] = 7 };
