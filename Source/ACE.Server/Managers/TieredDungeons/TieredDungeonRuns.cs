@@ -546,7 +546,15 @@ namespace ACE.Server.Managers.TieredDungeons
             SettleRun(quests);
 
             // the reward is really given and the run is settled (its credits are gone, so it cannot pay twice): count one clear
-            ACE.Server.Managers.ActivityCounters.Increment(player, ClearsCounterKey);
+            // a counter problem (for example the quest table cannot be read) must never skip the payout messages below
+            try
+            {
+                ACE.Server.Managers.ActivityCounters.Increment(player, ClearsCounterKey);
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[TIERED] could not count the clear for {player.Name}: {ex}");
+            }
 
             var reduced = percent < 100 ? $" ({percent} percent of the full reward)" : "";
             Tell(npc, player, $"Well fought. You cleared room {furthest}.");

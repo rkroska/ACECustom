@@ -56,6 +56,16 @@ namespace ACE.Server.Managers
         private static readonly ConcurrentDictionary<string, byte> unsaved = new(StringComparer.Ordinal);
         private static int retryQueued;
 
+        /// <summary>Write-behind tasks queued or running; tests and shutdown wait for it to reach zero.</summary>
+        private static int pending;
+
+        /// <summary>Bumped by ResetForTest so timers queued before it do nothing afterwards.</summary>
+        private static int generation;
+
+        /// <summary>No read of the stored totals is attempted before this (UTC ticks), so a database outage does not make
+        /// every counter call wait on a failing read.</summary>
+        private static long nextLoadAttemptTicks;
+
         /// <summary>Taken for the check-and-buffer of an early count and for the merge that ends buffering, so a count
         /// is either buffered before the merge or added after it, never stranded.</summary>
         private static readonly object bufferLock = new();
@@ -75,6 +85,10 @@ namespace ACE.Server.Managers
                 world.Clear();
                 unloaded.Clear();
                 unsaved.Clear();
+                System.Threading.Interlocked.Increment(ref generation);
+                System.Threading.Volatile.Write(ref retryQueued, 0);
+                System.Threading.Volatile.Write(ref loadRetryQueued, 0);
+                System.Threading.Volatile.Write(ref nextLoadAttemptTicks, 0);
                 System.Threading.Volatile.Write(ref loaded, 0);
             }
         }
@@ -82,6 +96,8 @@ namespace ACE.Server.Managers
         private static void EnsureLoaded()
         {
             if (System.Threading.Volatile.Read(ref loaded) != 0)
+                return;
+            if (DateTime.UtcNow.Ticks < System.Threading.Interlocked.Read(ref nextLoadAttemptTicks))
                 return;
             List<string> merged = null;
             lock (persistLock)
@@ -106,6 +122,7 @@ namespace ACE.Server.Managers
                     // stay unloaded: a later call retries, and nothing is written until the stored totals have been read
                     // (a write from zero would overwrite them)
                     log.Error($"[ActivityCounters] world counts could not be read; will try again: {ex.Message}");
+                    System.Threading.Interlocked.Exchange(ref nextLoadAttemptTicks, (DateTime.UtcNow + RetryDelay).Ticks);
                     QueueLoadRetry();
                     return;
                 }
@@ -120,7 +137,7 @@ namespace ACE.Server.Managers
                 }
             }
             foreach (var key in merged)
-                Task.Run(() => Persist(key));
+                QueuePersist(key);
         }
 
         /// <summary>The server-wide count for a key (0 for an unknown or invalid key).</summary>
@@ -157,9 +174,57 @@ namespace ACE.Server.Managers
             }
             var total = world.AddOrUpdate(key, amount, (_, old) => old > long.MaxValue - amount ? long.MaxValue : old + amount);
 
-            // write behind, off the calling thread: a clear is rare, but the player thread never waits on the database
-            Task.Run(() => Persist(key));
+            // write behind, off the calling thread: a clear is rare, but the player thread does not wait on the write (the very first read of the totals is synchronous, and backs off after a failure)
+            QueuePersist(key);
             return total;
+        }
+
+        private static void QueuePersist(string key)
+        {
+            System.Threading.Interlocked.Increment(ref pending);
+            Task.Run(() =>
+            {
+                try { Persist(key); }
+                finally { System.Threading.Interlocked.Decrement(ref pending); }
+            });
+        }
+
+        /// <summary>For tests: waits until every queued write has run (false if it takes over 5 seconds).</summary>
+        internal static bool WaitForIdle()
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(5);
+            while (System.Threading.Volatile.Read(ref pending) > 0)
+            {
+                if (DateTime.UtcNow > deadline)
+                    return false;
+                System.Threading.Thread.Sleep(5);
+            }
+            return true;
+        }
+
+        /// <summary>Whether the stored world totals have been read (an unread total is unknown, not zero).</summary>
+        public static bool WorldAvailable
+        {
+            get { EnsureLoaded(); return System.Threading.Volatile.Read(ref loaded) != 0; }
+        }
+
+        /// <summary>Shutdown: writes every world total once, including keys whose earlier write failed. Call after the
+        /// producers have stopped. Returns false when a total could not be written.</summary>
+        public static bool FlushAll()
+        {
+            EnsureLoaded();
+            lock (persistLock)
+            {
+                if (System.Threading.Volatile.Read(ref loaded) == 0)
+                    return false;
+                var ok = true;
+                foreach (var key in world.Keys.ToList())
+                    if (TryWrite(key))
+                        unsaved.TryRemove(key, out _);
+                    else
+                        ok = false;
+                return ok;
+            }
         }
 
         private static void Persist(string key)
@@ -217,9 +282,13 @@ namespace ACE.Server.Managers
         {
             if (System.Threading.Interlocked.Exchange(ref loadRetryQueued, 1) != 0)
                 return;
+            var gen = System.Threading.Volatile.Read(ref generation);
             Task.Delay(RetryDelay).ContinueWith(_ =>
             {
+                if (gen != System.Threading.Volatile.Read(ref generation))
+                    return;
                 System.Threading.Volatile.Write(ref loadRetryQueued, 0);
+                System.Threading.Volatile.Write(ref nextLoadAttemptTicks, 0);
                 EnsureLoaded();
             });
         }
@@ -228,8 +297,11 @@ namespace ACE.Server.Managers
         {
             if (System.Threading.Interlocked.Exchange(ref retryQueued, 1) != 0)
                 return;
+            var gen = System.Threading.Volatile.Read(ref generation);
             Task.Delay(RetryDelay).ContinueWith(_ =>
             {
+                if (gen != System.Threading.Volatile.Read(ref generation))
+                    return;
                 System.Threading.Volatile.Write(ref retryQueued, 0);
                 var key = unsaved.Keys.FirstOrDefault();
                 if (key != null)

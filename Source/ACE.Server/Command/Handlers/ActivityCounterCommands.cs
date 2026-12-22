@@ -15,6 +15,12 @@ namespace ACE.Server.Command.Handlers
         {
             void Msg(string line) => CommandHandlerHelper.WriteOutputInfo(session, line);
 
+            if (!ActivityCounters.WorldAvailable)
+            {
+                Msg("The stored world totals cannot be read right now (database problem); counts made meanwhile are kept and saved when it recovers.");
+                return;
+            }
+
             if (parameters.Length == 0)
             {
                 var all = ActivityCounters.GetAllWorld();

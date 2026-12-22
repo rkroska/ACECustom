@@ -37,5 +37,5 @@ In code: `ActivityCounters.GetWorld(key)`, `ActivityCounters.GetPlayer(player, k
   made inside a tier scope lands on the one flag. Do not rename the prefix.
 - Tiered Colosseum: one paid payout counts one clear (`tiered_colo_clears`), after the reward is given and the run is settled.
   A refused payout, a payout with no reward, or leaving a run counts nothing.
-- Prod needs the code (a restart). The SQL file may be applied before or after.
+- Prod needs the code (a restart). Apply the SQL file before the restart, or after it followed by `@clearquest ActivityCount_tiered_colo_clears` (or another restart): a missing quest row is cached as missing until then, so the flag would earn quest bonus.
 - Follow-up, not built: show world counts on the portal.

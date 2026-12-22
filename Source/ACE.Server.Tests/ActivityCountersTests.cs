@@ -29,7 +29,8 @@ namespace ACE.Server.Tests
         [TestCleanup]
         public void Cleanup()
         {
-            Thread.Sleep(50);   // let queued write-behind tasks finish before the hooks go
+            ActivityCounters.RetryDelay = System.TimeSpan.FromSeconds(30);
+            ActivityCounters.WaitForIdle();   // queued write-behind tasks finish before the hooks go
             ActivityCounters.LoadHook = null;
             ActivityCounters.SaveHook = null;
             ActivityCounters.ResetForTest();
@@ -125,6 +126,25 @@ namespace ACE.Server.Tests
                 Thread.Sleep(10);
             }
             Assert.Fail("the total was never stored");
+        }
+
+        [TestMethod]
+        public void World_UnavailableWhileTheLoadFails_AndFlushWritesEverything()
+        {
+            ActivityCounters.LoadHook = () => throw new System.Exception("db down");
+            Assert.IsFalse(ActivityCounters.WorldAvailable);
+            Assert.IsFalse(ActivityCounters.FlushAll());
+
+            ActivityCounters.ResetForTest();
+            ActivityCounters.LoadHook = () => new Dictionary<string, long> { ["a"] = 1, ["b"] = 2 };
+            Assert.IsTrue(ActivityCounters.WorldAvailable);
+            lock (saved) saved.Clear();
+            Assert.IsTrue(ActivityCounters.FlushAll());
+            lock (saved)
+            {
+                Assert.AreEqual(1, saved["a"]);
+                Assert.AreEqual(2, saved["b"]);
+            }
         }
 
         [TestMethod]
