@@ -39,7 +39,8 @@ ships switched off (`market_enabled` defaults to FALSE), so the deploy itself ch
     the seller's bank was paid.
 
 Rollback:
-- To stop trading, use `@modifybool market_enabled false`. Withdrawals and claims keep working, so nothing gets stuck.
+- To stop trading, use `@modifybool market_enabled false`. Withdrawals and claims keep working as long as
+  `market_withdraw_enabled` is true (`@modifybool market_withdraw_enabled true`), so nothing gets stuck.
   `@marketadmin freeze` stops everything, withdrawals and claims included.
 - If the code itself must go back, swap `/ace/serverbuildold` back in. Do not drop the market tables. Stashed items and wallet
   money stay in the shard DB (items sit in the escrow holder, money in `market_wallet`) and come back when the market

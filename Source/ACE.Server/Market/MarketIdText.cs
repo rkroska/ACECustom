@@ -46,6 +46,8 @@ namespace ACE.Server.Market
             var p = a != null
                 ? new Props { Ints = a.Ints, Int64s = a.Int64s, Floats = a.Floats, Bools = a.Bools, Strings = a.Strings }
                 : new Props { Ints = s.Ints, Int64s = s.Int64s, Floats = s.Floats, Bools = s.Bools, Strings = s.Strings };
+            // weapon and armor numbers from the stored properties: unbuffed, as the item is once any enchantment wears off
+            var b0 = new Props { Ints = s.Ints, Int64s = s.Int64s, Floats = s.Floats, Bools = s.Bools, Strings = s.Strings };
             var spellIds = a != null ? a.Spells : s.Spells.Select(x => x.Id).ToList();
             var type = (ItemType)s.ItemType;
 
@@ -65,43 +67,40 @@ namespace ACE.Server.Market
 
             // weapon or armor numbers
             var stats = Block();
-            var w = a?.Weapon;
             var skill = p.I(PropertyInt.WeaponSkill) is int sk && sk > 0 ? ((Skill)sk).ToSentence() : null;
+            var def = b0.F(PropertyFloat.WeaponDefense);
             if (type.HasFlag(ItemType.Caster))
             {
-                if (w != null && w.Defense > 0 && Math.Abs(w.Defense - 1) > 0.0001) stats.Add($"Bonus to Melee Defense: {Pct(w.Defense - 1)}.");
-                else if (p.F(PropertyFloat.WeaponDefense) is double wd && Math.Abs(wd - 1) > 0.0001) stats.Add($"Bonus to Melee Defense: {Pct(wd - 1)}.");
+                if (def is double cd && Math.Abs(cd - 1) > 0.0001) stats.Add($"Bonus to Melee Defense: {Pct(cd - 1)}.");
             }
             else if (type.HasFlag(ItemType.MeleeWeapon) || type.HasFlag(ItemType.MissileWeapon))
             {
                 if (skill != null) stats.Add($"Skill: {skill}");
-                var maxDmg = w?.MaxDamage ?? (uint)(p.I(PropertyInt.Damage) ?? 0);
-                var variance = w?.Variance ?? p.F(PropertyFloat.DamageVariance) ?? 0;
-                var dmgType = DamageName((DamageType)(w?.DamageType ?? p.I(PropertyInt.DamageType) ?? 0));
+                var maxDmg = b0.I(PropertyInt.Damage) ?? 0;
+                var variance = b0.F(PropertyFloat.DamageVariance) ?? 0;
+                var dmgType = DamageName((DamageType)(b0.I(PropertyInt.DamageType) ?? 0));
                 if (type.HasFlag(ItemType.MeleeWeapon) && maxDmg > 0)
                     stats.Add($"Damage: {Num(maxDmg * (1 - variance))} - {N(maxDmg)}{(dmgType != null ? ", " + dmgType : "")}");
-                var dmgMod = w?.DamageMod ?? p.F(PropertyFloat.DamageMod);
-                if (type.HasFlag(ItemType.MissileWeapon) && dmgMod is double dm && dm > 0)
+                if (type.HasFlag(ItemType.MissileWeapon) && b0.F(PropertyFloat.DamageMod) is double dm && dm > 0)
                     stats.Add($"Damage Modifier: {Pct(dm - 1)}");
-                if (type.HasFlag(ItemType.MissileWeapon) && p.I(PropertyInt.ElementalDamageBonus) is int edb && edb > 0)
+                if (type.HasFlag(ItemType.MissileWeapon) && b0.I(PropertyInt.ElementalDamageBonus) is int edb && edb > 0)
                     stats.Add($"Elemental Damage Bonus: {edb}{(dmgType != null ? ", " + dmgType : "")}");
-                var speed = w?.Speed ?? (uint)(p.I(PropertyInt.WeaponTime) ?? 0);
-                if (speed > 0) stats.Add($"Speed: {SpeedName(speed)} ({speed})");
-                var off = w?.Offense ?? p.F(PropertyFloat.WeaponOffense);
-                if (off is double o && Math.Abs(o - 1) > 0.0001) stats.Add($"Bonus to Attack Skill: {Pct(o - 1)}.");
-                var def = w?.Defense ?? p.F(PropertyFloat.WeaponDefense);
+                var speed = b0.I(PropertyInt.WeaponTime) ?? 0;
+                if (speed > 0) stats.Add($"Speed: {SpeedName((uint)speed)} ({speed})");
+                if (b0.F(PropertyFloat.WeaponOffense) is double o && Math.Abs(o - 1) > 0.0001) stats.Add($"Bonus to Attack Skill: {Pct(o - 1)}.");
                 if (def is double d && Math.Abs(d - 1) > 0.0001) stats.Add($"Bonus to Melee Defense: {Pct(d - 1)}.");
             }
-            if (p.I(PropertyInt.ArmorLevel) is int al && al > 0)
+            if (b0.I(PropertyInt.ArmorLevel) is int al && al > 0)
             {
                 stats.Add($"Armor Level: {N(al)}");
-                if (a?.Armor is { } ar)
+                void Prot(string name, PropertyFloat prop)
                 {
-                    void Prot(string name, double v) => stats.Add($"{name}: {ProtName(v)} ({v.ToString("0.00", CultureInfo.InvariantCulture)})");
-                    Prot("Slashing", ar.Slashing); Prot("Piercing", ar.Piercing); Prot("Bludgeoning", ar.Bludgeoning);
-                    Prot("Fire", ar.Fire); Prot("Cold", ar.Cold); Prot("Acid", ar.Acid); Prot("Lightning", ar.Lightning);
-                    if (ar.Nether > 0) Prot("Nether", ar.Nether);
+                    if (b0.F(prop) is double v) stats.Add($"{name}: {ProtName(v)} ({v.ToString("0.00", CultureInfo.InvariantCulture)})");
                 }
+                Prot("Slashing", PropertyFloat.ArmorModVsSlash); Prot("Piercing", PropertyFloat.ArmorModVsPierce);
+                Prot("Bludgeoning", PropertyFloat.ArmorModVsBludgeon); Prot("Fire", PropertyFloat.ArmorModVsFire);
+                Prot("Cold", PropertyFloat.ArmorModVsCold); Prot("Acid", PropertyFloat.ArmorModVsAcid);
+                Prot("Lightning", PropertyFloat.ArmorModVsElectric); Prot("Nether", PropertyFloat.ArmorModVsNether);
             }
             var ratings = Ratings(p);
             if (ratings.Count > 0) stats.Add("Ratings: " + string.Join(", ", ratings) + ".");

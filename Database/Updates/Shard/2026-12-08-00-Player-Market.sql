@@ -79,6 +79,23 @@ CREATE TABLE IF NOT EXISTS `market_journal` (
   PRIMARY KEY (`id`),
   KEY `ix_account` (`account_id`, `at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+-- review log: blocked same-IP buys, suspicious prices, repeat trades (@marketadmin flags)
+CREATE TABLE IF NOT EXISTS `market_flag` (
+  `id` BIGINT NOT NULL AUTO_INCREMENT,
+  `at` DATETIME NOT NULL,
+  `kind` VARCHAR(24) NOT NULL,
+  `listing_id` BIGINT NULL,
+  `seller_account` INT UNSIGNED NOT NULL DEFAULT 0,
+  `buyer_account` INT UNSIGNED NOT NULL DEFAULT 0,
+  `buyer_name` VARCHAR(64) NULL,
+  `price` BIGINT NOT NULL DEFAULT 0,
+  `currency` TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  `detail` VARCHAR(400) NULL,
+  PRIMARY KEY (`id`),
+  KEY `ix_at` (`at`),
+  KEY `ix_kind` (`kind`, `at`),
+  KEY `ix_listing` (`listing_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 CREATE TABLE IF NOT EXISTS `market_tax` (
   `currency` TINYINT UNSIGNED NOT NULL,
   `total` BIGINT NOT NULL DEFAULT 0,

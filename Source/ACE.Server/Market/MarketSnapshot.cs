@@ -45,7 +45,8 @@ namespace ACE.Server.Market
         public AppraisalCopy Appraisal { get; set; }
 
         /// <summary>What AppraiseInfo sent for the item: the properties as the client receives them (Zone Control values
-        /// resolved, staff strings dropped), the spell ids, and the weapon and armor profiles at their base values.</summary>
+        /// resolved, staff strings dropped) and the spell ids. Not the weapon or armor profiles: those add the enchantments on
+        /// the item, which wear off; the panel reads weapon and armor numbers from the stored (unbuffed) properties.</summary>
         public sealed class AppraisalCopy
         {
             public Dictionary<string, int> Ints { get; set; } = new();
@@ -54,32 +55,8 @@ namespace ACE.Server.Market
             public Dictionary<string, bool> Bools { get; set; } = new();
             public Dictionary<string, string> Strings { get; set; } = new();
             public List<int> Spells { get; set; } = new();
-            public WeaponCopy Weapon { get; set; }
-            public ArmorCopy Armor { get; set; }
         }
 
-        public sealed class WeaponCopy
-        {
-            public int DamageType { get; set; }
-            public uint Speed { get; set; }
-            public uint MaxDamage { get; set; }
-            public double Variance { get; set; }
-            public double DamageMod { get; set; }
-            public double Offense { get; set; }
-            public double Defense { get; set; }
-        }
-
-        public sealed class ArmorCopy
-        {
-            public double Slashing { get; set; }
-            public double Piercing { get; set; }
-            public double Bludgeoning { get; set; }
-            public double Cold { get; set; }
-            public double Fire { get; set; }
-            public double Acid { get; set; }
-            public double Nether { get; set; }
-            public double Lightning { get; set; }
-        }
 
         /// <summary>Copies an appraisal built for the live item. Strings are made plain ASCII here, once.</summary>
         public static AppraisalCopy CopyOf(ACE.Server.Network.Structure.AppraiseInfo a)
@@ -93,19 +70,6 @@ namespace ACE.Server.Market
                 foreach (var kv in a.PropertiesString.Where(kv => !StaffOnlyStrings.Contains(kv.Key)))
                     c.Strings[kv.Key.ToString()] = MarketText.Ascii(kv.Value, 8000);
             if (a.SpellBook != null) c.Spells.AddRange(a.SpellBook.Select(id => (int)(id & 0x7FFFFFFF)));
-            if (a.WeaponProfile is { } w)
-                c.Weapon = new WeaponCopy
-                {
-                    DamageType = (int)w.DamageType, Speed = w.WeaponTime, MaxDamage = w.Damage, Variance = w.DamageVariance,
-                    DamageMod = w.DamageMod, Offense = w.WeaponOffense, Defense = w.WeaponDefense,
-                };
-            if (a.ArmorProfile is { } ar)
-                c.Armor = new ArmorCopy
-                {
-                    Slashing = ar.SlashingProtection, Piercing = ar.PiercingProtection, Bludgeoning = ar.BludgeoningProtection,
-                    Cold = ar.ColdProtection, Fire = ar.FireProtection, Acid = ar.AcidProtection, Nether = ar.NetherProtection,
-                    Lightning = ar.LightningProtection,
-                };
             return c;
         }
 
