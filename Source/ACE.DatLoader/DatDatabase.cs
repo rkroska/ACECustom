@@ -169,10 +169,18 @@ namespace ACE.DatLoader
                 //log.DebugFormat("Unable to find object_id {0:X8} in {1}", fileId, Enum.GetName(typeof(DatDatabaseType), Header.DataSet));
             }
             else
-                log.InfoFormat("Unable to find object_id {0:X8} in {1}", fileId, Enum.GetName(typeof(DatDatabaseType), Header.DataSet));
+            {
+                // Log each missing id once per process: callers (e.g. the web Visualizer) probe optional ids
+                // repeatedly, which flooded the server log. The set is bounded so it cannot grow without limit.
+                if (loggedMissingIds.Count < MaxLoggedMissingIds && loggedMissingIds.TryAdd(fileId, 0))
+                    log.InfoFormat("Unable to find object_id {0:X8} in {1} (further misses for this id are not logged)", fileId, Enum.GetName(typeof(DatDatabaseType), Header.DataSet));
+            }
 
             return null;
         }
+
+        private const int MaxLoggedMissingIds = 5000;
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<uint, byte> loggedMissingIds = new System.Collections.Concurrent.ConcurrentDictionary<uint, byte>();
 
         public void ExtractCategorizedPortalContents(string path)
         {
