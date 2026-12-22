@@ -90,12 +90,15 @@ namespace ACE.Server.Tests
         {
             var failing = true;
             ActivityCounters.LoadHook = () => failing ? throw new System.Exception("db down") : new Dictionary<string, long> { ["k"] = 10 };
+            ActivityCounters.RetryDelay = System.TimeSpan.FromMilliseconds(150);
             Assert.AreEqual(-1, ActivityCounters.AddWorld("k", 2));
             Assert.AreEqual(-1, ActivityCounters.AddWorld("k", 3));
             Assert.AreEqual(0, saved.Count, "nothing is written from an unread total");
             failing = false;
-            Assert.AreEqual(15, ActivityCounters.GetWorld("k"));
+            // no further count arrives: the timed retry alone merges and saves
             WaitFor("k", 15);
+            Assert.AreEqual(15, ActivityCounters.GetWorld("k"));
+            ActivityCounters.RetryDelay = System.TimeSpan.FromSeconds(30);
         }
 
         [TestMethod]

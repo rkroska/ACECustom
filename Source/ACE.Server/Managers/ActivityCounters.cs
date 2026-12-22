@@ -105,7 +105,8 @@ namespace ACE.Server.Managers
                 {
                     // stay unloaded: a later call retries, and nothing is written until the stored totals have been read
                     // (a write from zero would overwrite them)
-                    log.Error($"[ActivityCounters] world counts could not be read; world counting is paused until they can: {ex.Message}");
+                    log.Error($"[ActivityCounters] world counts could not be read; will try again: {ex.Message}");
+                    QueueLoadRetry();
                     return;
                 }
                 // counts made while the read was failing go on top of the stored totals, then get saved
@@ -206,6 +207,21 @@ namespace ACE.Server.Managers
                 log.Error($"[ActivityCounters] could not save the world count for {key}, will retry: {ex.Message}");
                 return false;
             }
+        }
+
+        private static int loadRetryQueued;
+
+        /// <summary>Tries the first read again on a timer, so counts buffered during an outage are merged and saved
+        /// even if no further count arrives.</summary>
+        private static void QueueLoadRetry()
+        {
+            if (System.Threading.Interlocked.Exchange(ref loadRetryQueued, 1) != 0)
+                return;
+            Task.Delay(RetryDelay).ContinueWith(_ =>
+            {
+                System.Threading.Volatile.Write(ref loadRetryQueued, 0);
+                EnsureLoaded();
+            });
         }
 
         private static void QueueRetry()
