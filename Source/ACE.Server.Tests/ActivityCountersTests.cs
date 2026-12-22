@@ -32,6 +32,7 @@ namespace ACE.Server.Tests
             try
             {
                 ActivityCounters.RetryDelay = System.TimeSpan.FromSeconds(30);
+                ActivityCounters.RetriesDisabled = true;   // no new timer can start while the work drains
                 ActivityCounters.CancelTimers();
                 // queued writes and running retry continuations finish before the hooks go; if they do not, leave the hooks in place
                 var idle = ActivityCounters.WaitForIdle();
@@ -41,6 +42,7 @@ namespace ACE.Server.Tests
                     ActivityCounters.SaveHook = null;
                     ActivityCounters.ResetForTest();
                 }
+                ActivityCounters.RetriesDisabled = false;
                 Assert.IsTrue(idle, "write-behind work was still running at cleanup");
             }
             finally

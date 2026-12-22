@@ -79,6 +79,9 @@ namespace ACE.Server.Managers
 
         private static System.Threading.CancellationTokenSource timers = new();
 
+        /// <summary>For tests: while true no retry timer is started, so cleanup cannot race a new one.</summary>
+        internal static volatile bool RetriesDisabled;
+
         /// <summary>For tests: stop every waiting retry timer, so nothing new starts after the hooks go.</summary>
         internal static void CancelTimers()
         {
@@ -103,11 +106,11 @@ namespace ACE.Server.Managers
             }
         }
 
-        private static void EnsureLoaded()
+        private static void EnsureLoaded(bool ignoreBackoff = false)
         {
             if (System.Threading.Volatile.Read(ref loaded) != 0)
                 return;
-            if (DateTime.UtcNow.Ticks < System.Threading.Interlocked.Read(ref nextLoadAttemptTicks))
+            if (!ignoreBackoff && DateTime.UtcNow.Ticks < System.Threading.Interlocked.Read(ref nextLoadAttemptTicks))
                 return;
             List<string> merged = null;
             lock (persistLock)
@@ -115,7 +118,7 @@ namespace ACE.Server.Managers
                 if (loaded != 0)
                     return;
                 // callers that passed the check above while another thread's read was failing must not each read again
-                if (DateTime.UtcNow.Ticks < System.Threading.Interlocked.Read(ref nextLoadAttemptTicks))
+                if (!ignoreBackoff && DateTime.UtcNow.Ticks < System.Threading.Interlocked.Read(ref nextLoadAttemptTicks))
                     return;
                 try
                 {
@@ -226,8 +229,7 @@ namespace ACE.Server.Managers
         public static bool FlushAll()
         {
             // shutdown makes one fresh attempt at the stored totals, whatever the back-off says
-            System.Threading.Volatile.Write(ref nextLoadAttemptTicks, 0);
-            EnsureLoaded();
+            EnsureLoaded(ignoreBackoff: true);
             lock (persistLock)
             {
                 if (System.Threading.Volatile.Read(ref loaded) == 0)
@@ -295,6 +297,8 @@ namespace ACE.Server.Managers
         /// even if no further count arrives.</summary>
         private static void QueueLoadRetry()
         {
+            if (RetriesDisabled)
+                return;
             if (System.Threading.Interlocked.Exchange(ref loadRetryQueued, 1) != 0)
                 return;
             var gen = System.Threading.Volatile.Read(ref generation);
@@ -316,6 +320,8 @@ namespace ACE.Server.Managers
 
         private static void QueueRetry()
         {
+            if (RetriesDisabled)
+                return;
             if (System.Threading.Interlocked.Exchange(ref retryQueued, 1) != 0)
                 return;
             var gen = System.Threading.Volatile.Read(ref generation);
@@ -351,10 +357,17 @@ namespace ACE.Server.Managers
             var quest = QuestPrefix + key;
             var quests = player.QuestManager;
             var before = quests.GetCurrentSolves(quest);
-            quests.Increment(quest, amount);
-            var after = quests.GetCurrentSolves(quest);
-
-            AddWorld(key, amount);
+            var after = before;
+            try
+            {
+                quests.Increment(quest, amount);
+                after = quests.GetCurrentSolves(quest);
+            }
+            finally
+            {
+                // the world total is independent of the player's quest row: a quest-table problem must not lose it
+                AddWorld(key, amount);
+            }
 
             // goals only count what really went up (a quest row with a solve limit would stop it)
             CommunityGoalManager.OnQuestStamped(player, quest, after - before);
