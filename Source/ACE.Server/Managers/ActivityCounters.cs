@@ -86,7 +86,10 @@ namespace ACE.Server.Managers
                 }
                 catch (Exception ex)
                 {
-                    log.Error($"[ActivityCounters] world counts could not be read, starting from what is in memory: {ex.Message}");
+                    // stay unloaded: a later call retries, and nothing is written until the stored totals have been read
+                    // (a write from zero would overwrite them)
+                    log.Error($"[ActivityCounters] world counts could not be read; world counting is paused until they can: {ex.Message}");
+                    return;
                 }
                 System.Threading.Volatile.Write(ref loaded, 1);
             }
@@ -115,6 +118,8 @@ namespace ACE.Server.Managers
             if (!IsValidKey(key) || amount <= 0)
                 return -1;
             EnsureLoaded();
+            if (System.Threading.Volatile.Read(ref loaded) == 0)
+                return -1;
             var total = world.AddOrUpdate(key, amount, (_, old) => old > long.MaxValue - amount ? long.MaxValue : old + amount);
 
             // write behind, off the calling thread: a clear is rare, but the player thread never waits on the database
