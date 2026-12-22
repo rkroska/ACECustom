@@ -545,6 +545,9 @@ namespace ACE.Server.Managers.TieredDungeons
 
             SettleRun(quests);
 
+            // the reward is really given and the run is settled (its credits are gone, so it cannot pay twice): count one clear
+            ACE.Server.Managers.ActivityCounters.Increment(player, ClearsCounterKey);
+
             var reduced = percent < 100 ? $" ({percent} percent of the full reward)" : "";
             Tell(npc, player, $"Well fought. You cleared room {furthest}.");
             player.SendMessage(rewardWcid == 0
@@ -557,13 +560,23 @@ namespace ACE.Server.Managers.TieredDungeons
             log.Info($"[TIERED] {player.Name} (account {accountId}) paid {amount} of {(rewardWcid == 0 ? "Prestige Coins" : $"wcid {rewardWcid}")}: {dungeon.Name} T{tier}, room {furthest}, player tier {playerTier}, top tier {topTier}, {percent} pct, {charge.Left} charge(s) left");
         }
 
+        /// <summary>Activity counter (ActivityCounters) of paid Tiered Colosseum clears.</summary>
+        internal const string ClearsCounterKey = "tiered_colo_clears";
+
+        /// <summary>The quest flags a settled run erases. The activity counter is deliberately not one of them.</summary>
+        internal static IEnumerable<string> SettledQuests => new[]
+        {
+            TieredDungeonRegistry.RoomCreditQuest,
+            TieredDungeonRegistry.TopTierQuest,
+            RunQuest,
+            TieredDungeonRegistry.ClaimQuest,
+            TieredDungeonRegistry.ClaimTierQuest,
+        };
+
         private static void SettleRun(QuestManager quests)
         {
-            quests.Erase(TieredDungeonRegistry.RoomCreditQuest);
-            quests.Erase(TieredDungeonRegistry.TopTierQuest);
-            quests.Erase(RunQuest);
-            quests.Erase(TieredDungeonRegistry.ClaimQuest);
-            quests.Erase(TieredDungeonRegistry.ClaimTierQuest);
+            foreach (var name in SettledQuests)
+                quests.Erase(name);
         }
 
         /// <summary>A wait in words, in whole minutes, rounded up.</summary>

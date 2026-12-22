@@ -314,6 +314,9 @@ namespace ACE.Server.Managers.TieredDungeons
                 return name;
             if ((dungeon ?? Colosseum).ExemptNames.Contains(head))
                 return name;
+            // activity counters are account-wide history, never one tier's run: see ActivityCounters.QuestPrefix
+            if (head.StartsWith(ACE.Server.Managers.ActivityCounters.QuestPrefix, StringComparison.OrdinalIgnoreCase))
+                return name;
             return at < 0 ? head + TagMark + tier.ToString(CultureInfo.InvariantCulture)
                           : head + TagMark + tier.ToString(CultureInfo.InvariantCulture) + name.Substring(at);
         }
