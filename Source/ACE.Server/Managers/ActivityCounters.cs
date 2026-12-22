@@ -212,6 +212,8 @@ namespace ACE.Server.Managers
         /// producers have stopped. Returns false when a total could not be written.</summary>
         public static bool FlushAll()
         {
+            // shutdown makes one fresh attempt at the stored totals, whatever the back-off says
+            System.Threading.Volatile.Write(ref nextLoadAttemptTicks, 0);
             EnsureLoaded();
             lock (persistLock)
             {

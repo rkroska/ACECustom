@@ -15,14 +15,14 @@ namespace ACE.Server.Command.Handlers
         {
             void Msg(string line) => CommandHandlerHelper.WriteOutputInfo(session, line);
 
-            if (!ActivityCounters.WorldAvailable)
-            {
-                Msg("The stored world totals cannot be read right now (database problem); counts made meanwhile are kept and saved when it recovers.");
-                return;
-            }
+            var worldAvailable = ActivityCounters.WorldAvailable;
+            if (!worldAvailable)
+                Msg("The stored world totals cannot be read right now (database problem). Counts made meanwhile are held in memory and saved when it recovers, if the server keeps running.");
 
             if (parameters.Length == 0)
             {
+                if (!worldAvailable)
+                    return;
                 var all = ActivityCounters.GetAllWorld();
                 if (all.Count == 0)
                 {
@@ -41,7 +41,10 @@ namespace ACE.Server.Command.Handlers
                 return;
             }
 
-            Msg($"{key}: world {ActivityCounters.GetWorld(key):N0} (flag {ActivityCounters.QuestName(key)})");
+            if (worldAvailable)
+                Msg($"{key}: world {ActivityCounters.GetWorld(key):N0} (flag {ActivityCounters.QuestName(key)})");
+            else
+                Msg($"{key}: world total unavailable (flag {ActivityCounters.QuestName(key)})");
             if (parameters.Length > 1)
             {
                 var name = string.Join(" ", parameters.Skip(1));

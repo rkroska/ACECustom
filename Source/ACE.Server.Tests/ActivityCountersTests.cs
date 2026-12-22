@@ -107,9 +107,17 @@ namespace ACE.Server.Tests
         {
             ActivityCounters.RetryDelay = System.TimeSpan.FromMilliseconds(20);
             var fail = true;
-            ActivityCounters.SaveHook = (k, v) => { if (fail) throw new System.Exception("db down"); lock (saved) saved[k] = v; };
+            var failedAttempts = 0;
+            ActivityCounters.SaveHook = (k, v) =>
+            {
+                if (fail) { Interlocked.Increment(ref failedAttempts); throw new System.Exception("db down"); }
+                lock (saved) saved[k] = v;
+            };
             ActivityCounters.AddWorld("r", 4);
-            Thread.Sleep(100);
+            var until = System.DateTime.UtcNow.AddSeconds(5);
+            while (Volatile.Read(ref failedAttempts) == 0 && System.DateTime.UtcNow < until)
+                Thread.Sleep(5);
+            Assert.IsTrue(Volatile.Read(ref failedAttempts) > 0, "the first write never failed");
             fail = false;
             WaitFor("r", 4);
             ActivityCounters.RetryDelay = System.TimeSpan.FromSeconds(30);
