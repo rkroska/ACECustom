@@ -4,17 +4,21 @@ using System.Linq;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
+using ACE.Entity;
 using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
+using ACE.Entity.Models;
 using ACE.Server.Entity;
 using ACE.Server.Factories;
 using ACE.Server.Managers.ZoneControl;
+using ACE.Server.WorldObjects;
 
 using Variant = ACE.Server.Factories.LootGenerationFactory.ZoneSetWeaponVariant;
 using Slot = ACE.Server.Managers.ZoneControl.ZoneRareExchange.CommissionSlot;
 
 namespace ACE.Server.Tests
 {
-    /// <summary>The T11+ rare exchange (2026-12-11): bags on rares, the Sunforger's amounts, commission slots.</summary>
+    /// <summary>The T11+ rare exchange (2026-12-11): bags on rares, breakdown amounts, the hammer and commissions.</summary>
     [TestClass]
     public class ZoneRareExchangeTests
     {
@@ -69,6 +73,46 @@ namespace ACE.Server.Tests
 
         // -- amounts -------------------------------------------------------------------------------------
 
+        private static uint nextGuid = 0xF7100000;
+
+        private static GenericObject Item(uint wcid, params (PropertyInt Prop, int Value)[] ints)
+        {
+            var w = new Weenie
+            {
+                WeenieClassId = wcid, ClassName = "test" + wcid, WeenieType = WeenieType.Generic,
+                PropertiesInt = new Dictionary<PropertyInt, int>(),
+                PropertiesString = new Dictionary<PropertyString, string> { [PropertyString.Name] = "Test Item" },
+            };
+            foreach (var (p, v) in ints) w.PropertiesInt[p] = v;
+            return new GenericObject(w, new ObjectGuid(nextGuid++));
+        }
+
+        [TestMethod]
+        public void OnlyTheLugianAetheriaHammer_OnARare_IsTheHammerPath()
+        {
+            var hammer = Item(ZoneRareExchange.HammerWcid);
+            var otherTool = Item(12345);
+            var pristine = Item(2000, (PropertyInt.ZcRare, (int)ZoneRareTier.Pristine));
+            var ascendant = Item(2001, (PropertyInt.ZcRare, (int)ZoneRareTier.Ascendant));
+            var ordinary = Item(2002);
+
+            Assert.AreEqual(310148u, ZoneRareExchange.HammerWcid);
+            Assert.IsTrue(ZoneRareExchange.IsHammerOnRare(hammer, pristine));
+            Assert.IsTrue(ZoneRareExchange.IsHammerOnRare(hammer, ascendant));
+            Assert.IsFalse(ZoneRareExchange.IsHammerOnRare(hammer, ordinary), "Aetheria and Corrupted weapons keep their recipes");
+            Assert.IsFalse(ZoneRareExchange.IsHammerOnRare(otherTool, pristine));
+            Assert.IsFalse(ZoneRareExchange.IsHammerOnRare(null, null));
+        }
+
+        [TestMethod]
+        public void OnlyItemsWithASlot_AreCommissions()
+        {
+            Assert.IsTrue(ZoneRareExchange.IsCommission(Item(78782010, (PropertyInt.ZcRareCommissionSlot, 1), (PropertyInt.ZcRareCommissionTier, 1))));
+            Assert.IsFalse(ZoneRareExchange.IsCommission(Item(78782000)), "Filings are not a commission");
+            Assert.IsFalse(ZoneRareExchange.IsCommission(Item(2003, (PropertyInt.ZcRareCommissionSlot, 0))));
+            Assert.IsFalse(ZoneRareExchange.IsCommission(null));
+        }
+
         [TestMethod]
         public void FilingsFor_PristineOne_AscendantThree()
         {
@@ -76,25 +120,6 @@ namespace ACE.Server.Tests
             Assert.AreEqual(3, ZoneRareExchange.FilingsFor(ZoneRareTier.Ascendant, 1, 3));
             Assert.AreEqual(0, ZoneRareExchange.FilingsFor(ZoneRareTier.None, 1, 3));
             Assert.AreEqual(0, ZoneRareExchange.FilingsFor(ZoneRareTier.Pristine, -5, 3), "a negative setting gives nothing");
-        }
-
-        [TestMethod]
-        public void IngotsFrom_WholeIngotsOnly_Capped()
-        {
-            Assert.AreEqual(0, ZoneRareExchange.IngotsFrom(2, 3));
-            Assert.AreEqual(1, ZoneRareExchange.IngotsFrom(5, 3));
-            Assert.AreEqual(3, ZoneRareExchange.IngotsFrom(9, 3));
-            Assert.AreEqual(ZoneRareExchange.MaxIngotsPerSmelt, ZoneRareExchange.IngotsFrom(100000, 3));
-            Assert.AreEqual(0, ZoneRareExchange.IngotsFrom(9, 0), "a zero ratio smelts nothing");
-        }
-
-        [TestMethod]
-        public void TotalFee_NeverOverflows()
-        {
-            Assert.AreEqual(300000000, ZoneRareExchange.TotalFee(100000000, 3));
-            Assert.AreEqual(0, ZoneRareExchange.TotalFee(0, 3));
-            Assert.AreEqual(0, ZoneRareExchange.TotalFee(100, 0));
-            Assert.AreEqual(long.MaxValue, ZoneRareExchange.TotalFee(long.MaxValue / 2, 3));
         }
 
         // -- commission slots ----------------------------------------------------------------------------

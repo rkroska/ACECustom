@@ -75,6 +75,12 @@ namespace ACE.Server.WorldObjects
                 }
             }
 
+            if (MuleRefusesCombat())
+            {
+                OnAttackDone();
+                return;
+            }
+
             if (IsBusy || Teleporting || suicideInProgress)
             {
                 SendWeenieError(WeenieError.YoureTooBusy);

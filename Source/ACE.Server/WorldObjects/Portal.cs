@@ -181,6 +181,15 @@ namespace ACE.Server.WorldObjects
                 return new ActivationResult(false);
             }
 
+            // a mule only travels where mules may be (Player.MuleMayBeAt): refused here - portal use, walk-in, recall, tie and
+            // summon all come through this check - before any Room Assign reservation, quest stamp, cooldown or use is spent.
+            // House portals override this check (nothing spent there): Teleport sends a mule from one to the Marketplace.
+            if (player.IsTravelLockedMule && !player.MuleMayBeAt(Destination))
+            {
+                player.Session.Network.EnqueueSend(new GameMessageSystemChat(Player.MuleTravelLine, ChatMessageType.Broadcast));
+                return new ActivationResult(false);
+            }
+
             if (player.LastPortalTeleportTimestamp != null)
             {
                 var currentTime = Time.GetUnixTime();

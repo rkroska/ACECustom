@@ -2678,6 +2678,17 @@ namespace ACE.Server.WorldObjects
                     return WeenieError.ArmorRequiresSpecificHeritage;
             }
 
+            // A mule (IsTravelLockedMule: the Mule Boost Crystal, one way; not an Olthoi player) has every skill untrained, so it
+            // could never meet a wield requirement. It wields anything for its look (tailoring included): an item bound to
+            // another character (AllowedWielder, often a main's gear stored on the mule) and all four wield requirement slots
+            // are skipped on every item - armor, clothing, jewelry, weapons, casters, ammo (level, skill including Arcane Lore,
+            // attribute, stat and aug-count gates, society and creature type). Heritage armor (above: Olthoi body armor) and the
+            // slot rules still apply. A mule stays in the Marketplace, the apartments, its house and the Linvak Extas camp (MuleMayBeAt) and earns
+            // nothing from kills (XP, luminance, ZC rewards and bounties skip mules). A mule cannot attack or cast at all
+            // (MuleRefusesCombat), so a worn weapon is for show. Item cantrips still need Arcane Lore.
+            if (IsTravelLockedMule)
+                return WeenieError.None;
+
             var allowedWielder = item.GetProperty(PropertyInstanceId.AllowedWielder);
             if (allowedWielder != null && (allowedWielder != Guid.Full))
                 return WeenieError.YouDoNotOwnThatItem; // Unsure of the exact message
@@ -4629,15 +4640,6 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
-            // T11+ rares exchange (2026-12-11): the Sunforger never takes the item. A rare is offered for break-down, Filings for
-            // smelting, a commission for redemption, each in a popup (ZoneRareExchange.HandleGive).
-            if (target.GetProperty(PropertyBool.RareSunforger) == true)
-            {
-                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
-                ACE.Server.Managers.ZoneControl.ZoneRareExchange.HandleGive(this, target, item);
-                return;
-            }
-
             // Paragon Collector: the item stays with the player; a finished Paragon / Illuminated / Quiddity item is offered
             // for luminance in a popup and only taken on Yes.
             if (target.GetProperty(PropertyBool.ParagonCollector) == true)
@@ -5262,7 +5264,7 @@ namespace ACE.Server.WorldObjects
         /// a new stack does (TryCreateInInventoryWithNetworking): ledger record, burden update, coin value,
         /// immediate save. The caller sends the "gives you" line. Returns how many units were merged.
         /// </summary>
-        private int GiveIntoCarriedStacks(uint weenieClassId, int amount)
+        internal int GiveIntoCarriedStacks(uint weenieClassId, int amount)
         {
             var merged = 0;
             var isCoin = false;

@@ -32,10 +32,10 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void RolledBackOfflineTransfer_IsLikelyDupe()
+        public void RolledBackNoteWithdrawal_IsLikelyDupe()
         {
-            // sent 1M to an offline alt (saved at once), crash before the sender saved: both have the 1M
-            Assert.AreEqual(PyrealLedger.Classification.LikelyDupe, PyrealLedger.Classify(loaded: 1_000_000, live: 0, saved: 1_000_000, pendingNotes: "!Transfer:Alt:-1000000"));
+            // withdrew 1M as trade notes (saved at once), crash before the bank saved: the 1M exists twice
+            Assert.AreEqual(PyrealLedger.Classification.LikelyDupe, PyrealLedger.Classify(loaded: 1_000_000, live: 0, saved: 1_000_000, pendingNotes: "!Withdraw::-1000000"));
         }
 
         [TestMethod]
@@ -122,9 +122,9 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void UnsavedTransferThenCrash_IsADupe()
+        public void UnsavedWithdrawalThenCrash_IsADupe()
         {
-            var state = StateWith(1000, ("!Transfer:Alt:-500", 500));
+            var state = StateWith(1000, ("!Withdraw::-500", 500));
 
             Assert.AreEqual(PyrealLedger.Classification.LikelyDupe,
                 PyrealLedger.Classify(loaded: state.Saved, live: state.Live, saved: state.Saved, pendingNotes: state.NotesText));

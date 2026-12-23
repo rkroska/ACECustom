@@ -1,19 +1,22 @@
 # T11+ Rares: Exchange NPC and Bags on Rares - Plan
 
-Status: planning only, nothing built (2026-12-11). Coord board item `rare-exchange`.
+Status: built and merged (rkroska#697); reworked 2026-12-17 on `feature/rare-hammer`. Coord board item `rare-hammer`.
 Rulings so far: see memory `rare-exchange-and-bags-rulings`. Open questions are marked **[Q]**.
+
+**2026-12-17 rework (owner):** Sunforger Vael and the Sunforged Ingot never reached production and are dropped.
+There is no NPC that takes items and no smelting. Sections 2-9 below are the original plan; where they name
+Vael, the Ingot or smelting, this section wins.
 
 ## 1. What the player sees
 
-1. **Break down** a rare at the NPC. Hand it over; a yes/no popup names the item, the fee and
-   "this destroys it". A Pristine gives 1 Filings, an Ascendant gives 3.
-2. **Smelt** 3 Filings into 1 Ingot at the same NPC, for a fee.
-3. **Commission** a new rare. The Sunforge Steward, a vendor beside Vael, sells commissions for Ingots (the
-   client opens the shop when an item is dropped on a vendor, so Vael herself cannot be one). A Pristine
-   commission costs 1 Ingot, an Ascendant commission 3. The player hands the commission back
-   to the NPC with a pyreal fee and gets the rare: the slot from the commission, the tier from
-   the player's own tier, lines random at max.
-4. **Bags on rares**: up to 2 swap-type bag uses per rare. The new line lands at max, and the
+1. **Break down** a rare with the stock Lugian Aetheria Hammer (310148, 30 pyreals at Infinite Leaftide
+   Customs): use the hammer on the rare in the pack; a yes/no popup names the item and "this destroys it".
+   A Pristine gives 1 Filings, an Ascendant gives 3. Free. The hammer is kept.
+2. **Commission** a new rare. The Sunforge Steward, a vendor in the prestige hub, sells commissions for
+   Filings: a Pristine commission costs 3 Filings, an Ascendant commission 9. The player double-clicks the
+   commission in the pack, a popup shows the pyreal fee, and on Yes gets the rare: the slot from the
+   commission, the tier from the player's own tier, lines random at max.
+3. **Bags on rares**: up to 2 swap-type bag uses per rare. The new line lands at max, and the
    appraisal shows "Bag uses left: N of 2".
 
 ## 2. Names and theme
@@ -69,8 +72,7 @@ rename 12.5M, unbind 25M, Dressing Room 100M-250M, ENL gates 20B / 50B).
 
 | Step | Setting | Suggested start |
 |---|---|---|
-| Break down a Pristine / Ascendant | `rare_breakdown_fee_pristine` / `_ascendant` | 50M / 150M |
-| Smelt 3 Filings into an Ingot | `rare_smelt_fee` | 100M |
+| Break down a Pristine / Ascendant (Lugian Aetheria Hammer) | `rare_breakdown_fee_pristine` / `_ascendant` | free / free |
 | Redeem a Pristine / Ascendant commission | `rare_commission_fee_pristine` / `_ascendant` | 500M / 2B |
 | Each bag use on a rare (on top of the bag) | `rare_bag_fee` | 250M |
 

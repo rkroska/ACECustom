@@ -133,6 +133,7 @@ function CharactersCard({ account }: { account: Load<Account> }) {
 
 interface PublicBonus { name: string; endUtc: string; rewards: { label: string; mult: number; isFlag: boolean }[] }
 interface PublicGoal { name: string; state: string; progress: number; target: number; activeUntilUtc?: string | null }
+interface WeeklyRotation { label: string; name: string; endUtc: string | null }
 
 const timeLeft = (end: string, now: number) => {
   const ms = Math.max(0, new Date(end).getTime() - now)
@@ -141,7 +142,7 @@ const timeLeft = (end: string, now: number) => {
 }
 
 function LiveCard() {
-  const { data, failed, reload } = useLoad<{ bonuses: PublicBonus[]; goals: PublicGoal[] }>('/api/bonuses/public', REFRESH_MS)
+  const { data, failed, reload } = useLoad<{ weekly?: WeeklyRotation[]; bonuses: PublicBonus[]; goals: PublicGoal[] }>('/api/bonuses/public', REFRESH_MS)
   // A clock of its own, so an ended bonus drops out even while refreshing fails.
   const [now, setNow] = useState(Date.now)
   useEffect(() => {
@@ -150,12 +151,23 @@ function LiveCard() {
   }, [])
   const bonuses = data?.bonuses.filter(b => new Date(b.endUtc).getTime() > now) ?? []
   const goals = data?.goals ?? []
+  // A server older than this page does not send these.
+  const weekly = data?.weekly ?? []
 
   return (
     <Card title="Live now" icon={Sparkles} to="/active-bonuses" toLabel="Details" stale={!!data && failed && reload}>
-      {!data ? (failed ? <Failed what="bonuses" retry={reload} /> : <Loading />)
+      {!data ? (failed ? <Failed what="what is live" retry={reload} /> : <Loading />)
         : (
           <div className="flex flex-col gap-1.5">
+            {weekly.map((w, i) => (
+              <div key={`weekly-${i}`} className="px-3 py-2.5 rounded-lg bg-neutral-950 border border-neutral-800/80">
+                <div className="flex items-baseline gap-3">
+                  <span className="min-w-0 text-sm font-bold text-white">{w.name}</span>
+                  {w.endUtc && <span className="ml-auto shrink-0 text-xs text-neutral-400">{timeLeft(w.endUtc, now)}</span>}
+                </div>
+                <div className="mt-0.5 text-xs text-neutral-400">{w.label}</div>
+              </div>
+            ))}
             {bonuses.length === 0 && <Empty>No bonuses are running right now.</Empty>}
             {bonuses.map((b, i) => (
               <div key={i} className="px-3 py-2.5 rounded-lg bg-neutral-950 border border-blue-500/30">

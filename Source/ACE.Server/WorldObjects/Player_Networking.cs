@@ -32,6 +32,24 @@ namespace ACE.Server.WorldObjects
                 Location = IsInJail() ? GetJailTeleportLocationSafe() : GetJailReleaseLocation();
             }
 
+            // A mule runs at top speed (Player.EnsureMuleRun; the player description below carries the skill)
+            EnsureMuleRun(send: false);
+
+            // A mule logs in where mules may be (Player.MuleMayBeAt): one left just outside the Linvak Extas camp starts at
+            // its drop spot, one left anywhere else in the Marketplace (Player.MuleFallbackFor, as the travel check)
+            if (IsTravelLockedMule && !MuleMayBeAt(Location, atLogin: true))
+            {
+                var muleStart = MuleFallbackFor(Location, out var fallbackLine);
+                var muleLine = fallbackLine == MuleCampLine ? MuleCampLine : MuleTravelLine + " You start in the Marketplace.";
+                Location = new Position(muleStart);
+
+                var muleMoveChain = new ActionChain();
+                muleMoveChain.AddDelaySeconds(5.0f);
+                muleMoveChain.AddAction(this, ActionType.PlayerNetworking_EnqueueSend, () =>
+                    Session?.Network.EnqueueSend(new GameMessageSystemChat(muleLine, ChatMessageType.Broadcast)));
+                muleMoveChain.EnqueueChain();
+            }
+
             // Log character login to char_tracker table
             CharacterTracker.LogCharacterLogin(this);
 
