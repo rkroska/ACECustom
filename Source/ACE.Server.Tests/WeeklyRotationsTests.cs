@@ -38,6 +38,37 @@ namespace ACE.Server.Tests
             }, Build(Utc(2026, 12, 18, 23), 51));
         }
 
+        private static WeeklyRotations.Rotation Invasion(DateTime now, params int[] on)
+            => WeeklyRotations.Invasion(now, weekEvent => on.Any(week => weekEvent == $"Week{week}"), YearEnd);
+
+        private static readonly WeeklyRotations.Names YearEnd = new(Lookup(),
+            Lookup((1, "Invading Sleech"), (2, "Invading Tundra Terror"), (7, "Invading Shreth"), (51, "Invading Elemental"), (52, "Invading A'nekshay"), (53, "Invading Sleech")));
+
+        [TestMethod]
+        public void Invasion_IsThisCalendarWeeksOnly()
+        {
+            Assert.AreEqual("A'nekshay", Invasion(Utc(2026, 12, 20), 52).Name);
+            Assert.AreEqual("A'nekshay", Invasion(Utc(2026, 12, 20), 7, 52).Name, "a week started by hand is not a change of the weekly one");
+            Assert.IsNull(Invasion(Utc(2026, 12, 20, 0, 20), 51), "the hourly check has not turned the week yet");
+            Assert.IsNull(Invasion(Utc(2026, 12, 20)), "no week is on");
+        }
+
+        [TestMethod]
+        public void Invasion_LastsUntilOthersTakeOver()
+        {
+            Assert.AreEqual(Utc(2026, 12, 27), Invasion(Utc(2026, 12, 20), 52).EndUtc);
+            Assert.AreEqual(new WeeklyRotations.Rotation("Weekly invasion outside Yaraq", "Sleech", Utc(2027, 1, 3)), Invasion(Utc(2026, 12, 27), 53));
+            Assert.AreEqual(Invasion(Utc(2026, 12, 27), 53), Invasion(Utc(2027, 1, 1), 1), "the same invasion goes on over the new year");
+
+            var always = new WeeklyRotations.Names(Lookup(), Enumerable.Range(1, 53).ToLookup(w => $"Week{w}", _ => "Invading Mite"));
+            Assert.AreEqual("Mite", WeeklyRotations.Invasion(Utc(2026, 12, 20), _ => true, always).Name, "one invasion all year still ends the search");
+        }
+
+        [TestMethod]
+        public void InvasionPost_SaysWhoAndUntilWhen()
+            => Assert.AreEqual("**The invasion outside Yaraq has changed!** Now invading: **A'nekshay**, until <t:1798329600:F> (<t:1798329600:R>).",
+                InvasionAnnouncer.Message(Invasion(Utc(2026, 12, 20), 52)));
+
         [TestMethod]
         public void NoRowForARotationWithNothingOn()
         {

@@ -47,6 +47,15 @@ namespace ACE.Server.Managers
 
         /// <summary>The rows for the weeks the server has on now. Empty until the names have been read once.</summary>
         public static List<Rotation> Live(DateTime nowUtc)
+            => CurrentNames(nowUtc) is { } names ? Build(nowUtc, IsOn, names) : new List<Rotation>();
+
+        /// <summary>This calendar week's invasion, when it is on. Null otherwise, and until the names have been read once.</summary>
+        public static Rotation LiveInvasion(DateTime nowUtc)
+            => CurrentNames(nowUtc) is { } names ? Invasion(nowUtc, IsOn, names) : null;
+
+        private static bool IsOn(string weekEvent) => EventManager.GetEventStatus(weekEvent) == GameEventState.On;
+
+        private static Names CurrentNames(DateTime nowUtc)
         {
             lock (_lock)
             {
@@ -58,7 +67,7 @@ namespace ACE.Server.Managers
                         _read.Wait(FirstReadWait);   // so the first card after a restart has its rows
                 }
             }
-            return _names is { } names ? Build(nowUtc, week => EventManager.GetEventStatus(week) == GameEventState.On, names) : new List<Rotation>();
+            return _names;
         }
 
         /// <summary>One row per rotation that has something on. <paramref name="isOn"/> takes a WeekN event.</summary>
@@ -78,11 +87,29 @@ namespace ACE.Server.Managers
                 if (quest.Length > 0)
                     rows.Add(new Rotation("Weekly quest in Town Network", quest, end));
 
-                var invaders = string.Join(", ", names.Invaders[weekEvent].Select(InvaderName).Distinct());
+                var invaders = InvadersOf(week, names);
                 if (invaders.Length > 0)
-                    rows.Add(new Rotation("Weekly invasion outside Yaraq", invaders, end));
+                    rows.Add(new Rotation(InvasionLabel, invaders, end));
             }
             return rows;
+        }
+
+        private const string InvasionLabel = "Weekly invasion outside Yaraq";
+
+        private static string InvadersOf(int week, Names names) => string.Join(", ", names.Invaders[$"Week{week}"].Select(InvaderName).Distinct());
+
+        /// <summary>Ends when other invaders take over: Week53 and Week1 share theirs, so the turn of the year changes nothing.</summary>
+        internal static Rotation Invasion(DateTime nowUtc, Func<string, bool> isOn, Names names)
+        {
+            var week = EventManager.CalendarWeek(nowUtc);
+            var invaders = InvadersOf(week, names);
+            if (invaders.Length == 0 || !isOn($"Week{week}"))
+                return null;
+
+            var end = WeekEnd(nowUtc);
+            for (var i = 0; i < EventManager.MaxCalendarWeek && InvadersOf(EventManager.CalendarWeek(end), names) == invaders; i++)
+                end = WeekEnd(end);
+            return new Rotation(InvasionLabel, invaders, end);
         }
 
         /// <summary>The first midnight UTC that falls in another calendar week.</summary>
