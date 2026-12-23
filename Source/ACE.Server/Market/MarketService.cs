@@ -182,6 +182,11 @@ namespace ACE.Server.Market
             catch (Exception ex) { log.Error($"{Tag} op {opId} read failed: {ex.Message}"); return false; }
         }
 
+        /// <summary>The gate taken with <paramref name="token"/> is still held and not stale: past that the sweep may already
+        /// have cancelled the op, so the bank must not change for it.</summary>
+        private static bool GateLive(uint charId, long token) =>
+            busy.TryGetValue(charId, out var cur) && cur.Token == token && DateTime.UtcNow - cur.At < BusyStale;
+
         /// <summary>True while a live (not stale) action is waiting for <paramref name="tag"/>.</summary>
         private static bool BusyWithTag(string tag) => busy.Values.Any(e => e.Tag == tag && DateTime.UtcNow - e.At < BusyStale);
 
@@ -246,27 +251,39 @@ namespace ACE.Server.Market
             if (have < amount) { Say($"You only have {MarketCurrencies.Format(have, c)} banked."); return; }
             if (!TryBusy(p.Guid.Full, out var busyToken)) { Say("Your last market action is still finishing."); return; }
 
-            long opId;
-            try
+            // the database work runs off the player's thread; the bank change comes back to it
+            Background("deposit op", () =>
             {
-                if (MarketDb.HasPendingOp(p.Guid.Full)) { NotBusy(p.Guid.Full, busyToken); Say("Your last deposit or withdrawal is still finishing."); return; }
-                opId = MarketDb.CreateDepositOp(account, p.Guid.Full, c, amount);
-                TagBusy(p.Guid.Full, busyToken, $"op:{opId}");
-            }
-            catch (Exception ex)
-            {
-                NotBusy(p.Guid.Full, busyToken);
-                log.Error($"{Tag} deposit op for {p.Name} failed: {ex.Message}");
-                Say("The market could not take that right now.");
-                return;
-            }
+                long opId;
+                try
+                {
+                    if (MarketDb.HasPendingOp(p.Guid.Full)) { NotBusy(p.Guid.Full, busyToken); Say("Your last deposit or withdrawal is still finishing."); return; }
+                    opId = MarketDb.CreateDepositOp(account, p.Guid.Full, c, amount);
+                    TagBusy(p.Guid.Full, busyToken, $"op:{opId}");
+                }
+                catch (Exception ex)
+                {
+                    NotBusy(p.Guid.Full, busyToken);
+                    log.Error($"{Tag} deposit op for {p.Name} failed: {ex.Message}");
+                    Say("The market could not take that right now.");
+                    return;
+                }
+                var pending = OpStillPending(opId);
+                p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () => DepositDebit(p, c, amount, opId, busyToken, pending, Say)));
+            });
+        }
 
+        /// <summary>Deposit, on the player's thread: debit the bank for a pending op and save. If the character logs out
+        /// first this never runs; the gate goes stale and the sweep cancels the op, and the bank was never touched.</summary>
+        private static void DepositDebit(Player p, MarketCurrency c, long amount, long opId, long busyToken, bool pending, Action<string, bool> Say)
+        {
             // the sweep never cancels an op whose gate is still live, and the bank only changes while the op is pending
-            if (!OpStillPending(opId) || !p.MarketAdjustBank(c, -amount, opId))
+            var saving = p.SaveInProgress;
+            if (!pending || saving || !GateLive(p.Guid.Full, busyToken) || !p.MarketAdjustBank(c, -amount, opId))
             {
                 Background("cancel deposit", () => MarketDb.CancelOp(opId, "bank refused the debit"));
                 NotBusy(p.Guid.Full, busyToken);
-                Say("Your bank refused that.");
+                Say(saving ? "Your character is saving. Try again in a moment." : "Your bank refused that.", false);
                 return;
             }
 
@@ -314,24 +331,35 @@ namespace ACE.Server.Market
             if (account == 0) { Say("No account."); return; }
             if (!TryBusy(p.Guid.Full, out var busyToken)) { Say("Your last market action is still finishing."); return; }
 
-            long? opId;
-            try
+            // the database work runs off the player's thread; the bank change comes back to it
+            Background("withdraw op", () =>
             {
-                if (MarketDb.HasPendingOp(p.Guid.Full)) { NotBusy(p.Guid.Full, busyToken); Say("Your last deposit or withdrawal is still finishing."); return; }
-                opId = MarketDb.CreateWithdrawOp(account, p.Guid.Full, c, amount, payout);
-                if (opId != null) TagBusy(p.Guid.Full, busyToken, $"op:{opId}");
-            }
-            catch (Exception ex)
-            {
-                NotBusy(p.Guid.Full, busyToken);
-                log.Error($"{Tag} withdraw op for {p.Name} failed: {ex.Message}");
-                Say("The market could not do that right now.");
-                return;
-            }
-            if (opId == null) { NotBusy(p.Guid.Full, busyToken); Say($"You don't have {MarketCurrencies.Format(amount, c)} free in your market wallet."); return; }
+                long? opId;
+                try
+                {
+                    if (MarketDb.HasPendingOp(p.Guid.Full)) { NotBusy(p.Guid.Full, busyToken); Say("Your last deposit or withdrawal is still finishing."); return; }
+                    opId = MarketDb.CreateWithdrawOp(account, p.Guid.Full, c, amount, payout);
+                    if (opId != null) TagBusy(p.Guid.Full, busyToken, $"op:{opId}");
+                }
+                catch (Exception ex)
+                {
+                    NotBusy(p.Guid.Full, busyToken);
+                    log.Error($"{Tag} withdraw op for {p.Name} failed: {ex.Message}");
+                    Say("The market could not do that right now.");
+                    return;
+                }
+                if (opId == null) { NotBusy(p.Guid.Full, busyToken); Say($"You don't have {MarketCurrencies.Format(amount, c)} free in your market wallet."); return; }
+                var id = opId.Value;
+                var pending = OpStillPending(id);
+                p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () => WithdrawCredit(p, c, amount, id, busyToken, pending, payout, Say)));
+            });
+        }
 
-            var id = opId.Value;
-            if (!OpStillPending(id) || !p.MarketAdjustBank(c, amount, id))
+        /// <summary>Withdraw, on the player's thread: credit the bank for a pending op and save. If the character logs out
+        /// first this never runs; the gate goes stale and the sweep cancels the op, which refunds the wallet.</summary>
+        private static void WithdrawCredit(Player p, MarketCurrency c, long amount, long id, long busyToken, bool pending, bool payout, Action<string> Say)
+        {
+            if (!pending || p.SaveInProgress || !GateLive(p.Guid.Full, busyToken) || !p.MarketAdjustBank(c, amount, id))
             {
                 Background("cancel withdraw", () => MarketDb.CancelOp(id, "bank refused the credit"));
                 NotBusy(p.Guid.Full, busyToken);

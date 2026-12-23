@@ -513,6 +513,31 @@ CREATE TABLE IF NOT EXISTS `market_tax` (
             return list;
         }
 
+        /// <summary>Where the deposits and withdrawals stand: the newest op, how many have finished or been cancelled, and the
+        /// ones still pending. Two equal reads mean no op started, finished or was cancelled in between.</summary>
+        public sealed class TransferState
+        {
+            public long MaxId;
+            public long Settled;
+            public List<(long Id, uint CharId, MarketCurrency Currency, bool Deposit, long Amount)> Pending = new();
+
+            public bool SameAs(TransferState o) =>
+                o != null && MaxId == o.MaxId && Settled == o.Settled && Pending.Select(x => x.Id).SequenceEqual(o.Pending.Select(x => x.Id));
+        }
+
+        public static TransferState ReadTransferState()
+        {
+            var s = new TransferState();
+            using var con = Open();
+            using (var cmd = Cmd(con, null, $"SELECT COALESCE(MAX(id), 0), COALESCE(SUM(state<>'{OpPending}'), 0) FROM market_wallet_op"))
+            using (var r = cmd.ExecuteReader())
+                if (r.Read()) { s.MaxId = Convert.ToInt64(r.GetValue(0)); s.Settled = Convert.ToInt64(r.GetValue(1)); }
+            using (var cmd = Cmd(con, null, $"SELECT id, char_id, currency, kind, amount FROM market_wallet_op WHERE state='{OpPending}' ORDER BY id"))
+            using (var r = cmd.ExecuteReader())
+                while (r.Read()) s.Pending.Add((r.GetInt64(0), U32(r, 1), (MarketCurrency)r.GetByte(2), r.GetString(3) == OpDeposit, r.GetInt64(4)));
+            return s;
+        }
+
         public static Dictionary<MarketCurrency, long> PayoutDue(uint accountId)
         {
             using var con = Open();

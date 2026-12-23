@@ -432,6 +432,26 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void TransferState_ChangesWhenAnOpStartsOrSettles()
+        {
+            Fund(Buyer, 1000);
+            var a = MarketDb.ReadTransferState();
+            Assert.IsTrue(a.SameAs(MarketDb.ReadTransferState()));
+            Assert.AreEqual(0, a.Pending.Count);
+            var op = MarketDb.CreateWithdrawOp(Buyer, Buyer + 0x50000000u, MarketCurrency.Pyreals, 400, false);
+            Assert.IsNotNull(op);
+            var b = MarketDb.ReadTransferState();
+            Assert.IsFalse(a.SameAs(b), "a new op moves the state");
+            Assert.AreEqual(1, b.Pending.Count);
+            Assert.IsFalse(b.Pending[0].Deposit);
+            Assert.AreEqual(400, b.Pending[0].Amount);
+            Assert.IsTrue(MarketDb.FinishWithdraw(op.Value));
+            var c = MarketDb.ReadTransferState();
+            Assert.IsFalse(b.SameAs(c), "a settled op moves the state");
+            Assert.AreEqual(0, c.Pending.Count);
+        }
+
+        [TestMethod]
         public void Search_SpellNameIgnoresCase()
         {
             OpenListing(itemGuid: 0x80000020, snapshot: "{\"Spells\":[{\"Id\":1,\"Name\":\"Blood Drinker Self VIII\"}]}");

@@ -1009,16 +1009,38 @@ namespace ACE.Server.Managers
             foreach (var (account, c, amount) in wallets)
             {
                 if (!charOf.TryGetValue(account, out var pick)) continue;
-                var charId = pick.id;
-                var currency = Find(c switch
-                {
-                    ACE.Server.Market.MarketCurrency.Pyreals => "pyreals",
-                    ACE.Server.Market.MarketCurrency.Luminance => "luminance",
-                    ACE.Server.Market.MarketCurrency.EnlightenedCoins => "enlightened-coins",
-                    _ => null,
-                });
-                if (currency == null) continue;
-                banked[currency.Index][charId] = (banked[currency.Index].TryGetValue(charId, out var b) ? b : 0) + amount;
+                AddBanked(banked, c, pick.id, amount);
+            }
+        }
+
+        private static void AddBanked(Dictionary<uint, long>[] banked, ACE.Server.Market.MarketCurrency c, uint charId, long amount)
+        {
+            var currency = Find(c switch
+            {
+                ACE.Server.Market.MarketCurrency.Pyreals => "pyreals",
+                ACE.Server.Market.MarketCurrency.Luminance => "luminance",
+                ACE.Server.Market.MarketCurrency.EnlightenedCoins => "enlightened-coins",
+                _ => null,
+            });
+            if (currency == null) return;
+            banked[currency.Index][charId] = (banked[currency.Index].TryGetValue(charId, out var b) ? b : 0) + amount;
+        }
+
+        /// <summary>
+        /// A deposit or withdrawal still pending is in neither place, or in both, depending on whether its bank change had
+        /// happened when the bank was read: the character's op stamp says which. A pending deposit whose debit was seen
+        /// (stamp at or past the op) is money the wallet doesn't show yet; a pending withdrawal whose credit wasn't seen
+        /// is money the wallet already gave up. Either is added once, to the op's character.
+        /// </summary>
+        private static void AddMarketInTransit(ACE.Server.Market.MarketDb.TransferState state, Dictionary<uint, long> stampAtRead,
+            Dictionary<uint, (bool admin, bool active)> info, Dictionary<uint, long>[] banked)
+        {
+            foreach (var op in state.Pending)
+            {
+                if (!info.ContainsKey(op.CharId)) continue; // a character that is gone: nothing to attribute it to
+                var bankChanged = stampAtRead.TryGetValue(op.CharId, out var stamp) && stamp >= op.Id;
+                if (op.Deposit == bankChanged)
+                    AddBanked(banked, op.Currency, op.CharId, op.Amount);
             }
         }
 
@@ -1030,44 +1052,79 @@ namespace ACE.Server.Managers
             var lastLogins = LoadCharacterLogins();
 
             // char -> (admin, active)
-            var info = new Dictionary<uint, (bool admin, bool active)>(players.Count);
+            Dictionary<uint, (bool admin, bool active)> info;
             // char -> account, and account -> seconds since its newest game login (online = 0)
-            var accountOf = new Dictionary<uint, uint>(players.Count);
-            var idleOf = new Dictionary<uint, long>();
+            Dictionary<uint, uint> accountOf;
+            Dictionary<uint, long> idleOf;
             // per currency: char -> banked
-            var banked = Currencies.Select(_ => new Dictionary<uint, long>()).ToArray();
+            Dictionary<uint, long>[] banked;
 
-            foreach (var player in players)
+            // market deposits and withdrawals move money between banks (read here) and wallets (read after): if one
+            // starts, finishes or is cancelled while both are read, the money is counted twice or not at all. Read the
+            // market's transfer state before and after, and read again if it moved; give up (keeping the previous
+            // snapshot) only if it never holds still.
+            var market = ACE.Server.Market.MarketService.Ready;
+            for (var attempt = 1; ; attempt++)
             {
-                var charId = player.Guid.Full;
-                var admin = (player.Account?.AccessLevel ?? 0) > 0;
-                lastLogins.TryGetValue(charId, out var login);
-                var active = player is Player || login >= activeSince;
-                info[charId] = (admin, active);
+                var before = market ? ACE.Server.Market.MarketDb.ReadTransferState() : null;
+                var stampAtRead = new Dictionary<uint, long>();
+                var moved = false;
+                info = new Dictionary<uint, (bool admin, bool active)>(players.Count);
+                accountOf = new Dictionary<uint, uint>(players.Count);
+                idleOf = new Dictionary<uint, long>();
+                banked = Currencies.Select(_ => new Dictionary<uint, long>()).ToArray();
 
-                var accountId = player.Account?.AccountId ?? 0;
-                if (!admin && accountId != 0)
+                foreach (var player in players)
                 {
-                    accountOf[charId] = accountId;
-                    if (player is Player || login > 0)
+                    // the op stamp is written with the bank change: the same stamp on both sides of the read means the
+                    // balance read belongs to that stamp
+                    var stamp = market ? player.GetProperty(PropertyInt64.MarketLastOpId) ?? 0 : 0;
+                    var charId = player.Guid.Full;
+                    var admin = (player.Account?.AccessLevel ?? 0) > 0;
+                    lastLogins.TryGetValue(charId, out var login);
+                    var active = player is Player || login >= activeSince;
+                    info[charId] = (admin, active);
+
+                    var accountId = player.Account?.AccountId ?? 0;
+                    if (!admin && accountId != 0)
                     {
-                        var idle = player is Player ? 0 : Math.Max(0, takenUnix - (long)login);
-                        idleOf[accountId] = idleOf.TryGetValue(accountId, out var known) ? Math.Min(known, idle) : idle;
+                        accountOf[charId] = accountId;
+                        if (player is Player || login > 0)
+                        {
+                            var idle = player is Player ? 0 : Math.Max(0, takenUnix - (long)login);
+                            idleOf[accountId] = idleOf.TryGetValue(accountId, out var known) ? Math.Min(known, idle) : idle;
+                        }
+                    }
+
+                    foreach (var currency in Currencies)
+                    {
+                        long value = 0;
+                        foreach (var property in currency.Bank)
+                            value += Math.Max(0, player.GetProperty(property) ?? 0);
+
+                        if (value != 0)
+                            banked[currency.Index][charId] = value;
+                    }
+
+                    if (market)
+                    {
+                        if ((player.GetProperty(PropertyInt64.MarketLastOpId) ?? 0) != stamp) moved = true;
+                        if (stamp != 0) stampAtRead[charId] = stamp;
                     }
                 }
 
-                foreach (var currency in Currencies)
+                if (!market) break;
+                AddMarketWallets(players, info, banked);
+                var after = ACE.Server.Market.MarketDb.ReadTransferState();
+                if (!moved && before.SameAs(after))
                 {
-                    long value = 0;
-                    foreach (var property in currency.Bank)
-                        value += Math.Max(0, player.GetProperty(property) ?? 0);
-
-                    if (value != 0)
-                        banked[currency.Index][charId] = value;
+                    AddMarketInTransit(before, stampAtRead, info, banked);
+                    break;
                 }
+                if (attempt >= 10)
+                    throw new InvalidOperationException("market deposits and withdrawals kept moving while the supply was read");
+                Thread.Sleep(3000);
             }
-
-            AddMarketWallets(players, info, banked);
 
             var items = Currencies.Select(_ => new Dictionary<uint, long>()).ToArray();
             if (includeItems)
