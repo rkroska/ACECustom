@@ -14,6 +14,7 @@ using ACE.Entity;
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
 using ACE.Server.Entity;
+using ACE.Server.Entity.Actions;
 using ACE.Server.Network.Enum;
 using ACE.Server.Network.GameEvent.Events;
 using ACE.Server.Network.GameMessages;
@@ -211,28 +212,59 @@ namespace ACE.Server.Managers
             });
         }
 
+        private const double OfflineTransferRetrySeconds = 30;
+
         /// <summary>
         /// Saves both sides of a bank transfer to an offline character in one transaction, so a crash does not leave the amount
-        /// with both of them. Then saves the sender in full, with possessions. If the shared save fails, the receiver is saved
-        /// on its own right after that.
+        /// with both of them. Once that is written, the sender is saved in full, with possessions (withdrawn pyreals are not
+        /// saved until then). If every attempt fails, both are tried again <see cref="OfflineTransferRetrySeconds"/> later.
         /// </summary>
-        public static void SaveOfflineTransfer(Player sender, OfflinePlayer receiver)
+        /// <param name="sender">the online character, or its offline one if it logged out before the save worked</param>
+        public static void SaveOfflineTransfer(IPlayer sender, OfflinePlayer receiver)
         {
+            var (senderBiota, senderLock) = sender is Player online ? (online.Biota, online.BiotaDatabaseLock) : (((OfflinePlayer)sender).Biota, ((OfflinePlayer)sender).BiotaDatabaseLock);
             receiver.SaveBiotaToDatabase(false);   // only marks it as saving (a login waits for that); written below
 
-            DatabaseManager.Shard.SaveBiotasTogether([(receiver.Biota, receiver.BiotaDatabaseLock), (sender.Biota, sender.BiotaDatabaseLock)], result =>
+            DatabaseManager.Shard.SaveBiotasTogether([(receiver.Biota, receiver.BiotaDatabaseLock), (senderBiota, senderLock)], result =>
             {
                 if (result)
                 {
                     receiver.SaveInProgress = false;
+                    WorldManager.EnqueueAction(new ActionEventDelegate(ActionType.PlayerDatabase_SaveBiotasInParallelCallback, SaveSender));
                     return;
                 }
 
-                log.Error($"[PLAYERMANAGER] Save of a transfer from {sender.Name} (0x{sender.Guid.Full:X8}) to offline player {receiver.Name} (0x{receiver.Guid.Full:X8}) failed; each is now saved on its own");
-                SaveOfflinePlayerNow(receiver);   // clears SaveInProgress, and flags a retry if it fails too
+                playersLock.EnterWriteLock();
+                try
+                {
+                    receiver.ChangesDetected = true;
+                    receiver.SaveInProgress = false;
+                }
+                finally { playersLock.ExitWriteLock(); }
+                log.Error($"[PLAYERMANAGER] Save of a transfer from {sender.Name} (0x{sender.Guid.Full:X8}) to offline player {receiver.Name} (0x{receiver.Guid.Full:X8}) failed every attempt; both are tried again in {OfflineTransferRetrySeconds} seconds");
+
+                var retry = new ActionChain();
+                retry.AddDelaySeconds(OfflineTransferRetrySeconds);
+                retry.AddAction(WorldManager.ActionQueue, ActionType.PlayerDatabase_SaveBiotasInParallelCallback, () =>
+                {
+                    var currentSender = FindByGuid(sender.Guid);   // it may have logged out or in meanwhile
+
+                    if (!ReferenceEquals(GetOfflinePlayer(receiver.Guid), receiver))
+                        SaveSender();   // the receiver logged in meanwhile: its own saves write the amount
+                    else if (currentSender != null)
+                        SaveOfflineTransfer(currentSender, receiver);
+                    else
+                        SaveOfflinePlayerNow(receiver);
+                });
+                retry.EnqueueChain();
             });
 
-            sender.SavePlayerToDatabase();
+            void SaveSender()
+            {
+                // a logout save covers it, and must not be replaced in the save queue
+                if (GetOnlinePlayer(sender.Guid) is Player player && !player.IsLoggingOut && !player.HasLeftWorldToLogOut)
+                    player.SavePlayerToDatabase();
+            }
         }
 
         /// <summary>
