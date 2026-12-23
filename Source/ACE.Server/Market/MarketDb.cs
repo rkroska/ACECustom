@@ -873,8 +873,9 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             if (f.MinWorkmanship.HasValue) { where.Add($"{SnapInt("ItemWorkmanship")}>=@wk"); args.Add(("@wk", f.MinWorkmanship.Value)); }
             if (!string.IsNullOrWhiteSpace(f.Spell))
             {
-                where.Add("JSON_SEARCH(snapshot_json, 'one', @sp, NULL, '$.Spells[*].Name') IS NOT NULL");
-                args.Add(("@sp", "%" + f.Spell.Trim().Replace("%", "").Replace("_", "") + "%"));
+                // JSON text compares case-sensitively, so lower both sides: "blood" finds "Blood Drinker"
+                where.Add("LOWER(CAST(JSON_EXTRACT(snapshot_json, '$.Spells[*].Name') AS CHAR)) LIKE @sp");
+                args.Add(("@sp", "%" + f.Spell.Trim().Replace("%", "").Replace("_", "").ToLowerInvariant() + "%"));
             }
             var order = f.Sort switch
             {

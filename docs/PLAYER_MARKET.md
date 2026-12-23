@@ -36,8 +36,10 @@ ships switched off (`market_enabled` defaults to FALSE), so the deploy itself ch
 10. Maintenance off: `sudo rm -f /run/ace/maintenance`.
 11. Smoke test with two accounts on different IPs. Hand Tamsin two cheap items and list each for a few pyreals:
     one buy uses up a listing, so each purchase path needs its own. Wait out market_new_listing_delay_seconds
-    (60 s by default) after listing, or the buy is refused as too soon. From the other account, buy one in game and
-    the other on the website with "pay from the bank", `/market claim` both, and check the seller's bank was paid twice.
+    (60 s by default) after listing, or the buy is refused as too soon. On the buying account, run `/market wallet`
+    and `/market withdraw` anything in the pyreal wallet first: the website only pays from the bank when the wallet
+    can't cover the price. Then buy one in game and the other on the website, check the buy box says it pays from
+    the bank, `/market claim` both, and check the seller's bank was paid twice.
 
 Rollback:
 - To stop trading, use `@modifybool market_enabled false`. Withdrawals and claims keep working as long as

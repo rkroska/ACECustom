@@ -107,13 +107,13 @@ namespace ACE.Server.Tests
         private static long Free(uint account, MarketCurrency c = MarketCurrency.Pyreals) => MarketDb.GetWallet(account)[c].Free;
 
         /// <summary>An item handed to the broker: a stashed row with no price.</summary>
-        private static long Stashed(uint itemGuid = 0x80000001, uint seller = Seller, int stashCap = 25)
+        private static long Stashed(uint itemGuid = 0x80000001, uint seller = Seller, int stashCap = 25, string snapshot = "{}")
         {
             var id = MarketDb.InsertListing(new MarketListing
             {
                 ItemGuid = itemGuid, Wcid = 100, StackSize = 1, Name = "Test Sword", ItemType = 1, Tier = 12,
                 SellerAccount = seller, SellerChar = seller + 0x50000000u, SellerName = "Seller", Currency = MarketCurrency.Pyreals, Price = 0,
-                EndsAt = DateTime.UtcNow, SnapshotJson = "{}",
+                EndsAt = DateTime.UtcNow, SnapshotJson = snapshot,
             }, stashCap);
             Assert.IsNotNull(id);
             Assert.IsTrue(MarketDb.SetState(id.Value, ListingState.PendingEscrow, ListingState.Stashed));
@@ -121,9 +121,9 @@ namespace ACE.Server.Tests
         }
 
         /// <summary>A stashed item put up for sale, the way /market list and the website do it.</summary>
-        private static long OpenListing(uint itemGuid = 0x80000001, long price = 1000, MarketCurrency c = MarketCurrency.Pyreals, uint seller = Seller)
+        private static long OpenListing(uint itemGuid = 0x80000001, long price = 1000, MarketCurrency c = MarketCurrency.Pyreals, uint seller = Seller, string snapshot = "{}")
         {
-            var id = Stashed(itemGuid, seller);
+            var id = Stashed(itemGuid, seller, snapshot: snapshot);
             Assert.AreEqual(MarketDb.ListResult.Ok, MarketDb.ListFromStash(id, seller, c, price, DateTime.UtcNow.AddDays(1), null, 25));
             return id;
         }
@@ -429,6 +429,19 @@ namespace ACE.Server.Tests
             Assert.AreEqual(BuyResult.Ok, MarketDb.Buy(a, Buyer, 2, "Buyer", 0.01, TimeSpan.Zero, 100, out _));
             Assert.AreEqual(1, MarketDb.RecentSales(DateTime.UtcNow.AddDays(-1)).Count);
             Assert.AreEqual(1, MarketDb.RecentSales(DateTime.UtcNow.AddDays(-1), wcid: 100, currency: MarketCurrency.Pyreals).Count);
+        }
+
+        [TestMethod]
+        public void Search_SpellNameIgnoresCase()
+        {
+            OpenListing(itemGuid: 0x80000020, snapshot: "{\"Spells\":[{\"Id\":1,\"Name\":\"Blood Drinker Self VIII\"}]}");
+            OpenListing(itemGuid: 0x80000021, snapshot: "{\"Spells\":[{\"Id\":2,\"Name\":\"Swift Killer Self VIII\"}]}");
+            MarketDb.SearchActive(new MarketDb.SearchFilter { Spell = "blood drinker" }, out var total);
+            Assert.AreEqual(1, total);
+            MarketDb.SearchActive(new MarketDb.SearchFilter { Spell = "SELF viii" }, out total);
+            Assert.AreEqual(2, total);
+            MarketDb.SearchActive(new MarketDb.SearchFilter { Spell = "Heart Seeker" }, out total);
+            Assert.AreEqual(0, total);
         }
 
         [TestMethod]

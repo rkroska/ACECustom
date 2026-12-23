@@ -132,7 +132,14 @@ function Browse() {
     setLoading(true)
     setErr(null)
     api.get<{ total: number; items: Listing[] }>(`/api/market/search?${p}`, { signal: ctrl.signal })
-      .then(r => { setRows(r?.items ?? []); setTotal(r?.total ?? 0) })
+      .then(r => {
+        const t = r?.total ?? 0
+        setRows(r?.items ?? [])
+        setTotal(t)
+        // a page restored from storage can be past the end once listings sell: go to the last page that has rows
+        const last = Math.max(0, Math.ceil(t / PAGE) - 1)
+        if (page > last) setPage(last)
+      })
       .catch(e => { if (e?.name !== 'AbortError') { setErr(errText(e, 'Search failed.')); setRows([]); setTotal(0) } })
       .finally(() => { if (!ctrl.signal.aborted) setLoading(false) })
     return () => ctrl.abort()
@@ -347,22 +354,29 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
   const open = l?.state === 'active'
 
   const cur = l?.currency ?? ''
+  // each opening of the buy box gets a number; an answer that comes back after a newer opening is dropped
+  const openSeq = useRef(0)
   const openConfirm = () => {
+    const seq = ++openSeq.current
+    const current = () => seq === openSeq.current
     setConfirm(true)
     setWalletErr(null)
     setWallet(null)
-    api.get<WalletInfo>('/api/market/wallet').then(setWallet).catch(e => setWalletErr(errText(e, 'Could not load your balance.')))
+    api.get<WalletInfo>('/api/market/wallet')
+      .then(w => { if (current()) setWallet(w) })
+      .catch(e => { if (current()) setWalletErr(errText(e, 'Could not load your balance.')) })
     setOnline(null)
     setOnlineErr(null)
     api.get<MarketCharacter[]>('/api/market/characters')
       .then(cs => {
+        if (!current()) return
         const on = (cs ?? []).filter(c => c.online)
         setOnline(on)
         // keep the last pick if it is still online, else the character with the most in the bank for this currency
         const best = [...on].sort((x, y) => (y.bank?.[cur] ?? 0) - (x.bank?.[cur] ?? 0))[0]
         setPayer(p => (on.some(c => c.id === p) ? p : best?.id ?? 0))
       })
-      .catch(e => { setOnline([]); setOnlineErr(errText(e, 'Could not check which of your characters are logged in. Try again in a moment.')) })
+      .catch(e => { if (!current()) return; setOnline([]); setOnlineErr(errText(e, 'Could not check which of your characters are logged in. Try again in a moment.')) })
   }
 
   const buy = async () => {
