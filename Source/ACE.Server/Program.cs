@@ -518,6 +518,7 @@ namespace ACE.Server
             }
 
             ServerStatusAnnouncer.AnnounceOnline(!ServerConfig.world_closed.Value);
+            InvasionAnnouncer.Start();
 
             // Start the Web Portal (optional — game server runs without it when disabled)
             if (ServerConfig.enable_web_portal.Value)
