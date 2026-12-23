@@ -242,20 +242,6 @@ namespace ACE.Database
         }
 
 
-        /// <summary>
-        /// Runs <paramref name="work"/> on the save queue, after every save already queued (player market: an offline item's
-        /// move into escrow must land after any save of that item still waiting). <paramref name="key"/> must be unique to the
-        /// work: a second enqueue with the same key replaces the first.
-        /// </summary>
-        public void EnqueueWork(string key, Action work)
-        {
-            _uniqueQueue.Enqueue(new Task((x) =>
-            {
-                try { work(); }
-                catch (Exception ex) { log.Error($"[DATABASE] queued work {key} failed: {ex}"); }
-            }, key));
-        }
-
         internal const int SaveTogetherAttempts = 3;
         private long saveTogetherSequence;
 
