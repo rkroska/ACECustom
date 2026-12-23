@@ -1262,18 +1262,18 @@ namespace ACE.Server.Managers
         public static ConfigProperty<double> zc_rare_odds_one_tier_below { get; private set; } = new(0.40, "T11+ RARES: share of the rare odds kept when the killer farms ONE tier below the highest tier they qualify for that has a zone (0.40 = 40 pct of the normal chance). 1 = no penalty.");
         public static ConfigProperty<double> zc_rare_odds_two_tiers_below { get; private set; } = new(0.10, "T11+ RARES: share of the rare odds kept when the killer farms TWO tiers below the highest tier they qualify for that has a zone. Three or more tiers below never rolls a rare.");
 
-        // T11+ RARES, exchange and bags (owner 2026-12-11, docs/RARE_EXCHANGE_PLAN.md). The Sunforger NPC breaks rares down into
-        // Sunforged Filings, smelts Filings into Sunforged Ingots, and sells commissions for Ingots; a commission handed back
-        // makes a new rare at the redeemer's own tier. Every fee is taken from banked pyreals first, then pyreal coins.
-        public static ConfigProperty<bool> rare_exchange_enabled { get; private set; } = new(true, "T11+ RARES exchange: master switch for the Sunforger NPC (break-down, smelting, commissions). FALSE = the Sunforger refuses everything. The vendor list itself is ordinary vendor stock.");
+        // T11+ RARES, exchange and bags (owner 2026-12-11, docs/RARE_EXCHANGE_PLAN.md). The Lugian Aetheria Hammer breaks rares
+        // down into Sunforged Filings, the Sunforge Steward sells commissions for Filings, and a commission double-clicked makes a
+        // new rare at the redeemer's own tier. Every fee is taken from banked pyreals first, then pyreal coins.
+        // rare_filings_per_ingot and rare_smelt_fee DELETED 2026-12-17 (owner: no Sunforger, no Ingots; never on production).
+        // Any stored config row is an ignored orphan.
+        public static ConfigProperty<bool> rare_exchange_enabled { get; private set; } = new(true, "T11+ RARES exchange: master switch for breaking rares down with the Lugian Aetheria Hammer and redeeming commissions. FALSE = both refuse. The Steward's vendor list itself is ordinary vendor stock.");
         public static ConfigProperty<long> rare_filings_per_pristine { get; private set; } = new(1, "T11+ RARES exchange: Sunforged Filings a Pristine item breaks down into.");
         public static ConfigProperty<long> rare_filings_per_ascendant { get; private set; } = new(3, "T11+ RARES exchange: Sunforged Filings an Ascendant item breaks down into.");
-        public static ConfigProperty<long> rare_filings_per_ingot { get; private set; } = new(3, "T11+ RARES exchange: Sunforged Filings smelted into one Sunforged Ingot. A Pristine commission costs 1 Ingot and an Ascendant commission 3 (the commissions' Value in the world DB).");
-        public static ConfigProperty<long> rare_breakdown_fee_pristine { get; private set; } = new(50_000_000L, "T11+ RARES exchange: pyreals to break down a Pristine item at the Sunforger. 0 = free.");
-        public static ConfigProperty<long> rare_breakdown_fee_ascendant { get; private set; } = new(150_000_000L, "T11+ RARES exchange: pyreals to break down an Ascendant item at the Sunforger. 0 = free.");
-        public static ConfigProperty<long> rare_smelt_fee { get; private set; } = new(100_000_000L, "T11+ RARES exchange: pyreals per Sunforged Ingot smelted from Filings. 0 = free.");
-        public static ConfigProperty<long> rare_commission_fee_pristine { get; private set; } = new(500_000_000L, "T11+ RARES exchange: pyreals to redeem a Pristine commission at the Sunforger. 0 = free.");
-        public static ConfigProperty<long> rare_commission_fee_ascendant { get; private set; } = new(2_000_000_000L, "T11+ RARES exchange: pyreals to redeem an Ascendant commission at the Sunforger. 0 = free.");
+        public static ConfigProperty<long> rare_breakdown_fee_pristine { get; private set; } = new(0L, "T11+ RARES exchange: pyreals to break down a Pristine item (Lugian Aetheria Hammer). 0 = free.");
+        public static ConfigProperty<long> rare_breakdown_fee_ascendant { get; private set; } = new(0L, "T11+ RARES exchange: pyreals to break down an Ascendant item (Lugian Aetheria Hammer). 0 = free.");
+        public static ConfigProperty<long> rare_commission_fee_pristine { get; private set; } = new(500_000_000L, "T11+ RARES exchange: pyreals to redeem a Pristine commission (double-click it). 0 = free.");
+        public static ConfigProperty<long> rare_commission_fee_ascendant { get; private set; } = new(2_000_000_000L, "T11+ RARES exchange: pyreals to redeem an Ascendant commission (double-click it). 0 = free.");
         public static ConfigProperty<long> rare_bag_max_uses { get; private set; } = new(2, "T11+ RARES: salvage bags a rare can take in its life. Only the bags that swap properties (Bag of Exchange, Alteration, Reforging) work on a rare, and every new property lands at its maximum. 0 = rares refuse every bag.");
         public static ConfigProperty<long> rare_bag_fee { get; private set; } = new(250_000_000L, "T11+ RARES: pyreals per salvage bag used on a rare, on top of the bag. 0 = free.");
 

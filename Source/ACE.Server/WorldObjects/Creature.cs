@@ -367,6 +367,14 @@ namespace ACE.Server.WorldObjects
             // Dressing Room: an attendant offers to lock in what the player is wearing as their look.
             if (worldObject is Player dressingRoomPlayer && GetProperty(PropertyBool.DressingRoomAttendant) == true)
                 DressingRoom.HandleUse(dressingRoomPlayer, this);
+
+            // The academy Mule Boost Crystal: done on the server (the weenie has no emotes).
+            if (worldObject is Player mulePlayer && WeenieClassId == MuleAcademyCrystal.Wcid)
+                MuleAcademyCrystal.HandleUse(mulePlayer, this);
+
+            // The Marketplace Mule Boost Crystal (emotes): a mule without the Linvak Extas Recall Gem gets one too.
+            if (worldObject is Player marketMule && WeenieClassId == MuleAcademyCrystal.MarketplaceCrystalWcid)
+                MuleAcademyCrystal.GiveGemIfMissing(marketMule);
         }
 
         public override void OnCollideObject(WorldObject target)

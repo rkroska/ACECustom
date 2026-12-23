@@ -1498,7 +1498,7 @@ namespace ACE.Server.Command.Handlers
                 slayerSource = "appraised " + target.Name;
             }
 
-            // the one shared rare maker (ZoneRareExchange.Mint, also the Sunforger's): the number typed is the DROP tier
+            // the one shared rare maker (ZoneRareExchange.Mint, also used by commissions): the number typed is the DROP tier
             var ascendant = rareTier == ZoneRareTier.Ascendant;
             var dropTier = tier;
             var one = ZcRareCountsFor(kind);
