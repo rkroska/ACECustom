@@ -180,6 +180,7 @@ function Browse() {
           <input className={inputCls} placeholder="Has spell (e.g. Legendary Mana)" value={spell} onChange={e => setSpell(e.target.value)} />
           <select className={inputCls} value={slayer} onChange={e => setSlayer(e.target.value)} aria-label="Slayer">
             <option value="">Any slayer</option>
+            {slayer && !choices?.slayers.some(c => String(c.id) === slayer) && <option value={slayer}>Saved filter (none for sale now)</option>}
             {choices?.slayers.map(c => <option key={c.id} value={c.id}>{c.name} slayer</option>)}
           </select>
           <select className={inputCls} value={imbue} onChange={e => setImbue(e.target.value)} aria-label="Imbue">
@@ -192,10 +193,12 @@ function Browse() {
           </select>
           <select className={inputCls} value={skill} onChange={e => setSkill(e.target.value)} aria-label="Weapon skill">
             <option value="">Any weapon skill</option>
+            {skill && !choices?.skills.some(c => String(c.id) === skill) && <option value={skill}>Saved filter (none for sale now)</option>}
             {choices?.skills.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
           <select className={inputCls} value={setId} onChange={e => setSetId(e.target.value)} aria-label="Armor set">
             <option value="">Any set</option>
+            {setId && !choices?.sets.some(c => String(c.id) === setId) && <option value={setId}>Saved filter (none for sale now)</option>}
             {choices?.sets.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
           <select className={inputCls} value={minWork} onChange={e => setMinWork(e.target.value)} aria-label="Workmanship">

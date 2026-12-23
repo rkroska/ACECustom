@@ -809,6 +809,13 @@ namespace ACE.Server.Market
                         var back = p.Session != null && p.TryCreateInInventoryWithNetworking(item);
                         if (back)
                             item.SaveBiotaToDatabase();
+                        else if (neverSaved)
+                        {
+                            // no row to fall back on: write one that names the character, so the next login loads it
+                            item.ContainerId = p.Guid.Full;
+                            item.SaveBiotaToDatabase();
+                            log.Error($"{Tag} listing {listingId}: escrow save failed and {item.Name} (0x{item.Guid.Full:X8}) could not go back into {p.Name}'s pack; saved it to the character for the next login");
+                        }
                         else
                             log.Error($"{Tag} listing {listingId}: escrow save failed and {item.Name} (0x{item.Guid.Full:X8}) could not go back into {p.Name}'s pack in memory; its row still names the character");
                         done(0, back

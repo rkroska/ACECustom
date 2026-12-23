@@ -39,7 +39,8 @@ ships switched off (`market_enabled` defaults to FALSE), so the deploy itself ch
     (60 s by default) after listing, or the buy is refused as too soon. On the buying account, run `/market wallet`
     and `/market withdraw` anything in the pyreal wallet first: the website only pays from the bank when the wallet
     can't cover the price. Then buy one in game and the other on the website, check the buy box says it pays from
-    the bank, `/market claim` both, and check the seller's bank was paid twice.
+    the bank, `/market claim` both, and check the seller's bank was paid twice. Keep a character on the seller's
+    account logged in: sale money only pays into a bank while one is online.
 
 Rollback:
 - To stop trading, use `@modifybool market_enabled false`. Withdrawals and claims keep working as long as
@@ -77,7 +78,7 @@ One container biota (`market_escrow_guid` in `market_config`) with NO Location a
   save overload. NEVER Destroy() the item (deletes row, recycles guid). On save failure put it back in the pack and fail
   the listing. Saves with the same key replace each other in the queue (callback never fires): a timer re-reads the item
   row for listings stuck in pending_escrow, not only the startup sweep.
-- Offline move: two-way in-memory gate taken at the top of WorldManager.PlayerEnterWorld (before GetCharacter) and held
+- Offline move (superseded: offline moves and this gate were removed; items enter only through Tamsin's stash): two-way in-memory gate taken at the top of WorldManager.PlayerEnterWorld (before GetCharacter) and held
   until the player is online or login failed. A move refuses while a login is in flight or the character is online or
   logging out or has SaveInProgress. The UPDATE accepts Container = character or a side pack the character holds,
   refuses wielded items, and runs on the serialized shard queue after queued saves.
