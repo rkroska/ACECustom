@@ -75,7 +75,7 @@ namespace ACE.Server.Managers
 
         // ---- flags (pyreal_ledger_flags.flag) ----------------------------------------------------------------------
 
-        /// <summary>A crash rolled back a debit whose other side (an offline transfer recipient, withdrawn notes) was already saved.</summary>
+        /// <summary>A crash rolled back a debit whose other side (withdrawn notes, a vendor purchase) was already saved.</summary>
         public const string FlagLikelyDupe = "LikelyDupe";
         /// <summary>A crash rolled back debits: the character kept pyreals they had spent or sent.</summary>
         public const string FlagRollbackGain = "RollbackGain";

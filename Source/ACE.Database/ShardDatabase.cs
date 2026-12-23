@@ -234,7 +234,10 @@ namespace ACE.Database
             biota.PopulatedCollectionFlags = (uint)populatedCollectionFlags;
         }
 
-        public virtual Biota GetBiota(ShardDbContext context, uint id, bool skipCache = false)
+        public virtual Biota GetBiota(ShardDbContext context, uint id, bool skipCache = false) => ReadBiota(context, id);
+
+        /// <summary>Reads the biota from the database, never from a cache, so that <paramref name="context"/> tracks it.</summary>
+        private static Biota ReadBiota(ShardDbContext context, uint id)
         {
             var biota = context.Biota
                 .FirstOrDefault(r => r.Id == id);
@@ -467,6 +470,63 @@ namespace ACE.Database
                     NotifyBankedPyrealsSaved(biota.Id, bankedPyreals);
 
                 return saved;
+            }
+        }
+
+        /// <summary>
+        /// Saves the biotas in one transaction: all of them are written, or none (returns false). For a value that moves from
+        /// one biota to another. They are read in the order given, so list the one that gains before the one that pays: a
+        /// change made meanwhile is then never seen as gained but not paid.
+        /// </summary>
+        public virtual bool SaveBiotasTogether(IReadOnlyList<(ACE.Entity.Models.Biota biota, ReaderWriterLockSlim rwLock)> biotas)
+        {
+            using (var context = new ShardDbContext())
+            {
+                var bankedPyreals = new List<(uint id, long value)>();
+
+                foreach (var (biota, rwLock) in biotas)
+                {
+                    var existingBiota = ReadBiota(context, biota.Id);
+
+                    rwLock.EnterReadLock();
+                    try
+                    {
+                        if (existingBiota == null)
+                        {
+                            existingBiota = ACE.Database.Adapter.BiotaConverter.ConvertFromEntityBiota(biota);
+
+                            context.Biota.Add(existingBiota);
+                        }
+                        else
+                        {
+                            ACE.Database.Adapter.BiotaUpdater.UpdateDatabaseBiota(context, biota, existingBiota);
+                        }
+
+                        if (TryReadBankedPyreals(biota, out var value))
+                            bankedPyreals.Add((biota.Id, value));
+                    }
+                    finally
+                    {
+                        rwLock.ExitReadLock();
+                    }
+
+                    SetBiotaPopulatedCollections(existingBiota);
+                }
+
+                try
+                {
+                    context.SaveChanges();   // one call = one transaction
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[DATABASE] SaveBiotasTogether {string.Join(", ", biotas.Select(b => $"0x{b.biota.Id:X8}"))} failed, nothing written: {ex.GetFullMessage()}");
+                    return false;
+                }
+
+                foreach (var (id, value) in bankedPyreals)
+                    NotifyBankedPyrealsSaved(id, value);
+
+                return true;
             }
         }
 

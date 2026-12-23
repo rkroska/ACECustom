@@ -71,7 +71,7 @@ export const FLAG_INFO: FlagInfo[] = [
     label: 'Likely dupe',
     severity: 'critical',
     explanation:
-      'A server crash or restart rolled back a payment whose other side had already been saved (for example pyreals sent to an offline alt, or trade notes withdrawn). Those pyreals now exist twice.',
+      'A server crash or restart rolled back a payment whose other side had already been saved (for example trade notes withdrawn). Those pyreals now exist twice.',
   },
   {
     flag: 'Unexplained',
