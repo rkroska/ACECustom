@@ -295,8 +295,8 @@ namespace ACE.Server.Command.Handlers
                     return;
                 }
                 var r = MarketService.Buy(id, account, charId, name, expected, out var listing, ip, expectedCur);
-                if (r == BuyResult.Failed && listing != null && (listing.Price != expected || listing.Currency != expectedCur))
-                    Tagged(session, "The price changed. Check the listing again.");
+                if (r == BuyResult.PriceChanged)
+                    Tagged(session, MarketService.BuyMessage(r, listing));
                 else if (r == BuyResult.NotEnoughMoney && listing != null)
                 {
                     // in game the bank pays what the wallet lacks (Caleb, 2026-12-13); the price was confirmed above

@@ -34,7 +34,9 @@ ships switched off (`market_enabled` defaults to FALSE), so the deploy itself ch
      market_max_listing_days 14, market_new_listing_delay_seconds 60. Change any of these now if wanted.
 9. Turn it on: `@modifybool market_enabled true`.
 10. Maintenance off: `sudo rm -f /run/ace/maintenance`.
-11. Smoke test with two accounts on different IPs. Hand Tamsin two cheap items and list each for a few pyreals:
+11. Smoke test with two accounts that share no address: the same-IP rule compares each account's last login IP
+    and every online session of both, so log out any other session either account has on a shared network
+    (`account.last_Login_I_P_ntoa` in the auth database shows each account's last login address). Hand Tamsin two cheap items and list each for a few pyreals:
     one buy uses up a listing, so each purchase path needs its own. Wait out market_new_listing_delay_seconds
     (60 s by default) after listing, or the buy is refused as too soon. On the buying account, run `/market wallet`
     and `/market withdraw` anything in the pyreal wallet first: the website only pays from the bank when the wallet

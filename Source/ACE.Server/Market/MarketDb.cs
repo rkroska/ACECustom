@@ -108,6 +108,8 @@ namespace ACE.Server.Market
         Failed,
         /// <summary>The buyer and seller share an IP address (Caleb, 2026-12-11: blocked, and logged for review).</summary>
         SameIp,
+        /// <summary>The listing's price or currency is not what the buyer confirmed (relisted at a new price meanwhile).</summary>
+        PriceChanged,
     }
 
     /// <summary>One row of the market's review log (market_flag).</summary>
@@ -1019,8 +1021,8 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
                 var half = TimeSpan.FromTicks(Math.Max(0, (listing.EndsAt - listing.ActiveAt.Value).Ticks / 2));
                 if (Now - listing.ActiveAt.Value < (newListingDelay < half ? newListingDelay : half)) { tx.Rollback(); return BuyResult.TooSoon; }
             }
-            if (expectedPrice.HasValue && expectedPrice.Value != listing.Price) { tx.Rollback(); return BuyResult.Failed; }
-            if (expectedCurrency.HasValue && expectedCurrency.Value != listing.Currency) { tx.Rollback(); return BuyResult.Failed; }
+            if (expectedPrice.HasValue && expectedPrice.Value != listing.Price) { tx.Rollback(); return BuyResult.PriceChanged; }
+            if (expectedCurrency.HasValue && expectedCurrency.Value != listing.Currency) { tx.Rollback(); return BuyResult.PriceChanged; }
 
             // Lock both wallet rows in account order first, so two crossing purchases (A buys from B while B buys from A)
             // queue on the same row instead of deadlocking.

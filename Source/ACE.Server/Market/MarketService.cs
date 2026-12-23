@@ -667,127 +667,166 @@ namespace ACE.Server.Market
             if (account == 0) { done(0, "No account."); return; }
             if (!TryBusy(p.Guid.Full, out var busyToken)) { done(0, "Your last market action is still finishing."); return; }
 
-            long listingId;
+            // the snapshot reads the item here, on its own thread; the row is written in the background, and the item
+            // moves once that is done, back on this thread (Move), after checking it is still here and still allowed
+            MarketListing draft;
             try
             {
                 var snap = MarketSnapshot.From(item.Biota, item.BiotaDatabaseLock, SpellName);
                 // the game's own appraisal, for the portal's ID panel; a failure here never stops the hand-in
                 try { snap.Appraisal = MarketSnapshot.CopyOf(new ACE.Server.Network.Structure.AppraiseInfo(item, p)); }
                 catch (Exception ex) { log.Warn($"{Tag} appraisal copy for 0x{item.Guid.Full:X8} failed: {ex.Message}"); }
-                var id = MarketDb.InsertListing(Draft(item.Guid.Full, snap, account, p.Guid.Full, p.Name), (int)ServerConfig.market_max_stash_per_account.Value);
-                if (id == null)
-                {
-                    NotBusy(p.Guid.Full, busyToken);
-                    done(0, $"I already hold that item, or I hold {ServerConfig.market_max_stash_per_account.Value} items for you, which is the most I can keep. Take some back first (/market stash, then /market claim <#>).");
-                    return;
-                }
-                listingId = id.Value;
-                TagBusy(p.Guid.Full, busyToken, $"listing:{listingId}");
+                draft = Draft(item.Guid.Full, snap, account, p.Guid.Full, p.Name);
             }
             catch (Exception ex)
             {
                 NotBusy(p.Guid.Full, busyToken);
-                log.Error($"{Tag} listing insert for {p.Name} failed: {ex.Message}");
+                log.Error($"{Tag} snapshot for {p.Name} failed: {ex.Message}");
                 done(0, "The market could not take that right now.");
                 return;
             }
 
-            if (!p.TryRemoveFromInventoryWithNetworking(item.Guid, out var removed, Player.RemoveFromInventoryAction.ConsumeItem, deferSave: true) || removed != item)
+            long listingId = 0;
+            Background("stash insert", () =>
             {
-                Background("fail listing", () => MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Failed));
-                NotBusy(p.Guid.Full, busyToken);
-                done(-1, "That item could not be moved.");
-                return;
-            }
-
-            // TryRemoveFromInventory cleared Owner, Container and Placement. The callback save keeps ContainerId as set here.
-            item.ContainerId = EscrowGuid;
-            item.WielderId = null;
-            item.Location = null;
-            item.SaveBiotaToDatabase(true, ok =>
-            {
-                // read the row back whatever the save reported: a reported failure can still have written it, and a
-                // reported success can be a conflict that wrote nothing
-                if (!ok) log.Warn($"{Tag} stash {listingId}: escrow save of 0x{item.Guid.Full:X8} reported failure; checking the row");
-                Background("activate listing", () =>
+                try
                 {
-                    // a save can report success without writing (a concurrency conflict): only the saved row proves the
-                    // item is in escrow. If it still names the character, take the failure path.
-                    uint? saved;
-                    try { saved = MarketDb.ReadItemContainer(item.Guid.Full); }
-                    catch (Exception ex)
+                    var id = MarketDb.InsertListing(draft, (int)ServerConfig.market_max_stash_per_account.Value);
+                    if (id == null)
                     {
-                        // the database is down: leave the row pending; the sweep reads the container once it is back
-                        log.Error($"{Tag} stash {listingId}: could not read back {item.Name} (0x{item.Guid.Full:X8}): {ex.Message}");
                         NotBusy(p.Guid.Full, busyToken);
-                        done(0, "I have it, but the market could not record it yet; it shows in /market stash within a few minutes.");
+                        done(0, $"I already hold that item, or I hold {ServerConfig.market_max_stash_per_account.Value} items for you, which is the most I can keep. Take some back first (/market stash, then /market claim <#>).");
                         return;
                     }
-                    if (saved != EscrowGuid)
+                    listingId = id.Value;
+                    TagBusy(p.Guid.Full, busyToken, $"listing:{listingId}");
+                }
+                catch (Exception ex)
+                {
+                    NotBusy(p.Guid.Full, busyToken);
+                    log.Error($"{Tag} listing insert for {p.Name} failed: {ex.Message}");
+                    done(0, "The market could not take that right now.");
+                    return;
+                }
+                // if the character logs out first this never runs: the gate goes stale and the sweep fails the pending row
+                p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, Move));
+            });
+            return;
+
+            // on the player's thread again: the item may have moved, been traded or saved meanwhile
+            void Move()
+            {
+                string again;
+                var now = p.FindObject(itemGuid, Player.SearchLocations.MyInventory | Player.SearchLocations.MyEquippedItems, out _, out _, out var nowEquipped);
+                if (now != item) again = "That item isn't in your pack.";
+                else if (!GateLive(p.Guid.Full, busyToken)) again = "That took too long; hand it to me again.";
+                else if (p.SaveInProgress || item.SaveInProgress) again = "Your character is saving. Try again in a moment.";
+                else again = MarketRules.RefusalReason(FactsFrom(item, nowEquipped, p.IsTrading && p.ItemsInTradeWindow.Contains(item.Guid)));
+                if (again != null)
+                {
+                    Background("fail listing", () => MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Failed));
+                    NotBusy(p.Guid.Full, busyToken);
+                    done(-1, again);
+                    return;
+                }
+
+                if (!p.TryRemoveFromInventoryWithNetworking(item.Guid, out var removed, Player.RemoveFromInventoryAction.ConsumeItem, deferSave: true) || removed != item)
+                {
+                    Background("fail listing", () => MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Failed));
+                    NotBusy(p.Guid.Full, busyToken);
+                    done(-1, "That item could not be moved.");
+                    return;
+                }
+
+                // TryRemoveFromInventory cleared Owner, Container and Placement. The callback save keeps ContainerId as set here.
+                item.ContainerId = EscrowGuid;
+                item.WielderId = null;
+                item.Location = null;
+                item.SaveBiotaToDatabase(true, ok =>
+                {
+                    // read the row back whatever the save reported: a reported failure can still have written it, and a
+                    // reported success can be a conflict that wrote nothing
+                    if (!ok) log.Warn($"{Tag} stash {listingId}: escrow save of 0x{item.Guid.Full:X8} reported failure; checking the row");
+                    Background("activate listing", () =>
                     {
-                        // restore the item only while the row is failed (this attempt failing it, or a sweep that gave up on
-                        // the save): if the sweep opened the stash instead, the item belongs to the market now and another
-                        // character may already have collected it, so putting it back would make a second copy
-                        bool failed;
+                        // a save can report success without writing (a concurrency conflict): only the saved row proves the
+                        // item is in escrow. If it still names the character, take the failure path.
+                        uint? saved;
+                        try { saved = MarketDb.ReadItemContainer(item.Guid.Full); }
+                        catch (Exception ex)
+                        {
+                            // the database is down: leave the row pending; the sweep reads the container once it is back
+                            log.Error($"{Tag} stash {listingId}: could not read back {item.Name} (0x{item.Guid.Full:X8}): {ex.Message}");
+                            NotBusy(p.Guid.Full, busyToken);
+                            done(0, "I have it, but the market could not record it yet; it shows in /market stash within a few minutes.");
+                            return;
+                        }
+                        if (saved != EscrowGuid)
+                        {
+                            // restore the item only while the row is failed (this attempt failing it, or a sweep that gave up on
+                            // the save): if the sweep opened the stash instead, the item belongs to the market now and another
+                            // character may already have collected it, so putting it back would make a second copy
+                            bool failed;
+                            try
+                            {
+                                failed = MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Failed)
+                                    || MarketDb.GetListing(listingId)?.State == ListingState.Failed;
+                            }
+                            catch (Exception ex)
+                            {
+                                log.Error($"{Tag} stash {listingId}: could not fail the listing for 0x{item.Guid.Full:X8}: {ex.Message}");
+                                NotBusy(p.Guid.Full, busyToken);
+                                done(0, "The market could not save that. Relog to get the item back; staff have been told.");
+                                return;
+                            }
+                            // no container row can mean the item was never saved at all: then no one else can own it,
+                            // and leaving it out of the pack would lose it. A row that exists but names no container stays
+                            // with staff, as does any read error.
+                            var neverSaved = false;
+                            if (failed && saved == null)
+                            {
+                                try { neverSaved = !MarketDb.ItemRowExists(item.Guid.Full); }
+                                catch (Exception ex) { log.Error($"{Tag} stash {listingId}: could not check the row of 0x{item.Guid.Full:X8}: {ex.Message}"); }
+                            }
+                            if (failed) PutBack(saved, neverSaved);
+                            else
+                            {
+                                log.Error($"{Tag} stash {listingId}: 0x{item.Guid.Full:X8} row names 0x{(saved ?? 0):X8} but the listing is no longer pending or failed; not restored");
+                                NotBusy(p.Guid.Full, busyToken);
+                                done(0, "The market could not confirm that hand-in; check /market stash. Staff have been told.");
+                            }
+                            return;
+                        }
                         try
                         {
-                            failed = MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Failed)
-                                || MarketDb.GetListing(listingId)?.State == ListingState.Failed;
+                            // Failed -> Stashed covers a sweep that gave up on a slow save before it committed: the item is
+                            // in escrow now, so the row must be open
+                            var open = MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Stashed)
+                                    || MarketDb.SetState(listingId, ListingState.Failed, ListingState.Stashed)
+                                    || MarketDb.GetListing(listingId)?.State is string st
+                                       && st != ListingState.PendingEscrow && st != ListingState.Failed && st != ListingState.Frozen;
+                            // release the gate before done(): StashEach queues the next hand-in from it
+                            NotBusy(p.Guid.Full, busyToken);
+                            if (open)
+                                done(listingId, $"I am holding your {MarketText.NoArticle(item.Name)} as #{listingId}. To sell it, type /market list {listingId} <price> <py|lum|ec>, or use the Market page on the website. /market price {listingId} suggests a price.");
+                            else
+                            {
+                                log.Error($"{Tag} stash {listingId}: {item.Name} (0x{item.Guid.Full:X8}) saved into escrow but the row could not be opened");
+                                done(0, "I have it, but the market could not record it; staff will check it.");
+                            }
                         }
                         catch (Exception ex)
                         {
-                            log.Error($"{Tag} stash {listingId}: could not fail the listing for 0x{item.Guid.Full:X8}: {ex.Message}");
+                            // the database went down after the escrow save: the sweep opens the row later. Still answer, so
+                            // StashEach hands in the rest of the queue and the broker window refreshes
+                            log.Error($"{Tag} stash {listingId}: could not open the row for {item.Name} (0x{item.Guid.Full:X8}): {ex.Message}");
                             NotBusy(p.Guid.Full, busyToken);
-                            done(0, "The market could not save that. Relog to get the item back; staff have been told.");
-                            return;
+                            done(0, "I have it, but the market could not record it yet; it shows in /market stash within a few minutes.");
                         }
-                        // no container row can mean the item was never saved at all: then no one else can own it,
-                        // and leaving it out of the pack would lose it. A row that exists but names no container stays
-                        // with staff, as does any read error.
-                        var neverSaved = false;
-                        if (failed && saved == null)
-                        {
-                            try { neverSaved = !MarketDb.ItemRowExists(item.Guid.Full); }
-                            catch (Exception ex) { log.Error($"{Tag} stash {listingId}: could not check the row of 0x{item.Guid.Full:X8}: {ex.Message}"); }
-                        }
-                        if (failed) PutBack(saved, neverSaved);
-                        else
-                        {
-                            log.Error($"{Tag} stash {listingId}: 0x{item.Guid.Full:X8} row names 0x{(saved ?? 0):X8} but the listing is no longer pending or failed; not restored");
-                            NotBusy(p.Guid.Full, busyToken);
-                            done(0, "The market could not confirm that hand-in; check /market stash. Staff have been told.");
-                        }
-                        return;
-                    }
-                    try
-                    {
-                        // Failed -> Stashed covers a sweep that gave up on a slow save before it committed: the item is
-                        // in escrow now, so the row must be open
-                        var open = MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Stashed)
-                                || MarketDb.SetState(listingId, ListingState.Failed, ListingState.Stashed)
-                                || MarketDb.GetListing(listingId)?.State is string st
-                                   && st != ListingState.PendingEscrow && st != ListingState.Failed && st != ListingState.Frozen;
-                        // release the gate before done(): StashEach queues the next hand-in from it
-                        NotBusy(p.Guid.Full, busyToken);
-                        if (open)
-                            done(listingId, $"I am holding your {MarketText.NoArticle(item.Name)} as #{listingId}. To sell it, type /market list {listingId} <price> <py|lum|ec>, or use the Market page on the website. /market price {listingId} suggests a price.");
-                        else
-                        {
-                            log.Error($"{Tag} stash {listingId}: {item.Name} (0x{item.Guid.Full:X8}) saved into escrow but the row could not be opened");
-                            done(0, "I have it, but the market could not record it; staff will check it.");
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        // the database went down after the escrow save: the sweep opens the row later. Still answer, so
-                        // StashEach hands in the rest of the queue and the broker window refreshes
-                        log.Error($"{Tag} stash {listingId}: could not open the row for {item.Name} (0x{item.Guid.Full:X8}): {ex.Message}");
-                        NotBusy(p.Guid.Full, busyToken);
-                        done(0, "I have it, but the market could not record it yet; it shows in /market stash within a few minutes.");
-                    }
-                    finally { NotBusy(p.Guid.Full, busyToken); }
+                        finally { NotBusy(p.Guid.Full, busyToken); }
+                    });
                 });
-            });
+            }
 
             // the listing is failed and the row is not in escrow: put the item back in the pack, if the row still names
             // this character (or one of its packs), or there is no row at all; a row naming anyone else is left for staff
@@ -838,6 +877,7 @@ namespace ACE.Server.Market
             BuyResult.Ended => "That listing has ended.",
             BuyResult.TooSoon => $"That listing is brand new. You can buy it in {TooSoonSeconds(l)} seconds.",
             BuyResult.OwnListing => "You can't buy your own listing.",
+            BuyResult.PriceChanged => "The price of that listing changed. Check it again before you buy.",
             BuyResult.SameIp => "You can't buy this: the seller plays from the same network (IP address) as you, and market trades between players on one network are not allowed.",
             BuyResult.NotEnoughMoney => $"Your market wallet doesn't have {MarketCurrencies.Format(l?.Price ?? 0, l?.Currency ?? MarketCurrency.Pyreals)} free. Deposit with /market deposit.",
             _ => "The market could not do that right now.",
@@ -1201,29 +1241,67 @@ namespace ACE.Server.Market
         {
             if (!ExitsEnabled) { done("Claims are paused."); return; }
             var account = AccountOf(p);
-            MarketListing l;
-            try { l = MarketDb.GetListing(listingId); }
-            catch (Exception ex) { log.Error($"{Tag} claim read failed: {ex.Message}"); done("The market could not do that right now."); return; }
-            if (l == null) { done("No such listing."); return; }
-
-            string from, to, final;
-            if (l.State == ListingState.Sold && l.BuyerAccount == account) { from = ListingState.Sold; to = ListingState.Claiming; final = ListingState.Claimed; }
-            else if (ListingState.ReturnsToSeller(l.State) && l.SellerAccount == account) { from = l.State; to = ListingState.Returning; final = ListingState.Returned; }
-            else { done("Nothing to collect on that listing."); return; }
-
-            if (p.FindObject(l.ItemGuid, Player.SearchLocations.Everywhere, out _, out _, out _) != null) { done("You already have that item."); return; }
             if (!TryBusy(p.Guid.Full, out var busyToken)) { done("Your last market action is still finishing."); return; }
             TagBusy(p.Guid.Full, busyToken, $"claim:{listingId}");
-            bool started;
-            try { started = MarketDb.SetState(listingId, from, to); }
-            catch (Exception ex)
+
+            // the database work runs off the player's thread; the item is made and put in the pack back on it (Deliver)
+            string from = null, to = null, final = null;
+            MarketListing l = null;
+            ACE.Database.Models.Shard.Biota dbBiota = null;
+            Background("claim read", () =>
             {
-                NotBusy(p.Guid.Full, busyToken);
-                log.Error($"{Tag} claim {listingId}: state change failed: {ex.Message}");
-                done("The market could not do that right now.");
-                return;
+                try { l = MarketDb.GetListing(listingId); }
+                catch (Exception ex) { log.Error($"{Tag} claim read failed: {ex.Message}"); NotBusy(p.Guid.Full, busyToken); done("The market could not do that right now."); return; }
+                if (l == null) { NotBusy(p.Guid.Full, busyToken); done("No such listing."); return; }
+
+                if (l.State == ListingState.Sold && l.BuyerAccount == account) { from = ListingState.Sold; to = ListingState.Claiming; final = ListingState.Claimed; }
+                else if (ListingState.ReturnsToSeller(l.State) && l.SellerAccount == account) { from = l.State; to = ListingState.Returning; final = ListingState.Returned; }
+                else { NotBusy(p.Guid.Full, busyToken); done("Nothing to collect on that listing."); return; }
+
+                bool started;
+                try { started = MarketDb.SetState(listingId, from, to); }
+                catch (Exception ex)
+                {
+                    NotBusy(p.Guid.Full, busyToken);
+                    log.Error($"{Tag} claim {listingId}: state change failed: {ex.Message}");
+                    done("The market could not do that right now.");
+                    return;
+                }
+                if (!started) { NotBusy(p.Guid.Full, busyToken); done("That listing changed; try again."); return; }
+
+                try { dbBiota = DatabaseManager.Shard.BaseDatabase.GetBiota(l.ItemGuid, true); }
+                catch (Exception ex) { log.Error($"{Tag} claim {listingId}: read failed: {ex.Message}"); Undo("The market could not read that item right now."); return; }
+
+                if (dbBiota == null)
+                {
+                    log.Error($"{Tag} claim {listingId}: item 0x{l.ItemGuid:X8} has no row; listing put back to '{from}' for staff (@marketadmin listing {listingId})");
+                    Undo("That item could not be found; staff will look at it.");
+                    return;
+                }
+                var container = dbBiota.BiotaPropertiesIID?.FirstOrDefault(x => x.Type == (ushort)PropertyInstanceId.Container)?.Value;
+                if (container != EscrowGuid)
+                {
+                    // the row has already left escrow: a claim saved earlier but its state change was lost
+                    log.Warn($"{Tag} claim {listingId}: item 0x{l.ItemGuid:X8} is not in escrow (row container 0x{(container ?? 0):X8}); closing the listing");
+                    try { MarketDb.SetState(listingId, to, final); } finally { NotBusy(p.Guid.Full, busyToken); done("That item was already delivered."); }
+                    return;
+                }
+                // if the character logs out first this never runs: the gate goes stale, and the sweep reopens the claim
+                // once nobody on the account is online (the item never left escrow)
+                p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, Deliver));
+            });
+
+            void Deliver()
+            {
+                if (!GateLive(p.Guid.Full, busyToken)) { Undo("That took too long; try the claim again."); return; }
+                if (p.FindObject(l.ItemGuid, Player.SearchLocations.Everywhere, out _, out _, out _) != null) { Undo("You already have that item."); return; }
+                var wo = WorldObjectFactory.CreateWorldObject(dbBiota);
+                if (wo == null) { Undo("That item could not be made; staff will look at it."); return; }
+                if (!p.CheckUniques(wo)) { Undo("You can't carry another one of those."); return; }
+                if (!p.TryCreateInInventoryWithNetworking(wo)) { Undo("Your pack is full or too heavy. Make room and try again."); return; }
+
+                SaveClaim(p, wo, listingId, to, final, 0, false, busyToken, done);
             }
-            if (!started) { NotBusy(p.Guid.Full, busyToken); done("That listing changed; try again."); return; }
 
             void Undo(string why)
             {
@@ -1243,32 +1321,6 @@ namespace ACE.Server.Market
                     finally { NotBusy(p.Guid.Full, busyToken); done(why); }
                 });
             }
-
-            ACE.Database.Models.Shard.Biota dbBiota;
-            try { dbBiota = DatabaseManager.Shard.BaseDatabase.GetBiota(l.ItemGuid, true); }
-            catch (Exception ex) { log.Error($"{Tag} claim {listingId}: read failed: {ex.Message}"); Undo("The market could not read that item right now."); return; }
-
-            if (dbBiota == null)
-            {
-                log.Error($"{Tag} claim {listingId}: item 0x{l.ItemGuid:X8} has no row; listing put back to '{from}' for staff (@marketadmin listing {listingId})");
-                Undo("That item could not be found; staff will look at it.");
-                return;
-            }
-            var container = dbBiota.BiotaPropertiesIID?.FirstOrDefault(x => x.Type == (ushort)PropertyInstanceId.Container)?.Value;
-            if (container != EscrowGuid)
-            {
-                // the row has already left escrow: a claim saved earlier but its state change was lost
-                log.Warn($"{Tag} claim {listingId}: item 0x{l.ItemGuid:X8} is not in escrow (row container 0x{(container ?? 0):X8}); closing the listing");
-                Background("close claim", () => { try { MarketDb.SetState(listingId, to, final); } finally { NotBusy(p.Guid.Full, busyToken); done("That item was already delivered."); } });
-                return;
-            }
-
-            var wo = WorldObjectFactory.CreateWorldObject(dbBiota);
-            if (wo == null) { Undo("That item could not be made; staff will look at it."); return; }
-            if (!p.CheckUniques(wo)) { Undo("You can't carry another one of those."); return; }
-            if (!p.TryCreateInInventoryWithNetworking(wo)) { Undo("Your pack is full or too heavy. Make room and try again."); return; }
-
-            SaveClaim(p, wo, listingId, to, final, 0, false, busyToken, done);
         }
 
         private static void SaveClaim(Player p, WorldObject wo, long listingId, string to, string final, int attempt, bool unsure, long busyToken, Action<string> done)
