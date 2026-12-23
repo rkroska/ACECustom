@@ -190,6 +190,10 @@ namespace ACE.Server.Entity
         // area) would otherwise all save in the same tick every 5 minutes and starve the thread pool. Unload still saves (SaveDB).
         private DateTime lastDatabaseSave = DateTime.UtcNow - TimeSpan.FromSeconds(Random.Shared.NextDouble() * databaseSaveInterval.TotalSeconds);
 
+        // Safety net for the changed-flag save: every persisted object is written once an hour regardless of its flag, so a change that
+        // never raised the flag (or a save the database skipped) is bounded to that hour. Also staggered, so landblocks don't do it together.
+        private DateTime lastFullDatabaseSave = DateTime.UtcNow - TimeSpan.FromSeconds(Random.Shared.NextDouble() * LandblockSaveBatch.FullResaveInterval.TotalSeconds);
+
         /// <summary>
         /// Landblocks which have been inactive for this many seconds will be dormant
         /// </summary>
@@ -2248,7 +2252,7 @@ namespace ACE.Server.Entity
             if (rehomed > 0)
                 log.Warn($"[LbLife] UNLOAD {Id.Landblock:X4} v={VariationId?.ToString() ?? "null"}: re-homed {rehomed} object(s) belonging to a sibling variation out of this instance's physics cells");
 
-            SaveDB();
+            SaveDB(forceFull: true);
             //Console.WriteLine($"Landblock.Unload({landblockID:X8}), removing {worldObjects.Count}");
             // remove all objects
             foreach (var wo in worldObjects.ToList())
@@ -2281,7 +2285,7 @@ namespace ACE.Server.Entity
         {
             ProcessPendingWorldObjectAdditionsAndRemovals();
 
-            SaveDB();
+            SaveDB(forceFull: true);
 
             // remove all objects
             foreach (var wo in worldObjects.Where(i => i.Value is not Player).ToList())
@@ -2297,73 +2301,44 @@ namespace ACE.Server.Entity
             actionQueue.Clear();
         }
 
-        private void SaveDB()
+        /// <summary>
+        /// Writes this landblock's changed objects (and, once an hour or when asked, every persisted object it owns) to the
+        /// shard. Flag handling is in <see cref="LandblockSaveBatch"/>.
+        /// </summary>
+        /// <param name="forceFull">unload, DestroyAllNonPlayerObjects: write every persisted object, flagged or not</param>
+        private void SaveDB(bool forceFull = false)
         {
-            var biotas = new Collection<(Biota biota, ReaderWriterLockSlim rwLock)>();
-            var savedObjects = new List<WorldObject>();
+            var now = DateTime.UtcNow;
+            var full = forceFull || lastFullDatabaseSave + LandblockSaveBatch.FullResaveInterval <= now;
+            if (full)
+                lastFullDatabaseSave = now;
 
-            // First pass: only process objects that have changes or are containers
-            // This avoids iterating through static objects that never change
-            foreach (var wo in worldObjects.Values)
-            {
-                // Skip objects that don't need persistence entirely
-                if (!wo.IsStaticThatShouldPersistToShard() && !wo.IsDynamicThatShouldPersistToShard())
-                    continue;
+            var batch = LandblockSaveBatch.Collect(worldObjects.Values, full);
 
-                // Early exit optimization: skip objects with no changes and no inventory
-                if (!wo.ChangesDetected && wo is not Container)
-                    continue;
-
-                AddWorldObjectToBiotasSaveCollection(wo, biotas, savedObjects);
-            }
-
-            if (biotas.Count > 0)
+            if (batch.Biotas.Count > 0)
             {
                 DatabaseManager.Shard.SaveBiotasInParallel(
-                    biotas,
+                    batch.Biotas,
                     result =>
                     {
-                        // Clear SaveInProgress flags on world thread for thread safety
+                        // Flags change on the world thread only
                         var clearFlagsAction = new ACE.Server.Entity.Actions.ActionChain();
                         clearFlagsAction.AddAction(WorldManager.ActionQueue, ActionType.Landblock_ClearFlagsAfterSave, () =>
                         {
-                            foreach (var wo in savedObjects)
-                            {
-                                if (!wo.IsDestroyed)
-                                    wo.SaveInProgress = false;
-                            }
+                            batch.ClearSaveInProgress();
 
                             if (!result)
                             {
-                                log.Warn($"[LANDBLOCK SAVE] Bulk save for landblock {Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)} returned false; SaveInProgress flags cleared to avoid stuck state.");
+                                // the objects are still dirty: raise their flags again so the next save retries them
+                                batch.RestoreChangesDetected();
+                                log.Warn($"[LANDBLOCK SAVE] Bulk save for landblock {Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)} returned false; SaveInProgress cleared, ChangesDetected restored on {batch.Objects.Count} object(s) for retry.");
                             }
                         });
                         clearFlagsAction.EnqueueChain();
                     },
-                    $"SaveDB:Landblock:{this.Id.Raw}{(this.VariationId.HasValue ? $":v{this.VariationId.Value}" : string.Empty)}",
+                    LandblockSaveBatch.BuildKey(Id.Raw, VariationId, full),
                     ACE.Common.ConfigManager.Config.Server.Threading.SaveParallelOptions
                 );
-            }
-        }
-
-        private static void AddWorldObjectToBiotasSaveCollection(WorldObject wo, Collection<(Biota biota, ReaderWriterLockSlim rwLock)> biotas, List<WorldObject> savedObjects)
-        {
-            if (wo.ChangesDetected && !wo.SaveInProgress)
-            {
-                wo.SaveBiotaToDatabase(false);
-                biotas.Add((wo.Biota, wo.BiotaDatabaseLock));
-                savedObjects.Add(wo);
-            }
-
-            // Only recurse into containers - most objects don't have inventory
-            if (wo is Container container)
-            {
-                // Early exit if container is empty
-                if (container.Inventory.Count == 0)
-                    return;
-
-                foreach (var item in container.Inventory.Values)
-                    AddWorldObjectToBiotasSaveCollection(item, biotas, savedObjects);
             }
         }
 
