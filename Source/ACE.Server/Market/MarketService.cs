@@ -621,6 +621,8 @@ namespace ACE.Server.Market
 
         /// <summary>Takes an item handed to the Market Broker from the player's pack into the account's market stash. Runs on
         /// the player's thread. <paramref name="done"/> gets (stash id or 0, message). Listing it later moves no item.</summary>
+        /// <summary><paramref name="done"/> gets the stash number, 0 for a failure that would repeat for any item (market closed,
+        /// stash full, save trouble), or -1 for a refusal of this item only (attuned, in use, gone).</summary>
         public static void Stash(Player p, uint itemGuid, Action<long, string> done)
         {
             if (!Enabled) { done(0, "The market is closed."); return; }
@@ -628,10 +630,10 @@ namespace ACE.Server.Market
             if (p.SaveInProgress) { done(0, "Your character is saving. Try again in a moment."); return; }
 
             var item = p.FindObject(itemGuid, Player.SearchLocations.MyInventory | Player.SearchLocations.MyEquippedItems, out _, out _, out var wasEquipped);
-            if (item == null) { done(0, "That item isn't in your pack."); return; }
+            if (item == null) { done(-1, "That item isn't in your pack."); return; }
             var inTrade = p.IsTrading && p.ItemsInTradeWindow.Contains(item.Guid);
             var refusal = MarketRules.RefusalReason(FactsFrom(item, wasEquipped, inTrade));
-            if (refusal != null) { done(0, refusal); return; }
+            if (refusal != null) { done(-1, refusal); return; }
 
             var account = AccountOf(p);
             if (account == 0) { done(0, "No account."); return; }
@@ -666,7 +668,7 @@ namespace ACE.Server.Market
             {
                 Background("fail listing", () => MarketDb.SetState(listingId, ListingState.PendingEscrow, ListingState.Failed));
                 NotBusy(p.Guid.Full, busyToken);
-                done(0, "That item could not be moved.");
+                done(-1, "That item could not be moved.");
                 return;
             }
 
@@ -1124,7 +1126,8 @@ namespace ACE.Server.Market
             p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () => Stash(p, guid, (id, msg) =>
             {
                 report(msg);
-                // a failure (stash full, market paused, save trouble) would repeat for the rest: stop and say so
+                // a general failure (stash full, market paused, save trouble) would repeat for the rest: stop and say so.
+                // A refusal of this one item (-1) moves on to the next
                 if (id == 0 && itemGuids.Count > 0) { report($"I didn't take the other {itemGuids.Count}. They are still in your pack."); itemGuids.Clear(); }
                 StashEach(p, itemGuids, report, finished);
             })));

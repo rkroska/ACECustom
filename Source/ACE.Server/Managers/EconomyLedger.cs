@@ -987,25 +987,29 @@ namespace ACE.Server.Managers
 
         /// <summary>
         /// Money in market wallets still exists (a deposit is an internal move, SrcMarket), so it counts as banked supply:
-        /// each account's wallet is added to its lowest-id character, which carries the account's admin and active flags.
+        /// each account's wallet is added to one of its characters: an active one when the account has any (so the wallet
+        /// counts as active supply whenever the account is active), else the lowest id. A failed read fails the snapshot
+        /// (the caller keeps the previous one) rather than saving a supply short by every wallet.
         /// </summary>
-        private static void AddMarketWallets(List<ACE.Server.Entity.IPlayer> players, Dictionary<uint, long>[] banked)
+        private static void AddMarketWallets(List<ACE.Server.Entity.IPlayer> players, Dictionary<uint, (bool admin, bool active)> info, Dictionary<uint, long>[] banked)
         {
             if (!ACE.Server.Market.MarketService.Ready) return;
-            List<(uint Account, ACE.Server.Market.MarketCurrency Currency, long Amount)> wallets;
-            try { wallets = ACE.Server.Market.MarketDb.WalletBalances(); }
-            catch (Exception ex) { log.Warn($"[ECONOMY] market wallets not counted in supply: {ex.Message}"); return; }
+            var wallets = ACE.Server.Market.MarketDb.WalletBalances();
             if (wallets.Count == 0) return;
-            var charOf = new Dictionary<uint, uint>();
+            var charOf = new Dictionary<uint, (uint id, bool active)>();
             foreach (var player in players)
             {
                 var accountId = player.Account?.AccountId ?? 0;
                 if (accountId == 0) continue;
-                if (!charOf.TryGetValue(accountId, out var known) || player.Guid.Full < known) charOf[accountId] = player.Guid.Full;
+                var id = player.Guid.Full;
+                var active = info.TryGetValue(id, out var who) && who.active;
+                if (!charOf.TryGetValue(accountId, out var known) || (active && !known.active) || (active == known.active && id < known.id))
+                    charOf[accountId] = (id, active);
             }
             foreach (var (account, c, amount) in wallets)
             {
-                if (!charOf.TryGetValue(account, out var charId)) continue;
+                if (!charOf.TryGetValue(account, out var pick)) continue;
+                var charId = pick.id;
                 var currency = Find(c switch
                 {
                     ACE.Server.Market.MarketCurrency.Pyreals => "pyreals",
@@ -1063,7 +1067,7 @@ namespace ACE.Server.Managers
                 }
             }
 
-            AddMarketWallets(players, banked);
+            AddMarketWallets(players, info, banked);
 
             var items = Currencies.Select(_ => new Dictionary<uint, long>()).ToArray();
             if (includeItems)

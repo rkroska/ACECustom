@@ -22,7 +22,7 @@ namespace ACE.Server.Tests
     [DoNotParallelize]
     public class MarketDatabaseTests
     {
-        private static readonly string Schema = $"ace_market_test_{Environment.ProcessId}";
+        private static readonly string Schema = $"ace_market_test_{Environment.ProcessId}_{Guid.NewGuid():N}";
         private static bool opted, ready;
         private static string notReady = "set ACE_MARKET_DB_TESTS=1 to run the database-backed market tests";
 

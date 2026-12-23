@@ -69,7 +69,8 @@ namespace ACE.Server.Market
             if (a.PropertiesString != null)
                 foreach (var kv in a.PropertiesString.Where(kv => !StaffOnlyStrings.Contains(kv.Key)))
                     c.Strings[kv.Key.ToString()] = MarketText.Ascii(kv.Value, 8000);
-            if (a.SpellBook != null) c.Spells.AddRange(a.SpellBook.Select(id => (int)(id & 0x7FFFFFFF)));
+            // the high bit marks an active enchantment (a buff on the item right now), not a spell the item carries: leave those out
+            if (a.SpellBook != null) c.Spells.AddRange(a.SpellBook.Where(id => (id & 0x80000000) == 0).Select(id => (int)id));
             return c;
         }
 
