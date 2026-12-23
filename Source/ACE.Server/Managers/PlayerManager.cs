@@ -212,6 +212,30 @@ namespace ACE.Server.Managers
         }
 
         /// <summary>
+        /// Saves both sides of a bank transfer to an offline character in one transaction, so a crash does not leave the amount
+        /// with both of them. Then saves the sender in full, with possessions. If the shared save fails, the receiver is saved
+        /// on its own right after that.
+        /// </summary>
+        public static void SaveOfflineTransfer(Player sender, OfflinePlayer receiver)
+        {
+            receiver.SaveBiotaToDatabase(false);   // only marks it as saving (a login waits for that); written below
+
+            DatabaseManager.Shard.SaveBiotasTogether([(receiver.Biota, receiver.BiotaDatabaseLock), (sender.Biota, sender.BiotaDatabaseLock)], result =>
+            {
+                if (result)
+                {
+                    receiver.SaveInProgress = false;
+                    return;
+                }
+
+                log.Error($"[PLAYERMANAGER] Save of a transfer from {sender.Name} (0x{sender.Guid.Full:X8}) to offline player {receiver.Name} (0x{receiver.Guid.Full:X8}) failed; each is now saved on its own");
+                SaveOfflinePlayerNow(receiver);   // clears SaveInProgress, and flags a retry if it fails too
+            });
+
+            sender.SavePlayerToDatabase();
+        }
+
+        /// <summary>
         /// Internal method to actually perform the offline player saves.
         /// This is called by the queue system.
         /// </summary>

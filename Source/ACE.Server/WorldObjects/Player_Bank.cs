@@ -2614,7 +2614,7 @@ namespace ACE.Server.WorldObjects
                 }
                 
                 offlinePlayer.BankedLuminance += Amount;
-                offlinePlayer.SaveBiotaToDatabase();
+                PlayerManager.SaveOfflineTransfer(this, offlinePlayer);
                 
                 // Send confirmation to sender
                 Session.Network.EnqueueSend(new GameMessageSystemChat($"Transferred {Amount:N0} Luminance to {offlinePlayer.Name} (offline)", ChatMessageType.System));
@@ -2661,8 +2661,8 @@ namespace ACE.Server.WorldObjects
                 }
                 
                 //Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt64(this, PropertyInt64.BankedLuminance, this.BankedLuminance ?? 0));
-                // Persist to database for significant transfers (performance optimization)
-                if (Amount > 100000)
+                // Persist to database for significant transfers (performance optimization); SaveOfflineTransfer already did
+                if (Amount > 100000 && tarplayer is not OfflinePlayer)
                 {
                     this.SavePlayerToDatabase();
                 }

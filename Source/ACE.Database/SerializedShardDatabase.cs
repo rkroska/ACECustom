@@ -242,6 +242,32 @@ namespace ACE.Database
         }
 
 
+        private long saveTogetherSequence;
+
+        /// <summary>
+        /// Queues <see cref="ShardDatabase.SaveBiotasTogether"/>. Every call has its own queue key: a pending save is never
+        /// replaced by a later one, so its callback always runs.
+        /// </summary>
+        public void SaveBiotasTogether(IReadOnlyList<(ACE.Entity.Models.Biota biota, ReaderWriterLockSlim rwLock)> biotas, Action<bool> callback)
+        {
+            _uniqueQueue.Enqueue(new Task((x) =>
+            {
+                // a save that throws still reports failure, as in SaveBiota
+                bool result;
+                try
+                {
+                    result = BaseDatabase.SaveBiotasTogether(biotas);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[DATABASE] SaveBiotasTogether failed: {ex}");
+                    result = false;
+                }
+
+                callback?.Invoke(result);
+            }, "SaveBiotasTogether: " + Interlocked.Increment(ref saveTogetherSequence)));
+        }
+
         public void SaveBiotasInParallel(IEnumerable<(ACE.Entity.Models.Biota biota, ReaderWriterLockSlim rwLock)> biotas, Action<bool> callback, string sourceTrace, ParallelOptions options = null)
         {
             _uniqueQueue.Enqueue(new Task((x) =>
