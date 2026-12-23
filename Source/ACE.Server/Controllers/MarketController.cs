@@ -176,14 +176,16 @@ namespace ACE.Server.Web.Controllers
             try
             {
                 var (slayers, skills, sets) = MarketDb.FilterValues();
+                // CreatureType is a uint enum: IsDefined throws on an int. ToList runs the queries here, inside the try,
+                // not later while the response is written
                 static string Spaced(string s) => System.Text.RegularExpressions.Regex.Replace(s, "(?<=[a-z0-9])(?=[A-Z])", " ");
                 return Ok(new
                 {
-                    slayers = slayers.Where(v => Enum.IsDefined(typeof(ACE.Entity.Enum.CreatureType), v))
-                        .Select(v => new { id = v, name = Spaced(((ACE.Entity.Enum.CreatureType)v).ToString()) }).OrderBy(x => x.name),
+                    slayers = slayers.Where(v => Enum.IsDefined(typeof(ACE.Entity.Enum.CreatureType), (uint)v))
+                        .Select(v => new { id = v, name = Spaced(((ACE.Entity.Enum.CreatureType)v).ToString()) }).OrderBy(x => x.name).ToList(),
                     skills = skills.Where(v => Enum.IsDefined(typeof(ACE.Entity.Enum.Skill), v))
-                        .Select(v => new { id = v, name = ACE.Entity.Enum.SkillExtensions.ToSentence((ACE.Entity.Enum.Skill)v) }).OrderBy(x => x.name),
-                    sets = sets.Select(v => new { id = v, name = SetName(v) ?? $"Set {v}" }).OrderBy(x => x.name),
+                        .Select(v => new { id = v, name = ACE.Entity.Enum.SkillExtensions.ToSentence((ACE.Entity.Enum.Skill)v) }).OrderBy(x => x.name).ToList(),
+                    sets = sets.Select(v => new { id = v, name = SetName(v) ?? $"Set {v}" }).OrderBy(x => x.name).ToList(),
                 });
             }
             catch (Exception ex) { return ReadFailed("filters", ex); }
