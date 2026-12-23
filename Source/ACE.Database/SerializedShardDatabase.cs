@@ -256,6 +256,36 @@ namespace ACE.Database
             }, key));
         }
 
+        internal const int SaveTogetherAttempts = 3;
+        private long saveTogetherSequence;
+
+        /// <summary>
+        /// Queues <see cref="ShardDatabase.SaveBiotasTogether"/>. A failed save is tried again for all of them at once, before
+        /// the saves queued behind it. Every call has its own queue key: a pending save is never
+        /// replaced by a later one, so its callback always runs, with false only when every attempt failed.
+        /// </summary>
+        public void SaveBiotasTogether(IReadOnlyList<(ACE.Entity.Models.Biota biota, ReaderWriterLockSlim rwLock)> biotas, Action<bool> callback)
+        {
+            _uniqueQueue.Enqueue(new Task((x) =>
+            {
+                var result = false;
+                for (var attempt = 1; !result && attempt <= SaveTogetherAttempts; attempt++)
+                {
+                    // a save that throws still reports failure, as in SaveBiota
+                    try
+                    {
+                        result = BaseDatabase.SaveBiotasTogether(biotas);
+                    }
+                    catch (Exception ex)
+                    {
+                        log.Error($"[DATABASE] SaveBiotasTogether attempt {attempt} of {SaveTogetherAttempts} failed: {ex}");
+                    }
+                }
+
+                callback?.Invoke(result);
+            }, "SaveBiotasTogether: " + Interlocked.Increment(ref saveTogetherSequence)));
+        }
+
         public void SaveBiotasInParallel(IEnumerable<(ACE.Entity.Models.Biota biota, ReaderWriterLockSlim rwLock)> biotas, Action<bool> callback, string sourceTrace, ParallelOptions options = null)
         {
             _uniqueQueue.Enqueue(new Task((x) =>

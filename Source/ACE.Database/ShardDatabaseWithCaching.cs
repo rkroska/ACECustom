@@ -265,6 +265,17 @@ namespace ACE.Database
             }
         }
 
+        public override bool SaveBiotasTogether(IReadOnlyList<(ACE.Entity.Models.Biota biota, ReaderWriterLockSlim rwLock)> biotas)
+        {
+            if (!base.SaveBiotasTogether(biotas))
+                return false;
+
+            foreach (var (biota, _) in biotas)
+                InvalidateBiotaCache(biota.Id);
+
+            return true;
+        }
+
         public override bool RemoveBiota(uint id)
         {
             InvalidateBiotaCache(id);
