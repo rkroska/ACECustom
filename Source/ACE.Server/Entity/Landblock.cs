@@ -2317,28 +2317,34 @@ namespace ACE.Server.Entity
 
             if (batch.Biotas.Count > 0)
             {
-                DatabaseManager.Shard.SaveBiotasInParallel(
-                    batch.Biotas,
-                    result =>
-                    {
-                        // Flags change on the world thread only
-                        var clearFlagsAction = new ACE.Server.Entity.Actions.ActionChain();
-                        clearFlagsAction.AddAction(WorldManager.ActionQueue, ActionType.Landblock_ClearFlagsAfterSave, () =>
-                        {
-                            batch.ClearSaveInProgress();
+                var lbName = $"{Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)}";
 
-                            if (!result)
-                            {
-                                // the objects are still dirty: raise their flags again so the next save retries them
-                                batch.RestoreChangesDetected();
-                                log.Warn($"[LANDBLOCK SAVE] Bulk save for landblock {Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)} returned false; SaveInProgress cleared, ChangesDetected restored on {batch.Objects.Count} object(s) for retry.");
-                            }
-                        });
-                        clearFlagsAction.EnqueueChain();
-                    },
-                    LandblockSaveBatch.BuildKey(Id.Raw, VariationId, full),
-                    ACE.Common.ConfigManager.Config.Server.Threading.SaveParallelOptions
-                );
+                // Flags change on the world thread only. The save callback and the watchdog below both end the batch through Resolve.
+                void Finish(bool result, bool fromWatchdog)
+                {
+                    var finishAction = new ACE.Server.Entity.Actions.ActionChain();
+                    finishAction.AddAction(WorldManager.ActionQueue, ActionType.Landblock_ClearFlagsAfterSave, () =>
+                    {
+                        if (!batch.Resolve(result))
+                            return;
+
+                        if (fromWatchdog)
+                            log.Error($"[LANDBLOCK SAVE] Bulk save for landblock {lbName} never reported back (its task threw); SaveInProgress cleared, ChangesDetected restored on {batch.Objects.Count} object(s) for retry.");
+                        else if (!result)
+                            log.Warn($"[LANDBLOCK SAVE] Bulk save for landblock {lbName} returned false; SaveInProgress cleared, ChangesDetected restored on {batch.Objects.Count} object(s) for retry.");
+                    });
+                    finishAction.EnqueueChain();
+                }
+
+                var parallelOptions = ACE.Common.ConfigManager.Config.Server.Threading.SaveParallelOptions;
+                var key = LandblockSaveBatch.BuildKey(Id.Raw, VariationId, full);
+
+                DatabaseManager.Shard.SaveBiotasInParallel(batch.Biotas, result => Finish(result, false), key, parallelOptions);
+
+                // The shard queue runs one task at a time in order and swallows an exception from a task without running its callback
+                // (the database down, a bad row). This empty batch runs right after the one above; if that one never reported back,
+                // this one ends it as failed. After a normal report it does nothing.
+                DatabaseManager.Shard.SaveBiotasInParallel(Array.Empty<(Biota biota, ReaderWriterLockSlim rwLock)>(), _ => Finish(false, true), key + ":w", parallelOptions);
             }
         }
 

@@ -84,6 +84,52 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Resolve_EndsTheBatchOnce_ForTheCallbackAndTheWatchdog()
+        {
+            var chest = Persisted(StaticChest());
+            chest.ChangesDetected = true;
+            var batch = LandblockSaveBatch.Collect(new[] { chest }, false);
+
+            Assert.IsTrue(batch.Resolve(true));          // the save reported success
+            chest.SetProperty(PropertyInt.StackSize, 3);   // a change made afterwards
+            Assert.IsFalse(batch.Resolve(false));        // the watchdog arrives late: nothing happens
+            Assert.IsTrue(chest.ChangesDetected, "the later change is still pending");
+            Assert.IsFalse(chest.SaveInProgress);
+        }
+
+        [TestMethod]
+        public void Resolve_ForABatchThatNeverReported_ReleasesTheFlagsAndRestoresTheChanges()
+        {
+            var chest = Persisted(StaticChest());
+            var item = Persisted(Item());
+            Add(chest, item);
+            item.ChangesDetected = true;
+            var batch = LandblockSaveBatch.Collect(new[] { chest }, false);
+            Assert.IsTrue(item.SaveInProgress);
+            Assert.IsFalse(item.ChangesDetected);
+
+            Assert.IsTrue(batch.Resolve(false));         // the watchdog: the task threw
+
+            Assert.IsFalse(item.SaveInProgress);
+            Assert.IsTrue(item.ChangesDetected);
+            Assert.AreEqual(1, LandblockSaveBatch.Collect(new[] { chest }, false).Objects.Count);
+        }
+
+        [TestMethod]
+        public void Resolve_DoesNotRestoreADestroyedObject()
+        {
+            var chest = Persisted(StaticChest());
+            chest.ChangesDetected = true;
+            var batch = LandblockSaveBatch.Collect(new[] { chest }, false);
+            chest.Destroy(false, false, false);
+            chest.ChangesDetected = false;
+
+            batch.Resolve(false);
+
+            Assert.IsFalse(chest.ChangesDetected);
+        }
+
+        [TestMethod]
         public void SuccessfulBatch_LeavesTheFlagDown()
         {
             var chest = Persisted(StaticChest());

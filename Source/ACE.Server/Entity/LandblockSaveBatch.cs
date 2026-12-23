@@ -123,6 +123,25 @@ namespace ACE.Server.Entity
             }
         }
 
+        private bool resolved;
+
+        /// <summary>
+        /// Ends the batch exactly once, world thread only: releases SaveInProgress and, when the save did not write, raises the
+        /// flags again. The save callback and the watchdog callback (queued right behind the batch, for a batch whose task threw so
+        /// its own callback never ran) both come here; the second one is a no-op. Returns false when the batch was already resolved.
+        /// </summary>
+        public bool Resolve(bool success)
+        {
+            if (resolved)
+                return false;
+
+            resolved = true;
+            ClearSaveInProgress();
+            if (!success)
+                RestoreChangesDetected();
+            return true;
+        }
+
         /// <summary>Releases SaveInProgress on every object of the batch. World thread, from the save callback.</summary>
         public void ClearSaveInProgress()
         {
