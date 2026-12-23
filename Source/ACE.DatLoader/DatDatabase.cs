@@ -169,10 +169,26 @@ namespace ACE.DatLoader
                 //log.DebugFormat("Unable to find object_id {0:X8} in {1}", fileId, Enum.GetName(typeof(DatDatabaseType), Header.DataSet));
             }
             else
-                log.InfoFormat("Unable to find object_id {0:X8} in {1}", fileId, Enum.GetName(typeof(DatDatabaseType), Header.DataSet));
+            {
+                // Log each missing id once per process (static state, keyed by dat type + id): callers (e.g. the web Visualizer) probe optional ids
+                // repeatedly, which flooded the server log. The set is bounded so it cannot grow without limit.
+                var missingKey = ((ulong)(uint)Header.DataSet << 32) | fileId;
+                if (loggedMissingIds.Count < MaxLoggedMissingIds)
+                {
+                    if (loggedMissingIds.TryAdd(missingKey, 0))
+                        log.InfoFormat("Unable to find object_id {0:X8} in {1} (further misses for this id are not logged)", fileId, Enum.GetName(typeof(DatDatabaseType), Header.DataSet));
+                }
+                else if (System.Threading.Interlocked.Exchange(ref missingCapWarned, 1) == 0)
+                    log.WarnFormat("Missing-id log cap ({0}) reached for {1}; further missing ids will not be logged", MaxLoggedMissingIds, Enum.GetName(typeof(DatDatabaseType), Header.DataSet));
+            }
 
             return null;
         }
+
+        private const int MaxLoggedMissingIds = 5000;
+        private static int missingCapWarned;
+        // Process-wide (static): the Visualizer opens fresh DatDatabase instances per request, so per-instance state would not dedupe.
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<ulong, byte> loggedMissingIds = new System.Collections.Concurrent.ConcurrentDictionary<ulong, byte>();
 
         public void ExtractCategorizedPortalContents(string path)
         {
