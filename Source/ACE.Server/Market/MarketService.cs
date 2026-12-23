@@ -738,6 +738,14 @@ namespace ACE.Server.Market
                             done(0, "I have it, but the market could not record it; staff will check it.");
                         }
                     }
+                    catch (Exception ex)
+                    {
+                        // the database went down after the escrow save: the sweep opens the row later. Still answer, so
+                        // StashEach hands in the rest of the queue and the broker window refreshes
+                        log.Error($"{Tag} stash {listingId}: could not open the row for {item.Name} (0x{item.Guid.Full:X8}): {ex.Message}");
+                        NotBusy(p.Guid.Full, busyToken);
+                        done(0, "I have it, but the market could not record it yet; it shows in /market stash within a few minutes.");
+                    }
                     finally { NotBusy(p.Guid.Full, busyToken); }
                 });
             });
@@ -1226,8 +1234,13 @@ namespace ACE.Server.Market
                     // a save can report success without writing (a concurrency conflict): close the listing only once the
                     // saved row has left escrow. A failed read means the database is down: retry the save, which also waits.
                     bool landed, unreadable = false;
-                    // a missing row (null) is not proof of delivery either: retry, and the sweep freezes it for staff if it stays gone
-                    try { landed = MarketDb.ReadItemContainer(wo.Guid.Full) is uint c && c != EscrowGuid; }
+                    // a missing row is not proof of delivery: retry, and the sweep freezes it for staff if it stays gone. A row
+                    // that exists with no container is wielded (equipped right after the claim): delivered, as ClaimRecoveryTarget says
+                    try
+                    {
+                        var c = MarketDb.ReadItemContainer(wo.Guid.Full);
+                        landed = c != null ? c != EscrowGuid : MarketDb.ItemRowExists(wo.Guid.Full);
+                    }
                     catch (Exception ex) { log.Error($"{Tag} claim {listingId}: could not read back 0x{wo.Guid.Full:X8}: {ex.Message}"); landed = false; unreadable = true; }
                     if (!landed) { Retry(unreadable); return; }
                     // the item is saved in the pack: report delivery even if the listing write fails (the sweep sees
