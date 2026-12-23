@@ -133,6 +133,12 @@ namespace ACE.Server.WorldObjects
                 }
             }
 
+            if (MuleRefusesCombat())
+            {
+                SendUseDoneEvent();
+                return;
+            }
+
             if (FastTick && PhysicsObj.MovementManager.MotionInterpreter.InterpretedState.CurrentStyle != (uint)MotionStance.Magic)
             {
                 log.Warn($"{Name} CombatMode: {CombatMode}, CurrentMotionState: {CurrentMotionState.Stance}.{CurrentMotionState.MotionState.ForwardCommand}, Physics: {(MotionStance)PhysicsObj.MovementManager.MotionInterpreter.InterpretedState.CurrentStyle}.{(MotionCommand)PhysicsObj.MovementManager.MotionInterpreter.InterpretedState.ForwardCommand}");
@@ -337,6 +343,12 @@ namespace ACE.Server.WorldObjects
                     SendUseDoneEvent();
                     return;
                 }
+            }
+
+            if (MuleRefusesCombat())
+            {
+                SendUseDoneEvent();
+                return;
             }
 
             if (FastTick && PhysicsObj.MovementManager.MotionInterpreter.InterpretedState.CurrentStyle != (uint)MotionStance.Magic)

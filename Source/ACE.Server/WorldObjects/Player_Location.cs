@@ -26,6 +26,309 @@ namespace ACE.Server.WorldObjects
         private static readonly Position MarketplaceDrop = DatabaseManager.World.GetCachedWeenie("portalmarketplace")?.GetPosition(PositionType.Destination) ?? new Position(0x016C01BC, 49.206f, -31.935f, 0.005f, 0, 0, -0.707107f, 0.707107f);
 
         /// <summary>
+        /// A mule kept to the places that use no login slot: PropertyBool.IsMule, set by the Mule Boost Crystal (one way).
+        /// Olthoi player characters carry IsMule too (the Olthoi vat sets it) and are not kept anywhere by this.
+        /// </summary>
+        public bool IsTravelLockedMule => IsMule && !IsOlthoiPlayer;
+
+        /// <summary>What a mule is told when a trip is refused or turned into the Marketplace (ASCII, no numbers).</summary>
+        public const string MuleTravelLine = "Mules stay in the Marketplace, the apartments, their house and near the tailors of Linvak Extas.";
+
+        /// <summary>
+        /// Linvak Extas, the tailoring camp (landblock 0x2399): a mule may be within MuleCampRadius metres of this spot, base
+        /// layer (the circle is measured across landblock edges and reaches into 0x2299; the height counts too, so nothing
+        /// underground). It is where the academy crystal's recall gem drops a mule (MuleAcademyCrystal.MuleGemWcid - the same
+        /// spot in its SQL), and where a mule that walks out of the camp is put back (MuleCampNear).
+        /// </summary>
+        public static readonly Position MuleCampDrop = new Position(0x2399000B, 35.130829f, 61.864521f, 130.561005f, 0f, 0f, 0.460113f, 0.887860f);
+        private const float MuleCampRadius = 40f;
+        // a refused spot this close to the drop spot goes back there, not to the Marketplace: a mule runs about 18 m/s (Run
+        // 1000, capped) and the heartbeat looks every 5 s, so one that ran out is up to about 130 m away when it is found
+        // (or when it logs back in, having logged out before that)
+        private const float MuleCampNear = 200f;
+        public const string MuleCampLine = "Mules stay near the tailors of Linvak Extas. You are put back.";
+
+        private static bool InMuleCamp(Position pos, float radius) => pos.SquaredDistanceTo(MuleCampDrop) <= radius * radius;
+
+        /// <summary>The last MuleMayBeAt answer was "in the Linvak Extas camp": the heartbeat checks such a spot every beat
+        /// (it depends on where in the landblock the mule stands, not only on the landblock).</summary>
+        private bool muleCheckUsedCamp;   // the answer depends on the spot (the camp circle, the jail box): never cached by landblock
+
+        /// <summary>
+        /// A staff move of a mule (/tele and the commands that forward to it, /teleallto): the landblock and layer staff chose.
+        /// The move itself (and its fog re-send about a second later, so the pass lasts a few seconds) goes through unchanged,
+        /// and the mule may stay on that landblock until its own next trip or a relog - walking off it counts as leaving.
+        /// </summary>
+        private long muleStaffMoveUntil;   // System.Environment.TickCount64 (a steady clock, not the wall clock)
+        private ushort? muleStaffLandblock;
+        private int? muleStaffVariation;
+
+        public void MarkMuleStaffMove(Position dest)
+        {
+            if (dest == null || !IsTravelLockedMule)
+                return;
+
+            muleStaffLandblock = (ushort)(dest.LandblockId.Raw >> 16);
+            muleStaffVariation = VariationManager.NormalizeBase(dest.Variation);
+            muleStaffMoveUntil = System.Environment.TickCount64 + 10_000;
+        }
+
+        private bool IsMuleStaffSpot(Position pos)
+        {
+            return pos != null && muleStaffLandblock != null && (ushort)(pos.LandblockId.Raw >> 16) == muleStaffLandblock
+                && VariationManager.NormalizeBase(pos.Variation) == muleStaffVariation;
+        }
+
+        /// <summary>
+        /// The last landblock and layer the heartbeat found allowed: not checked again until the mule moves on or a minute has
+        /// passed (a house lost while standing there is caught then).
+        /// </summary>
+        private ushort? muleCheckedLandblock;
+        private int? muleCheckedVariation;
+        private long muleCheckedUntil;   // System.Environment.TickCount64
+
+        /// <summary>The account's house (GetHouseInstance) as last looked up: kept a minute, so a mule touching portals
+        /// does not repeat the account scan each time. A house the account gains or loses mid-session counts within that
+        /// minute (login starts with a new Player, so nothing stale carries over).</summary>
+        private uint? muleAccountHouse;
+        private long muleAccountHouseUntil;   // System.Environment.TickCount64
+
+        /// <summary>The last MuleMayBeAt answer used the account's house lookup (the heartbeat keeps such an answer no longer
+        /// than that lookup, even one that ran out meanwhile).</summary>
+        private bool muleCheckUsedAccountHouse;
+
+        private uint? MuleAccountHouse()
+        {
+            var now = System.Environment.TickCount64;
+            if (now >= muleAccountHouseUntil)
+            {
+                muleAccountHouse = GetHouseInstance();
+                muleAccountHouseUntil = now + 60_000;
+            }
+            return muleAccountHouse;
+        }
+
+        /// <summary>
+        /// Where a mule may be, on the base layer only: the landblocks that use no login slot (Marketplace, apartments,
+        /// Landblock.connectionExemptLandblocks), near the tailors of Linvak Extas (MuleCampDrop), its house (the account's house, as house recall uses) - the house's
+        /// landblock and its basement - and, while jailed, the jail itself: the jail spot (GetJailTeleportLocationSafe: the
+        /// Marketplace here, a town on a server without the setting) or the jail box TickJail holds a prisoner in, never the jail-escape trials (a mule never fights:
+        /// StartJailEscape refuses it). atLogin: the house is loaded here when not held yet
+        /// (HandleHouseOnLogin loads it later in the same login anyway); elsewhere only the held house is read, never loaded.
+        /// </summary>
+        public bool MuleMayBeAt(Position pos, bool atLogin = false)
+        {
+            muleCheckUsedAccountHouse = false;
+            muleCheckUsedCamp = false;
+
+            if (pos == null)
+                return true;
+
+            // jailed: the jail itself - the jail spot (its landblock and layer: a server without the jail setting uses the
+            // lifestone, which may be on a layer), or inside the jail box, tested exactly as TickJail tests it (ucm_jail_size
+            // around the jail center), so the two never disagree; anywhere else falls through to the rules below. The answer
+            // depends on the spot, not just the landblock, so the heartbeat does not cache it (as the camp)
+            if (IsInJail())
+            {
+                var jail = GetJailTeleportLocationSafe();
+                var atJailSpot = pos.LandblockId.Raw >> 16 == jail.LandblockId.Raw >> 16
+                    && VariationManager.NormalizeBase(pos.Variation) == VariationManager.NormalizeBase(jail.Variation)
+                    && pos.SquaredDistanceTo(jail) <= 25f;
+                var offset = pos.GetOffset(GetJailCenterLocation());
+                var half = ServerConfig.ucm_jail_size.Value / 2.0;
+                if (atJailSpot || (Math.Abs(offset.X) <= half && Math.Abs(offset.Y) <= half))
+                {
+                    muleCheckUsedCamp = true;
+                    return true;
+                }
+            }
+
+            // a layer copy is never one of these places (the Marketplace has layers with monsters)
+            if (VariationManager.NormalizeBase(pos.Variation) != null)
+                return false;
+
+            var landblock = (ushort)(pos.LandblockId.Raw >> 16);
+            if (Landblock.connectionExemptLandblocks.Contains(landblock))
+                return true;
+
+            // Linvak Extas: near the drop spot only
+            if (InMuleCamp(pos, MuleCampRadius))
+            {
+                muleCheckUsedCamp = true;
+                return true;
+            }
+
+            // the mule's own house, held since login, without a lookup (GetHouseInstance scans the account's characters when the
+            // house is another character's; the heartbeat remembers an allowed landblock, so that scan is not repeated there)
+            if (House != null && House.Guid.Full == HouseInstance && IsHouseLandblock(House, landblock))
+                return true;
+
+            muleCheckUsedAccountHouse = true;
+            var houseInstance = MuleAccountHouse();
+            if (houseInstance == null)
+                return false;
+
+            if (landblock == (ushort)((houseInstance.Value >> 12) & 0xFFFF))   // the house guid carries its landblock
+                return true;
+
+            if (atLogin && House == null)
+            {
+                try
+                {
+                    LoadHouse(houseInstance);
+                }
+                catch (Exception ex)
+                {
+                    log.Warn($"[MULE] {Name}: house 0x{houseInstance.Value:X8} did not load at login, so its basement is not counted: {ex.Message}");
+                    return false;
+                }
+            }
+
+            var house = House;
+            return house != null && house.Guid.Full == houseInstance.Value && IsHouseLandblock(house, landblock);
+        }
+
+        /// <summary>The house's own landblock or, for a house with one, its basement landblock.</summary>
+        private static bool IsHouseLandblock(House house, ushort landblock)
+        {
+            if (house == null)
+                return false;
+
+            if (landblock == (ushort)((house.Guid.Full >> 12) & 0xFFFF))
+                return true;
+
+            // the basement: a house portal leading to another landblock (the cached house portal list, not
+            // DungeonLandblockID, whose RootHouse can load the outdoor house from the database on this thread)
+            return house.HasDungeon && house.HouseId != null
+                && DatabaseManager.World.GetCachedHousePortals(house.HouseId.Value).Any(i => (ushort)(i.ObjCellId >> 16) == landblock);
+        }
+
+        /// <summary>
+        /// Mules do not fight: they wear anything (CheckWieldRequirements) for show and tailoring, and with Strength 5000 a
+        /// worn weapon would hit very hard. Melee, missile and every spell cast are refused (Olthoi players are not mules here).
+        /// </summary>
+        public bool MuleRefusesCombat()
+        {
+            if (!IsTravelLockedMule)
+                return false;
+
+            Session?.Network.EnqueueSend(new GameMessageSystemChat("Mules do not fight.", ChatMessageType.Broadcast));
+            return true;
+        }
+
+        /// <summary>
+        /// Mule run speed: a Run skill of 800 is top speed (MovementSystem.GetRunRate). A mule's Run (always trained) gets a
+        /// starting bonus (InitLevel, sent to the client in the skill update, so its own run speed agrees) of 1000: top speed
+        /// whatever its Quickness, with room for light vitae or a Run debuff. Specializing Run, or resetting a specialized Run, overwrites
+        /// InitLevel, so this runs at login and on the heartbeat. No code turns a mule back (staff could, by a property
+        /// edit; the bonus then stays).
+        /// </summary>
+        public const uint MuleRunInitLevel = 1000;
+
+        /// <param name="send">false at login: the player description sent later already carries the skill</param>
+        public void EnsureMuleRun(bool send = true)
+        {
+            if (!IsTravelLockedMule)
+                return;
+
+            var run = GetCreatureSkill(Skill.Run, false);
+            if (run == null || run.InitLevel >= MuleRunInitLevel)
+                return;
+
+            run.InitLevel = MuleRunInitLevel;
+            ChangesDetected = true;
+
+            if (send)
+                Session?.Network.EnqueueSend(new GameMessagePrivateUpdateSkill(this, run));
+        }
+
+        /// <summary>
+        /// Heartbeat (every few seconds): a mule standing where mules may not be - walked off its house's outdoor landblock -
+        /// is taken to the Marketplace. A mule staff placed is left alone while it stays on that landblock.
+        /// </summary>
+        private void MuleWhereaboutsTick()
+        {
+            // the staff move window too: a staff move held by the fog step has not landed yet
+            if (!IsTravelLockedMule)
+                return;
+
+            EnsureMuleRun();   // a new mule, or Run reset since
+
+            if (Teleporting || IsDead || IsLoggingOut || PKLogout || System.Environment.TickCount64 < muleStaffMoveUntil)
+                return;
+
+            var location = Location;
+            if (location == null || IsMuleStaffSpot(location))
+                return;
+
+            muleStaffLandblock = null;   // walked off the staff spot: that counts as leaving it
+
+            var landblock = (ushort)(location.LandblockId.Raw >> 16);
+            var variation = VariationManager.NormalizeBase(location.Variation);
+            if (landblock == muleCheckedLandblock && variation == muleCheckedVariation && System.Environment.TickCount64 < muleCheckedUntil)
+                return;
+
+            if (MuleMayBeAt(location))
+            {
+                // the camp is a circle, not a landblock: checked again every beat
+                muleCheckedLandblock = muleCheckUsedCamp ? null : landblock;
+                muleCheckedVariation = variation;
+                // an answer that used the account's house is kept no longer than that lookup (even one that has just run out:
+                // then it is checked again at the next beat, with a new lookup), so a house lost meanwhile is found then
+                var until = System.Environment.TickCount64 + 60_000;
+                if (muleCheckUsedAccountHouse && muleAccountHouseUntil < until)
+                    until = muleAccountHouseUntil;
+                muleCheckedUntil = until;
+                return;
+            }
+
+            Teleport(location);   // MuleTravelDestination turns it into the Marketplace and says why
+        }
+
+        /// <summary>
+        /// The destination a teleport really uses: the asked one, or the Marketplace when a mule may not go there. Portals
+        /// and portal recalls are refused before this (Portal.CheckUseRequirements); this is the backstop for everything
+        /// else - a lifestone after death, a lifestone or house recall, a house portal, an emote - and sends it to the
+        /// Marketplace instead of refusing, so a teleport that something waits for (death, a recall) still lands. A staff
+        /// move (MarkMuleStaffMove) goes through unchanged; any other trip ends the staff placement.
+        /// </summary>
+        public Position MuleTravelDestination(Position dest)
+        {
+            if (!IsTravelLockedMule)
+                return dest;
+
+            if (System.Environment.TickCount64 < muleStaffMoveUntil && IsMuleStaffSpot(dest))
+                return dest;   // the staff move, or its fog re-send
+
+            muleStaffLandblock = null;
+            muleCheckedLandblock = null;
+
+            if (MuleMayBeAt(dest))
+                return dest;
+
+            var fallback = MuleFallbackFor(dest, out var line);
+            Session?.Network.EnqueueSend(new GameMessageSystemChat(line, ChatMessageType.Broadcast));
+            return fallback;
+        }
+
+        /// <summary>
+        /// Where a mule goes from a spot it may not be at (MuleMayBeAt false), and the line it is told: just outside the
+        /// Linvak Extas camp (walked out, or sent there) back to its drop spot, anywhere else the Marketplace. Used by the
+        /// travel check (MuleTravelDestination) and at login (PlayerEnterWorld, which adds its own "You start" wording).
+        /// </summary>
+        public static Position MuleFallbackFor(Position pos, out string line)
+        {
+            if (pos != null && VariationManager.NormalizeBase(pos.Variation) == null && InMuleCamp(pos, MuleCampNear))
+            {
+                line = MuleCampLine;
+                return new Position(MuleCampDrop);
+            }
+
+            line = MuleTravelLine + " You are taken to the Marketplace.";
+            return MarketplaceDrop;
+        }
+
+        /// <summary>
         /// Teleports the player to position
         /// </summary>
         /// <param name="positionType">PositionType to be teleported to</param>

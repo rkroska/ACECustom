@@ -2521,6 +2521,17 @@ namespace ACE.Server.WorldObjects
                     return WeenieError.ArmorRequiresSpecificHeritage;
             }
 
+            // A mule (IsTravelLockedMule: the Mule Boost Crystal, one way; not an Olthoi player) has every skill untrained, so it
+            // could never meet a wield requirement. It wields anything for its look (tailoring included): an item bound to
+            // another character (AllowedWielder, often a main's gear stored on the mule) and all four wield requirement slots
+            // are skipped on every item - armor, clothing, jewelry, weapons, casters, ammo (level, skill including Arcane Lore,
+            // attribute, stat and aug-count gates, society and creature type). Heritage armor (above: Olthoi body armor) and the
+            // slot rules still apply. A mule stays in the Marketplace, the apartments, its house and the Linvak Extas camp (MuleMayBeAt) and earns
+            // nothing from kills (XP, luminance, ZC rewards and bounties skip mules). A mule cannot attack or cast at all
+            // (MuleRefusesCombat), so a worn weapon is for show. Item cantrips still need Arcane Lore.
+            if (IsTravelLockedMule)
+                return WeenieError.None;
+
             var allowedWielder = item.GetProperty(PropertyInstanceId.AllowedWielder);
             if (allowedWielder != null && (allowedWielder != Guid.Full))
                 return WeenieError.YouDoNotOwnThatItem; // Unsure of the exact message

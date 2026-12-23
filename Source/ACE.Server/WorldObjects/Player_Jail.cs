@@ -154,6 +154,13 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
+            // a mule never fights, and may not be in the trial chambers (Player.MuleMayBeAt)
+            if (IsTravelLockedMule)
+            {
+                Session?.Network?.EnqueueSend(new GameMessageSystemChat("Mules do not fight, so they cannot attempt the escape.", ChatMessageType.Broadcast));
+                return;
+            }
+
             // Only prisoners may try (staff may, for testing). Without this any free player could walk into the
             // jail, which is open, and farm the trial's stamps and leaderboard.
             if (Session?.AccessLevel == AccessLevel.Player && !IsInJail())
