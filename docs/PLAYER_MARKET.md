@@ -34,9 +34,10 @@ ships switched off (`market_enabled` defaults to FALSE), so the deploy itself ch
      market_max_listing_days 14, market_new_listing_delay_seconds 60. Change any of these now if wanted.
 9. Turn it on: `@modifybool market_enabled true`.
 10. Maintenance off: `sudo rm -f /run/ace/maintenance`.
-11. Smoke test with two accounts on different IPs: hand Tamsin a cheap item, list it for a few pyreals, buy it from
-    the other account (once in game, once on the website with "pay from the bank"), `/market claim` it, and check
-    the seller's bank was paid.
+11. Smoke test with two accounts on different IPs. Hand Tamsin two cheap items and list each for a few pyreals:
+    one buy uses up a listing, so each purchase path needs its own. Wait out market_new_listing_delay_seconds
+    (60 s by default) after listing, or the buy is refused as too soon. From the other account, buy one in game and
+    the other on the website with "pay from the bank", `/market claim` both, and check the seller's bank was paid twice.
 
 Rollback:
 - To stop trading, use `@modifybool market_enabled false`. Withdrawals and claims keep working as long as

@@ -84,7 +84,7 @@ export function Sell({ status, closed }: { status: MarketStatus | null; closed: 
             const sel = pick?.id === it.id
             return (
               <li key={it.id}>
-                <button type="button" onClick={() => setPick(it)}
+                <button type="button" onClick={() => { if (pick?.id !== it.id) { setPick(it); setPriceText(''); setNote(''); setMsg(null) } }}
                   className={`w-full flex items-center gap-3 px-2 py-2 text-left hover:bg-neutral-900 ${sel ? 'bg-blue-950/40' : ''}`}>
                   <ItemIcon item={it} />
                   <span className="min-w-0 flex-1 text-sm"><ItemName name={it.name} stack={it.stackSize} /><span className="ml-2 text-[10px] text-neutral-500">#{it.id}</span></span>
@@ -163,12 +163,17 @@ export function Mine({ closed }: { closed: boolean }) {
   }, [])
   useEffect(load, [load])
 
+  const [unlisting, setUnlisting] = useState<number | null>(null)
   const cancel = async (id: number) => {
+    if (unlisting !== null) return
+    setUnlisting(id)
     try {
       const r = await api.post<{ message: string }>(`/api/market/cancel/${id}`)
       setMsg({ kind: 'ok', text: r?.message ?? 'Unlisted.' })
     } catch (e) {
       setMsg({ kind: 'bad', text: errText(e, 'Could not unlist.') })
+    } finally {
+      setUnlisting(null)
     }
     load()
   }
@@ -232,7 +237,7 @@ export function Mine({ closed }: { closed: boolean }) {
                     <td className={`${tdCls} text-right`}>{state === 'stashed' ? <span className="text-neutral-500 text-xs">#{l.id}</span> : <Price value={l.price} cur={l.currency} />}</td>
                     <td className={tdCls}>{state === 'active' ? `ends in ${endsIn(l.endsAt)}` : state === 'stashed' ? '' : fmtDate(l.soldAt ?? l.endsAt)}</td>
                     <td className={`${tdCls} text-right`}>
-                      {state === 'active' && <button className={ghostCls} disabled={closed} onClick={() => cancel(l.id)}>Unlist</button>}
+                      {state === 'active' && <button className={ghostCls} disabled={closed || unlisting !== null} onClick={() => cancel(l.id)}>{unlisting === l.id ? 'Unlisting...' : 'Unlist'}</button>}
                       {state === 'stashed' && <Link className={ghostCls} to="/market?tab=sell">Sell</Link>}
                     </td>
                   </tr>

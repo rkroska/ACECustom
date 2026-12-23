@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS `market_wallet_op` (
   `created_at` DATETIME NOT NULL,
   `finished_at` DATETIME NULL,
   `note` VARCHAR(256) NULL,
+  `unpaid_taken` BIGINT NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   KEY `ix_state` (`state`),
   KEY `ix_char` (`char_id`)

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, History, Search, Store, Tag, Wallet } from 'lucide-react'
 import { api } from '../../services/api'
@@ -61,40 +61,52 @@ export default function Market() {
   )
 }
 
+/** useState kept in sessionStorage, so the Browse filters and page survive opening a listing and coming back. */
+function useSaved<T>(key: string, init: T): [T, (v: T) => void] {
+  const full = 'market.browse.' + key
+  const [v, setV] = useState<T>(() => {
+    try { const s = sessionStorage.getItem(full); return s == null ? init : (JSON.parse(s) as T) } catch { return init }
+  })
+  const set = useCallback((n: T) => { setV(n); try { sessionStorage.setItem(full, JSON.stringify(n)) } catch { /* storage full or off */ } }, [full])
+  return [v, set]
+}
+
 function Browse() {
   useMinuteTick()
   const nav = useNavigate()
-  const [q, setQ] = useState('')
+  const [q, setQ] = useSaved('q', '')
   const dq = useDebounce(q, 350)
-  const [itemType, setItemType] = useState('')
-  const [tier, setTier] = useState('')
-  const [currency, setCurrency] = useState('')
-  const [maxPrice, setMaxPrice] = useState('')
+  const [itemType, setItemType] = useSaved('itemType', '')
+  const [tier, setTier] = useSaved('tier', '')
+  const [currency, setCurrency] = useSaved('currency', '')
+  const [maxPrice, setMaxPrice] = useSaved('maxPrice', '')
   const dMax = useDebounce(maxPrice, 450)
-  const [sort, setSort] = useState('new')
+  const [sort, setSort] = useSaved('sort', 'new')
   // item filters (Caleb, 2026-12-22); the slayer, skill and set lists come from what is for sale right now
-  const [more, setMore] = useState(false)
-  const [slayer, setSlayer] = useState('')
-  const [imbue, setImbue] = useState('')
-  const [element, setElement] = useState('')
-  const [skill, setSkill] = useState('')
-  const [setId, setSetId] = useState('')
-  const [minWork, setMinWork] = useState('')
-  const [maxWield, setMaxWield] = useState('')
+  const [more, setMore] = useSaved('more', false)
+  const [slayer, setSlayer] = useSaved('slayer', '')
+  const [imbue, setImbue] = useSaved('imbue', '')
+  const [element, setElement] = useSaved('element', '')
+  const [skill, setSkill] = useSaved('skill', '')
+  const [setId, setSetId] = useSaved('setId', '')
+  const [minWork, setMinWork] = useSaved('minWork', '')
+  const [maxWield, setMaxWield] = useSaved('maxWield', '')
   const dWield = useDebounce(maxWield, 450)
-  const [spell, setSpell] = useState('')
+  const [spell, setSpell] = useSaved('spell', '')
   const dSpell = useDebounce(spell, 350)
   const [choices, setChoices] = useState<FilterChoices | null>(null)
   useEffect(() => { api.get<FilterChoices>('/api/market/filters').then(setChoices).catch(() => setChoices(null)) }, [])
   const moreCount = [slayer, imbue, element, skill, setId, minWork, maxWield, spell].filter(v => v.trim() !== '').length
   const clearMore = () => { setSlayer(''); setImbue(''); setElement(''); setSkill(''); setSetId(''); setMinWork(''); setMaxWield(''); setSpell('') }
-  const [page, setPage] = useState(0)
+  const [page, setPage] = useSaved('page', 0)
   const [rows, setRows] = useState<Listing[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(false)
   const [err, setErr] = useState<string | null>(null)
 
-  useEffect(() => { setPage(0) }, [dq, itemType, tier, currency, dMax, sort, slayer, imbue, element, skill, setId, minWork, dWield, dSpell])
+  // back to page 1 when a filter changes, but not on the first render: that would drop a page restored from storage
+  const firstRun = useRef(true)
+  useEffect(() => { if (firstRun.current) { firstRun.current = false; return } setPage(0) }, [dq, itemType, tier, currency, dMax, sort, slayer, imbue, element, skill, setId, minWork, dWield, dSpell])
 
   useEffect(() => {
     const p = new URLSearchParams()
@@ -151,7 +163,7 @@ function Browse() {
         </select>
       </div>
       <div className="flex items-center gap-3 text-xs">
-        <button className="text-neutral-400 hover:text-white" onClick={() => setMore(m => !m)}>{more ? 'Fewer filters' : 'More filters'}{moreCount > 0 ? ` (${moreCount} on)` : ''}</button>
+        <button className="text-neutral-400 hover:text-white" onClick={() => setMore(!more)}>{more ? 'Fewer filters' : 'More filters'}{moreCount > 0 ? ` (${moreCount} on)` : ''}</button>
         {moreCount > 0 && <button className="text-neutral-500 hover:text-white" onClick={clearMore}>Clear them</button>}
         {badMax && <span className="text-red-400">That max price isn't a number, so it isn't used.</span>}
       </div>
@@ -211,9 +223,9 @@ function Browse() {
       <div className="flex items-center justify-between text-xs text-neutral-500">
         <span>{loading ? 'Loading...' : `${fmtNum(total)} listings`}</span>
         <div className="flex items-center gap-2">
-          <button className={ghostCls} disabled={page === 0} onClick={() => setPage(p => p - 1)}>Prev</button>
+          <button className={ghostCls} disabled={page === 0} onClick={() => setPage(page - 1)}>Prev</button>
           <span>Page {page + 1} of {pages}</span>
-          <button className={ghostCls} disabled={page + 1 >= pages} onClick={() => setPage(p => p + 1)}>Next</button>
+          <button className={ghostCls} disabled={page + 1 >= pages} onClick={() => setPage(page + 1)}>Next</button>
         </div>
       </div>
     </div>
@@ -320,6 +332,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
   const [walletErr, setWalletErr] = useState<string | null>(null)
   // characters on the account that are logged in: the website can only pay from an online character's bank
   const [online, setOnline] = useState<MarketCharacter[] | null>(null)
+  const [onlineErr, setOnlineErr] = useState<string | null>(null)
   const [payer, setPayer] = useState<number>(0)
 
   const load = useCallback(() => {
@@ -340,6 +353,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
     setWallet(null)
     api.get<WalletInfo>('/api/market/wallet').then(setWallet).catch(e => setWalletErr(errText(e, 'Could not load your balance.')))
     setOnline(null)
+    setOnlineErr(null)
     api.get<MarketCharacter[]>('/api/market/characters')
       .then(cs => {
         const on = (cs ?? []).filter(c => c.online)
@@ -348,7 +362,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
         const best = [...on].sort((x, y) => (y.bank?.[cur] ?? 0) - (x.bank?.[cur] ?? 0))[0]
         setPayer(p => (on.some(c => c.id === p) ? p : best?.id ?? 0))
       })
-      .catch(() => setOnline([]))
+      .catch(e => { setOnline([]); setOnlineErr(errText(e, 'Could not check which of your characters are logged in. Try again in a moment.')) })
   }
 
   const buy = async () => {
@@ -467,7 +481,8 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
                             <span className="text-neutral-400">From a bank</span>
                             <span><Price value={short} cur={l.currency} /></span>
                           </div>
-                          {online == null ? <p className="text-neutral-400">Checking which of your characters are logged in...</p>
+                          {onlineErr ? <Notice kind="bad">{onlineErr}</Notice>
+                          : online == null ? <p className="text-neutral-400">Checking which of your characters are logged in...</p>
                           : online.length === 0 ? <Notice kind="warn">None of your characters is logged in. Log one in and its bank can pay, or fill your market wallet with /market deposit.</Notice>
                           : (
                             <>

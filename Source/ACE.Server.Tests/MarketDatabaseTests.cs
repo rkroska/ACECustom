@@ -281,6 +281,37 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Withdraw_CancelOwesBackOnlyTheSaleMoneyItTook()
+        {
+            Fund(Buyer, 5000);
+            var id = OpenListing(itemGuid: 0x80000310, price: 1000);
+            Assert.AreEqual(BuyResult.Ok, MarketDb.Buy(id, Buyer, 2, "Buyer", 0, TimeSpan.Zero, null, out _));
+            Fund(Seller, 500);
+            Assert.AreEqual(1000L, Due(Seller));
+
+            // a manual withdrawal of everything takes the owed sale money too; a cancel owes it again
+            var all = MarketDb.CreateWithdrawOp(Seller, 1, MarketCurrency.Pyreals, 1500).Value;
+            Assert.AreEqual(0L, Due(Seller));
+            Assert.IsTrue(MarketDb.CancelOp(all, "bank refused"));
+            Assert.AreEqual(1000L, Due(Seller), "the sale money is owed again");
+            Assert.AreEqual(1500L, Free(Seller));
+
+            // one that takes only part of it owes back only that part
+            var part = MarketDb.CreateWithdrawOp(Seller, 1, MarketCurrency.Pyreals, 600).Value;
+            Assert.AreEqual(900L, Due(Seller));
+            Assert.IsTrue(MarketDb.CancelOp(part, "bank refused"));
+            Assert.AreEqual(1000L, Due(Seller));
+
+            // one that takes only deposited money owes nothing new
+            var dep = MarketDb.CreateWithdrawOp(Seller, 1, MarketCurrency.Pyreals, 500).Value;
+            Assert.AreEqual(1000L, Due(Seller));
+            Assert.IsTrue(MarketDb.CancelOp(dep, "bank refused"));
+            Assert.AreEqual(1000L, Due(Seller), "a refunded deposit is not sale money");
+            Assert.AreEqual(1500L, Free(Seller));
+            Assert.IsTrue(MarketDb.CheckBooks().All(x => x.Balanced));
+        }
+
+        [TestMethod]
         public void Buy_MovesMoneyAndTax_Once()
         {
             Fund(Buyer, 5000);

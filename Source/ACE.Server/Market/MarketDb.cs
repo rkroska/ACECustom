@@ -170,6 +170,7 @@ CREATE TABLE IF NOT EXISTS `market_wallet_op` (
   `created_at` DATETIME NOT NULL,
   `finished_at` DATETIME NULL,
   `note` VARCHAR(256) NULL,
+  `unpaid_taken` BIGINT NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   KEY `ix_state` (`state`),
   KEY `ix_char` (`char_id`)
@@ -326,6 +327,11 @@ CREATE TABLE IF NOT EXISTS `market_tax` (
                     if (Convert.ToInt64(chk.ExecuteScalar()) == 0)
                         using (var alter = Cmd(con, null, "ALTER TABLE market_wallet ADD COLUMN `unpaid` BIGINT NOT NULL DEFAULT 0 AFTER `held`"))
                             alter.ExecuteNonQuery();
+                // how much owed sale money a withdrawal took, so a cancel owes exactly that again
+                using (var chk = Cmd(con, null, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='market_wallet_op' AND COLUMN_NAME='unpaid_taken'"))
+                    if (Convert.ToInt64(chk.ExecuteScalar()) == 0)
+                        using (var alter = Cmd(con, null, "ALTER TABLE market_wallet_op ADD COLUMN `unpaid_taken` BIGINT NOT NULL DEFAULT 0 AFTER `note`"))
+                            alter.ExecuteNonQuery();
                 // the stash state (broker redesign): the one-open-row-per-item key must cover stashed rows too
                 using (var chk = Cmd(con, null, "SELECT GENERATION_EXPRESSION FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='market_listing' AND COLUMN_NAME='open_item_guid'"))
                     if (!(chk.ExecuteScalar()?.ToString() ?? "").Contains("stashed"))
@@ -429,11 +435,13 @@ CREATE TABLE IF NOT EXISTS `market_tax` (
         }
 
         /// <summary>Adds to free. <paramref name="proceeds"/>: sale money, which is also owed to a bank (unpaid) and paid out by
-        /// itself once a character of the account is online. Money deposited for website buys is never paid out by itself.</summary>
-        private static void Credit(DbConnection con, DbTransaction tx, uint account, MarketCurrency c, long amount, string reason, long? refId, bool proceeds = false)
+        /// itself once a character of the account is online. Money deposited for website buys is never paid out by itself.
+        /// <paramref name="owed"/>, when set, is the part of the amount owed again (a cancelled withdrawal's unpaid_taken).</summary>
+        private static void Credit(DbConnection con, DbTransaction tx, uint account, MarketCurrency c, long amount, string reason, long? refId, bool proceeds = false, long? owed = null)
         {
+            var u = owed ?? (proceeds ? amount : 0L);
             Exec(con, tx, "INSERT INTO market_wallet (account_id, currency, free, held, unpaid) VALUES (@a, @c, @n, 0, @u) ON DUPLICATE KEY UPDATE free = free + @n, unpaid = unpaid + @u",
-                ("@a", account), ("@c", (byte)c), ("@n", amount), ("@u", proceeds ? amount : 0L));
+                ("@a", account), ("@c", (byte)c), ("@n", amount), ("@u", Math.Clamp(u, 0L, amount)));
             Journal(con, tx, account, c, amount, 0, reason, refId);
         }
 
@@ -479,16 +487,32 @@ CREATE TABLE IF NOT EXISTS `market_tax` (
             Exec(con, tx, "INSERT INTO market_wallet_op (account_id, char_id, currency, kind, amount, state, created_at, note) VALUES (@a, @ch, @c, @k, @n, @s, @at, @note)",
                 ("@a", accountId), ("@ch", charId), ("@c", (byte)c), ("@k", OpWithdraw), ("@n", amount), ("@s", OpPending), ("@at", Now), ("@note", payout ? PayoutNote : null));
             var id = Convert.ToInt64(Scalar(con, tx, "SELECT LAST_INSERT_ID()"));
+            // owed sale money before the debit (row locked), so the op can record how much of it this withdrawal took
+            var before = Convert.ToInt64(Scalar(con, tx, "SELECT COALESCE((SELECT LEAST(unpaid, free) FROM market_wallet WHERE account_id=@a AND currency=@c FOR UPDATE), 0)",
+                ("@a", accountId), ("@c", (byte)c)));
             if (!Debit(con, tx, accountId, c, amount, payout ? "payout" : "withdraw", id, payout))
             {
                 tx.Rollback();
                 return null;
             }
+            var after = Convert.ToInt64(Scalar(con, tx, "SELECT LEAST(unpaid, free) FROM market_wallet WHERE account_id=@a AND currency=@c", ("@a", accountId), ("@c", (byte)c)));
+            Exec(con, tx, "UPDATE market_wallet_op SET unpaid_taken=@u WHERE id=@id", ("@u", Math.Max(0L, before - after)), ("@id", id));
             tx.Commit();
             return id;
         }
 
         /// <summary>Sale money owed to this account's bank, per currency: unpaid, never more than free.</summary>
+        /// <summary>Every account's wallet (free + held) per currency, for the Economy supply snapshot.</summary>
+        public static List<(uint Account, MarketCurrency Currency, long Amount)> WalletBalances()
+        {
+            var list = new List<(uint, MarketCurrency, long)>();
+            using var con = Open();
+            using var cmd = Cmd(con, null, "SELECT account_id, currency, free + held FROM market_wallet WHERE free + held > 0");
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) list.Add((U32(r, 0), (MarketCurrency)r.GetByte(1), r.GetInt64(2)));
+            return list;
+        }
+
         public static Dictionary<MarketCurrency, long> PayoutDue(uint accountId)
         {
             using var con = Open();
@@ -573,10 +597,12 @@ CREATE TABLE IF NOT EXISTS `market_tax` (
             if (op == null || op.State != OpPending) { tx.Rollback(); return false; }
             // a payout's money is owed to a bank again (read before the note is replaced with the reason)
             var wasPayout = Convert.ToString(Scalar(con, tx, "SELECT note FROM market_wallet_op WHERE id=@id", ("@id", opId))) == PayoutNote;
+            var taken = Convert.ToInt64(Scalar(con, tx, "SELECT unpaid_taken FROM market_wallet_op WHERE id=@id", ("@id", opId)));
             Exec(con, tx, "UPDATE market_wallet_op SET state=@s, finished_at=@at, note=@n WHERE id=@id", ("@s", OpCancelled), ("@at", Now),
                 ("@n", Trim((wasPayout ? PayoutNote + ": " : "") + note, 256)), ("@id", opId));
             if (op.Kind == OpWithdraw)
-                Credit(con, tx, op.AccountId, op.Currency, op.Amount, "withdraw_refund", opId, proceeds: wasPayout);
+                // owe again exactly the sale money the withdrawal took (rows from before unpaid_taken existed: a payout took all of it)
+                Credit(con, tx, op.AccountId, op.Currency, op.Amount, "withdraw_refund", opId, owed: taken > 0 ? taken : (wasPayout ? op.Amount : 0L));
             tx.Commit();
             return true;
         }

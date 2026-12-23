@@ -985,6 +985,39 @@ namespace ACE.Server.Managers
             return row;
         }
 
+        /// <summary>
+        /// Money in market wallets still exists (a deposit is an internal move, SrcMarket), so it counts as banked supply:
+        /// each account's wallet is added to its lowest-id character, which carries the account's admin and active flags.
+        /// </summary>
+        private static void AddMarketWallets(List<ACE.Server.Entity.IPlayer> players, Dictionary<uint, long>[] banked)
+        {
+            if (!ACE.Server.Market.MarketService.Ready) return;
+            List<(uint Account, ACE.Server.Market.MarketCurrency Currency, long Amount)> wallets;
+            try { wallets = ACE.Server.Market.MarketDb.WalletBalances(); }
+            catch (Exception ex) { log.Warn($"[ECONOMY] market wallets not counted in supply: {ex.Message}"); return; }
+            if (wallets.Count == 0) return;
+            var charOf = new Dictionary<uint, uint>();
+            foreach (var player in players)
+            {
+                var accountId = player.Account?.AccountId ?? 0;
+                if (accountId == 0) continue;
+                if (!charOf.TryGetValue(accountId, out var known) || player.Guid.Full < known) charOf[accountId] = player.Guid.Full;
+            }
+            foreach (var (account, c, amount) in wallets)
+            {
+                if (!charOf.TryGetValue(account, out var charId)) continue;
+                var currency = Find(c switch
+                {
+                    ACE.Server.Market.MarketCurrency.Pyreals => "pyreals",
+                    ACE.Server.Market.MarketCurrency.Luminance => "luminance",
+                    ACE.Server.Market.MarketCurrency.EnlightenedCoins => "enlightened-coins",
+                    _ => null,
+                });
+                if (currency == null) continue;
+                banked[currency.Index][charId] = (banked[currency.Index].TryGetValue(charId, out var b) ? b : 0) + amount;
+            }
+        }
+
         private static List<SupplyRow> ComputeSupply(bool includeItems, DateTime takenUtc, out List<AccountHolding> holdings)
         {
             var activeSince = DateTimeOffset.UtcNow.AddDays(-ActiveDays).ToUnixTimeSeconds();
@@ -1029,6 +1062,8 @@ namespace ACE.Server.Managers
                         banked[currency.Index][charId] = value;
                 }
             }
+
+            AddMarketWallets(players, banked);
 
             var items = Currencies.Select(_ => new Dictionary<uint, long>()).ToArray();
             if (includeItems)
