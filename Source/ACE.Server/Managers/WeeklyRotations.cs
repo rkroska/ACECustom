@@ -43,6 +43,7 @@ namespace ACE.Server.Managers
         private static readonly object _lock = new();
         private static DateTime _nextReadUtc = DateTime.MinValue;
         private static Task _read = Task.CompletedTask;
+        private static bool _waited;
         private static volatile Names _names;
 
         /// <summary>The rows for the weeks the server has on now. Empty until the names have been read once.</summary>
@@ -51,7 +52,7 @@ namespace ACE.Server.Managers
 
         /// <summary>This calendar week's invasion, when it is on. Null otherwise, and until the names have been read once.</summary>
         public static Rotation LiveInvasion(DateTime nowUtc)
-            => CurrentNames(nowUtc) is { } names ? Invasion(nowUtc, IsOn, names) : null;
+            => CurrentNames(nowUtc) is { } names ? Invasion(nowUtc, EventManager.GetEventStatus, names) : null;
 
         private static bool IsOn(string weekEvent) => EventManager.GetEventStatus(weekEvent) == GameEventState.On;
 
@@ -63,8 +64,11 @@ namespace ACE.Server.Managers
                 {
                     _nextReadUtc = nowUtc + NamesKept;
                     _read = Task.Run(ReadNames);
-                    if (_names == null)
+                    if (!_waited)
+                    {
+                        _waited = true;
                         _read.Wait(FirstReadWait);   // so the first card after a restart has its rows
+                    }
                 }
             }
             return _names;
@@ -96,19 +100,27 @@ namespace ACE.Server.Managers
 
         private const string InvasionLabel = "Weekly invasion outside Yaraq";
 
-        private static string InvadersOf(int week, Names names) => string.Join(", ", names.Invaders[$"Week{week}"].Select(InvaderName).Distinct());
+        private static string InvadersOf(int week, Names names) => string.Join(", ", names.Invaders[$"Week{week}"].Select(InvaderName).Distinct().Order(StringComparer.Ordinal));
 
-        /// <summary>Ends when other invaders take over: Week53 and Week1 share theirs, so the turn of the year changes nothing.</summary>
-        internal static Rotation Invasion(DateTime nowUtc, Func<string, bool> isOn, Names names)
+        /// <summary>
+        /// Ends when other invaders are due to take over: Week53 and Week1 share theirs, so the turn of the year changes nothing.
+        /// A coming week counts unless its event is missing or disabled, since the calendar cannot start it then.
+        /// </summary>
+        internal static Rotation Invasion(DateTime nowUtc, Func<string, GameEventState> status, Names names)
         {
             var week = EventManager.CalendarWeek(nowUtc);
             var invaders = InvadersOf(week, names);
-            if (invaders.Length == 0 || !isOn($"Week{week}"))
+            if (invaders.Length == 0 || status($"Week{week}") != GameEventState.On)
                 return null;
 
             var end = WeekEnd(nowUtc);
-            for (var i = 0; i < EventManager.MaxCalendarWeek && InvadersOf(EventManager.CalendarWeek(end), names) == invaders; i++)
+            for (var i = 0; i < EventManager.MaxCalendarWeek; i++)
+            {
+                var next = EventManager.CalendarWeek(end);
+                if (InvadersOf(next, names) != invaders || status($"Week{next}") is GameEventState.Undef or GameEventState.Disabled)
+                    break;
                 end = WeekEnd(end);
+            }
             return new Rotation(InvasionLabel, invaders, end);
         }
 

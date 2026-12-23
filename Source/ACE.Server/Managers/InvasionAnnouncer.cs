@@ -20,17 +20,22 @@ namespace ACE.Server.Managers
         private static readonly TimeSpan CheckInterval = TimeSpan.FromMinutes(1);
         private static readonly TimeSpan RetryDelay = TimeSpan.FromMinutes(10);
 
+        // The last invasion posted by this run. It wins over the setting, which a settings reload could put back.
+        private static string _last;
+        private static bool _saved = true;
+
         /// <summary>Call once, when startup is done.</summary>
         public static void Start()
         {
             _ = Task.Run(async () =>
             {
-                while (!ServerManager.ShutdownInitiated)
+                while (true)
                 {
                     var wait = CheckInterval;
                     try
                     {
-                        if (!await Check(DateTime.UtcNow))
+                        // paused, not ended, by a restart countdown: that can still be cancelled
+                        if (!ServerManager.ShutdownInitiated && !await Check(DateTime.UtcNow))
                             wait = RetryDelay;
                     }
                     catch (Exception ex)
@@ -46,12 +51,15 @@ namespace ACE.Server.Managers
         /// <summary>False when a post was due and could not be sent.</summary>
         private static async Task<bool> Check(DateTime nowUtc)
         {
+            if (!_saved)
+                Save();
+
             var channel = ConfigManager.Config?.Chat?.EventsChannelId ?? 0;
             if (!ServerConfig.discord_invasion_posts.Value || channel <= 0 || !DiscordChatManager.IsDiscordClientReady)
                 return true;
 
             var invasion = WeeklyRotations.LiveInvasion(nowUtc);
-            var last = ServerConfig.discord_invasion_last.Value;
+            var last = _last ?? ServerConfig.discord_invasion_last.Value;
             if (invasion == null || invasion.Name == last)
                 return true;
 
@@ -63,16 +71,23 @@ namespace ACE.Server.Managers
                 log.Info($"[InvasionAnnouncer] posted: {last} -> {invasion.Name}");
             }
 
-            ServerConfig.SetValue(nameof(ServerConfig.discord_invasion_last), invasion.Name);
-            ServerConfig.SaveNow(nameof(ServerConfig.discord_invasion_last));
+            _last = invasion.Name;
+            Save();
             return true;
+        }
+
+        /// <summary>Tried again at every check until the database has it, so that a restart does not post it again.</summary>
+        private static void Save()
+        {
+            const string key = nameof(ServerConfig.discord_invasion_last);
+            _saved = ServerConfig.TryChange(() => ServerConfig.SetValue(key, _last)) && ServerConfig.SaveNow(key);
         }
 
         /// <summary>Discord shows the time in each reader's own time zone.</summary>
         internal static string Message(WeeklyRotations.Rotation invasion)
         {
             var end = new DateTimeOffset(invasion.EndUtc.Value).ToUnixTimeSeconds();
-            return $"**The invasion outside Yaraq has changed!** Now invading: **{invasion.Name}**, until <t:{end}:F> (<t:{end}:R>).";
+            return $"**The invasion outside Yaraq has changed!** Now invading: **{invasion.Name}**, scheduled until <t:{end}:F> (<t:{end}:R>).";
         }
     }
 }

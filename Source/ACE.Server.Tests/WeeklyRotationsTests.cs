@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
+using ACE.Entity.Enum;
 using ACE.Server.Managers;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -39,7 +40,10 @@ namespace ACE.Server.Tests
         }
 
         private static WeeklyRotations.Rotation Invasion(DateTime now, params int[] on)
-            => WeeklyRotations.Invasion(now, weekEvent => on.Any(week => weekEvent == $"Week{week}"), YearEnd);
+            => WeeklyRotations.Invasion(now, Status(on), YearEnd);
+
+        private static Func<string, GameEventState> Status(params int[] on)
+            => weekEvent => on.Any(week => weekEvent == $"Week{week}") ? GameEventState.On : GameEventState.Off;
 
         private static readonly WeeklyRotations.Names YearEnd = new(Lookup(),
             Lookup((1, "Invading Sleech"), (2, "Invading Tundra Terror"), (7, "Invading Shreth"), (51, "Invading Elemental"), (52, "Invading A'nekshay"), (53, "Invading Sleech")));
@@ -60,13 +64,24 @@ namespace ACE.Server.Tests
             Assert.AreEqual(new WeeklyRotations.Rotation("Weekly invasion outside Yaraq", "Sleech", Utc(2027, 1, 3)), Invasion(Utc(2026, 12, 27), 53));
             Assert.AreEqual(Invasion(Utc(2026, 12, 27), 53), Invasion(Utc(2027, 1, 1), 1), "the same invasion goes on over the new year");
 
+            foreach (var state in new[] { GameEventState.Undef, GameEventState.Disabled })
+                Assert.AreEqual(Utc(2027, 1, 1), WeeklyRotations.Invasion(Utc(2026, 12, 27), e => e == "Week1" ? state : Status(53)(e), YearEnd).EndUtc, "Week1 cannot start");
+
             var always = new WeeklyRotations.Names(Lookup(), Enumerable.Range(1, 53).ToLookup(w => $"Week{w}", _ => "Invading Mite"));
-            Assert.AreEqual("Mite", WeeklyRotations.Invasion(Utc(2026, 12, 20), _ => true, always).Name, "one invasion all year still ends the search");
+            Assert.AreEqual("Mite", WeeklyRotations.Invasion(Utc(2026, 12, 20), _ => GameEventState.On, always).Name, "one invasion all year still ends the search");
+        }
+
+        [TestMethod]
+        public void Invasion_NameDoesNotDependOnRowOrder()
+        {
+            string Name(params string[] rows) => WeeklyRotations.Invasion(Utc(2026, 12, 20), Status(52), new(Lookup(), rows.ToLookup(_ => "Week52"))).Name;
+            Assert.AreEqual("Golem, Mite", Name("Invading Mite", "Invading Golem"));
+            Assert.AreEqual("Golem, Mite", Name("Invading Golem", "Invading Mite"));
         }
 
         [TestMethod]
         public void InvasionPost_SaysWhoAndUntilWhen()
-            => Assert.AreEqual("**The invasion outside Yaraq has changed!** Now invading: **A'nekshay**, until <t:1798329600:F> (<t:1798329600:R>).",
+            => Assert.AreEqual("**The invasion outside Yaraq has changed!** Now invading: **A'nekshay**, scheduled until <t:1798329600:F> (<t:1798329600:R>).",
                 InvasionAnnouncer.Message(Invasion(Utc(2026, 12, 20), 52)));
 
         [TestMethod]
