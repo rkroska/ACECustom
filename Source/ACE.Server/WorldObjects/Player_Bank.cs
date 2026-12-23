@@ -2269,8 +2269,8 @@ namespace ACE.Server.WorldObjects
                 targetOldBalance = offlinePlayerCheck.BankedPyreals ?? 0;
             }
 
-            // an offline recipient is saved immediately, the sender's debit with the next character save
-            using var ledgerScope = PyrealLedger.Begin(PyrealLedger.SrcTransfer, tarplayer.Guid.Full.ToString(), tarplayer.Name, this, counterpartSaved: tarplayer is OfflinePlayer);
+            // no counterpartSaved: an offline recipient is saved together with the sender's debit (SaveOfflineTransfer)
+            using var ledgerScope = PyrealLedger.Begin(PyrealLedger.SrcTransfer, tarplayer.Guid.Full.ToString(), tarplayer.Name, this);
 
             try
             {
@@ -2296,7 +2296,7 @@ namespace ACE.Server.WorldObjects
                         offlinePlayer.BankedPyreals += Amount;
                         LogDebug($"[BANK_DEBUG] Player: {Name} | Added {Amount:N0} to target player's BankedPyreals | New balance: {offlinePlayer.BankedPyreals:N0}");
                     }
-                    offlinePlayer.SaveBiotaToDatabase();
+                    PlayerManager.SaveOfflineTransfer(this, offlinePlayer);
                     
                     // Send confirmation to sender
                     Session.Network.EnqueueSend(new GameMessageSystemChat($"Transferred {Amount:N0} Pyreals to {offlinePlayer.Name} (offline)", ChatMessageType.System));
@@ -2420,7 +2420,7 @@ namespace ACE.Server.WorldObjects
                     {
                         offlinePlayer.BankedLegendaryKeys += Amount;
                     }
-                    offlinePlayer.SaveBiotaToDatabase();
+                    PlayerManager.SaveOfflineTransfer(this, offlinePlayer);
                     
                     // Send confirmation to sender
                     Session.Network.EnqueueSend(new GameMessageSystemChat($"Transferred {Amount:N0} Legendary Keys to {offlinePlayer.Name} (offline)", ChatMessageType.System));
@@ -2511,7 +2511,7 @@ namespace ACE.Server.WorldObjects
                     {
                         offlinePlayer.BankedMythicalKeys += Amount;
                     }
-                    offlinePlayer.SaveBiotaToDatabase();
+                    PlayerManager.SaveOfflineTransfer(this, offlinePlayer);
                     
                     // Send confirmation to sender
                     Session.Network.EnqueueSend(new GameMessageSystemChat($"Transferred {Amount:N0} Mythical Keys to {offlinePlayer.Name} (offline)", ChatMessageType.System));
@@ -2547,8 +2547,8 @@ namespace ACE.Server.WorldObjects
                     }
                 }
                 //Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt64(this, PropertyInt64.BankedMythicalKeys, this.BankedMythicalKeys ?? 0));
-                // Persist to database for significant transfers (performance optimization)
-                if (Amount > 1)
+                // Persist to database for significant transfers (performance optimization); SaveOfflineTransfer already did
+                if (Amount > 1 && tarplayer is not OfflinePlayer)
                 {
                     this.SavePlayerToDatabase();
                 }
@@ -2724,7 +2724,7 @@ namespace ACE.Server.WorldObjects
                     {
                         offlinePlayer.BankedEnlightenedCoins += Amount;
                     }
-                    offlinePlayer.SaveBiotaToDatabase();
+                    PlayerManager.SaveOfflineTransfer(this, offlinePlayer);
                     
                     // Send confirmation to sender
                     Session.Network.EnqueueSend(new GameMessageSystemChat($"Transferred {Amount:N0} Enlightened Coins to {offlinePlayer.Name} (offline)", ChatMessageType.System));
@@ -2760,8 +2760,8 @@ namespace ACE.Server.WorldObjects
                     }
                 }
                 //Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt64(this, PropertyInt64.BankedEnlightenedCoins, this.BankedEnlightenedCoins ?? 0));
-                // Persist to database for significant transfers (performance optimization)
-                if (Amount > 10)
+                // Persist to database for significant transfers (performance optimization); SaveOfflineTransfer already did
+                if (Amount > 10 && tarplayer is not OfflinePlayer)
                 {
                     this.SavePlayerToDatabase();
                 }
@@ -2824,7 +2824,7 @@ namespace ACE.Server.WorldObjects
                     {
                         offlinePlayer.BankedWeaklyEnlightenedCoins += Amount;
                     }
-                    offlinePlayer.SaveBiotaToDatabase();
+                    PlayerManager.SaveOfflineTransfer(this, offlinePlayer);
                     
                     // Send confirmation to sender
                     Session.Network.EnqueueSend(new GameMessageSystemChat($"Transferred {Amount:N0} Weakly Enlightened Coins to {offlinePlayer.Name} (offline)", ChatMessageType.System));
@@ -2860,8 +2860,8 @@ namespace ACE.Server.WorldObjects
                     }
                 }
                 //Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt64(this, PropertyInt64.BankedWeaklyEnlightenedCoins, this.BankedWeaklyEnlightenedCoins ?? 0));
-                // Persist to database for significant transfers (performance optimization)
-                if (Amount > 10)
+                // Persist to database for significant transfers (performance optimization); SaveOfflineTransfer already did
+                if (Amount > 10 && tarplayer is not OfflinePlayer)
                 {
                     this.SavePlayerToDatabase();
                 }
