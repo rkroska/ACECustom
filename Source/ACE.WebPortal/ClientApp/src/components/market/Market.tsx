@@ -52,8 +52,9 @@ export default function Market() {
             <TabButton label="Sold history" icon={<History />} active={tab === 'sold'} onClick={() => setParams({ tab: 'sold' })} />
           </div>
           {tab === 'browse' && <Browse />}
-          {tab === 'sell' && <Sell status={status} closed={closed} />}
-          {tab === 'mine' && <Mine closed={status != null && (!status.ready || !status.exitsEnabled)} />}
+          {/* until the status loads (or if it fails), the tax rate and whether trading is open are unknown: keep actions off */}
+          {tab === 'sell' && <Sell status={status} closed={status == null || closed} />}
+          {tab === 'mine' && <Mine closed={status == null || !status.ready || !status.exitsEnabled} />}
           {tab === 'sold' && <Sold />}
         </>
       )}
@@ -247,7 +248,7 @@ interface FilterChoices {
 
 // ImbuedEffectType and DamageType bits, worded as the game's ID panel words them
 const IMBUES = [
-  { value: 0x1, label: 'Biting Strike' }, { value: 0x2, label: 'Crushing Blow' }, { value: 0x4, label: 'Armor Rending' },
+  { value: 0x1, label: 'Critical Strike' }, { value: 0x2, label: 'Crippling Blow' }, { value: 0x4, label: 'Armor Rending' },
   { value: 0x8, label: 'Slash Rending' }, { value: 0x10, label: 'Pierce Rending' }, { value: 0x20, label: 'Bludgeon Rending' },
   { value: 0x40, label: 'Acid Rending' }, { value: 0x80, label: 'Cold Rending' }, { value: 0x100, label: 'Lightning Rending' },
   { value: 0x200, label: 'Fire Rending' }, { value: 0x4000, label: 'Nether Rending' },

@@ -14,6 +14,15 @@ namespace ACE.Server.Tests
     public class MarketTests
     {
         [TestMethod]
+        public void Controller_UsesItsOwnThrottleFilter()
+        {
+            // [MarketThrottle] on the class must bind to the controller's nested filter, not the MarketThrottle helper
+            var attrs = typeof(ACE.Server.Web.Controllers.MarketController).GetCustomAttributes(true);
+            Assert.IsTrue(attrs.Any(a => a.GetType().Name == "MarketThrottleAttribute"
+                && a.GetType().DeclaringType == typeof(ACE.Server.Web.Controllers.MarketController)));
+        }
+
+        [TestMethod]
         public void Tax_IsOnePercentRoundedDown_AtLeastOne_NeverAbovePrice()
         {
             Assert.AreEqual(10_000_000L, MarketRules.Tax(1_000_000_000, 0.01));

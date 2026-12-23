@@ -713,7 +713,16 @@ namespace ACE.Server.Market
                             done(0, "The market could not save that. Relog to get the item back; staff have been told.");
                             return;
                         }
-                        if (failed) PutBack(saved);
+                        // no container row can mean the item was never saved at all: then no one else can own it,
+                        // and leaving it out of the pack would lose it. A row that exists but names no container stays
+                        // with staff, as does any read error.
+                        var neverSaved = false;
+                        if (failed && saved == null)
+                        {
+                            try { neverSaved = !MarketDb.ItemRowExists(item.Guid.Full); }
+                            catch (Exception ex) { log.Error($"{Tag} stash {listingId}: could not check the row of 0x{item.Guid.Full:X8}: {ex.Message}"); }
+                        }
+                        if (failed) PutBack(saved, neverSaved);
                         else
                         {
                             log.Error($"{Tag} stash {listingId}: 0x{item.Guid.Full:X8} row names 0x{(saved ?? 0):X8} but the listing is no longer pending or failed; not restored");
@@ -753,14 +762,14 @@ namespace ACE.Server.Market
             });
 
             // the listing is failed and the row is not in escrow: put the item back in the pack, if the row still names
-            // this character (or one of its packs); a row naming anyone else is left for staff
-            void PutBack(uint? savedContainer)
+            // this character (or one of its packs), or there is no row at all; a row naming anyone else is left for staff
+            void PutBack(uint? savedContainer, bool neverSaved = false)
             {
                 p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
                 {
                     try
                     {
-                        var mine = savedContainer == p.Guid.Full
+                        var mine = neverSaved || savedContainer == p.Guid.Full
                             || savedContainer is uint sc && p.GetInventoryItem(new ObjectGuid(sc)) is Container;
                         if (!mine)
                         {

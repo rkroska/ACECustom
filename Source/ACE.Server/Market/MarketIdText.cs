@@ -192,8 +192,8 @@ namespace ACE.Server.Market
 
         private static IEnumerable<string> ImbueNames(ImbuedEffectType t)
         {
-            if (t.HasFlag(ImbuedEffectType.CriticalStrike)) yield return "Biting Strike";
-            if (t.HasFlag(ImbuedEffectType.CripplingBlow)) yield return "Crushing Blow";
+            if (t.HasFlag(ImbuedEffectType.CriticalStrike)) yield return "Critical Strike";
+            if (t.HasFlag(ImbuedEffectType.CripplingBlow)) yield return "Crippling Blow";
             if (t.HasFlag(ImbuedEffectType.ArmorRending)) yield return "Armor Rending";
             if (t.HasFlag(ImbuedEffectType.SlashRending)) yield return "Slash Rending";
             if (t.HasFlag(ImbuedEffectType.PierceRending)) yield return "Pierce Rending";
