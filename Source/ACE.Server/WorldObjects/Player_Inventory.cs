@@ -941,6 +941,13 @@ namespace ACE.Server.WorldObjects
         /// </summary>
         private bool AdjustStack(WorldObject stack, int amount, Container container, Container rootContainer)
         {
+            // a give or a drop lands after a walk or an animation, and the stack may have been merged into another one meanwhile: it is no more
+            if (stack.IsDestroyed)
+            {
+                SendTransientError($"{stack.Name} is no longer there");
+                return false;
+            }
+
             // Account Vault: a give or a drop lands after a walk, and the stack may have been put into storage on the way
             if (stack.Container is VaultPage && stack.Container != container)
             {
@@ -2193,6 +2200,14 @@ namespace ACE.Server.WorldObjects
                             return;
                         }
 
+                        // and the same QuestRestriction check
+                        if (rootOwner is VaultPage && item.QuestRestriction != null && !QuestManager.HasQuest(item.QuestRestriction))
+                        {
+                            QuestManager.HandleNoQuestError(item);
+                            EnqueuePickupDone(pickupMotion);
+                            return;
+                        }
+
                         if (DoHandleActionGetAndWieldItem(item, fromContainer, rootOwner, wasEquipped, wieldedLocation))
                         {
                             Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(this, PropertyInt.EncumbranceVal, EncumbranceVal ?? 0));
@@ -2447,7 +2462,8 @@ namespace ACE.Server.WorldObjects
                 if (!fromSplit)
                     VaultManager.SaveItem(item);
             }
-            else if (fromContainer != null && !fromContainer.Stuck)
+            // (Account Vault: held = the caller writes it together with the stack it was split from)
+            else if (fromContainer != null && !fromContainer.Stuck && !(fromSplit && VaultManager.IsUnwritten(item)))
                 item.SaveBiotaToDatabase();
 
             return true;
@@ -3341,71 +3357,99 @@ namespace ACE.Server.WorldObjects
                     return;
                 }
 
-                if (!AdjustStack(stack, -amount, stackFoundInContainer, stackRootOwner))
+                // the stack may have been given away, traded, merged or moved during the animation: it has to be where it was
+                if (FindObject(new ObjectGuid(stackId), SearchLocations.MyInventory | SearchLocations.MyEquippedItems, out var foundInNow, out _, out _) != stack
+                    || foundInNow != stackFoundInContainer)
                 {
+                    Session.Network.EnqueueSend(new GameEventCommunicationTransientString(Session, "Split failed!")); // Custom error message
                     Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId, WeenieError.ActionCancelled));
+                    EnqueueBroadcastMotion(new Motion(CurrentMotionState.Stance));
                     return;
                 }
 
-                Session.Network.EnqueueSend(new GameMessageSetStackSize(stack));
-
-                var newStack = WorldObjectFactory.CreateNewWorldObject(stack.WeenieClassId);
-
-                if (newStack == null)
+                // Account Vault: a carried stack that came out of a strongbox and is not written yet - that write has the smaller stack, so the new one goes with it
+                var hold = VaultManager.IsUnwritten(stack) ? VaultManager.HoldStacks(stack, null) : 0;
+                var stacksSaved = false;
+                try
                 {
-                    // this should never happen under normal circumstances,
-                    // but can happen if the player has an item in their inventory that is no longer in the world database
-                    Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId, WeenieError.ActionCancelled));
-                    return;
-                }
-
-                // an earned augmentation gem keeps its stamp when split (stacks of 1,000, AugGems): the weenie knows none of it
-                ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, newStack);
-                // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
-                ItemBounties.CopyTerms(stack, newStack);
-                // a Bag of Vengeance keeps its species when split (stacks since 2026-12-12): the weenie names none
-                ACE.Server.Entity.GearEssences.CopyVengeanceSpecies(stack, newStack);
-
-                newStack.SetStackSize(amount);
-
-                Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(this, PropertyInt.EncumbranceVal, EncumbranceVal ?? 0));
-
-                if (stack.WeenieType == WeenieType.Coin)
-                    UpdateCoinValue();
-
-                if (TryDropItem(newStack))
-                {
-                    EnqueueBroadcast(new GameMessageSound(Guid, Sound.DropItem));
-
-                    // earned augmentation gems out of the pack: the hunting card counts carried gems (AugGems)
-                    ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(this, newStack);
-
-                    PyrealLedger.OnItemMoved(this, newStack, amount, this, null);
-
-                    // Log the stack split to ground
-                    try
+                    if (!AdjustStack(stack, -amount, stackFoundInContainer, stackRootOwner))
                     {
-                        TransferLogger.LogGroundDrop(this, newStack);
+                        Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId, WeenieError.ActionCancelled));
+                        EnqueueBroadcastMotion(new Motion(CurrentMotionState.Stance));
+                        return;
                     }
-                    catch (Exception ex)
-                    {
-                        log.Error($"Error logging stack split to ground: {ex.Message}");
-                    }
-                }
-                else
-                {
-                    // restore original stack
-                    if (AdjustStack(stack, amount, stackFoundInContainer, stackRootOwner))
-                    {
-                        Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(this, PropertyInt.EncumbranceVal, EncumbranceVal ?? 0));
 
-                        if (stack.WeenieType == WeenieType.Coin)
-                            UpdateCoinValue();
+                    Session.Network.EnqueueSend(new GameMessageSetStackSize(stack));
+
+                    var newStack = WorldObjectFactory.CreateNewWorldObject(stack.WeenieClassId);
+
+                    if (newStack == null)
+                    {
+                        // this should never happen under normal circumstances,
+                        // but can happen if the player has an item in their inventory that is no longer in the world database
+                        Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId, WeenieError.ActionCancelled));
+                        return;
+                    }
+
+                    // an earned augmentation gem keeps its stamp when split (stacks of 1,000, AugGems): the weenie knows none of it
+                    ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, newStack);
+                    // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
+                    ItemBounties.CopyTerms(stack, newStack);
+                    // a Bag of Vengeance keeps its species when split (stacks since 2026-12-12): the weenie names none
+                    ACE.Server.Entity.GearEssences.CopyVengeanceSpecies(stack, newStack);
+
+                    newStack.SetStackSize(amount);
+
+                    Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(this, PropertyInt.EncumbranceVal, EncumbranceVal ?? 0));
+
+                    if (stack.WeenieType == WeenieType.Coin)
+                        UpdateCoinValue();
+
+                    if (TryDropItem(newStack))
+                    {
+                        if (hold != 0)
+                        {
+                            VaultManager.SaveStacks(stack, newStack);   // both or neither
+                            stacksSaved = true;
+                        }
+
+                        EnqueueBroadcast(new GameMessageSound(Guid, Sound.DropItem));
+
+                        // earned augmentation gems out of the pack: the hunting card counts carried gems (AugGems)
+                        ACE.Server.Managers.ZoneControl.AugGems.RefreshCardSoon(this, newStack);
+
+                        PyrealLedger.OnItemMoved(this, newStack, amount, this, null);
+
+                        // Log the stack split to ground
+                        try
+                        {
+                            TransferLogger.LogGroundDrop(this, newStack);
+                        }
+                        catch (Exception ex)
+                        {
+                            log.Error($"Error logging stack split to ground: {ex.Message}");
+                        }
                     }
                     else
-                        log.WarnFormat("Partial stack 0x{0:X8}:{1} for player {2} lost from HandleActionStackableSplitTo3D failure.", stack.Guid.Full, stack.Name, Name);
+                    {
+                        // restore original stack
+                        if (AdjustStack(stack, amount, stackFoundInContainer, stackRootOwner))
+                        {
+                            Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(this, PropertyInt.EncumbranceVal, EncumbranceVal ?? 0));
 
-                    newStack.Destroy();
+                            if (stack.WeenieType == WeenieType.Coin)
+                                UpdateCoinValue();
+                        }
+                        else
+                            log.WarnFormat("Partial stack 0x{0:X8}:{1} for player {2} lost from HandleActionStackableSplitTo3D failure.", stack.Guid.Full, stack.Name, Name);
+
+                        newStack.Destroy();
+                    }
+                }
+                finally
+                {
+                    if (hold != 0)
+                        VaultManager.ReleaseHold(hold, stacksSaved ? Array.Empty<WorldObject>() : new[] { stack });
                 }
 
                 var returnStance = new Motion(CurrentMotionState.Stance);
@@ -3559,7 +3603,8 @@ namespace ACE.Server.WorldObjects
                         }
 
                         // Account Vault: held until SaveStacks below has both halves (a save under way takes it along or tries again)
-                        var hold = stackRootOwner is VaultPage ? VaultManager.HoldStacks(stack, null) : 0;
+                        // - also a stack on the ground that came out of a strongbox and is not written yet
+                        var hold = stackRootOwner is VaultPage || VaultManager.IsUnwritten(stack) ? VaultManager.HoldStacks(stack, null) : 0;
                         var stacksSaved = false;
                         try
                         {
@@ -3604,7 +3649,7 @@ namespace ACE.Server.WorldObjects
 
                             if (DoHandleActionGetAndWieldItem(newStack, stackFoundInContainer, stackRootOwner, false, wieldedLocation, true))
                             {
-                                if (stackRootOwner is VaultPage)
+                                if (hold != 0)
                                 {
                                     VaultManager.SaveStacks(stack, newStack);   // Account Vault: both or neither
                                     stacksSaved = true;
@@ -3654,53 +3699,77 @@ namespace ACE.Server.WorldObjects
             }
             else // This is a self-contained movement
             {
-                if (!AdjustStack(stack, -amount, stackFoundInContainer, stackRootOwner))
+                // Account Vault: a carried stack that came out of a strongbox and is not written yet - that write has the smaller stack, so the new one goes with it
+                var hold = VaultManager.IsUnwritten(stack) ? VaultManager.HoldStacks(stack, null) : 0;
+                var stacksSaved = false;
+                try
                 {
-                    Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId, WeenieError.ActionCancelled));
-                    return;
-                }
-
-                Session.Network.EnqueueSend(new GameMessageSetStackSize(stack));
-
-                var newStack = WorldObjectFactory.CreateNewWorldObject(stack.WeenieClassId);
-
-                if (newStack == null)
-                {
-                    // this should never happen under normal circumstances,
-                    // but can happen if the player has an item in their inventory that is no longer in the world database
-                    Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId));
-                    return;
-                }
-
-                // an earned augmentation gem keeps its stamp when split (stacks of 1,000, AugGems): the weenie knows none of it
-                ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, newStack);
-                // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
-                ItemBounties.CopyTerms(stack, newStack);
-                // a Bag of Vengeance keeps its species when split (stacks since 2026-12-12): the weenie names none
-                ACE.Server.Entity.GearEssences.CopyVengeanceSpecies(stack, newStack);
-
-                newStack.SetStackSize(amount);
-
-                if (!DoHandleActionGetAndWieldItem(newStack, stackFoundInContainer, stackRootOwner, false, wieldedLocation, true))
-                {
-                    // restore original stack
-                    if (AdjustStack(stack, amount, stackFoundInContainer, stackRootOwner))
+                    if (!AdjustStack(stack, -amount, stackFoundInContainer, stackRootOwner))
                     {
-                        Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(this, PropertyInt.EncumbranceVal, EncumbranceVal ?? 0));
+                        Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId, WeenieError.ActionCancelled));
+                        return;
+                    }
 
-                        if (stack.WeenieType == WeenieType.Coin)
-                            UpdateCoinValue();
+                    Session.Network.EnqueueSend(new GameMessageSetStackSize(stack));
 
-                        Session.Network.EnqueueSend(new GameMessageSetStackSize(stack));
+                    var newStack = WorldObjectFactory.CreateNewWorldObject(stack.WeenieClassId);
+
+                    if (newStack == null)
+                    {
+                        // this should never happen under normal circumstances,
+                        // but can happen if the player has an item in their inventory that is no longer in the world database
+                        Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId));
+                        return;
+                    }
+
+                    // an earned augmentation gem keeps its stamp when split (stacks of 1,000, AugGems): the weenie knows none of it
+                    ACE.Server.Managers.ZoneControl.AugGems.CopyStamp(stack, newStack);
+                    // an item bounty keeps its terms when split (stacks of 1,000 since 2026-12-04): the weenie would roll new ones
+                    ItemBounties.CopyTerms(stack, newStack);
+                    // a Bag of Vengeance keeps its species when split (stacks since 2026-12-12): the weenie names none
+                    ACE.Server.Entity.GearEssences.CopyVengeanceSpecies(stack, newStack);
+
+                    newStack.SetStackSize(amount);
+
+                    if (hold != 0)   // the new stack is held too: wielding would save it alone
+                    {
+                        var both = VaultManager.HoldStacks(stack, newStack);
+                        VaultManager.ReleaseHold(hold);
+                        hold = both;
+                    }
+
+                    if (!DoHandleActionGetAndWieldItem(newStack, stackFoundInContainer, stackRootOwner, false, wieldedLocation, true))
+                    {
+                        // restore original stack
+                        if (AdjustStack(stack, amount, stackFoundInContainer, stackRootOwner))
+                        {
+                            Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(this, PropertyInt.EncumbranceVal, EncumbranceVal ?? 0));
+
+                            if (stack.WeenieType == WeenieType.Coin)
+                                UpdateCoinValue();
+
+                            Session.Network.EnqueueSend(new GameMessageSetStackSize(stack));
+                        }
+                        else
+                            log.WarnFormat("Partial stack 0x{0:X8}:{1} for player {2} lost from HandleActionStackableSplitToWield failure.", stack.Guid.Full, stack.Name, Name);
+
+                        newStack.Destroy();
                     }
                     else
-                        log.WarnFormat("Partial stack 0x{0:X8}:{1} for player {2} lost from HandleActionStackableSplitToWield failure.", stack.Guid.Full, stack.Name, Name);
+                    {
+                        if (hold != 0)
+                        {
+                            VaultManager.SaveStacks(stack, newStack);   // both or neither
+                            stacksSaved = true;
+                        }
 
-                    newStack.Destroy();
+                        TrackObject(newStack);
+                    }
                 }
-                else
+                finally
                 {
-                    TrackObject(newStack);
+                    if (hold != 0)
+                        VaultManager.ReleaseHold(hold, stacksSaved ? Array.Empty<WorldObject>() : new[] { stack });
                 }
             }
         }
