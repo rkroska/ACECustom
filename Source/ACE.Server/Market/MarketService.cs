@@ -1595,13 +1595,20 @@ namespace ACE.Server.Market
             return set;
         }
 
+        /// <summary>The same test as <see cref="LiveAccounts"/> for one account, read now: a character of it online, or
+        /// offline with a save still running (one that logged in and out during the sweep is missing from the sweep's set).</summary>
+        private static bool AccountLiveNow(uint account) =>
+            PlayerManager.GetAllOnline().Any(p => AccountOf(p) == account)
+            || PlayerManager.GetAllOffline().Any(p => p.SaveInProgress && (p.Account?.AccountId ?? 0) == account);
+
         private static bool ClaimAbandoned(MarketListing l, string state, HashSet<uint> liveAccounts)
         {
             if (BusyWithTag($"claim:{l.Id}")) return false;
             var account = state == ListingState.Claiming ? l.BuyerAccount ?? 0 : l.SellerAccount;
             if (account == 0 || liveAccounts == null || liveAccounts.Contains(account)) return false;
-            // the set was built at the start of the sweep: look again now, so a login since then keeps the claim alone
-            if (BusyWithTag($"claim:{l.Id}") || PlayerManager.GetAllOnline().Any(p => AccountOf(p) == account)) return false;
+            // the set was built at the start of the sweep: look again now, so a login (or a logout still saving) since then
+            // keeps the claim alone
+            if (BusyWithTag($"claim:{l.Id}") || AccountLiveNow(account)) return false;
             log.Warn($"{Tag} listing {l.Id}: {state} was abandoned with the item still in escrow; putting it back to collect");
             return true;
         }
@@ -1709,7 +1716,7 @@ namespace ACE.Server.Market
                 // saving, because until then a copy put back in the pack in memory could still exist.
                 foreach (var l in MarketDb.FailedButInEscrow(EscrowGuid))
                 {
-                    if (live.Value.Contains(l.SellerAccount) || PlayerManager.GetAllOnline().Any(p => AccountOf(p) == l.SellerAccount)) continue;
+                    if (live.Value.Contains(l.SellerAccount) || AccountLiveNow(l.SellerAccount)) continue;
                     if (MarketDb.ReadItemContainer(l.ItemGuid) == EscrowGuid && MarketDb.SetState(l.Id, ListingState.Failed, ListingState.Stashed))
                         log.Warn($"{Tag} listing {l.Id} was failed but item 0x{l.ItemGuid:X8} is in escrow; moved to the stash");
                 }

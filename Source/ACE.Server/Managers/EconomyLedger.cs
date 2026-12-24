@@ -1002,13 +1002,17 @@ namespace ACE.Server.Managers
                 // the market didn't start (or is off), but wallets from before can still hold money, and a deposit or
                 // withdrawal left pending has money in neither the bank nor the wallet: a supply without them would be
                 // short, so fail the snapshot (the previous one is kept). No market tables: nothing to count.
+                // only a missing table means no market was ever installed; any other failure fails the snapshot. Funded
+                // wallets are checked before the transfers are read, so a missing transfers table can't hide them.
+                static bool Missing(System.Data.Common.DbException ex) => ex.Message.Contains("doesn't exist", StringComparison.OrdinalIgnoreCase);
                 List<(uint Account, ACE.Server.Market.MarketCurrency Currency, long Amount)> left;
-                ACE.Server.Market.MarketDb.TransferState transfers;
-                try { left = ACE.Server.Market.MarketDb.WalletBalances(); transfers = ACE.Server.Market.MarketDb.ReadTransferState(); }
-                // only a missing table means no market was ever installed; any other failure fails the snapshot
-                catch (System.Data.Common.DbException ex) when (ex.Message.Contains("doesn't exist", StringComparison.OrdinalIgnoreCase)) { return; }
+                try { left = ACE.Server.Market.MarketDb.WalletBalances(); }
+                catch (System.Data.Common.DbException ex) when (Missing(ex)) { return; }
                 if (left.Count > 0)
                     throw new InvalidOperationException($"the market is not running but {left.Count} market wallets hold money; supply snapshot skipped");
+                ACE.Server.Market.MarketDb.TransferState transfers;
+                try { transfers = ACE.Server.Market.MarketDb.ReadTransferState(); }
+                catch (System.Data.Common.DbException ex) when (Missing(ex)) { return; }
                 if (transfers.Pending.Count > 0)
                     throw new InvalidOperationException($"the market is not running but {transfers.Pending.Count} wallet transfers are still pending; supply snapshot skipped");
                 return;

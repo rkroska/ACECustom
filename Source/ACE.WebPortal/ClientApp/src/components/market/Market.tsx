@@ -361,7 +361,9 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
   // listing is no longer for sale), then say so instead of leaving it looking for sale
   const pendingTimer = useRef<number | null>(null)
   const pendingTries = useRef(0)
-  const stopPending = () => { if (pendingTimer.current != null) { window.clearInterval(pendingTimer.current); pendingTimer.current = null } }
+  // while a bank buy is still finishing, the Buy buttons stay off so a second buy can't be sent on top of it
+  const [pendingBuy, setPendingBuy] = useState(false)
+  const stopPending = () => { if (pendingTimer.current != null) { window.clearInterval(pendingTimer.current); pendingTimer.current = null } setPendingBuy(false) }
   // a buy answer that arrives after the page closed must not start the timer again
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; stopPending() } }, [])
@@ -380,6 +382,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
     stopPending()
     if (!mounted.current) return
     pendingTries.current = 0
+    setPendingBuy(true)
     pendingTimer.current = window.setInterval(() => {
       if (++pendingTries.current > 6) {
         stopPending()
@@ -502,7 +505,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
                 <div className="text-xs text-neutral-500 mt-1">{fmtShort(l.price)} {l.currency}</div>
                 <div className="mt-3 flex gap-2">
                   {open && l.mine && <button className={ghostCls} disabled={busy || !exits} onClick={cancel}>Unlist (back to stash)</button>}
-                  {open && !l.mine && <button className={btnCls} disabled={busy || !enabled || !buyable} onClick={openConfirm}>Buy</button>}
+                  {open && !l.mine && <button className={btnCls} disabled={busy || pendingBuy || !enabled || !buyable} onClick={openConfirm}>Buy</button>}
                 </div>
               </div>
               <div className={cardCls}>
@@ -576,7 +579,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
                   )}
                   <div className="flex gap-2 justify-end pt-2">
                     <button className={ghostCls} onClick={() => setConfirm(false)}>Not now</button>
-                    <button className={btnCls} disabled={busy || !enabled || !ok || !buyable} onClick={buy}>{busy ? 'Buying...' : 'Buy it'}</button>
+                    <button className={btnCls} disabled={busy || pendingBuy || !enabled || !ok || !buyable} onClick={buy}>{busy ? 'Buying...' : 'Buy it'}</button>
                   </div>
                 </div>
               )
