@@ -1003,7 +1003,8 @@ namespace ACE.Server.Managers
                 // would be short, so fail the snapshot (the previous one is kept). No market tables: nothing to count.
                 List<(uint Account, ACE.Server.Market.MarketCurrency Currency, long Amount)> left;
                 try { left = ACE.Server.Market.MarketDb.WalletBalances(); }
-                catch { return; }
+                // only a missing table means no market was ever installed; any other failure fails the snapshot
+                catch (System.Data.Common.DbException ex) when (ex.Message.Contains("doesn't exist", StringComparison.OrdinalIgnoreCase)) { return; }
                 if (left.Count > 0)
                     throw new InvalidOperationException($"the market is not running but {left.Count} market wallets hold money; supply snapshot skipped");
                 return;
