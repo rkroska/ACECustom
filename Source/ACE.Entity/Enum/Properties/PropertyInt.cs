@@ -1151,6 +1151,23 @@ namespace ACE.Entity.Enum.Properties
         /// in EVERY Property enum.</summary>
         ItemBountyLedgerQuest = 57714,
 
+        /// <summary>Account Vault (2026-10-28): on a Vault Page, its page number (counted per account, and per character
+        /// for attuned pages). Server-only - not an assessment property. 50700-50703 free in every enum, branch and DB.</summary>
+        VaultPageNumber = 50702,
+
+        /// <summary>Account Vault (2026-11-14): on a Vault Page, the look its owner picked (/storage style; VaultManager.Styles index + 1).
+        /// Missing = picked from its name. Server-only.</summary>
+        VaultPageStyle = 50706,
+
+        /// <summary>Account Vault (2026-11-14): on a Storage Pack WEENIE, the look the strongbox it adds wears (VaultManager.Styles index + 1).
+        /// Using the pack adds a strongbox (VaultManager.UsePack). Server-only.</summary>
+        VaultPackStyle = 50707,
+        /// <summary>Account Vault (2026-11-15): a strongbox's place in its player's list, set by dragging it in the storage plugin
+        /// (VaultManager.SaveOrder). None = after the placed ones, by number. Server-only.</summary>
+        VaultPageOrder = 50709,
+        /// <summary>Account Vault (2026-12-13): on the account's first strongbox, the order /storage sort gives (VaultManager.TierOrder; none = by kind).
+        /// Server-only. 50715, free in EVERY Property enum.</summary>
+        VaultSortOrder = 50715,
         /// <summary>Item bounties, on the CHARACTER (owner 2026-12-05): the version of the login fold that has run for this
         /// character (ItemBounties.FoldVersion). Below it - unset - the bounties the character carries with the same terms are
         /// folded into stacks at its next login, once (ItemBounties.FoldAtLoad). 57715, free in EVERY Property enum.</summary>

@@ -1,3 +1,4 @@
+using ACE.Server.Managers;
 
 namespace ACE.Server.Network.GameAction.Actions
 {
@@ -15,7 +16,8 @@ namespace ACE.Server.Network.GameAction.Actions
             int amount = message.Payload.ReadInt32();
 
 
-            session.Player.HandleActionStackableMerge(mergeFromGuid, mergeToGuid, amount);
+            if (!VaultManager.OverStorageWindow(session.Player, mergeFromGuid))
+                session.Player.HandleActionStackableMerge(mergeFromGuid, mergeToGuid, amount);
         }
     }
 }

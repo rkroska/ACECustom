@@ -371,7 +371,7 @@ namespace ACE.Server.Entity
 
                 // 3. all 8 side slots: the server's slot count goes up now (the client's after the relog below)
                 player.ContainerCapacity = (byte)(7 + player.AugmentationExtraPackSlot);
-                player.Session?.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(player, PropertyInt.ContainersCapacity, (int)player.ContainerCapacity));
+                player.Session?.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(player, PropertyInt.ContainersCapacity, player.ClientContainerCapacity));
 
                 step = "the packs";
                 var packs = 0;

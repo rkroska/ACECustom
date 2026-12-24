@@ -1,3 +1,4 @@
+using ACE.Server.Managers;
 
 namespace ACE.Server.Network.GameAction.Actions
 {
@@ -9,7 +10,8 @@ namespace ACE.Server.Network.GameAction.Actions
         {
             var itemGuid = message.Payload.ReadUInt32();
 
-            session.Player.HandleActionDropItem(itemGuid);
+            if (!VaultManager.OverStorageWindow(session.Player, itemGuid))
+                session.Player.HandleActionDropItem(itemGuid);
         }
     }
 }

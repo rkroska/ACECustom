@@ -32,6 +32,7 @@ import CharacterDetail from './components/CharacterDetail'
 import Leaderboards from './components/Leaderboards'
 import ConnectionHistory from './components/ConnectionHistory'
 import BagTester from './components/bag-tester/BagTester'
+import StoragePage from './components/storage/StoragePage'
 
 import { useAuthStore } from './store/useAuthStore'
 
@@ -247,6 +248,12 @@ function App() {
         <Route path="/connection-history" element={
           <ProtectedRoute pageKey="connection-history">
             <ConnectionHistory />
+          </ProtectedRoute>
+        } />
+
+        <Route path="/storage" element={
+          <ProtectedRoute pageKey="storage">
+            <StoragePage />
           </ProtectedRoute>
         } />
 

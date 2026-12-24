@@ -182,6 +182,8 @@ namespace ACE.Server.Managers
 
             Player player;
 
+            VaultManager.LeaveStoredItems(session.AccountId, character.Id, possessedBiotas);   // Account Vault: never a second copy of a stored item
+
             Player.HandleNoLogLandblock(playerBiota, out var playerLoggedInOnNoLogLandblock);
 
             Rifts.RiftManager.HandleLoginInRiftInstance(playerBiota);
@@ -230,6 +232,8 @@ namespace ACE.Server.Managers
                 player = new Sentinel(playerBiota, possessedBiotas.Inventory, possessedBiotas.WieldedItems, character, session);
             else
                 player = new Player(playerBiota, possessedBiotas.Inventory, possessedBiotas.WieldedItems, character, session);
+
+            VaultManager.TakeOver(player);   // Account Vault: its changes still to be written go on with these objects
 
             session.SetPlayer(player);
 

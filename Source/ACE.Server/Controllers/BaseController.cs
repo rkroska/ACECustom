@@ -63,5 +63,9 @@ namespace ACE.Server.Web.Controllers
         {
             return CurrentAccountId == accountId || HasPortalAccess(PortalPages.Players);
         }
+
+        /// <summary>The own account with the Storage page open to this user, or any account for staff with the Player List page.</summary>
+        protected bool MaySeeStorageOf(uint accountId) =>
+            (CurrentAccountId == accountId && HasPortalAccess(PortalPages.Storage)) || HasPortalAccess(PortalPages.Players);
     }
 }

@@ -1,3 +1,4 @@
+using ACE.Server.Managers;
 
 namespace ACE.Server.Network.GameAction.Actions
 {
@@ -10,7 +11,8 @@ namespace ACE.Server.Network.GameAction.Actions
             uint objectGuid = message.Payload.ReadUInt32();
             int amount = message.Payload.ReadInt32();
 
-            session.Player.HandleActionGiveObjectRequest(targetGuid, objectGuid, amount);
+            if (!VaultManager.OverStorageWindow(session.Player, objectGuid))
+                session.Player.HandleActionGiveObjectRequest(targetGuid, objectGuid, amount);
         }
     }
 }

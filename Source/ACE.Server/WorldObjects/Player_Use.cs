@@ -47,6 +47,7 @@ namespace ACE.Server.WorldObjects
 
             if (sourceItem == null)
             {
+                VaultManager.TellInStorage(this, sourceObjectGuid);
                 //log.Warn($"{Name}.HandleActionUseWithTarget({sourceObjectGuid:X8}, {targetObjectGuid:X8}): couldn't find {sourceObjectGuid:X8}");
                 SendUseDoneEvent();
                 return;
@@ -57,6 +58,7 @@ namespace ACE.Server.WorldObjects
 
             if (target == null)
             {
+                VaultManager.TellInStorage(this, targetObjectGuid);
                 if (PlayerManager.GetOnlinePlayer(targetObjectGuid) is Player otherOnline && otherOnline != this)
                     LogPrestigePlayerInteractionDiagnostics("HandleActionUseWithTarget", targetObjectGuid, otherOnline, null);
 
@@ -684,7 +686,17 @@ namespace ACE.Server.WorldObjects
 
             StopExistingMoveToChains();
 
+            // Account Vault: the storage slot or a strongbox it lists (VaultManager answers the use)
+            if (VaultManager.OnUse(this, itemGuid))
+                return;
+
             var item = FindObject(itemGuid, SearchLocations.MyInventory | SearchLocations.MyEquippedItems | SearchLocations.Landblock);
+
+            if (item == null && VaultManager.TellInStorage(this, itemGuid))
+            {
+                SendUseDoneEvent();
+                return;
+            }
 
             Player otherOnlineForDiag = null;
             if (PlayerManager.GetOnlinePlayer(itemGuid) is Player op && op != this)
@@ -791,6 +803,13 @@ namespace ACE.Server.WorldObjects
         public void HandleActionNoLongerViewingContents(uint objectGuid)
         {
             var container = CurrentLandblock?.GetObject(objectGuid) as Container;
+
+            // Account Vault: a strongbox is no object of the landblock
+            if (OpenStrongbox?.Guid.Full == objectGuid)
+            {
+                VaultManager.OnWindowClosed(this, objectGuid);
+                return;
+            }
 
             if (container != null && container.Viewer == Guid.Full)
                 container.Close(this);

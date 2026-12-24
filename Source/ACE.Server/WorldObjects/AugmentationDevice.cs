@@ -115,7 +115,7 @@ namespace ACE.Server.WorldObjects
             {
                 // still seems to require the client to relog
                 player.ContainerCapacity++;
-                player.Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(player, PropertyInt.ContainersCapacity, (int)player.ContainerCapacity));
+                player.Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt(player, PropertyInt.ContainersCapacity, player.ClientContainerCapacity));
             }
             else if (type == AugmentationType.BurdenLimit)
             {

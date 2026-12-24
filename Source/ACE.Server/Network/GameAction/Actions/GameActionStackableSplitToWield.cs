@@ -1,5 +1,5 @@
-
 using ACE.Entity.Enum;
+using ACE.Server.Managers;
 
 namespace ACE.Server.Network.GameAction.Actions
 {
@@ -13,7 +13,8 @@ namespace ACE.Server.Network.GameAction.Actions
             var location    = (EquipMask)message.Payload.ReadInt32();
             int amount      = message.Payload.ReadInt32();
 
-            session.Player.HandleActionStackableSplitToWield(stackId, location, amount);
+            if (!VaultManager.OverStorageWindow(session.Player, stackId))
+                session.Player.HandleActionStackableSplitToWield(stackId, location, amount);
         }
     }
 }
