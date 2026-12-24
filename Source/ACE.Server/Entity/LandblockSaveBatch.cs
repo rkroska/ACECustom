@@ -53,6 +53,9 @@ namespace ACE.Server.Entity
 
         public bool IsFullResave { get; }
 
+        /// <summary>True when collecting threw: the batch is empty and nothing was queued (see <see cref="Collect"/>).</summary>
+        public bool CollectFailed { get; private set; }
+
         public LandblockSaveBatch(bool isFullResave) { IsFullResave = isFullResave; }
 
         /// <summary>
@@ -142,6 +145,7 @@ namespace ACE.Server.Entity
             {
                 log.Error($"[LANDBLOCK SAVE] Collecting a bulk save threw after {batch.Biotas.Count} object(s); they are released with their changes restored and nothing is queued this cycle: {ex}");
                 batch.Resolve(false);
+                batch.CollectFailed = true;
                 batch.Biotas.Clear();
                 batch.Objects.Clear();
                 batch.Idle.Clear();
@@ -264,6 +268,23 @@ namespace ACE.Server.Entity
                 if (!wo.IsDestroyed)
                     wo.ChangesDetected = true;
             }
+        }
+
+        /// <summary>The unchanged objects this batch wrote (a failed recheck is retried), or null if there are none.</summary>
+        public HashSet<WorldObject> IdleSet()
+        {
+            var live = Idle.Where(o => !o.IsDestroyed).ToList();
+            return live.Count == 0 ? null : new HashSet<WorldObject>(live);
+        }
+
+        /// <summary>The union of two recheck sets (either may be null); null when both are.</summary>
+        internal static HashSet<WorldObject> Merge(HashSet<WorldObject> a, HashSet<WorldObject> b)
+        {
+            if (a == null) return b;
+            if (b == null) return a;
+            var merged = new HashSet<WorldObject>(a);
+            merged.UnionWith(b);
+            return merged;
         }
 
         /// <summary>The changed objects to write once more next cycle (see <see cref="Collect"/>), or null if there are none.</summary>

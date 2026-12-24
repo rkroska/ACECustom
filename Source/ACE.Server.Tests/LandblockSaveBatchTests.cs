@@ -437,12 +437,40 @@ namespace ACE.Server.Tests
             var batch = LandblockSaveBatch.Collect(new[] { chest }, false);
 
             Assert.AreEqual(0, batch.Biotas.Count, "nothing is queued");
+            Assert.IsTrue(batch.CollectFailed, "the caller keeps its rechecks and its full pass stays due");
             Assert.AreEqual(0, batch.All.Count());
             foreach (var o in new WorldObject[] { a, bad, c })
             {
                 Assert.IsFalse(o.SaveInProgress, "nothing is left holding a flag");
                 Assert.IsTrue(o.ChangesDetected, "every change is still waiting for the next cycle");
             }
+        }
+
+        [TestMethod]
+        public void Merge_UnionsTwoRecheckSets_AndKeepsOneSideWhenTheOtherIsNull()
+        {
+            var x = Item(); var y = Item();
+            var a = new HashSet<WorldObject> { x };
+            var b = new HashSet<WorldObject> { y };
+
+            var both = LandblockSaveBatch.Merge(a, b);
+            Assert.AreEqual(2, both.Count);
+            Assert.AreEqual(1, a.Count, "the inputs are not changed");
+            Assert.AreSame(a, LandblockSaveBatch.Merge(a, null));
+            Assert.AreSame(b, LandblockSaveBatch.Merge(null, b));
+            Assert.IsNull(LandblockSaveBatch.Merge(null, null));
+        }
+
+        [TestMethod]
+        public void FailedRecheckBatch_ReportsItsIdleObjects_SoTheyStayPending()
+        {
+            var chest = Persisted(StaticChest());
+            var item = Persisted(Item());
+            Add(chest, item);
+            var batch = LandblockSaveBatch.Collect(new[] { chest }, false, new HashSet<WorldObject> { item });
+
+            Assert.IsNull(batch.RecheckSet(), "nothing changed");
+            CollectionAssert.AreEquivalent(new[] { item }, batch.IdleSet().ToList());
         }
 
         [TestMethod]

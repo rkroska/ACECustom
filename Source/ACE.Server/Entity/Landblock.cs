@@ -2315,43 +2315,73 @@ namespace ACE.Server.Entity
         private void SaveDB(bool forceFull = false)
         {
             var now = DateTime.UtcNow;
-            var full = LandblockSaveBatch.ShouldFullResave(forceFull, lastFullDatabaseSave, nextFullDatabaseSave, now);
-            if (full)
-            {
-                lastFullDatabaseSave = now;
-                nextFullDatabaseSave = now + LandblockSaveBatch.FullResaveInterval;
-            }
+
+            // A full pass is recorded as done only when it succeeds (a failed one stays due), and one that is still waiting in the
+            // queue is not started again.
+            var full = !fullPassInFlight && LandblockSaveBatch.ShouldFullResave(forceFull, lastFullDatabaseSave, nextFullDatabaseSave, now);
 
             var recheck = saveRecheck;
             saveRecheck = null;
 
             var batch = LandblockSaveBatch.Collect(worldObjects.Values, full, recheck);
 
-            if (batch.Biotas.Count > 0)
+            if (batch.CollectFailed)
             {
-                var lbName = $"{Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)}";
-                var parallelOptions = ACE.Common.ConfigManager.Config.Server.Threading.SaveParallelOptions;
-                var key = LandblockSaveBatch.BuildKey(Id.Raw, VariationId, full);
-
-                batch.Submit(
-                    key,
-                    (biotas, callback, k) => DatabaseManager.Shard.SaveBiotasInParallel(biotas, callback, k, parallelOptions),
-                    action =>
-                    {
-                        var finishAction = new ACE.Server.Entity.Actions.ActionChain();
-                        finishAction.AddAction(WorldManager.ActionQueue, ActionType.Landblock_ClearFlagsAfterSave, action);
-                        finishAction.EnqueueChain();
-                    },
-                    (result, fromWatchdog) =>
-                    {
-                        if (fromWatchdog)
-                            log.Error($"[LANDBLOCK SAVE] Bulk save for landblock {lbName} never reported back (its task threw); SaveInProgress cleared, ChangesDetected restored on {batch.Objects.Count} object(s) for retry.");
-                        else if (!result)
-                            log.Warn($"[LANDBLOCK SAVE] Bulk save for landblock {lbName} returned false; SaveInProgress cleared, ChangesDetected restored on {batch.Objects.Count} object(s) for retry.");
-                        else
-                            saveRecheck = batch.RecheckSet() ?? saveRecheck;
-                    });
+                // nothing was queued: the rechecks stay pending and a full pass stays due
+                saveRecheck = LandblockSaveBatch.Merge(saveRecheck, recheck);
+                return;
             }
+
+            if (batch.Biotas.Count == 0)
+            {
+                if (full)
+                    MarkFullPassDone(now);
+                return;
+            }
+
+            if (full)
+                fullPassInFlight = true;
+
+            var lbName = $"{Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)}";
+            var parallelOptions = ACE.Common.ConfigManager.Config.Server.Threading.SaveParallelOptions;
+            var key = LandblockSaveBatch.BuildKey(Id.Raw, VariationId, full);
+
+            batch.Submit(
+                key,
+                (biotas, callback, k) => DatabaseManager.Shard.SaveBiotasInParallel(biotas, callback, k, parallelOptions),
+                action =>
+                {
+                    var finishAction = new ACE.Server.Entity.Actions.ActionChain();
+                    finishAction.AddAction(WorldManager.ActionQueue, ActionType.Landblock_ClearFlagsAfterSave, action);
+                    finishAction.EnqueueChain();
+                },
+                (result, fromWatchdog) =>
+                {
+                    if (full)
+                    {
+                        fullPassInFlight = false;
+                        if (result)
+                            MarkFullPassDone(DateTime.UtcNow);
+                    }
+
+                    if (fromWatchdog)
+                        log.Error($"[LANDBLOCK SAVE] Bulk save for landblock {lbName} never reported back (its task threw); SaveInProgress cleared, ChangesDetected restored on {batch.Objects.Count} object(s) for retry.");
+                    else if (!result)
+                        log.Warn($"[LANDBLOCK SAVE] Bulk save for landblock {lbName} returned false; SaveInProgress cleared, ChangesDetected restored on {batch.Objects.Count} object(s) for retry.");
+
+                    // success: the changed objects are written once more next cycle. failure: the changed ones are retried by their
+                    // restored flags, and the unchanged ones it wrote (a recheck) go back to the recheck set; a failed full pass stays due.
+                    var pending = result ? batch.RecheckSet() : (full ? null : batch.IdleSet());
+                    saveRecheck = LandblockSaveBatch.Merge(saveRecheck, pending);
+                });
+        }
+
+        private bool fullPassInFlight;
+
+        private void MarkFullPassDone(DateTime at)
+        {
+            lastFullDatabaseSave = at;
+            nextFullDatabaseSave = at + LandblockSaveBatch.FullResaveInterval;
         }
 
         /// <summary>
