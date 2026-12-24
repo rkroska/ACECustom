@@ -1589,17 +1589,17 @@ namespace ACE.Server.Market
         /// <summary>Accounts with a character online or still saving; built once per sweep.</summary>
         private static HashSet<uint> LiveAccounts()
         {
-            var set = PlayerManager.GetAllOnline().Select(AccountOf).ToHashSet();
-            foreach (var p in PlayerManager.GetAllOffline())
+            // both lists under one lock: a login or logout between two reads could hide a character that is still saving
+            var (online, offline) = PlayerManager.GetOnlineAndOffline();
+            var set = online.Select(AccountOf).ToHashSet();
+            foreach (var p in offline)
                 if (p.SaveInProgress) set.Add(p.Account?.AccountId ?? 0);
             return set;
         }
 
         /// <summary>The same test as <see cref="LiveAccounts"/> for one account, read now: a character of it online, or
         /// offline with a save still running (one that logged in and out during the sweep is missing from the sweep's set).</summary>
-        private static bool AccountLiveNow(uint account) =>
-            PlayerManager.GetAllOnline().Any(p => AccountOf(p) == account)
-            || PlayerManager.GetAllOffline().Any(p => p.SaveInProgress && (p.Account?.AccountId ?? 0) == account);
+        private static bool AccountLiveNow(uint account) => PlayerManager.AccountHasLiveCharacter(account);
 
         private static bool ClaimAbandoned(MarketListing l, string state, HashSet<uint> liveAccounts)
         {

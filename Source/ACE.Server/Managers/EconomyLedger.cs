@@ -1031,8 +1031,17 @@ namespace ACE.Server.Managers
             }
             foreach (var (account, c, amount) in wallets)
             {
-                if (!charOf.TryGetValue(account, out var pick)) continue;
-                AddBanked(banked, c, pick.id, amount);
+                if (charOf.TryGetValue(account, out var pick))
+                {
+                    AddBanked(banked, c, pick.id, amount);
+                    continue;
+                }
+                // a funded wallet whose account has no character left (all deleted): still money a new character on the
+                // account can withdraw, so count it as an inactive holder under the account id. Account ids are small
+                // and never collide with character guids (0x50000000 and up); with no accountOf entry it stays out of
+                // the per-account holdings, like other characters PlayerManager doesn't map to an account.
+                if (!info.ContainsKey(account)) info[account] = (false, false);
+                AddBanked(banked, c, account, amount);
             }
         }
 
@@ -1125,8 +1134,11 @@ namespace ACE.Server.Managers
                         foreach (var property in currency.Bank)
                             value += Math.Max(0, player.GetProperty(property) ?? 0);
 
+                        // set or cleared on every visit, so a character listed twice keeps only its last read
                         if (value != 0)
                             banked[currency.Index][charId] = value;
+                        else
+                            banked[currency.Index].Remove(charId);
                     }
 
                     if (market)
