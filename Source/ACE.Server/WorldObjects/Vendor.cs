@@ -296,6 +296,9 @@ namespace ACE.Server.WorldObjects
         {
             player.Session?.Network.EnqueueSend(new GameEventApproachVendor(player.Session, this, 0, items));
             player.LastOpenedContainerId = Guid;
+            // the window opens after a database read: the close check started on use may have ended meanwhile, so arm it
+            // again, or walking away would leave the window open with nothing to close it
+            StartCloseCheck(player);
         }
 
         public void ApproachVendor(Player player, VendorType action = VendorType.Undef, long justSpentAmount = 0)

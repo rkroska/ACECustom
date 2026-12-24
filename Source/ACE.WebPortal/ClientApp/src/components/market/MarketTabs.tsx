@@ -299,7 +299,7 @@ export function Sold() {
                 <td className={`${tdCls} text-right`}><Price value={l.price} cur={l.currency} /></td>
               </tr>
             ))}
-            {!loading && rows.length === 0 && <tr><td colSpan={3} className="px-3 py-8 text-center text-sm text-neutral-500">No sales in that period.</td></tr>}
+            {!loading && !err && rows.length === 0 && <tr><td colSpan={3} className="px-3 py-8 text-center text-sm text-neutral-500">No sales in that period.</td></tr>}
           </tbody>
         </table>
       </div>

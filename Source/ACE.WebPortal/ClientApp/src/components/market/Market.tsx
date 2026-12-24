@@ -227,7 +227,7 @@ function Browse() {
                 <td className={tdCls}>{endsIn(l.endsAt)}</td>
               </tr>
             ))}
-            {!loading && rows.length === 0 && <tr><td colSpan={7} className="px-3 py-8 text-center text-sm text-neutral-500">Nothing is for sale with those filters.</td></tr>}
+            {!loading && !err && rows.length === 0 && <tr><td colSpan={7} className="px-3 py-8 text-center text-sm text-neutral-500">Nothing is for sale with those filters.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -353,6 +353,26 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
   }, [id])
   useEffect(load, [load])
 
+  // a bank buy that was still running when the server answered: refresh every 10 s for up to a minute (stops once the
+  // listing is no longer for sale), then say so instead of leaving it looking for sale
+  const pendingTimer = useRef<number | null>(null)
+  const pendingTries = useRef(0)
+  const stopPending = () => { if (pendingTimer.current != null) { window.clearInterval(pendingTimer.current); pendingTimer.current = null } }
+  useEffect(() => stopPending, [])
+  useEffect(() => { if (data?.listing && data.listing.state !== 'active') stopPending() }, [data])
+  const watchPending = () => {
+    stopPending()
+    pendingTries.current = 0
+    pendingTimer.current = window.setInterval(() => {
+      if (++pendingTries.current > 6) {
+        stopPending()
+        setMsg({ kind: 'warn', text: 'The purchase is still finishing in game. Check /market claim in game, or reload this page in a minute.' })
+        return
+      }
+      load()
+    }, 10000)
+  }
+
   const l = data?.listing
   const price = data?.price
   const open = l?.state === 'active'
@@ -393,7 +413,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
         ...(fromBank ? { charId: payer, payFromBank: true } : {}),
       })
       setMsg({ kind: 'ok', text: r?.message ?? 'Bought.' })
-      if (r?.pending) setTimeout(load, 30000) // the bank buy is still running: refresh again once it has finished
+      if (r?.pending) watchPending() // the bank buy is still running: keep refreshing until it has finished
     } catch (e) {
       setMsg({ kind: 'bad', text: errText(e, 'The purchase failed.') })
     } finally {
@@ -504,7 +524,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
                           : online.length === 0 ? <Notice kind="warn">None of your characters is logged in. Log one in and its bank can pay, or fill your market wallet with /market deposit.</Notice>
                           : (
                             <>
-                              <select className={`${inputCls} w-full`} value={payer} onChange={e => setPayer(Number(e.target.value))}>
+                              <select aria-label="Pay from this character's bank" className={`${inputCls} w-full`} value={payer} onChange={e => setPayer(Number(e.target.value))}>
                                 {online.map(c => (
                                   <option key={c.id} value={c.id} disabled={!canPay(c)}>
                                     {c.name} - bank {fmtNum(c.bank?.[l.currency] ?? 0)} {l.currency}{canPay(c) ? '' : ' (not enough)'}

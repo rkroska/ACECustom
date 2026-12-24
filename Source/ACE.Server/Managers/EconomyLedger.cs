@@ -997,7 +997,17 @@ namespace ACE.Server.Managers
         /// </summary>
         private static void AddMarketWallets(List<ACE.Server.Entity.IPlayer> players, Dictionary<uint, (bool admin, bool active)> info, Dictionary<uint, long>[] banked)
         {
-            if (!ACE.Server.Market.MarketService.Ready) return;
+            if (!ACE.Server.Market.MarketService.Ready)
+            {
+                // the market didn't start (or is off), but wallets from before can still hold money: a supply without them
+                // would be short, so fail the snapshot (the previous one is kept). No market tables: nothing to count.
+                List<(uint Account, ACE.Server.Market.MarketCurrency Currency, long Amount)> left;
+                try { left = ACE.Server.Market.MarketDb.WalletBalances(); }
+                catch { return; }
+                if (left.Count > 0)
+                    throw new InvalidOperationException($"the market is not running but {left.Count} market wallets hold money; supply snapshot skipped");
+                return;
+            }
             var wallets = ACE.Server.Market.MarketDb.WalletBalances();
             if (wallets.Count == 0) return;
             var charOf = new Dictionary<uint, (uint id, bool active)>();

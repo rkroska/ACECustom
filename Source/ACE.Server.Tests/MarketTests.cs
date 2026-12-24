@@ -14,6 +14,33 @@ namespace ACE.Server.Tests
     public class MarketTests
     {
         [TestMethod]
+        public void Snapshot_KeepsWeaponStatsTheIdPanelAndSearchRead()
+        {
+            // Damage, WeaponSkill, WeaponTime and DamageVariance carry no [AssessmentProperty] tag
+            var biota = new ACE.Entity.Models.Biota
+            {
+                Id = 0x80000001, WeenieClassId = 1, WeenieType = ACE.Entity.Enum.WeenieType.MeleeWeapon,
+                PropertiesInt = new Dictionary<ACE.Entity.Enum.Properties.PropertyInt, int>
+                {
+                    [ACE.Entity.Enum.Properties.PropertyInt.Damage] = 120,
+                    [ACE.Entity.Enum.Properties.PropertyInt.WeaponSkill] = 44,
+                    [ACE.Entity.Enum.Properties.PropertyInt.WeaponTime] = 30,
+                    [ACE.Entity.Enum.Properties.PropertyInt.CombatMode] = 1, // neither tagged nor on the panel: left out
+                },
+                PropertiesFloat = new Dictionary<ACE.Entity.Enum.Properties.PropertyFloat, double>
+                {
+                    [ACE.Entity.Enum.Properties.PropertyFloat.DamageVariance] = 0.5,
+                },
+            };
+            var s = MarketSnapshot.From(biota, new System.Threading.ReaderWriterLockSlim(), null);
+            Assert.AreEqual(120, s.Ints["Damage"]);
+            Assert.AreEqual(44, s.Ints["WeaponSkill"]);
+            Assert.AreEqual(30, s.Ints["WeaponTime"]);
+            Assert.AreEqual(0.5, s.Floats["DamageVariance"]);
+            Assert.IsFalse(s.Ints.ContainsKey("CombatMode"));
+        }
+
+        [TestMethod]
         public void Controller_UsesItsOwnThrottleFilter()
         {
             // [MarketThrottle] on the class must bind to the controller's nested filter, not the MarketThrottle helper

@@ -19,7 +19,7 @@ export const cardCls = 'bg-neutral-950 border border-neutral-800 rounded-xl p-4'
 export const thCls = 'px-3 py-2 text-left text-[10px] font-bold text-neutral-500 uppercase tracking-wider whitespace-nowrap'
 export const tdCls = 'px-3 py-2 text-sm text-neutral-200 whitespace-nowrap'
 
-export type Msg = { kind: 'ok' | 'bad'; text: string }
+export type Msg = { kind: 'ok' | 'bad' | 'warn'; text: string }
 
 interface IconSource {
   icon: number

@@ -50,7 +50,11 @@ Rollback:
   `@marketadmin freeze` stops everything, withdrawals and claims included.
 - If the code itself must go back, swap `/ace/serverbuildold` back in. Do not drop the market tables. Stashed items and wallet
   money stay in the shard DB (items sit in the escrow holder, money in `market_wallet`) and come back when the market
-  build is redeployed. On the old build Tamsin is a vendor with an empty shop; leave her or remove her later.
+  build is redeployed. Remove Tamsin's placement BEFORE the old build starts: the old vendor code ignores the broker
+  flag, so her sell tab would buy items for 1 pyreal and destroy them. In the world DB:
+  `DELETE FROM landblock_instance WHERE guid = 0x7016C0B0 AND weenie_Class_Id = 78781900;`
+  (her weenie row can stay). Re-run `2026-12-10-00-Market-Broker-NPC.sql` to place her again when the market build
+  comes back.
 
 ## Rulings (Caleb, 2026-12-08)
 Later rulings replaced three of these (marked "now"); the rest still hold.
@@ -58,7 +62,9 @@ Later rulings replaced three of these (marked "now"); the rest still hold.
   seller's bank, and buys pay from the bank (in game, or on the website from a logged-in character's bank).
 - Listings start in game OR on the website. Now (2026-12-10): items enter only through Tamsin (Market Stash); listing
   a stashed item works in game or on the website.
-- No listing fee. Buyouts at launch, auctions later. Tax was 1%; now 0 (2026-12-10, `market_tax_rate`).
+- No listing fee. Buyouts at launch, auctions later. Tax was 1%; now 0 (2026-12-10, `market_tax_rate`). If tax is
+  ever turned on, record it as an economy sink (EconomyLedger): tax leaves the wallets, so the Economy page would
+  otherwise show it as an unexplained supply drop.
 - Suggested price from comparable sales, per currency.
 - Currencies at launch: pyreals, luminance, Enlightened Coins. Market lum payouts are NOT subject to the T16+ bank cap.
 

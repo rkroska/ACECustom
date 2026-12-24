@@ -353,7 +353,7 @@ namespace ACE.Server.Command.Handlers
                 {
                     var l = MarketDb.GetListing(id);
                     if (l == null || l.SellerAccount != account) Tagged(session, "That isn't one of your listings. /market stash shows your numbers.");
-                    else if (l.SoldAt.HasValue) Tagged(session, $"#{id} already sold for {MarketCurrencies.Format(l.Price, l.Currency)}; the money is in your market wallet (/market wallet).");
+                    else if (l.SoldAt.HasValue) Tagged(session, $"#{id} already sold for {MarketCurrencies.Format(l.Price, l.Currency)}. The money pays into your bank while you are online; until then it waits in your market wallet (/market wallet).");
                     else if (ListingState.ReturnsToSeller(l.State)) Tagged(session, $"#{id} isn't for sale; it is already in your stash. /market claim {id} takes it back.");
                     else Tagged(session, $"#{id} isn't for sale right now.");
                 }

@@ -479,18 +479,48 @@ namespace ACE.Server.Market
             if (p != null) PayOut(p);
         }
 
-        /// <summary>An in-game buy the wallet can't cover: take <paramref name="shortfall"/> from the bank (Deposit), then buy.
-        /// If the buy fails after that, the same amount goes back to the bank (Withdraw). Player thread.</summary>
+        /// <summary>An in-game buy the wallet can't cover: take what the wallet lacks from the bank (Deposit), then buy.
+        /// If the buy fails after that, the same amount goes back to the bank (Withdraw). <paramref name="shortfall"/> is the
+        /// caller's earlier reading and is not trusted: the wallet is read again first. Player thread.</summary>
         public static void BuyWithBank(Player p, long listingId, long price, MarketCurrency c, long shortfall, System.Net.IPAddress ip, Action<string> say,
             Action<bool, string> finished = null)
+        {
+            // the caller read the wallet before this was queued, and a recovery credit or a sale can fill it meanwhile:
+            // read it again, so the bank pays only what is still missing (nothing, if the wallet now covers the price)
+            var account = AccountOf(p);
+            Background("buy from bank: wallet", () =>
+            {
+                long fresh;
+                try
+                {
+                    var free = MarketDb.GetWallet(account).TryGetValue(c, out var v) ? v.Free : 0;
+                    fresh = price - Math.Max(0, free);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"{Tag} bank-paid buy of {listingId} by {p.Name}: wallet read failed: {ex.Message}");
+                    const string no = "The market could not do that right now.";
+                    say(no);
+                    finished?.Invoke(false, no);
+                    return;
+                }
+                p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction,
+                    () => BuyWithBankFunded(p, listingId, price, c, fresh, ip, say, finished)));
+            });
+        }
+
+        /// <summary><see cref="BuyWithBank"/> once the wallet has been read again: <paramref name="shortfall"/> is what the
+        /// wallet still lacks. Player thread.</summary>
+        private static void BuyWithBankFunded(Player p, long listingId, long price, MarketCurrency c, long shortfall, System.Net.IPAddress ip, Action<string> say,
+            Action<bool, string> finished)
         {
             var account = AccountOf(p);
             var charId = p.Guid.Full;
             var name = p.Name;
             if (shortfall <= 0)
             {
-                // the wallet filled up after the caller read it (a recovery credit, a sale): nothing is due from the bank, so
-                // buy from the wallet alone rather than send a zero deposit that fails with a bank warning
+                // the wallet covers the price now (a recovery credit, a sale): nothing is due from the bank, so buy from the
+                // wallet alone rather than send a zero deposit that fails with a bank warning
                 Background("buy from wallet", () =>
                 {
                     string said;
@@ -695,9 +725,10 @@ namespace ACE.Server.Market
             // the snapshot reads the item here, on its own thread; the row is written in the background, and the item
             // moves once that is done, back on this thread (Move), after checking it is still here and still allowed
             MarketListing draft;
+            MarketSnapshot snap;
             try
             {
-                var snap = MarketSnapshot.From(item.Biota, item.BiotaDatabaseLock, SpellName);
+                snap = MarketSnapshot.From(item.Biota, item.BiotaDatabaseLock, SpellName);
                 // the game's own appraisal, for the portal's ID panel; a failure here never stops the hand-in
                 try { snap.Appraisal = MarketSnapshot.CopyOf(new ACE.Server.Network.Structure.AppraiseInfo(item, p)); }
                 catch (Exception ex) { log.Warn($"{Tag} appraisal copy for 0x{item.Guid.Full:X8} failed: {ex.Message}"); }
@@ -746,6 +777,7 @@ namespace ACE.Server.Market
                 if (now != item) again = "That item isn't in your pack.";
                 else if (!GateLive(p.Guid.Full, busyToken)) again = "That took too long; hand it to me again.";
                 else if (p.SaveInProgress || item.SaveInProgress) again = "Your character is saving. Try again in a moment.";
+                else if (!SameAsSnapshot(item, snap)) again = "That item changed while I was looking at it (split, used or tinkered). Hand it to me again.";
                 else again = MarketRules.RefusalReason(FactsFrom(item, nowEquipped, p.IsTrading && p.ItemsInTradeWindow.Contains(item.Guid)));
                 if (again != null)
                 {
@@ -919,6 +951,17 @@ namespace ACE.Server.Market
             var half = TimeSpan.FromTicks(Math.Max(0, (l.EndsAt - l.ActiveAt.Value).Ticks / 2));
             var wait = (delay < half ? delay : half) - (DateTime.UtcNow - l.ActiveAt.Value);
             return wait > TimeSpan.Zero ? (int)Math.Ceiling(wait.TotalSeconds) : 0;
+        }
+
+        /// <summary>True when the item still is what its hand-in snapshot advertises: the same stack size and the same
+        /// properties and spells. The move runs a moment after the snapshot, and the item stays usable in between.</summary>
+        private static bool SameAsSnapshot(WorldObject item, MarketSnapshot snap)
+        {
+            var now = MarketSnapshot.From(item.Biota, item.BiotaDatabaseLock, SpellName);
+            static string J(object o) => Newtonsoft.Json.JsonConvert.SerializeObject(o);
+            return now.StackSize == snap.StackSize && J(now.Ints) == J(snap.Ints) && J(now.Int64s) == J(snap.Int64s)
+                && J(now.Floats) == J(snap.Floats) && J(now.Bools) == J(snap.Bools) && J(now.Strings) == J(snap.Strings)
+                && J(now.Spells.Select(x => x.Id)) == J(snap.Spells.Select(x => x.Id));
         }
 
         /// <summary>A hand-in the broker refuses whatever the amount (currency), so a part stack of coins is told the real
@@ -1105,6 +1148,10 @@ namespace ACE.Server.Market
         /// <summary>Characters whose shop lookup is still running.</summary>
         private static readonly ConcurrentDictionary<uint, byte> shopLookups = new();
 
+        /// <summary>Characters who used a broker again while their lookup ran: that answer is stale, so the newest use
+        /// is looked up once it returns.</summary>
+        private static readonly ConcurrentDictionary<uint, Vendor> shopAgain = new();
+
         /// <summary>The items the broker gives back to this account: bought and waiting, plus its own stash
         /// (taken off sale, expired, or handed in and never sold). Pure, for tests.</summary>
         internal static List<MarketListing> GiveBackItems(IEnumerable<MarketListing> claimable, uint account) =>
@@ -1131,7 +1178,7 @@ namespace ACE.Server.Market
             // must not replace that window
             var openedBefore = p.LastOpenedContainerId;
             var useBefore = p.UseGeneration;
-            if (!shopLookups.TryAdd(charId, 0)) return;
+            if (!shopLookups.TryAdd(charId, 0)) { shopAgain[charId] = broker; return; }
             Task.Run(() =>
             {
                 var rows = new List<(MarketListing Listing, ACE.Database.Models.Shard.Biota Biota)>();
@@ -1151,6 +1198,7 @@ namespace ACE.Server.Market
                 catch (Exception ex)
                 {
                     log.Error($"{Tag} broker shop read failed: {ex.Message}");
+                    shopAgain.TryRemove(charId, out _);
                     BrokerTell(p, brokerName, "I can't check my books right now. Try again in a moment.");
                     return;
                 }
@@ -1158,7 +1206,15 @@ namespace ACE.Server.Market
 
                 p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
                 {
+                    // used a broker again while this ran: this answer is stale, look up the newest use instead
+                    if (shopAgain.TryRemove(charId, out var again))
+                    {
+                        if (p.Session != null && again != null && !again.IsDestroyed) OpenShop(p, again);
+                        return;
+                    }
                     if (p.Session == null || broker.IsDestroyed || p.LastOpenedContainerId != openedBefore || p.UseGeneration != useBefore) return;
+                    // walked away while the read ran: no window from across the room (the vendor's own close check rule)
+                    if (p.CurrentLandblock == null || broker.CurrentLandblock == null || (broker.UseRadius is float radius && broker.GetCylinderDistance(p) > radius)) return;
                     var view = new Dictionary<uint, (WorldObject Item, long Listing)>();
                     foreach (var (l, b) in rows)
                     {

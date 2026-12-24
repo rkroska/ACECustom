@@ -103,6 +103,22 @@ namespace ACE.Server.Market
             catch { return null; }
         }
 
+        /// <summary>Properties the ID panel (MarketIdText) and the search read that carry no [AssessmentProperty] tag (the
+        /// client gets them from the weapon and armor appraisal profiles instead), so they are captured by name.</summary>
+        private static readonly HashSet<PropertyInt> PanelInts = new HashSet<PropertyInt>
+        {
+            PropertyInt.Damage, PropertyInt.DamageType, PropertyInt.WeaponSkill, PropertyInt.WeaponTime, PropertyInt.ArmorLevel,
+            PropertyInt.ElementalDamageBonus, PropertyInt.WieldDifficulty, PropertyInt.WieldRequirements, PropertyInt.WieldSkillType,
+            PropertyInt.ResistanceModifierType, PropertyInt.SlayerCreatureType, PropertyInt.ImbuedEffect,
+        };
+        private static readonly HashSet<PropertyFloat> PanelFloats = new HashSet<PropertyFloat>
+        {
+            PropertyFloat.DamageMod, PropertyFloat.DamageVariance, PropertyFloat.ElementalDamageMod, PropertyFloat.WeaponOffense,
+            PropertyFloat.WeaponDefense, PropertyFloat.ManaConversionMod, PropertyFloat.ManaRate,
+            PropertyFloat.ArmorModVsSlash, PropertyFloat.ArmorModVsPierce, PropertyFloat.ArmorModVsBludgeon, PropertyFloat.ArmorModVsCold,
+            PropertyFloat.ArmorModVsFire, PropertyFloat.ArmorModVsAcid, PropertyFloat.ArmorModVsElectric, PropertyFloat.ArmorModVsNether,
+        };
+
         /// <summary>Appraisal strings that normal appraisal shows only to staff (AppraiseInfo): account names.</summary>
         private static readonly PropertyString[] StaffOnlyStrings = { PropertyString.ScribeAccount, PropertyString.HouseOwnerAccount };
 
@@ -131,13 +147,13 @@ namespace ACE.Server.Market
                 s.UiEffects = I(PropertyInt.UiEffects) ?? 0;
 
                 if (biota.PropertiesInt != null)
-                    foreach (var kv in biota.PropertiesInt.Where(kv => AssessmentProperties.PropertiesInt.Contains(kv.Key)))
+                    foreach (var kv in biota.PropertiesInt.Where(kv => AssessmentProperties.PropertiesInt.Contains(kv.Key) || PanelInts.Contains(kv.Key)))
                         s.Ints[kv.Key.ToString()] = kv.Value;
                 if (biota.PropertiesInt64 != null)
                     foreach (var kv in biota.PropertiesInt64.Where(kv => AssessmentProperties.PropertiesInt64.Contains(kv.Key)))
                         s.Int64s[kv.Key.ToString()] = kv.Value;
                 if (biota.PropertiesFloat != null)
-                    foreach (var kv in biota.PropertiesFloat.Where(kv => AssessmentProperties.PropertiesDouble.Contains(kv.Key)))
+                    foreach (var kv in biota.PropertiesFloat.Where(kv => AssessmentProperties.PropertiesDouble.Contains(kv.Key) || PanelFloats.Contains(kv.Key)))
                         s.Floats[kv.Key.ToString()] = kv.Value;
                 if (biota.PropertiesBool != null)
                     foreach (var kv in biota.PropertiesBool.Where(kv => AssessmentProperties.PropertiesBool.Contains(kv.Key)))
