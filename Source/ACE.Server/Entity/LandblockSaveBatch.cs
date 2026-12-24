@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Linq;
 using System.Threading;
+
+using log4net;
 
 using ACE.Entity.Models;
 using ACE.Server.WorldObjects;
@@ -11,27 +14,42 @@ namespace ACE.Server.Entity
     /// <summary>
     /// One landblock bulk save: which objects go into it, and what happens to their ChangesDetected / SaveInProgress flags.
     /// <para />
-    /// ChangesDetected is cleared on the world thread when an object is collected (it was set by every change since the
-    /// last save, and this save reads the live biota at write time, so it carries all of them). A change made after
-    /// collection raises the flag again through the property setters and is saved by the next batch. If the batch fails,
-    /// <see cref="RestoreChangesDetected"/> raises the flag again so the object is retried. Before 2026-12 the flag was
-    /// never cleared here, so every object dirtied once was written again every 5 minutes until its landblock unloaded.
+    /// ChangesDetected is cleared when a changed object is collected (it was set by every change since the last save, and this
+    /// save reads the live biota at write time, so it carries all of them). A change made after collection raises the flag again
+    /// through the property setters and is saved by the next batch. If the batch fails, <see cref="RestoreChangesDetected"/>
+    /// raises the flag again so the object is retried. Before 2026-12 the flag was never cleared here, so every object dirtied
+    /// once was written again every 5 minutes until its landblock unloaded.
     /// <para />
-    /// All flag changes happen on the world thread (collection in the landblock tick, the two finish methods in the
-    /// world ActionQueue). The database thread only reads the biotas under their read locks.
+    /// Threads: <see cref="Collect"/> runs in the landblock tick phase; <see cref="Resolve"/> runs in the world ActionQueue
+    /// phase. The two phases never overlap. The database thread only reads the biotas under their read locks.
+    /// <para />
+    /// Two kinds of member: changed objects (<see cref="Objects"/>) hold SaveInProgress until the batch ends and get their flag
+    /// back if it fails. Idle objects (<see cref="Idle"/>: the hourly full re-save, and the one-cycle recheck) are only written:
+    /// they hold no flag, so an individual save of one (a stack split in a chest) is never rejected because of this batch.
     /// </summary>
     internal sealed class LandblockSaveBatch
     {
+        private static readonly ILog log = LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
+
         /// <summary>A landblock writes every persisted object it owns, flagged or not, at least this often (staggered per landblock).</summary>
         internal static readonly TimeSpan FullResaveInterval = TimeSpan.FromHours(1);
 
+        /// <summary>Unload and DestroyAllNonPlayerObjects write every persisted object only if the landblock has gone this long without a full pass (a landblock that was just loaded holds exactly what the database holds, so only its changes need writing).</summary>
+        internal static readonly TimeSpan UnloadFullResaveMinAge = TimeSpan.FromMinutes(15);
+
         private static long sequence;
 
-        /// <summary>The biotas to write, the same set as <see cref="Objects"/>, in the same order.</summary>
+        /// <summary>The biotas to write: <see cref="Objects"/> then <see cref="Idle"/>, in collection order.</summary>
         public Collection<(Biota biota, ReaderWriterLockSlim rwLock)> Biotas { get; } = new();
 
-        /// <summary>The objects whose flags this batch owns (SaveInProgress raised, ChangesDetected cleared).</summary>
+        /// <summary>Changed objects: SaveInProgress raised, ChangesDetected cleared by this batch.</summary>
         public List<WorldObject> Objects { get; } = new();
+
+        /// <summary>Unchanged objects written anyway (full re-save, recheck): no flag is held or changed.</summary>
+        public List<WorldObject> Idle { get; } = new();
+
+        /// <summary>Every object in the batch.</summary>
+        public IEnumerable<WorldObject> All => Objects.Concat(Idle);
 
         public bool IsFullResave { get; }
 
@@ -40,8 +58,8 @@ namespace ACE.Server.Entity
         /// <summary>
         /// The queue key of one batch. The queue replaces a queued task that has the same key and never runs the replaced
         /// task's callback, which would leave SaveInProgress raised on its objects and (now) their dirty flags cleared
-        /// with nothing written. So every batch gets a key of its own; the number goes after the id and any variation so the
-        /// "SaveDB:Landblock:" prefix that tools match on is unchanged.
+        /// with nothing written. So every batch gets a key of its own: <c>SaveDB:Landblock:{raw}[:v{variation}]:{s|f}{n}</c>
+        /// (s = changed objects only, f = full re-save, n = a running number), and its watchdog task adds <c>:w</c>.
         /// </summary>
         internal static string BuildKey(uint landblockRaw, int? variation, bool full)
         {
@@ -49,8 +67,18 @@ namespace ACE.Server.Entity
             return $"SaveDB:Landblock:{landblockRaw}{(variation.HasValue ? $":v{variation.Value}" : string.Empty)}:{(full ? "f" : "s")}{seq}";
         }
 
+        /// <summary>
+        /// Whether this save is a full re-save. The hourly pass (<paramref name="nextFull"/>, staggered per landblock) always is.
+        /// Unload and DestroyAllNonPlayerObjects (<paramref name="forced"/>) are only if the last full pass is old enough.
+        /// </summary>
+        internal static bool ShouldFullResave(bool forced, DateTime lastFull, DateTime nextFull, DateTime now)
+        {
+            return now >= nextFull || (forced && now - lastFull >= UnloadFullResaveMinAge);
+        }
+
         /// <summary>Whether a landblock-owned object belongs in a batch.</summary>
-        internal static bool ShouldCollect(WorldObject wo, bool fullResave)
+        /// <param name="recheck">objects the previous successful batch wrote while they were changed (see <see cref="Collect"/>)</param>
+        internal static bool ShouldCollect(WorldObject wo, bool fullResave, ISet<WorldObject> recheck = null)
         {
             // SuppressShardPersistence: an ephemeral object never gets a row, even when it sits inside a persisted container.
             if (wo.IsDestroyed || wo.SaveInProgress || wo.SuppressShardPersistence)
@@ -59,9 +87,9 @@ namespace ACE.Server.Entity
             if (wo.ChangesDetected)
                 return true;
 
-            // Full re-save: an unflagged object is written only if it already has a row (or has been sent to be written). An object
-            // that was never saved and never changed (a regenerated chest item, a spawn) must not get a row from a safety net.
-            return fullResave && wo.BiotaOriginatedFromOrHasBeenSavedToDatabase();
+            // Full re-save / recheck: an unflagged object is written only if it already has a row (or has been sent to be written). An
+            // object that was never saved and never changed (a regenerated chest item, a spawn) must not get a row from a safety net.
+            return (fullResave || (recheck != null && recheck.Contains(wo))) && wo.BiotaOriginatedFromOrHasBeenSavedToDatabase();
         }
 
         /// <summary>
@@ -81,36 +109,78 @@ namespace ACE.Server.Entity
         /// <summary>
         /// Walks the landblock's objects with the same rules the periodic save always used: the object must be a persistable
         /// static or dynamic, and every container is searched for flagged items. A full re-save also takes unflagged objects
-        /// (see <see cref="ShouldCollect"/>). World thread only.
+        /// (see <see cref="ShouldCollect"/>).
+        /// <para />
+        /// <paramref name="recheck"/> is the set of objects the previous batch wrote while they were changed and reported success.
+        /// They are written once more, even if nothing changed since. The database layer reports success for a write it skipped
+        /// on a concurrency conflict (ShardDatabase.DoSaveBiota), and this batch cleared the flag when it collected them, so
+        /// without the second write such a change would wait for the hourly pass. Cost: a changed object is written twice.
+        /// <para />
+        /// If anything throws part-way, the objects already collected are released and their flags restored, no save is queued,
+        /// and the next cycle collects them again. The returned batch is then empty.
         /// </summary>
-        public static LandblockSaveBatch Collect(IEnumerable<WorldObject> worldObjects, bool fullResave)
+        public static LandblockSaveBatch Collect(IEnumerable<WorldObject> worldObjects, bool fullResave, ISet<WorldObject> recheck = null)
         {
             var batch = new LandblockSaveBatch(fullResave);
 
-            foreach (var wo in worldObjects)
+            try
             {
-                // Skip objects that don't need persistence entirely
-                if (!IsPersistable(wo))
-                    continue;
+                foreach (var wo in worldObjects)
+                {
+                    // Skip objects that don't need persistence entirely
+                    if (!IsPersistable(wo))
+                        continue;
 
-                // Early exit optimization: skip objects with no changes and no inventory
-                if (!fullResave && !wo.ChangesDetected && wo is not Container)
-                    continue;
+                    // Early exit optimization: skip objects with no changes and no inventory
+                    if (!fullResave && !wo.ChangesDetected && wo is not Container && (recheck == null || !recheck.Contains(wo)))
+                        continue;
 
-                batch.Add(wo);
+                    batch.Add(wo, recheck);
+                }
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[LANDBLOCK SAVE] Collecting a bulk save threw after {batch.Biotas.Count} object(s); they are released with their changes restored and nothing is queued this cycle: {ex}");
+                batch.Resolve(false);
+                batch.Biotas.Clear();
+                batch.Objects.Clear();
+                batch.Idle.Clear();
             }
 
             return batch;
         }
 
-        private void Add(WorldObject wo)
+        private void Add(WorldObject wo, ISet<WorldObject> recheck)
         {
-            if (ShouldCollect(wo, IsFullResave))
+            if (ShouldCollect(wo, IsFullResave, recheck))
             {
-                wo.SaveBiotaToDatabase(false);
-                wo.ChangesDetected = false;
+                var changed = wo.ChangesDetected;
+
+                try
+                {
+                    wo.SaveBiotaToDatabase(false);
+                }
+                catch
+                {
+                    // ShouldCollect saw SaveInProgress down, so any raised flag is this call's; the object stays dirty for the next cycle
+                    wo.SaveInProgress = false;
+                    throw;
+                }
+
+                if (changed)
+                {
+                    wo.ChangesDetected = false;
+                    Objects.Add(wo);
+                }
+                else
+                {
+                    // nothing to retry if this write fails, and no reason to hold other saves of it out meanwhile
+                    wo.SaveInProgress = false;
+                    wo.SaveStartTime = DateTime.MinValue;
+                    Idle.Add(wo);
+                }
+
                 Biotas.Add((wo.Biota, wo.BiotaDatabaseLock));
-                Objects.Add(wo);
             }
 
             // Only recurse into containers - most objects don't have inventory
@@ -120,16 +190,43 @@ namespace ACE.Server.Entity
                     return;
 
                 foreach (var item in container.Inventory.Values)
-                    Add(item);
+                    Add(item, recheck);
             }
+        }
+
+        /// <summary>Where a batch's save goes: the shard queue's SaveBiotasInParallel (callback gets the result), or a fake in a test.</summary>
+        internal delegate void SaveQueue(IEnumerable<(Biota biota, ReaderWriterLockSlim rwLock)> biotas, Action<bool> callback, string key);
+
+        /// <summary>
+        /// Queues the batch and, right behind it, an empty watchdog batch. The shard queue runs one task at a time in order, and an
+        /// exception inside a task is swallowed without running its callback (the database down, a bad row). If the real batch never
+        /// reports back, the watchdog's callback ends it as failed; after a normal report it finds the batch resolved and does nothing.
+        /// </summary>
+        /// <param name="onWorldThread">runs an action in the world ActionQueue (flags change there only)</param>
+        /// <param name="afterResolve">runs on the world thread, once, when the batch ends: (result, fromWatchdog)</param>
+        public void Submit(string key, SaveQueue queue, Action<Action> onWorldThread, Action<bool, bool> afterResolve)
+        {
+            void Finish(bool result, bool fromWatchdog)
+            {
+                onWorldThread(() =>
+                {
+                    if (!Resolve(result))
+                        return;
+
+                    afterResolve(result, fromWatchdog);
+                });
+            }
+
+            queue(Biotas, result => Finish(result, false), key);
+            queue(Array.Empty<(Biota biota, ReaderWriterLockSlim rwLock)>(), _ => Finish(false, true), key + ":w");
         }
 
         private bool resolved;
 
         /// <summary>
         /// Ends the batch exactly once, world thread only: releases SaveInProgress and, when the save did not write, raises the
-        /// flags again. The save callback and the watchdog callback (queued right behind the batch, for a batch whose task threw so
-        /// its own callback never ran) both come here; the second one is a no-op. Returns false when the batch was already resolved.
+        /// flags again. The save callback and the watchdog callback both come here; the second one is a no-op. Returns false when
+        /// the batch was already resolved.
         /// </summary>
         public bool Resolve(bool success)
         {
@@ -143,13 +240,16 @@ namespace ACE.Server.Entity
             return true;
         }
 
-        /// <summary>Releases SaveInProgress on every object of the batch. World thread, from the save callback.</summary>
+        /// <summary>Releases SaveInProgress on every changed object of the batch. World thread, from the save callback.</summary>
         public void ClearSaveInProgress()
         {
             foreach (var wo in Objects)
             {
                 if (!wo.IsDestroyed)
+                {
                     wo.SaveInProgress = false;
+                    wo.SaveStartTime = DateTime.MinValue;
+                }
             }
         }
 
@@ -164,6 +264,13 @@ namespace ACE.Server.Entity
                 if (!wo.IsDestroyed)
                     wo.ChangesDetected = true;
             }
+        }
+
+        /// <summary>The changed objects to write once more next cycle (see <see cref="Collect"/>), or null if there are none.</summary>
+        public HashSet<WorldObject> RecheckSet()
+        {
+            var live = Objects.Where(o => !o.IsDestroyed).ToList();
+            return live.Count == 0 ? null : new HashSet<WorldObject>(live);
         }
     }
 }

@@ -191,8 +191,14 @@ namespace ACE.Server.Entity
         private DateTime lastDatabaseSave = DateTime.UtcNow - TimeSpan.FromSeconds(Random.Shared.NextDouble() * databaseSaveInterval.TotalSeconds);
 
         // Safety net for the changed-flag save: every persisted object is written once an hour regardless of its flag, so a change that
-        // never raised the flag (or a save the database skipped) is bounded to that hour. Also staggered, so landblocks don't do it together.
-        private DateTime lastFullDatabaseSave = DateTime.UtcNow - TimeSpan.FromSeconds(Random.Shared.NextDouble() * LandblockSaveBatch.FullResaveInterval.TotalSeconds);
+        // never raised the flag (or a save the database skipped) is bounded to that hour. The first pass is at a random time within the
+        // hour, so landblocks don't do it together. lastFullDatabaseSave is the landblock's last full pass, or its load (it then held
+        // exactly what the database held); unload only does a full pass if that is old enough (LandblockSaveBatch.UnloadFullResaveMinAge).
+        private DateTime lastFullDatabaseSave = DateTime.UtcNow;
+        private DateTime nextFullDatabaseSave = DateTime.UtcNow + TimeSpan.FromSeconds(Random.Shared.NextDouble() * LandblockSaveBatch.FullResaveInterval.TotalSeconds);
+
+        // Changed objects the last successful bulk save wrote; written once more next cycle (see LandblockSaveBatch.Collect).
+        private HashSet<WorldObject> saveRecheck;
 
         /// <summary>
         /// Landblocks which have been inactive for this many seconds will be dormant
@@ -2305,46 +2311,46 @@ namespace ACE.Server.Entity
         /// Writes this landblock's changed objects (and, once an hour or when asked, every persisted object it owns) to the
         /// shard. Flag handling is in <see cref="LandblockSaveBatch"/>.
         /// </summary>
-        /// <param name="forceFull">unload, DestroyAllNonPlayerObjects: write every persisted object, flagged or not</param>
+        /// <param name="forceFull">unload, DestroyAllNonPlayerObjects: write every persisted object, flagged or not, if the last full pass is over 15 minutes old</param>
         private void SaveDB(bool forceFull = false)
         {
             var now = DateTime.UtcNow;
-            var full = forceFull || lastFullDatabaseSave + LandblockSaveBatch.FullResaveInterval <= now;
+            var full = LandblockSaveBatch.ShouldFullResave(forceFull, lastFullDatabaseSave, nextFullDatabaseSave, now);
             if (full)
+            {
                 lastFullDatabaseSave = now;
+                nextFullDatabaseSave = now + LandblockSaveBatch.FullResaveInterval;
+            }
 
-            var batch = LandblockSaveBatch.Collect(worldObjects.Values, full);
+            var recheck = saveRecheck;
+            saveRecheck = null;
+
+            var batch = LandblockSaveBatch.Collect(worldObjects.Values, full, recheck);
 
             if (batch.Biotas.Count > 0)
             {
                 var lbName = $"{Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)}";
+                var parallelOptions = ACE.Common.ConfigManager.Config.Server.Threading.SaveParallelOptions;
+                var key = LandblockSaveBatch.BuildKey(Id.Raw, VariationId, full);
 
-                // Flags change on the world thread only. The save callback and the watchdog below both end the batch through Resolve.
-                void Finish(bool result, bool fromWatchdog)
-                {
-                    var finishAction = new ACE.Server.Entity.Actions.ActionChain();
-                    finishAction.AddAction(WorldManager.ActionQueue, ActionType.Landblock_ClearFlagsAfterSave, () =>
+                batch.Submit(
+                    key,
+                    (biotas, callback, k) => DatabaseManager.Shard.SaveBiotasInParallel(biotas, callback, k, parallelOptions),
+                    action =>
                     {
-                        if (!batch.Resolve(result))
-                            return;
-
+                        var finishAction = new ACE.Server.Entity.Actions.ActionChain();
+                        finishAction.AddAction(WorldManager.ActionQueue, ActionType.Landblock_ClearFlagsAfterSave, action);
+                        finishAction.EnqueueChain();
+                    },
+                    (result, fromWatchdog) =>
+                    {
                         if (fromWatchdog)
                             log.Error($"[LANDBLOCK SAVE] Bulk save for landblock {lbName} never reported back (its task threw); SaveInProgress cleared, ChangesDetected restored on {batch.Objects.Count} object(s) for retry.");
                         else if (!result)
                             log.Warn($"[LANDBLOCK SAVE] Bulk save for landblock {lbName} returned false; SaveInProgress cleared, ChangesDetected restored on {batch.Objects.Count} object(s) for retry.");
+                        else
+                            saveRecheck = batch.RecheckSet() ?? saveRecheck;
                     });
-                    finishAction.EnqueueChain();
-                }
-
-                var parallelOptions = ACE.Common.ConfigManager.Config.Server.Threading.SaveParallelOptions;
-                var key = LandblockSaveBatch.BuildKey(Id.Raw, VariationId, full);
-
-                DatabaseManager.Shard.SaveBiotasInParallel(batch.Biotas, result => Finish(result, false), key, parallelOptions);
-
-                // The shard queue runs one task at a time in order and swallows an exception from a task without running its callback
-                // (the database down, a bad row). This empty batch runs right after the one above; if that one never reported back,
-                // this one ends it as failed. After a normal report it does nothing.
-                DatabaseManager.Shard.SaveBiotasInParallel(Array.Empty<(Biota biota, ReaderWriterLockSlim rwLock)>(), _ => Finish(false, true), key + ":w", parallelOptions);
             }
         }
 

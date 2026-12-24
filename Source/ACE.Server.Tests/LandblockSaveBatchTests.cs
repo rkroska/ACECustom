@@ -259,11 +259,15 @@ namespace ACE.Server.Tests
 
             var batch = LandblockSaveBatch.Collect(new WorldObject[] { chest, ground, hook }, true);
 
-            Assert.AreEqual(5, batch.Objects.Count);
-            Assert.AreEqual(5, batch.Objects.Distinct().Count(), "once each");
+            Assert.AreEqual(5, batch.All.Count());
+            Assert.AreEqual(5, batch.All.Distinct().Count(), "once each");
             foreach (var wo in new WorldObject[] { chest, a, b, ground, hook })
-                CollectionAssert.Contains(batch.Objects, wo);
-            Assert.IsTrue(batch.Objects.All(o => !o.ChangesDetected));
+                Assert.IsTrue(batch.All.Contains(wo));
+            Assert.IsTrue(batch.All.All(o => !o.ChangesDetected));
+            CollectionAssert.AreEqual(new[] { b }, batch.Objects, "only the changed one holds a flag");
+            Assert.AreEqual(4, batch.Idle.Count);
+            Assert.IsTrue(batch.Idle.All(o => !o.SaveInProgress), "an idle object does not block other saves of it");
+            Assert.IsTrue(b.SaveInProgress);
         }
 
         [TestMethod]
@@ -288,7 +292,7 @@ namespace ACE.Server.Tests
 
             var batch = LandblockSaveBatch.Collect(new WorldObject[] { chest, ground, hook }, true);
 
-            CollectionAssert.AreEquivalent(new WorldObject[] { chest }, batch.Objects);
+            CollectionAssert.AreEquivalent(new WorldObject[] { chest }, batch.All.ToList());
             Assert.IsFalse(loot.SaveInProgress);
             Assert.IsFalse(ground.SaveInProgress);
             Assert.IsFalse(hook.SaveInProgress);
@@ -309,7 +313,7 @@ namespace ACE.Server.Tests
 
             var batch = LandblockSaveBatch.Collect(new WorldObject[] { spawn, suppressed }, true);
 
-            Assert.AreEqual(0, batch.Objects.Count);
+            Assert.AreEqual(0, batch.All.Count());
             Assert.IsTrue(spawn.ChangesDetected, "untouched");
         }
 
@@ -351,11 +355,212 @@ namespace ACE.Server.Tests
 
             var inc = LandblockSaveBatch.Collect(new[] { chest }, false).Objects.ToList();
             foreach (var o in inc) { o.SaveInProgress = false; o.ChangesDetected = true; }   // undo, same starting state
-            var full = LandblockSaveBatch.Collect(new[] { chest }, true).Objects.ToList();
+            var full = LandblockSaveBatch.Collect(new[] { chest }, true).All.ToList();
 
             foreach (var o in inc)
                 CollectionAssert.Contains(full, o);
             Assert.AreEqual(7, full.Count);
+        }
+
+        // ---- idle objects, recheck, collect failure, unload cadence, watchdog wiring, player guard ----
+
+        private sealed class ThrowingItem : GenericObject
+        {
+            public ThrowingItem(Weenie weenie, ObjectGuid guid) : base(weenie, guid) { }
+            public override void SaveBiotaToDatabase(bool enqueueSave = true) => throw new System.InvalidOperationException("test");
+        }
+
+        [TestMethod]
+        public void IdleObjectInAFullResave_HoldsNoFlag_AndAFailureRestoresNothingForIt()
+        {
+            var chest = Persisted(StaticChest());
+            var idle = Persisted(Item());
+            Add(chest, idle);
+
+            var batch = LandblockSaveBatch.Collect(new[] { chest }, true);
+
+            CollectionAssert.Contains(batch.Idle, idle);
+            Assert.IsFalse(idle.SaveInProgress, "an individual save of it (a stack split) is not rejected while the batch waits in the queue");
+            batch.Resolve(false);
+            Assert.IsFalse(idle.ChangesDetected, "nothing to retry for an object that had no change");
+            Assert.IsFalse(idle.SaveInProgress);
+        }
+
+        [TestMethod]
+        public void ChangedObjectWrittenInASuccessfulBatch_IsWrittenOnceMoreNextCycle_ButOnlyOnce()
+        {
+            // the database layer can report success for a write it skipped on a concurrency conflict; the second write covers it
+            var chest = Persisted(StaticChest());
+            var item = Persisted(Item());
+            Add(chest, item);
+            item.ChangesDetected = true;
+
+            var first = LandblockSaveBatch.Collect(new[] { chest }, false);
+            Assert.IsTrue(first.Resolve(true));
+            var recheck = first.RecheckSet();
+            Assert.IsNotNull(recheck);
+
+            var second = LandblockSaveBatch.Collect(new[] { chest }, false, recheck);
+            CollectionAssert.AreEqual(new[] { item }, second.Idle);
+            Assert.IsFalse(item.SaveInProgress);
+            Assert.IsNull(second.RecheckSet(), "a recheck write is not rechecked again");
+
+            Assert.AreEqual(0, LandblockSaveBatch.Collect(new[] { chest }, false, null).All.Count(), "without a recheck set the idle object is left alone");
+        }
+
+        [TestMethod]
+        public void Recheck_SkipsADestroyedObject_AndAnObjectWithNoRow()
+        {
+            var chest = Persisted(StaticChest());
+            var gone = Persisted(new GenericObject(W(WeenieType.Generic), new ObjectGuid(nextStatic++))); var never = Item();   // static guid: Destroy would recycle a dynamic one through the guid manager
+            Add(chest, gone); Add(chest, never);
+            gone.ChangesDetected = true; never.ChangesDetected = false;   // a new object starts flagged
+            var batch = LandblockSaveBatch.Collect(new[] { chest }, false);
+            batch.Resolve(true);
+            gone.Destroy(false, false, false);
+
+            Assert.IsNull(batch.RecheckSet());
+            var set = new HashSet<WorldObject> { gone, never };
+            Assert.AreEqual(0, LandblockSaveBatch.Collect(new[] { chest }, false, set).All.Count());
+        }
+
+        [TestMethod]
+        public void CollectThatThrows_ReleasesWhatItCollected_RestoresItsFlags_AndQueuesNothing()
+        {
+            var chest = Persisted(StaticChest());
+            var a = Persisted(Item());
+            var bad = new ThrowingItem(W(WeenieType.Generic), new ObjectGuid(nextDynamic++));
+            var c = Persisted(Item());
+            Add(chest, a); Add(chest, bad); Add(chest, c);
+            a.ChangesDetected = true; bad.ChangesDetected = true; c.ChangesDetected = true;
+
+            var batch = LandblockSaveBatch.Collect(new[] { chest }, false);
+
+            Assert.AreEqual(0, batch.Biotas.Count, "nothing is queued");
+            Assert.AreEqual(0, batch.All.Count());
+            foreach (var o in new WorldObject[] { a, bad, c })
+            {
+                Assert.IsFalse(o.SaveInProgress, "nothing is left holding a flag");
+                Assert.IsTrue(o.ChangesDetected, "every change is still waiting for the next cycle");
+            }
+        }
+
+        [TestMethod]
+        public void ShouldFullResave_HourlyAlways_UnloadOnlyWhenTheLastFullPassIsOld()
+        {
+            var now = new System.DateTime(2026, 12, 24, 12, 0, 0, System.DateTimeKind.Utc);
+            var later = now.AddMinutes(30);
+            var past = now.AddMinutes(-1);
+
+            Assert.IsTrue(LandblockSaveBatch.ShouldFullResave(false, now, past, now), "the hourly pass is due");
+            Assert.IsFalse(LandblockSaveBatch.ShouldFullResave(false, now.AddHours(-3), later, now), "not due, not forced");
+            Assert.IsFalse(LandblockSaveBatch.ShouldFullResave(true, now.AddMinutes(-5), later, now), "unload of a landblock loaded 5 minutes ago: changed objects only");
+            Assert.IsTrue(LandblockSaveBatch.ShouldFullResave(true, now.AddMinutes(-15), later, now), "unload after 15 minutes without a full pass");
+            Assert.IsTrue(LandblockSaveBatch.ShouldFullResave(true, now.AddHours(-2), later, now));
+        }
+
+        [TestMethod]
+        public void ObjectWithAPlayerGuid_IsNeverCollected_NorItsInventoryWalked()
+        {
+            var player = new Chest(W(WeenieType.Chest), new ObjectGuid(0x50000001));
+            Persisted(player);
+            var item = Persisted(Item());
+            Add(player, item);
+            item.ChangesDetected = true; player.ChangesDetected = true;
+
+            foreach (var full in new[] { false, true })
+            {
+                var batch = LandblockSaveBatch.Collect(new[] { player }, full);
+                Assert.AreEqual(0, batch.Biotas.Count);
+            }
+            Assert.IsTrue(item.ChangesDetected, "the item's flag belongs to the player save");
+            Assert.IsFalse(item.SaveInProgress);
+        }
+
+        /// <summary>A stand-in for the shard queue: one task at a time, in order, and a task that throws never runs its callback.</summary>
+        private sealed class FakeQueue
+        {
+            public readonly List<(string key, System.Action<bool> callback, int count)> Tasks = new();
+            public readonly List<System.Action> World = new();
+
+            public void Queue(IEnumerable<(Biota biota, System.Threading.ReaderWriterLockSlim rwLock)> biotas, System.Action<bool> callback, string key)
+                => Tasks.Add((key, callback, biotas.Count()));
+
+            public void OnWorld(System.Action a) => World.Add(a);
+
+            /// <summary>Runs the queued tasks in order; tasks[i] in <paramref name="throwing"/> never report back.</summary>
+            public void Run(params int[] throwing)
+            {
+                for (var i = 0; i < Tasks.Count; i++)
+                {
+                    if (throwing.Contains(i)) continue;
+                    Tasks[i].callback(true);   // an empty task (the watchdog) reports true; the real batch's result is passed below
+                }
+                foreach (var a in World.ToList()) a();
+            }
+        }
+
+        private static (LandblockSaveBatch batch, WorldObject item, FakeQueue q, List<(bool result, bool watchdog)> ended) Submitted()
+        {
+            var chest = Persisted(StaticChest());
+            var item = Persisted(Item());
+            Add(chest, item);
+            item.ChangesDetected = true;
+            var batch = LandblockSaveBatch.Collect(new[] { chest }, false);
+            var q = new FakeQueue();
+            var ended = new List<(bool, bool)>();
+            batch.Submit("SaveDB:Landblock:1:s1", q.Queue, q.OnWorld, (r, w) => ended.Add((r, w)));
+            return (batch, item, q, ended);
+        }
+
+        [TestMethod]
+        public void Submit_QueuesTheBatchThenAnEmptyWatchdog_WithDistinctKeys()
+        {
+            var (batch, _, q, _) = Submitted();
+
+            Assert.AreEqual(2, q.Tasks.Count);
+            Assert.AreEqual("SaveDB:Landblock:1:s1", q.Tasks[0].key);
+            Assert.AreEqual("SaveDB:Landblock:1:s1:w", q.Tasks[1].key);
+            Assert.AreEqual(batch.Biotas.Count, q.Tasks[0].count);
+            Assert.AreEqual(0, q.Tasks[1].count, "the watchdog writes nothing");
+        }
+
+        [TestMethod]
+        public void Watchdog_AfterASuccessfulBatch_DoesNothing()
+        {
+            var (_, item, q, ended) = Submitted();
+
+            q.Run();   // both tasks report back; the real one with true, the watchdog with its own (ignored) true
+
+            CollectionAssert.AreEqual(new[] { (true, false) }, ended, "ended once, by the real callback");
+            Assert.IsFalse(item.SaveInProgress);
+            Assert.IsFalse(item.ChangesDetected, "the watchdog must not restore a batch that wrote");
+        }
+
+        [TestMethod]
+        public void Watchdog_WhenTheBatchTaskThrew_EndsItAsFailed_AndRestoresTheFlags()
+        {
+            var (_, item, q, ended) = Submitted();
+
+            q.Run(0);   // the real task threw: its callback never runs; the watchdog still does
+
+            CollectionAssert.AreEqual(new[] { (false, true) }, ended, "ended once, by the watchdog");
+            Assert.IsFalse(item.SaveInProgress);
+            Assert.IsTrue(item.ChangesDetected, "the change is retried next cycle");
+        }
+
+        [TestMethod]
+        public void BatchThatReportsFalse_IsRestoredOnce_AndTheWatchdogAddsNothing()
+        {
+            var (_, item, q, ended) = Submitted();
+
+            q.Tasks[0].callback(false);   // the save ran and returned false
+            q.Tasks[1].callback(true);
+            foreach (var a in q.World.ToList()) a();
+
+            CollectionAssert.AreEqual(new[] { (false, false) }, ended);
+            Assert.IsTrue(item.ChangesDetected);
+            Assert.IsFalse(item.SaveInProgress);
         }
 
         // ---- queue keys ----
