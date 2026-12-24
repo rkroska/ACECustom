@@ -393,9 +393,20 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
   const l = data?.listing
   const price = data?.price
   const open = l?.state === 'active'
-  // a listing whose deadline passed while the page was open can't be bought (the minute tick re-renders this)
-  // (a date that does not parse leaves it to the server)
-  const buyable = open && l != null && !(new Date(l.endsAt).getTime() <= Date.now())
+  // a listing whose deadline passed while the page was open can't be bought; a date that does not parse leaves it to
+  // the server. A timer re-renders at the deadline itself, so the buttons switch off then, not at the next minute tick.
+  const endsAtMs = l ? new Date(l.endsAt).getTime() : NaN
+  const notEnded = () => !(endsAtMs <= Date.now())
+  const buyable = open && notEnded()
+  const [, setEndedTick] = useState(0)
+  useEffect(() => {
+    if (!open || !Number.isFinite(endsAtMs)) return
+    const wait = endsAtMs - Date.now()
+    if (wait <= 0) return
+    // setTimeout can't wait longer than about 24.8 days; listings run far less
+    const t = window.setTimeout(() => setEndedTick(n => n + 1), Math.min(wait + 50, 2147483647))
+    return () => window.clearTimeout(t)
+  }, [open, endsAtMs])
 
   const cur = l?.currency ?? ''
   // each opening of the buy box gets a number; an answer that comes back after a newer opening is dropped
@@ -425,7 +436,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
 
   const buy = async () => {
     if (!l) return
-    if (!buyable) { setConfirm(false); setMsg({ kind: 'bad', text: 'This listing has ended.' }); return }
+    if (!open || !notEnded()) { setConfirm(false); setMsg({ kind: 'bad', text: 'This listing has ended.' }); return }
     setBusy(true)
     try {
       const fromBank = free != null && free < l.price && payer !== 0
