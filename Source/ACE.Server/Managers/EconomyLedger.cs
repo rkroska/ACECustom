@@ -1127,7 +1127,8 @@ namespace ACE.Server.Managers
                     }
                 }
 
-                if (!market) break;
+                // not running: AddMarketWallets fails the snapshot if wallets from before still hold money
+                if (!market) { AddMarketWallets(players, info, banked); break; }
                 AddMarketWallets(players, info, banked);
                 var after = ACE.Server.Market.MarketDb.ReadTransferState();
                 if (!moved && before.SameAs(after))

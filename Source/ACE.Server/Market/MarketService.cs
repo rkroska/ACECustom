@@ -1150,7 +1150,7 @@ namespace ACE.Server.Market
 
         /// <summary>Characters who used a broker again while their lookup ran: that answer is stale, so the newest use
         /// is looked up once it returns.</summary>
-        private static readonly ConcurrentDictionary<uint, Vendor> shopAgain = new();
+        private static readonly ConcurrentDictionary<uint, (Vendor Broker, ObjectGuid Opened, uint Use)> shopAgain = new();
 
         /// <summary>The items the broker gives back to this account: bought and waiting, plus its own stash
         /// (taken off sale, expired, or handed in and never sold). Pure, for tests.</summary>
@@ -1178,7 +1178,7 @@ namespace ACE.Server.Market
             // must not replace that window
             var openedBefore = p.LastOpenedContainerId;
             var useBefore = p.UseGeneration;
-            if (!shopLookups.TryAdd(charId, 0)) { shopAgain[charId] = broker; return; }
+            if (!shopLookups.TryAdd(charId, 0)) { shopAgain[charId] = (broker, openedBefore, useBefore); return; }
             Task.Run(() =>
             {
                 var rows = new List<(MarketListing Listing, ACE.Database.Models.Shard.Biota Biota)>();
@@ -1209,7 +1209,10 @@ namespace ACE.Server.Market
                     // used a broker again while this ran: this answer is stale, look up the newest use instead
                     if (shopAgain.TryRemove(charId, out var again))
                     {
-                        if (p.Session != null && again != null && !again.IsDestroyed) OpenShop(p, again);
+                        // only if that newer use is still the latest thing the player did (no chest or vendor since)
+                        if (p.Session != null && again.Broker != null && !again.Broker.IsDestroyed
+                            && p.UseGeneration == again.Use && p.LastOpenedContainerId == again.Opened)
+                            OpenShop(p, again.Broker);
                         return;
                     }
                     if (p.Session == null || broker.IsDestroyed || p.LastOpenedContainerId != openedBefore || p.UseGeneration != useBefore) return;

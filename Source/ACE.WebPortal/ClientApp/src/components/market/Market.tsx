@@ -346,10 +346,14 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
   const [onlineErr, setOnlineErr] = useState<string | null>(null)
   const [payer, setPayer] = useState<number>(0)
 
+  // each load gets a number; an answer that comes back after a newer load is dropped (an old "for sale" must not
+  // replace a newer "sold")
+  const loadSeq = useRef(0)
   const load = useCallback(() => {
+    const seq = ++loadSeq.current
     api.get<{ listing: Listing; price: Suggestion | null }>(`/api/market/listing/${id}`)
-      .then(d => { setData(d); setErr(null) })
-      .catch(e => setErr(errText(e, 'Could not load the listing.')))
+      .then(d => { if (seq === loadSeq.current) { setData(d); setErr(null) } })
+      .catch(e => { if (seq === loadSeq.current) setErr(errText(e, 'Could not load the listing.')) })
   }, [id])
   useEffect(load, [load])
 
