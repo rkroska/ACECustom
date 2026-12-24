@@ -2258,7 +2258,9 @@ namespace ACE.Server.Entity
             if (rehomed > 0)
                 log.Warn($"[LbLife] UNLOAD {Id.Landblock:X4} v={VariationId?.ToString() ?? "null"}: re-homed {rehomed} object(s) belonging to a sibling variation out of this instance's physics cells");
 
-            SaveDB(forceFull: true);
+            // The landblock is already out of the registry, so there is no later cycle to retry in: try twice, and say so loudly if both fail.
+            if (!SaveDB(forceFull: true) && !SaveDB(forceFull: true))
+                log.Error($"[LANDBLOCK SAVE] UNLOAD {Id.Landblock:X4} v={VariationId?.ToString() ?? "null"}: collecting the final save failed twice; changes since the last successful save are lost");
             //Console.WriteLine($"Landblock.Unload({landblockID:X8}), removing {worldObjects.Count}");
             // remove all objects
             foreach (var wo in worldObjects.ToList())
@@ -2291,7 +2293,12 @@ namespace ACE.Server.Entity
         {
             ProcessPendingWorldObjectAdditionsAndRemovals();
 
-            SaveDB(forceFull: true);
+            // The landblock stays registered, so a failed collect keeps every object in place (flags restored) for the next cycle to save.
+            if (!SaveDB(forceFull: true) && !SaveDB(forceFull: true))
+            {
+                log.Error($"[LANDBLOCK SAVE] DestroyAllNonPlayerObjects {Id.Landblock:X4}: collecting the final save failed twice; objects kept in place so their changes are not lost");
+                return;
+            }
 
             // remove all objects
             foreach (var wo in worldObjects.Where(i => i.Value is not Player).ToList())
@@ -2312,7 +2319,8 @@ namespace ACE.Server.Entity
         /// shard. Flag handling is in <see cref="LandblockSaveBatch"/>.
         /// </summary>
         /// <param name="forceFull">unload, DestroyAllNonPlayerObjects: write every persisted object, flagged or not, if the last full pass is over 15 minutes old</param>
-        private void SaveDB(bool forceFull = false)
+        /// <returns>false when collecting the batch threw (nothing was queued; flags restored); true otherwise, including when there was nothing to save</returns>
+        private bool SaveDB(bool forceFull = false)
         {
             var now = DateTime.UtcNow;
 
@@ -2329,14 +2337,14 @@ namespace ACE.Server.Entity
             {
                 // nothing was queued: the rechecks stay pending and a full pass stays due
                 saveRecheck = LandblockSaveBatch.Merge(saveRecheck, recheck);
-                return;
+                return false;
             }
 
             if (batch.Biotas.Count == 0)
             {
                 if (full)
                     MarkFullPassDone(now);
-                return;
+                return true;
             }
 
             if (full)
@@ -2374,6 +2382,8 @@ namespace ACE.Server.Entity
                     var pending = result ? batch.RecheckSet() : (full ? null : batch.IdleSet());
                     saveRecheck = LandblockSaveBatch.Merge(saveRecheck, pending);
                 });
+
+            return true;
         }
 
         private bool fullPassInFlight;
