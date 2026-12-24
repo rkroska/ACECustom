@@ -12,7 +12,8 @@ namespace ACE.Server.Entity
     ///
     /// Spell id choices (Legendary Summoning Prowess, no Prodigal Summoning, Master Voidlock's, Timaru's Shelter = 2429, Rare Damage
     /// Reduction V = 5192, 7 Masterwork resistances, Raging Heart = 6173 in place of Blazing Heart, every Aetheria sigil at XV, the
-    /// strongest: Vigor 5313, Fury 5329 (Endurance) + 5223 (Critical Damage), Destruction 5238, Defense 5253, Growth 5268; no Icy Shield:
+    /// strongest: Vigor 5313, Fury 5329 (Endurance) + 5223 (Critical Damage), Destruction 5238, Defense 5253, Growth 5268,
+    /// Perserverance 5559 (health drain resist), Purity 5574 (DoT resist); no Icy Shield:
     /// power 100 but only +20 armor, so it would override Legendary Armor's +80). Every buff keeps its REAL power level, and power (not
     /// the value) decides a category: a higher-power spell on gear still wins, a lower-power one loses even with a bigger value
     /// (Critical Damage Metamorphi X / XI under Fury XV).
@@ -180,6 +181,7 @@ namespace ACE.Server.Entity
                 5143, 5253, 5450, 5192, 6333, 6310,                 // damage reduction rating (5253 = Sigil of Defense XV)
                 4015, 2429,                                         // Ruschk Skin, Timaru's Shelter (armor) - Icy Shield dropped
                 6337, 5268,                                         // Gauntlet Healing Boost II, Sigil of Growth XV
+                5559, 5574,                                         // Sigil of Perserverance XV (health drain resist), Sigil of Purity XV (DoT resist)
             } },
             new Tier { Number = 9,
                 ListedSpells = new uint[] { 6088, 6090, 6092, 6093, 6096, 6097, 6099, 6095 },
