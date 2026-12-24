@@ -512,7 +512,7 @@ namespace ACE.Server.Market
         /// <summary><see cref="BuyWithBank"/> once the wallet has been read again: <paramref name="shortfall"/> is what the
         /// wallet still lacks. Player thread.</summary>
         private static void BuyWithBankFunded(Player p, long listingId, long price, MarketCurrency c, long shortfall, System.Net.IPAddress ip, Action<string> say,
-            Action<bool, string> finished)
+            Action<bool, string> finished, bool retried = false)
         {
             var account = AccountOf(p);
             var charId = p.Guid.Full;
@@ -556,6 +556,17 @@ namespace ACE.Server.Market
                     {
                         try
                         {
+                            // a credit that landed meanwhile may cover part of it: once, ask the bank only for what is
+                            // still missing (a deposit that was charged but unconfirmed reaches the wallet later; the money
+                            // stays the buyer's either way)
+                            var free = MarketDb.GetWallet(account).TryGetValue(c, out var w) ? w.Free : 0;
+                            var still = price - Math.Max(0, free);
+                            if (!retried && still > 0 && still < shortfall)
+                            {
+                                p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction,
+                                    () => BuyWithBankFunded(p, listingId, price, c, still, ip, say, finished, retried: true)));
+                                return;
+                            }
                             var r = Buy(listingId, account, charId, name, price, out var listing, ip, c);
                             if (r == BuyResult.Ok)
                             {
