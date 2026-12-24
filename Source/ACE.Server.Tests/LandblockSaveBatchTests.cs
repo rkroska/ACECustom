@@ -143,6 +143,23 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void SuppressedItemInsideAPersistedContainer_IsNeverCollected()
+        {
+            var chest = Persisted(StaticChest());
+            var item = Persisted(Item());
+            item.SuppressShardPersistence = true;
+            item.ChangesDetected = true;
+            Add(chest, item);
+
+            foreach (var full in new[] { false, true })
+            {
+                var batch = LandblockSaveBatch.Collect(new[] { chest }, full);
+                CollectionAssert.DoesNotContain(batch.Objects, item);
+            }
+            Assert.IsTrue(item.ChangesDetected, "an ephemeral object is left untouched");
+        }
+
+        [TestMethod]
         public void DestroyedObject_IsNotRestored_AndNotCollected()
         {
             var chest = Persisted(StaticChest());

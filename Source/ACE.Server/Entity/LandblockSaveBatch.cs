@@ -52,7 +52,8 @@ namespace ACE.Server.Entity
         /// <summary>Whether a landblock-owned object belongs in a batch.</summary>
         internal static bool ShouldCollect(WorldObject wo, bool fullResave)
         {
-            if (wo.IsDestroyed || wo.SaveInProgress)
+            // SuppressShardPersistence: an ephemeral object never gets a row, even when it sits inside a persisted container.
+            if (wo.IsDestroyed || wo.SaveInProgress || wo.SuppressShardPersistence)
                 return false;
 
             if (wo.ChangesDetected)
