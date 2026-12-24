@@ -341,16 +341,27 @@ namespace ACE.Server.Managers
             }
         }
 
+        /// <summary>The highest N a WeekN event can have.</summary>
+        public const int MaxCalendarWeek = 53;
+
+        /// <summary>
+        /// The calendar week whose WeekN event is on at this time: weeks turn on Sunday 00:00 UTC, and Week1 starts on January 1.
+        /// </summary>
+        public static int CalendarWeek(DateTime utc)
+        {
+            var week = System.Globalization.CultureInfo.InvariantCulture.Calendar.GetWeekOfYear(
+                utc, System.Globalization.CalendarWeekRule.FirstDay, DayOfWeek.Sunday);
+            // Cap at 53: GetWeekOfYear with FirstDay rule can return 53 in years where Jan 1 falls late in the week.
+            // Clamping to 52 would incorrectly fire Week52 events during that last week.
+            return Math.Min(week, MaxCalendarWeek);
+        }
+
         public static void CheckCalendarEvents()
         {
             var utcNow = DateTime.UtcNow;
             var currentMonthVal = utcNow.Month;
             var currentQuarterVal = (currentMonthVal - 1) / 3 + 1;
-            var currentWeekVal = System.Globalization.CultureInfo.InvariantCulture.Calendar.GetWeekOfYear(
-                utcNow, System.Globalization.CalendarWeekRule.FirstDay, DayOfWeek.Sunday);
-            // Cap at 53: GetWeekOfYear with FirstDay rule can return 53 in years where Jan 1 falls late in the week.
-            // Clamping to 52 would incorrectly fire Week52 events during that last week.
-            if (currentWeekVal > 53) currentWeekVal = 53;
+            var currentWeekVal = CalendarWeek(utcNow);
 
             if (currentMonthVal == _lastMonthVal && currentWeekVal == _lastWeekVal && currentQuarterVal == _lastQuarterVal)
                 return;
