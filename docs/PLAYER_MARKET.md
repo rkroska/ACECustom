@@ -17,24 +17,28 @@ ships switched off (`market_enabled` defaults to FALSE), so the deploy itself ch
 2. Build: the usual `dotnet publish ... -o /ace/serverbuildstaging` (it builds the portal too).
 3. Link Config.js into staging.
 4. Maintenance on: `sudo touch /run/ace/maintenance`.
-5. Backup: `sudo /usr/local/bin/backup-mysql-all.sh`.
-6. SQL, both files are safe to re-run:
+5. Stop the old server and confirm it has exited BEFORE any SQL: `sudo systemctl stop ace-watchdog`, then
+   `pgrep -f ACE.Server` must print nothing (see readme_server_operations if it hangs). Maintenance mode alone
+   only stops watchdog restarts. The old build treats Tamsin as an ordinary vendor, so if Marketplace loaded
+   her while it still ran, a player using her sell tab could sell a stack for a pyreal instead of stashing it.
+6. Backup: `sudo /usr/local/bin/backup-mysql-all.sh`.
+7. SQL, both files are safe to re-run:
    ```bash
    mysql ace_shard < /ace/Server/Database/Updates/Shard/2026-12-08-00-Player-Market.sql
    mysql ace_world < /ace/Server/Database/Updates/World/2026-12-10-00-Market-Broker-NPC.sql
    ```
    The shard file is optional: the server creates the market tables at startup if they are missing, and adds the
    `unpaid` column to an older `market_wallet`. The world file adds Tamsin and places her in the Marketplace.
-7. Swap the build in and `sudo systemctl restart ace-watchdog`.
-8. Check the log is clean (`tail -n 50 /ace/logs/ace.console.log`). In game as an admin:
+8. Swap the build in and `sudo systemctl start ace-watchdog`.
+9. Check the log is clean (`tail -n 50 /ace/logs/ace.console.log`). In game as an admin:
    - Tamsin (Market Stash) stands in the Marketplace entry room.
    - `@marketadmin books` reports the books balanced.
    - `@showprops` shows: market_enabled False, market_withdraw_enabled True, market_tax_rate 0,
      market_max_listings_per_account 25, market_max_stash_per_account 100, market_min_level 50,
      market_max_listing_days 14, market_new_listing_delay_seconds 60. Change any of these now if wanted.
-9. Turn it on: `@modifybool market_enabled true`.
-10. Maintenance off: `sudo rm -f /run/ace/maintenance`.
-11. Smoke test with two accounts that share no address: the same-IP rule compares each account's last login IP
+10. Turn it on: `@modifybool market_enabled true`.
+11. Maintenance off: `sudo rm -f /run/ace/maintenance`.
+12. Smoke test with two accounts that share no address: the same-IP rule compares each account's last login IP
     and every online session of both, so log out any other session either account has on a shared network
     (`account.last_Login_I_P_ntoa` in the auth database shows each account's last login address). Hand Tamsin two cheap items and list each for a few pyreals:
     one buy uses up a listing, so each purchase path needs its own. Wait out market_new_listing_delay_seconds

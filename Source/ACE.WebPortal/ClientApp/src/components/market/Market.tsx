@@ -365,7 +365,17 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
   // a buy answer that arrives after the page closed must not start the timer again
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; stopPending() } }, [])
-  useEffect(() => { if (data?.listing && data.listing.state !== 'active') stopPending() }, [data])
+  // once the listing is no longer for sale, the pending buy has ended: replace its "still finishing" message with the result
+  useEffect(() => {
+    const done = data?.listing
+    if (!done || done.state === 'active') return
+    const watching = pendingTimer.current != null
+    stopPending()
+    if (!watching) return
+    setMsg(done.boughtByMe
+      ? { kind: 'ok', text: 'Bought. Collect it in game with /market claim.' }
+      : { kind: 'bad', text: 'Your purchase did not go through: the listing is no longer for sale. Check /market wallet in game.' })
+  }, [data])
   const watchPending = () => {
     stopPending()
     if (!mounted.current) return
@@ -383,6 +393,9 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
   const l = data?.listing
   const price = data?.price
   const open = l?.state === 'active'
+  // a listing whose deadline passed while the page was open can't be bought (the minute tick re-renders this)
+  // (a date that does not parse leaves it to the server)
+  const buyable = open && l != null && !(new Date(l.endsAt).getTime() <= Date.now())
 
   const cur = l?.currency ?? ''
   // each opening of the buy box gets a number; an answer that comes back after a newer opening is dropped
@@ -412,6 +425,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
 
   const buy = async () => {
     if (!l) return
+    if (!buyable) { setConfirm(false); setMsg({ kind: 'bad', text: 'This listing has ended.' }); return }
     setBusy(true)
     try {
       const fromBank = free != null && free < l.price && payer !== 0
@@ -476,7 +490,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
                 <div className="text-xs text-neutral-500 mt-1">{fmtShort(l.price)} {l.currency}</div>
                 <div className="mt-3 flex gap-2">
                   {open && l.mine && <button className={ghostCls} disabled={busy || !exits} onClick={cancel}>Unlist (back to stash)</button>}
-                  {open && !l.mine && <button className={btnCls} disabled={busy || !enabled} onClick={openConfirm}>Buy</button>}
+                  {open && !l.mine && <button className={btnCls} disabled={busy || !enabled || !buyable} onClick={openConfirm}>Buy</button>}
                 </div>
               </div>
               <div className={cardCls}>
@@ -550,7 +564,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
                   )}
                   <div className="flex gap-2 justify-end pt-2">
                     <button className={ghostCls} onClick={() => setConfirm(false)}>Not now</button>
-                    <button className={btnCls} disabled={busy || !enabled || !ok} onClick={buy}>{busy ? 'Buying...' : 'Buy it'}</button>
+                    <button className={btnCls} disabled={busy || !enabled || !ok || !buyable} onClick={buy}>{busy ? 'Buying...' : 'Buy it'}</button>
                   </div>
                 </div>
               )
