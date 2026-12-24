@@ -12,6 +12,8 @@ using ACE.Server.Entity;
 using ACE.Server.Factories;
 using ACE.Server.WorldObjects;
 
+using BiotaConverter = ACE.Database.Adapter.BiotaConverter;
+
 namespace ACE.Server.Tests
 {
     /// <summary>Bags of Vengeance stack like the other salvage bags, one species per stack (owner 2026-12-12).</summary>
@@ -37,6 +39,19 @@ namespace ACE.Server.Tests
             bag.SetProperty(PropertyInt.GearEssenceHuntCreatureType, (int)species);
             bag.Name = $"Bag of Vengeance ({GearEssences.SpeciesName(species)})";
             return bag;
+        }
+
+        /// <summary>A bag from before 2026-12-12 as the database still holds it - a limit of 1 and the old text, with its species
+        /// and name - loaded as the server loads whatever a character, a chest or a corpse holds.</summary>
+        private static WorldObject OldBag(CreatureType? species)
+        {
+            var bag = ACE.Entity.Adapter.WeenieConverter.ConvertToBiota(OldWeenie(), nextGuid++);
+            if (species.HasValue)
+            {
+                bag.PropertiesInt[PropertyInt.GearEssenceHuntCreatureType] = (int)species.Value;
+                bag.PropertiesString[PropertyString.Name] = $"Bag of Vengeance ({GearEssences.SpeciesName(species.Value)})";
+            }
+            return WorldObjectFactory.CreateWorldObject(BiotaConverter.ConvertToEntityBiota(BiotaConverter.ConvertFromEntityBiota(bag)));
         }
 
         [TestMethod]
@@ -136,6 +151,41 @@ namespace ACE.Server.Tests
             var split = WorldObjectFactory.CreateWorldObject(OldWeenie(), new ObjectGuid(nextGuid++));
             GearEssences.CopyVengeanceSpecies(stack, split);
             Assert.AreEqual(SentWcid(stack), SentWcid(split));
+        }
+
+        [TestMethod]
+        public void OldBags_AreSentWithTheSpeciesWcidToo()
+        {
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+
+            var old = OldBag(CreatureType.Banderling);
+            Assert.AreEqual(78783000u + (uint)CreatureType.Banderling, SentWcid(old));
+            Assert.AreEqual(SentWcid(Bag(CreatureType.Banderling)), SentWcid(old), "an old bag and a new one are the same item to the client");
+            Assert.IsTrue(GearEssences.VengeanceStacksMatch(Bag(CreatureType.Banderling), old), "and the server lets them stack");
+            Assert.AreEqual((ushort)100, old.MaxStackSize);
+
+            // it is worked out as the bag is sent: the bag is still saved under its own wcid, and the client's is nowhere in its rows
+            var rows = BiotaConverter.ConvertFromEntityBiota(old.Biota);
+            Assert.AreEqual(GearEssences.HuntWcid, rows.WeenieClassId);
+            Assert.IsFalse(rows.BiotaPropertiesInt.Any(p => p.Value >= 78783000 && p.Value <= 78783999));
+        }
+
+        [TestMethod]
+        public void TwoBags_ShareAClientWcid_ExactlyWhenTheServerLetsThemStack()
+        {
+            // old and new bags of every species, and old and new ones that name none: a client pairs by wcid, so none it pairs is refused
+            var bags = System.Enum.GetValues<CreatureType>().Where(s => s != CreatureType.Invalid).Distinct()
+                .SelectMany(s => new[] { OldBag(s), Bag(s) }).ToList();
+            bags.Add(OldBag(null));
+            bags.Add(WorldObjectFactory.CreateWorldObject(OldWeenie(), new ObjectGuid(nextGuid++)));
+
+            foreach (var a in bags)
+            foreach (var b in bags)
+            {
+                var paired = GearEssences.ClientWcid(a) == GearEssences.ClientWcid(b);
+                if (paired != GearEssences.VengeanceStacksMatch(a, b))
+                    Assert.Fail($"{a.Name} and {b.Name}: the client {(paired ? "pairs" : "doesn't pair")} them and the server disagrees");
+            }
         }
 
         /// <summary>The wcid in the bytes a client is sent for an item: its guid, the header flags, its name, then the wcid.</summary>

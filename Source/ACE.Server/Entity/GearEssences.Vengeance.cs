@@ -96,7 +96,8 @@ namespace ACE.Server.Entity
         /// source, v188), and VTank players report errors stacking these bags too. With one wcid for every bag, auto-stack
         /// kept trying to put different species together, and each try was refused. Nothing changes on the server: it knows
         /// the bag by WeenieClassId as before, and the client messages that act on an item carry its guid, not this number.
-        /// A bag that names no species keeps its own wcid. Tested.
+        /// It is worked out as the bag is sent and never saved, so the bags already out there get it too. A bag that names no
+        /// species keeps its own wcid. Tested.
         /// </summary>
         public static uint ClientWcid(WorldObject wo)
         {

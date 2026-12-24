@@ -316,8 +316,9 @@ never reads as real salvage. The client receives exactly three icon layers (icon
   there is replaced too.
   Game clients are shown one item number per species (2026-12-24): 78783000 plus the species number, not 78780317
   (`GearEssences.ClientWcid`). Clients and plugins such as VTank stack by item number, so with one number for every bag they
-  kept trying to combine different species and were refused. Everything on the server still uses 78780317. A player's loot
-  rule that picks the bag by item number has to go by name instead.
+  kept trying to combine different species and were refused. Everything on the server still uses 78780317. The number is
+  worked out from the species saved on the bag each time a client is sent it, and never saved, so bags from before the change
+  get it too. A player's loot rule that picks the bag by item number has to go by name instead.
   On a weapon with no Slayer it adds a Slayer card - only while the tier's Slayer card is switched on with a chance above
   0, and only under the limit.
 - A **confirmation popup** comes first. Any refusal leaves the bag in the pack. After use the player gets one chat
