@@ -3647,6 +3647,13 @@ namespace ACE.Server.WorldObjects
 
                             newStack.SetStackSize(amount);
 
+                            if (hold != 0)   // the new stack is held too: wielding would save it alone
+                            {
+                                var both = VaultManager.HoldStacks(stack, newStack);
+                                VaultManager.ReleaseHold(hold);
+                                hold = both;
+                            }
+
                             if (DoHandleActionGetAndWieldItem(newStack, stackFoundInContainer, stackRootOwner, false, wieldedLocation, true))
                             {
                                 if (hold != 0)
