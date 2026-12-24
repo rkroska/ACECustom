@@ -487,6 +487,31 @@ namespace ACE.Server.Market
             var account = AccountOf(p);
             var charId = p.Guid.Full;
             var name = p.Name;
+            if (shortfall <= 0)
+            {
+                // the wallet filled up after the caller read it (a recovery credit, a sale): nothing is due from the bank, so
+                // buy from the wallet alone rather than send a zero deposit that fails with a bank warning
+                Background("buy from wallet", () =>
+                {
+                    string said;
+                    bool ok;
+                    try
+                    {
+                        var r = Buy(listingId, account, charId, name, price, out var listing, ip, c);
+                        ok = r == BuyResult.Ok;
+                        said = BuyMessage(r, listing);
+                    }
+                    catch (Exception ex)
+                    {
+                        log.Error($"{Tag} wallet buy of {listingId} by {name} failed: {ex.Message}");
+                        ok = false;
+                        said = $"The market couldn't finish that buy. If #{listingId} isn't waiting for /market claim, the money is still in your market wallet (/market wallet).";
+                    }
+                    say(said);
+                    finished?.Invoke(ok, said);
+                });
+                return;
+            }
             string depositSaid = null;
             Deposit(p, c, shortfall, m => depositSaid = m, landed =>
             {

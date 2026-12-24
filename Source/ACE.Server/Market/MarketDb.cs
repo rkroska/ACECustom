@@ -821,15 +821,20 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
                 ("@a", sellerAccount), ("@since", DateTime.UtcNow.AddDays(-days)));
         }
 
-        /// <summary>Everything the account sells or bought that is not finished, newest first. Own rows and bought rows are
-        /// read separately, so unclaimed purchases never push stashed items out (the Sell picker reads this); own rows are
-        /// already bounded by the stash cap.</summary>
+        /// <summary>Everything the account sells or bought that is not finished, newest first. Rows the seller still owns,
+        /// the seller's sold rows and bought rows are read separately, so neither unclaimed sales nor unclaimed purchases push
+        /// stashed items out (the Sell picker reads this); rows the seller owns are already bounded by the stash cap.</summary>
         public static List<MarketListing> ListingsForAccount(uint accountId, int limit = 200)
         {
             using var con = Open();
-            var own = ReadListings(con, null,
-                $"SELECT {ListingCols} FROM market_listing WHERE seller_account=@a AND state IN ({OpenList()}) ORDER BY id DESC LIMIT {Math.Max(1000, limit)}",
+            var sold = new[] { ListingState.Sold, ListingState.Claiming };
+            var owned = ReadListings(con, null,
+                $"SELECT {ListingCols} FROM market_listing WHERE seller_account=@a AND state IN ({StateList(ListingState.SellerOwned)}) ORDER BY id DESC",
                 ("@a", accountId));
+            var ownSold = ReadListings(con, null,
+                $"SELECT {ListingCols} FROM market_listing WHERE seller_account=@a AND state IN ({StateList(sold)}) ORDER BY id DESC LIMIT {Math.Max(1, limit)}",
+                ("@a", accountId));
+            var own = owned.Concat(ownSold);
             var bought = ReadListings(con, null,
                 $"SELECT {ListingCols} FROM market_listing WHERE buyer_account=@a AND state IN ('sold','claiming') ORDER BY id DESC LIMIT {Math.Max(1, limit)}",
                 ("@a", accountId));

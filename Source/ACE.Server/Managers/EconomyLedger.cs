@@ -503,6 +503,10 @@ namespace ACE.Server.Managers
                 bucket.AmountIn += amountIn;
                 bucket.AmountOut += amountOut;
 
+                // a move between a bank and a market wallet changes no supply (wallets count as banked supply, see
+                // AddMarketWallets): the row is kept for the reports, but the nets compared with supply leave it out
+                if (source == PyrealLedger.SrcMarket)
+                    return;
                 netSinceSnapshot[currency] += amountIn - amountOut;
                 if (form == FormBank)
                     netBankSinceSnapshot[currency] += amountIn - amountOut;

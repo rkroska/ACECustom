@@ -309,6 +309,24 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void MarketWalletMove_IsRecordedButLeftOutOfTheNets()
+        {
+            var luminance = EconomyLedger.Find("luminance").Index;
+            EconomyLedger.TakeNetSinceSnapshot(); // start a fully recorded period
+
+            // a deposit to the market wallet: the bank drops, the wallet (banked supply too) gains the same amount
+            using (PyrealLedger.Begin(PyrealLedger.SrcMarket, "deposit", "Market wallet"))
+                EconomyLedger.OnBalanceChanged(7, "Alice", 3, 0, PropertyInt64.BankedLuminance, 1000, 400);
+            using (PyrealLedger.Begin(EconomyLedger.SrcKill, "1234", "Drudge"))
+                EconomyLedger.OnBalanceChanged(7, "Alice", 3, 0, PropertyInt64.BankedLuminance, 400, 450);
+
+            Assert.AreEqual(600, EconomyLedger.PendingForTests().Single(r => r.source == PyrealLedger.SrcMarket).amountOut);
+            var net = EconomyLedger.TakeNetSinceSnapshot();
+            Assert.AreEqual(50, net.Value.net[luminance]);
+            Assert.AreEqual(50, net.Value.bankNet[luminance]);
+        }
+
+        [TestMethod]
         public void Stall_DateAndMinimumFlagComeFromTheSameCharacter()
         {
             var now = new DateTime(2026, 12, 1, 12, 0, 0, DateTimeKind.Utc);
