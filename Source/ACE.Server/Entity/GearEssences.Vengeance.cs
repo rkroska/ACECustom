@@ -92,10 +92,11 @@ namespace ACE.Server.Entity
 
         /// <summary>
         /// The wcid the client is shown for <paramref name="wo"/>: its own, except that a Bag of Vengeance gets one per
-        /// species. The client, VTank and the Unreal client's auto-stack take any two stacks with the same wcid for stacks
-        /// they can combine, so while every bag had the same one they kept trying to put different species together, and each
-        /// try was refused (2026-12-24). Nothing else changes: the server knows the bag by WeenieClassId as before, and a
-        /// client names an item by its guid, never by this number. A bag that names no species keeps its own wcid. Tested.
+        /// species. Why (2026-12-24): the Unreal client's auto-stack picks which two stacks go together by wcid alone (its
+        /// source, v188), and VTank players report errors stacking these bags too. With one wcid for every bag, auto-stack
+        /// kept trying to put different species together, and each try was refused. Nothing changes on the server: it knows
+        /// the bag by WeenieClassId as before, and the client messages that act on an item carry its guid, not this number.
+        /// A bag that names no species keeps its own wcid. Tested.
         /// </summary>
         public static uint ClientWcid(WorldObject wo)
         {
