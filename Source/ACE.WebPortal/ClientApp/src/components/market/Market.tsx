@@ -398,15 +398,16 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
   const endsAtMs = l ? new Date(l.endsAt).getTime() : NaN
   const notEnded = () => !(endsAtMs <= Date.now())
   const buyable = open && notEnded()
-  const [, setEndedTick] = useState(0)
+  const [endedTick, setEndedTick] = useState(0)
   useEffect(() => {
     if (!open || !Number.isFinite(endsAtMs)) return
     const wait = endsAtMs - Date.now()
     if (wait <= 0) return
-    // setTimeout can't wait longer than about 24.8 days; listings run far less
+    // setTimeout can't wait longer than about 24.8 days: a longer listing fires early, and the tick re-runs this to
+    // wait the rest
     const t = window.setTimeout(() => setEndedTick(n => n + 1), Math.min(wait + 50, 2147483647))
     return () => window.clearTimeout(t)
-  }, [open, endsAtMs])
+  }, [open, endsAtMs, endedTick])
 
   const cur = l?.currency ?? ''
   // each opening of the buy box gets a number; an answer that comes back after a newer opening is dropped
