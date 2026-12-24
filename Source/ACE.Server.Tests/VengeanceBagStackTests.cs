@@ -81,13 +81,87 @@ namespace ACE.Server.Tests
             renamed.Name = "Bag of Vengeance (Something Else)";
             Assert.IsFalse(GearEssences.VengeanceStacksMatch(Bag(CreatureType.Banderling), renamed), "a stack shows one name");
 
-            var plain = new GenericObject(new Weenie { WeenieClassId = 99985300, ClassName = "plain", WeenieType = WeenieType.Generic,
-                PropertiesInt = new Dictionary<PropertyInt, int>(),
-                PropertiesString = new Dictionary<PropertyString, string> { [PropertyString.Name] = "Plain" } }, new ObjectGuid(nextGuid++));
+            var plain = Plain();
             Assert.IsTrue(GearEssences.VengeanceStacksMatch(plain, plain), "not a bag: not this rule's business");
             Assert.IsFalse(GearEssences.VengeanceStacksMatch(Bag(CreatureType.Banderling), plain));
             Assert.IsFalse(GearEssences.VengeanceStacksMatch(null, Bag(CreatureType.Banderling)), "nothing joins a missing stack");
         }
+
+        [TestMethod]
+        public void Client_SeesOneWcidPerSpecies()
+        {
+            var banderling = Bag(CreatureType.Banderling);
+            Assert.AreEqual(78783000u + (uint)CreatureType.Banderling, GearEssences.ClientWcid(banderling));
+            Assert.AreEqual(GearEssences.ClientWcid(Bag(CreatureType.Banderling)), GearEssences.ClientWcid(banderling), "the same species still stacks");
+            Assert.AreNotEqual(GearEssences.ClientWcid(Bag(CreatureType.Olthoi)), GearEssences.ClientWcid(banderling), "nothing pairs two species");
+            Assert.AreEqual(GearEssences.HuntWcid, banderling.WeenieClassId, "the server knows it by its own wcid as before");
+
+            var seen = new HashSet<uint>();
+            foreach (var species in System.Enum.GetValues<CreatureType>().Where(s => s != CreatureType.Invalid).Distinct())
+            {
+                var wcid = GearEssences.ClientWcid(Bag(species));
+                Assert.IsTrue(wcid > 78783000 && wcid <= 78783999, $"{species} is shown as {wcid}, outside the reserved block");
+                Assert.IsTrue(seen.Add(wcid), $"{species} shares {wcid} with another species");
+            }
+        }
+
+        [TestMethod]
+        public void Client_SeesTheItemsOwnWcid_WithoutASpecies_AndForAnyOtherItem()
+        {
+            var blank = WorldObjectFactory.CreateWorldObject(OldWeenie(), new ObjectGuid(nextGuid++));   // as /create makes one
+            Assert.AreEqual(GearEssences.HuntWcid, GearEssences.ClientWcid(blank));
+            foreach (var notASpecies in new[] { 0, -1, 1000, int.MinValue, int.MaxValue })
+            {
+                blank.SetProperty(PropertyInt.GearEssenceHuntCreatureType, notASpecies);
+                Assert.AreEqual(GearEssences.HuntWcid, GearEssences.ClientWcid(blank), $"species {notASpecies}");
+            }
+
+            var plain = Plain();
+            plain.SetProperty(PropertyInt.GearEssenceHuntCreatureType, (int)CreatureType.Banderling);
+            Assert.AreEqual(plain.WeenieClassId, GearEssences.ClientWcid(plain), "only a Bag of Vengeance");
+        }
+
+        [TestMethod]
+        public void CreateMessage_CarriesTheSpeciesWcid()
+        {
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);   // item names go out in code page 1252
+
+            Assert.AreEqual(78783000u + (uint)CreatureType.Banderling, SentWcid(Bag(CreatureType.Banderling)));
+            Assert.AreEqual(78783000u + (uint)CreatureType.Anekshay, SentWcid(Bag(CreatureType.Anekshay)));
+            Assert.AreEqual(GearEssences.HuntWcid, SentWcid(WorldObjectFactory.CreateWorldObject(OldWeenie(), new ObjectGuid(nextGuid++))));
+            Assert.AreEqual(Plain().WeenieClassId, SentWcid(Plain()));
+
+            // a split is a new item to the client: the same number as the stack it came off
+            var stack = Bag(CreatureType.Olthoi);
+            var split = WorldObjectFactory.CreateWorldObject(OldWeenie(), new ObjectGuid(nextGuid++));
+            GearEssences.CopyVengeanceSpecies(stack, split);
+            Assert.AreEqual(SentWcid(stack), SentWcid(split));
+        }
+
+        /// <summary>The wcid in the bytes a client is sent for an item: its guid, the header flags, its name, then the wcid.</summary>
+        private static uint SentWcid(WorldObject wo)
+        {
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream);
+            wo.SerializeGameDataOnly(writer);
+
+            stream.Position = 0;
+            using var reader = new BinaryReader(stream);
+            Assert.AreEqual(wo.Guid.Full, reader.ReadUInt32());
+            reader.ReadUInt32();
+            var length = reader.ReadUInt16();
+            Assert.AreEqual(wo.Name, System.Text.Encoding.ASCII.GetString(reader.ReadBytes(length)));
+            while (stream.Position % 4 != 0)
+                reader.ReadByte();
+
+            // a packed dword: the high half first, its top bit set, then the low half; a small number is one half alone
+            var first = reader.ReadUInt16();
+            return (first & 0x8000) == 0 ? first : ((uint)(first & 0x7FFF) << 16) | reader.ReadUInt16();
+        }
+
+        private static WorldObject Plain() => new GenericObject(new Weenie { WeenieClassId = 99985300, ClassName = "plain", WeenieType = WeenieType.Generic,
+            PropertiesInt = new Dictionary<PropertyInt, int>(),
+            PropertiesString = new Dictionary<PropertyString, string> { [PropertyString.Name] = "Plain" } }, new ObjectGuid(nextGuid++));
 
         [TestMethod]
         public void Split_KeepsTheSpecies()

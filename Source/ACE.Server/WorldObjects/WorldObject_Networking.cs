@@ -75,7 +75,7 @@ namespace ACE.Server.WorldObjects
 
             writer.Write((uint)weenieFlags);
             writer.WriteString16L(Name ?? string.Empty);
-            writer.WritePackedDword(WeenieClassId);
+            writer.WritePackedDword(GearEssences.ClientWcid(this));     // WeenieClassId, but one per species for Bags of Vengeance
             writer.WritePackedDwordOfKnownType(IconId, 0x6000000);
             writer.Write((uint)ItemType);
             writer.Write((uint)objDescriptionFlags);
