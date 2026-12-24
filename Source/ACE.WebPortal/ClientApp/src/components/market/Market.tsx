@@ -362,10 +362,13 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
   const pendingTimer = useRef<number | null>(null)
   const pendingTries = useRef(0)
   const stopPending = () => { if (pendingTimer.current != null) { window.clearInterval(pendingTimer.current); pendingTimer.current = null } }
-  useEffect(() => stopPending, [])
+  // a buy answer that arrives after the page closed must not start the timer again
+  const mounted = useRef(true)
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; stopPending() } }, [])
   useEffect(() => { if (data?.listing && data.listing.state !== 'active') stopPending() }, [data])
   const watchPending = () => {
     stopPending()
+    if (!mounted.current) return
     pendingTries.current = 0
     pendingTimer.current = window.setInterval(() => {
       if (++pendingTries.current > 6) {

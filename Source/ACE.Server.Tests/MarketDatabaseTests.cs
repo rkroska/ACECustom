@@ -475,6 +475,17 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void Search_WeaponSkillMatchesACapturedWeapon()
+        {
+            var sword = MarketTests.SnapOf(ACE.Entity.Enum.WeenieType.MeleeWeapon,
+                new() { [ACE.Entity.Enum.Properties.PropertyInt.WeaponSkill] = 44, [ACE.Entity.Enum.Properties.PropertyInt.Damage] = 100 }, new());
+            OpenListing(itemGuid: 0x80000040, snapshot: sword.ToJson());
+            OpenListing(itemGuid: 0x80000041);
+            MarketDb.SearchActive(new MarketDb.SearchFilter { WeaponSkill = 44 }, out var total);
+            Assert.AreEqual(1, total);
+        }
+
+        [TestMethod]
         public void SameIpSales_ShowInHistory_ButNotInPricing()
         {
             Fund(Buyer, 10_000);

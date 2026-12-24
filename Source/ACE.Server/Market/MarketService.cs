@@ -547,11 +547,28 @@ namespace ACE.Server.Market
             {
                 if (!landed)
                 {
-                    // if the bank was charged but the market couldn't confirm it, recovery credits the market wallet later:
-                    // the money is never lost, so say where it would be rather than buy or refund on a guess
+                    // the wallet may have filled since it was read (a credit landing just now): try it alone once before
+                    // giving up. Buy spends only what the wallet holds, so a wallet that still falls short changes nothing.
+                    // If the bank was charged but the market couldn't confirm it, recovery credits the market wallet later:
+                    // the money is never lost, so say where it would be rather than refund on a guess.
                     var no = $"Paying from your bank didn't work: {depositSaid} If your bank was charged anyway, the money shows up in your market wallet (/market wallet).";
-                    say(no);
-                    finished?.Invoke(false, no);
+                    Background("buy from wallet after bank", () =>
+                    {
+                        try
+                        {
+                            var r = Buy(listingId, account, charId, name, price, out var listing, ip, c);
+                            if (r == BuyResult.Ok)
+                            {
+                                var ok = BuyMessage(r, listing);
+                                say(ok);
+                                finished?.Invoke(true, ok);
+                                return;
+                            }
+                        }
+                        catch (Exception ex) { log.Error($"{Tag} wallet retry of {listingId} by {name} failed: {ex.Message}"); }
+                        say(no);
+                        finished?.Invoke(false, no);
+                    });
                     return;
                 }
                 Background("buy from bank", () =>

@@ -13,6 +13,40 @@ namespace ACE.Server.Tests
     [TestClass]
     public class MarketTests
     {
+        internal static MarketSnapshot SnapOf(ACE.Entity.Enum.WeenieType wt, Dictionary<ACE.Entity.Enum.Properties.PropertyInt, int> ints,
+            Dictionary<ACE.Entity.Enum.Properties.PropertyFloat, double> floats) =>
+            MarketSnapshot.From(new ACE.Entity.Models.Biota { Id = 0x80000001, WeenieClassId = 1, WeenieType = wt, PropertiesInt = ints, PropertiesFloat = floats },
+                new System.Threading.ReaderWriterLockSlim(), null);
+
+        [TestMethod]
+        public void WeaponSnapshot_SurvivesJson_AndTheIdPanelShowsDamageAndSpeed()
+        {
+            var s = SnapOf(ACE.Entity.Enum.WeenieType.MeleeWeapon,
+                new() { [ACE.Entity.Enum.Properties.PropertyInt.ItemType] = (int)ItemType.MeleeWeapon, [ACE.Entity.Enum.Properties.PropertyInt.Damage] = 120,
+                        [ACE.Entity.Enum.Properties.PropertyInt.WeaponTime] = 30, [ACE.Entity.Enum.Properties.PropertyInt.WeaponSkill] = 44 },
+                new() { [ACE.Entity.Enum.Properties.PropertyFloat.DamageVariance] = 0.5 });
+            var back = MarketSnapshot.FromJson(s.ToJson());
+            Assert.AreEqual(120, back.Ints["Damage"]);
+            Assert.AreEqual(44, back.Ints["WeaponSkill"]);
+            var text = MarketIdText.Build(back, _ => ("", ""));
+            StringAssert.Contains(text, "Damage: 60 - 120");
+            StringAssert.Contains(text, "Speed:");
+        }
+
+        [TestMethod]
+        public void ArmorSnapshot_SurvivesJson_AndTheIdPanelShowsArmorAndProtections()
+        {
+            var s = SnapOf(ACE.Entity.Enum.WeenieType.Clothing,
+                new() { [ACE.Entity.Enum.Properties.PropertyInt.ItemType] = (int)ItemType.Armor, [ACE.Entity.Enum.Properties.PropertyInt.ArmorLevel] = 650 },
+                new() { [ACE.Entity.Enum.Properties.PropertyFloat.ArmorModVsSlash] = 1.2 });
+            var back = MarketSnapshot.FromJson(s.ToJson());
+            Assert.AreEqual(650, back.Ints["ArmorLevel"]);
+            Assert.AreEqual(1.2, back.Floats["ArmorModVsSlash"]);
+            var text = MarketIdText.Build(back, _ => ("", ""));
+            StringAssert.Contains(text, "Armor Level: 650");
+            StringAssert.Contains(text, "Slashing");
+        }
+
         [TestMethod]
         public void Snapshot_KeepsWeaponStatsTheIdPanelAndSearchRead()
         {
