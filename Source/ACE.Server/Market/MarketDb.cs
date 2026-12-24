@@ -531,12 +531,15 @@ CREATE TABLE IF NOT EXISTS `market_tax` (
         {
             var s = new TransferState();
             using var con = Open();
-            using (var cmd = Cmd(con, null, $"SELECT COALESCE(MAX(id), 0), COALESCE(SUM(state<>'{OpPending}'), 0) FROM market_wallet_op"))
+            // the counters and the pending list read one snapshot, so an op settling between them can't show in neither
+            using var tx = con.BeginTransaction(IsolationLevel.RepeatableRead);
+            using (var cmd = Cmd(con, tx, $"SELECT COALESCE(MAX(id), 0), COALESCE(SUM(state<>'{OpPending}'), 0) FROM market_wallet_op"))
             using (var r = cmd.ExecuteReader())
                 if (r.Read()) { s.MaxId = Convert.ToInt64(r.GetValue(0)); s.Settled = Convert.ToInt64(r.GetValue(1)); }
-            using (var cmd = Cmd(con, null, $"SELECT id, char_id, currency, kind, amount FROM market_wallet_op WHERE state='{OpPending}' ORDER BY id"))
+            using (var cmd = Cmd(con, tx, $"SELECT id, char_id, currency, kind, amount FROM market_wallet_op WHERE state='{OpPending}' ORDER BY id"))
             using (var r = cmd.ExecuteReader())
                 while (r.Read()) s.Pending.Add((r.GetInt64(0), U32(r, 1), (MarketCurrency)r.GetByte(2), r.GetString(3) == OpDeposit, r.GetInt64(4)));
+            tx.Commit();
             return s;
         }
 
