@@ -356,7 +356,7 @@ namespace ACE.Server.WorldObjects
             return verified;
         }
 
-        private void UpdateCoinValue(bool sendUpdateMessageIfChanged = true)
+        internal void UpdateCoinValue(bool sendUpdateMessageIfChanged = true)   // internal: VaultManager.Anywhere moves coins without a drag
         {
             long coins = 0;
 

@@ -38,6 +38,7 @@ import {
   Dices,
   Bug,
   ListChecks,
+  Archive,
 } from 'lucide-react'
 import { headingKey } from './modPages'
 
@@ -67,6 +68,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'dashboard', path: '/dashboard', label: 'Dashboard', section: 'Player', icon: LayoutDashboard, menu: 'start' },
   { key: 'how-to-play', path: '/how-to-play', label: 'How to Play', section: 'Player', icon: Rocket, menu: 'start' },
   { key: 'characters', path: '/characters', label: 'Characters', icon: User, menu: 'account' },
+  { key: 'storage', path: '/storage', label: 'Storage', section: 'Player', icon: Archive, menu: 'account' },
   { key: 'beyond-retail', path: '/beyond-retail', label: 'Beyond Retail', section: 'Player', icon: Sparkles, menu: 'start' },
   { key: 'leaderboards', path: '/leaderboards', label: 'Leaderboards', section: 'Player', icon: Trophy, menu: 'account' },
   { key: 'connection-history', path: '/connection-history', label: 'Connection History', section: 'Player', icon: Wifi, menu: 'account' },

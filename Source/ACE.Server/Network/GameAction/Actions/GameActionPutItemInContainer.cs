@@ -1,3 +1,4 @@
+using ACE.Server.Managers;
 
 namespace ACE.Server.Network.GameAction.Actions
 {
@@ -11,7 +12,8 @@ namespace ACE.Server.Network.GameAction.Actions
             var placement = message.Payload.ReadInt32();
 
 
-            session.Player.HandleActionPutItemInContainer(itemGuid, containerGuid, placement);
+            if (!VaultManager.OverStorageWindow(session.Player, itemGuid))
+                session.Player.HandleActionPutItemInContainer(itemGuid, containerGuid, placement);
         }
     }
 }

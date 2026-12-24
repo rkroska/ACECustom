@@ -374,6 +374,10 @@ namespace ACE.Server.WorldObjects
 
         public MotionStance stance = MotionStance.NonCombat;
 
+        /// <summary>The item examined last (/iteminfo, /storage copy look). Never a creature or a fixed thing: client plugins examine whoever
+        /// is near by themselves, which would replace the item the player meant (12-12). A strongbox in the storage slot counts.</summary>
+        public uint? LastExaminedItem { get; private set; }
+
         /// <summary>
         /// Called when player presses the 'e' key to appraise an object
         /// </summary>
@@ -390,7 +394,8 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
-            var wo = FindObject(objectGuid, SearchLocations.Everywhere, out _, out _, out _);
+            var strongbox = VaultManager.SlotObject(this, objectGuid);
+            var wo = strongbox ?? FindObject(objectGuid, SearchLocations.Everywhere, out _, out _, out _);
 
             // Player market: an item shown in the broker's window is a display copy that only appraisal may see (no other
             // lookup finds it, so it can never be moved, wielded or split). Full detail, no appraisal side effects.
@@ -407,6 +412,10 @@ namespace ACE.Server.WorldObjects
                 Session.Network.EnqueueSend(new GameEventIdentifyObjectResponse(Session, objectGuid));
                 return;
             }
+            if (strongbox != null || wo is not Creature && !wo.Stuck)
+                LastExaminedItem = objectGuid;
+            if (strongbox != null)
+                VaultManager.OnExamine(this, strongbox);
 
             // Tier 11+ gear in MY pack / worn (owner 2026-10-05): bring its wield gates up to the current tier row before it is
             // shown, so the appraisal never lists an old requirement. Own items only - this player's thread owns them.
@@ -583,6 +592,10 @@ namespace ACE.Server.WorldObjects
                 ManaQueryTarget = null;
                 return;
             }
+
+            // Account Vault: the client asks this about whatever the player clicks, the storage slot too
+            if (VaultManager.OnSelect(this, itemGuid))
+                return;
 
             // the object could be in the world or on the player, first check player
             var item = GetInventoryItem(itemGuid) ?? GetEquippedItem(itemGuid);

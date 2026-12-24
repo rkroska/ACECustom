@@ -286,6 +286,8 @@ namespace ACE.Entity.Enum.Properties
         /// deposit or withdrawal reached the database. 59600, free in EVERY Property enum and every branch (2026-12-08).
         /// </summary>
         MarketLastOpId = 59600,
+        /// <summary>Account Vault (2026-10-28): on an ACCOUNT Vault Page, the account id that owns it. Server-only.</summary>
+        VaultAccount     = 50700,
 
         // Pet Bonding System (Combat Pet Devices) — [AssessmentProperty] for identify + plugin PublicUpdateProperty*
         /// <summary>Current bond XP toward next level on a PetDevice.</summary>

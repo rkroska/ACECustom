@@ -12,6 +12,8 @@ namespace ACE.Server.Managers
     public static class PortalPages
     {
         public const string Characters = "characters";
+        /// <summary>The account's strongboxes and what is in them (Account Vault).</summary>
+        public const string Storage = "storage";
         public const string Leaderboards = "leaderboards";
         public const string ConnectionHistory = "connection-history";
         public const string BagTester = "bag-tester";
@@ -138,6 +140,7 @@ namespace ACE.Server.Managers
         public static IReadOnlyList<PortalPageDefinition> PageDefinitions { get; } = new List<PortalPageDefinition>
         {
             new(PortalPages.Characters, "Characters", "/characters", "Player", DefaultPublicPageMinLevel),
+            new(PortalPages.Storage, "Storage", "/storage", "Player", DefaultPublicPageMinLevel),
             new(PortalPages.Leaderboards, "Leaderboards", "/leaderboards", "Player", DefaultPublicPageMinLevel),
             new(PortalPages.ConnectionHistory, "Connection History", "/connection-history", "Player", DefaultPublicPageMinLevel),
             new(PortalPages.BagTester, "Salvage Bag Tester", "/bag-tester", "Player", DefaultPublicPageMinLevel),
