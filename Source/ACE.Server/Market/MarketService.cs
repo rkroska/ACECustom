@@ -467,15 +467,23 @@ namespace ACE.Server.Market
         {
             var owed = MarketDb.AccountsOwedPayout();
             if (owed.Count == 0) return;
-            foreach (var p in PlayerManager.GetAllOnline())
-                if (owed.Remove(AccountOf(p))) PayOut(p, retry: true);
+            foreach (var g in PlayerManager.GetAllOnline().GroupBy(AccountOf))
+                if (owed.Contains(g.Key) && PayeeOf(g) is Player p) PayOut(p, retry: true);
         }
+
+        /// <summary>Which of an account's online characters takes its payout: one whose bank isn't locked, and of those one
+        /// that can hold luminance (it can take every currency), so the first character online can't keep the payout
+        /// from another that could take it. Null if none can.</summary>
+        private static Player PayeeOf(IEnumerable<Player> online) =>
+            online.Where(x => x?.Session != null && !BankLock.IsLocked(x))
+                  .OrderByDescending(x => (x.MaximumLuminance ?? 0) > 0)
+                  .FirstOrDefault();
 
         /// <summary>A sale just booked: pay the seller now if a character of theirs is online.</summary>
         private static void PayOutSeller(uint sellerAccount)
         {
             if (sellerAccount == 0) return;
-            var p = PlayerManager.GetAllOnline().FirstOrDefault(x => AccountOf(x) == sellerAccount);
+            var p = PayeeOf(PlayerManager.GetAllOnline().Where(x => AccountOf(x) == sellerAccount));
             if (p != null) PayOut(p);
         }
 
