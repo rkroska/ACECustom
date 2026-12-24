@@ -3135,7 +3135,8 @@ namespace ACE.Server.WorldObjects
             // the client believes the new stack exists but the source was never reduced, creating a dupe.
             var oldStackSize = stack.StackSize;
             // Account Vault: both halves held until SaveStacks below has them (a save under way takes both or tries again)
-            var hold = stackFoundInContainer is VaultPage || container is VaultPage ? VaultManager.HoldStacks(stack, newStack) : 0;
+            // - also a carried stack that came out of a strongbox and is not written yet: that write has the smaller stack, so the new one goes with it
+            var hold = stackFoundInContainer is VaultPage || container is VaultPage || VaultManager.IsUnwritten(stack) ? VaultManager.HoldStacks(stack, newStack) : 0;
             var stacksSaved = false;
             try
             {
@@ -3171,7 +3172,7 @@ namespace ACE.Server.WorldObjects
                 // Without this, the original stack might retain its old StackSize on reload if there's a cache issue
                 // However, if a batch save is in progress, skip the immediate save to avoid duplicate saves
                 // The batch save will handle it (and now syncs StackSize correctly)
-                if (stack.Container is VaultPage || newStack.Container is VaultPage)
+                if (hold != 0)
                 {
                     VaultManager.SaveStacks(stack, newStack);   // Account Vault: both or neither - a crash between two saves made or lost the split part
                     stacksSaved = true;
@@ -4223,7 +4224,9 @@ namespace ACE.Server.WorldObjects
             }
 
             // Account Vault: known before the source may be destroyed below (a full merge out of a strongbox leaves no source)
-            var touchesStrongbox = sourceStack.Container is VaultPage || targetStack.Container is VaultPage;
+            // - or a carried stack that came out of one and is not written yet: that write would have one side of this merge without the other
+            var touchesStrongbox = sourceStack.Container is VaultPage || targetStack.Container is VaultPage
+                || VaultManager.IsUnwritten(sourceStack) || VaultManager.IsUnwritten(targetStack);
 
             // Account Vault: both stacks are held from before either changes until SaveStacks has them (a save under way takes both or tries again)
             var hold = touchesStrongbox ? VaultManager.HoldStacks(sourceStack, targetStack) : 0;

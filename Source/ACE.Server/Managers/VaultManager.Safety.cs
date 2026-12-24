@@ -55,7 +55,9 @@ namespace ACE.Server.Managers
                 WrittenLate.Remove(old);
         }
 
-        private static bool IsUnwritten(WorldObject item) => UnwrittenIds.ContainsKey(item.Biota.Id);
+        /// <summary>Is this item part of a strongbox change that is not written yet? True for a while also for a stack that is carried by now:
+        /// a split or merge of it goes together with that change (CodeRabbit #699).</summary>
+        public static bool IsUnwritten(WorldObject item) => UnwrittenIds.ContainsKey(item.Biota.Id);
 
         private static void SetUnwrittenLocked(long id, WorldObject[] items, uint removed)
         {

@@ -31,7 +31,9 @@ namespace ACE.Server.Managers
             {
                 Say(player, player.StorageSlot != null
                     ? "Your storage is the last pack beside your inventory: click it to see your strongboxes, then double-click one to open it."
-                    : "Your storage pack shows beside your inventory after you log out and in again.");
+                    : SlotAvailable(player)
+                        ? "Your storage pack shows beside your inventory after you log out and in again."
+                        : "Storage is not set up on this server yet. Please tell a GM.");
                 return;
             }
             // the plugin opens its window (APPEND-ONLY tag, 2026-12-09); "pack" = the slot was clicked: a plugin may leave its window closed then
