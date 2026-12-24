@@ -465,6 +465,16 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void ListingsInState_ReadsPastTheFirstPage()
+        {
+            var ids = new[] { Stashed(itemGuid: 0x80000030), Stashed(itemGuid: 0x80000031), Stashed(itemGuid: 0x80000032) };
+            foreach (var id in ids)
+                Assert.IsTrue(MarketDb.SetState(id, ListingState.Stashed, ListingState.Returning));
+            var seen = MarketDb.ListingsInState(ListingState.Returning, pageSize: 2).Select(l => l.Id).ToList();
+            CollectionAssert.AreEquivalent(ids, seen);
+        }
+
+        [TestMethod]
         public void SameIpSales_ShowInHistory_ButNotInPricing()
         {
             Fund(Buyer, 10_000);

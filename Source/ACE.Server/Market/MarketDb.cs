@@ -754,10 +754,22 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             return ReadListings(con, null, $"SELECT {ListingCols} FROM market_listing WHERE id=@id", ("@id", id)).FirstOrDefault();
         }
 
-        public static List<MarketListing> ListingsInState(string state, int limit = 1000)
+        public static List<MarketListing> ListingsInState(string state, int pageSize = 1000)
         {
+            // every row, a page at a time past the last id seen: a sweep that skips rows (a claim still live) must still
+            // reach the rows after them, however many it skips
+            pageSize = Math.Max(1, pageSize);
+            var all = new List<MarketListing>();
             using var con = Open();
-            return ReadListings(con, null, $"SELECT {ListingCols} FROM market_listing WHERE state=@s ORDER BY id LIMIT {Math.Max(1, limit)}", ("@s", state));
+            long after = 0;
+            while (true)
+            {
+                var page = ReadListings(con, null, $"SELECT {ListingCols} FROM market_listing WHERE state=@s AND id > @after ORDER BY id LIMIT {pageSize}",
+                    ("@s", state), ("@after", after));
+                all.AddRange(page);
+                if (page.Count < pageSize) return all;
+                after = page[^1].Id;
+            }
         }
 
         /// <summary>
@@ -919,10 +931,14 @@ VALUES (@g, @w, @st, @n, @it, @t, @wr, @set, @sp, @sa, @sc, @sn, @c, @p, @s, @at
             };
             var w = string.Join(" AND ", where);
             using var con = Open();
-            total = Convert.ToInt32(Scalar(con, null, $"SELECT COUNT(*) FROM market_listing WHERE {w}", args.ToArray()));
+            // the count and the page read one snapshot, so a sale between them can't show "1 listing" over an empty page
+            using var tx = con.BeginTransaction(IsolationLevel.RepeatableRead);
+            total = Convert.ToInt32(Scalar(con, tx, $"SELECT COUNT(*) FROM market_listing WHERE {w}", args.ToArray()));
             var limit = Math.Clamp(f.Limit, 1, 200);
             var offset = Math.Max(0, f.Offset);
-            return ReadListings(con, null, $"SELECT {ListingCols} FROM market_listing WHERE {w} ORDER BY {order} LIMIT {limit} OFFSET {offset}", args.ToArray());
+            var page = ReadListings(con, tx, $"SELECT {ListingCols} FROM market_listing WHERE {w} ORDER BY {order} LIMIT {limit} OFFSET {offset}", args.ToArray());
+            tx.Commit();
+            return page;
         }
 
         /// <summary>A whole-number property from the listing's snapshot (0 when absent), for search filters.</summary>
