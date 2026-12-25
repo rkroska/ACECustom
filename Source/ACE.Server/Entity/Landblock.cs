@@ -197,16 +197,15 @@ namespace ACE.Server.Entity
         private DateTime lastFullDatabaseSave = DateTime.UtcNow;
         private DateTime nextFullDatabaseSave = DateTime.UtcNow + TimeSpan.FromSeconds(Random.Shared.NextDouble() * LandblockSaveBatch.FullResaveInterval.TotalSeconds);
 
-        // True when a save for this landblock (an earlier instance that unloaded) was still pending when this instance loaded. The rows it
-        // read may be about to be replaced, so this instance's memory can be stale: it writes only objects that change, never the
-        // unflagged hourly/unload full pass, for as long as it lives. (Before the full pass existed nothing wrote unchanged objects either.)
-        private volatile bool loadedWhileSavePending;
+        // On while a write of this landblock queued before this instance loaded may still land: the rows this instance read may be
+        // about to be replaced, so its memory can be stale and it writes only objects that change, never the unflagged hourly/unload
+        // full pass. A marker queued behind those writes lifts it (LandblockSaveBatch.ReloadLatch); if queueing the marker fails it
+        // stays on until this instance unloads.
+        private readonly LandblockSaveBatch.ReloadLatch reloadLatch = new LandblockSaveBatch.ReloadLatch();
+        private int latchSeq;
 
         private void NoteSavePendingAtLoad()
         {
-            if (loadedWhileSavePending)
-                return;
-
             // Other writes of this landblock's items (a player's DeepSave or single-item save after taking something out of a chest)
             // go through the shard queue without being counted per landblock, so any backlog at load counts as "a save may be pending".
             var queueCount = DatabaseManager.Shard?.PendingWork ?? 0;
@@ -214,8 +213,23 @@ namespace ACE.Server.Entity
             if (!LandblockSaveBatch.ShouldLatchAtLoad(batchPending, queueCount))
                 return;
 
-            loadedWhileSavePending = true;
-            log.Warn($"[LANDBLOCK SAVE] Landblock {Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)} loaded while a save may still be queued (its own bulk save pending: {batchPending}, shard queue: {queueCount}); it may hold stale copies, so its full re-save passes are skipped until it unloads.");
+            reloadLatch.Begin();
+            var queuedOk = true;
+            try
+            {
+                var seq = Interlocked.Increment(ref latchSeq);
+                DatabaseManager.Shard.SaveBiotasInParallel(Array.Empty<(Biota biota, ReaderWriterLockSlim rwLock)>(),
+                    _ => reloadLatch.End(true), $"LandblockLatchMarker:{Id.Raw}:{VariationId}:{seq}");
+            }
+            catch (Exception ex)
+            {
+                queuedOk = false;
+                log.Warn($"[LANDBLOCK SAVE] Landblock {Id.Raw} could not queue its reload marker; full re-save passes stay off until it unloads: {ex.Message}");
+                reloadLatch.End(false);
+            }
+
+            if (queuedOk)
+                log.Debug($"[LANDBLOCK SAVE] Landblock {Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)} loaded while a save may still be queued (its own bulk save pending: {batchPending}, shard queue: {queueCount}); full re-save passes wait until the queue has drained past this load.");
         }
 
         // Changed objects the last successful bulk save wrote; written once more next cycle (see LandblockSaveBatch.Collect).
@@ -2352,7 +2366,7 @@ namespace ACE.Server.Entity
 
             // A full pass is recorded as done only when it succeeds (a failed one stays due), and one that is still waiting in the
             // queue is not started again.
-            var full = !fullPassInFlight && !loadedWhileSavePending && LandblockSaveBatch.ShouldFullResave(forceFull, lastFullDatabaseSave, nextFullDatabaseSave, now);
+            var full = !fullPassInFlight && !reloadLatch.Active && LandblockSaveBatch.ShouldFullResave(forceFull, lastFullDatabaseSave, nextFullDatabaseSave, now);
 
             var recheck = saveRecheck;
             saveRecheck = null;
