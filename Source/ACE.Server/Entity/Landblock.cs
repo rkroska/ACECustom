@@ -962,6 +962,10 @@ namespace ACE.Server.Entity
         {
             NoteSavePendingAtLoad();
             var dynamics = DatabaseManager.Shard.BaseDatabase.GetDynamicObjectsByLandblock(Id.Landblock, VariationId);
+
+            // A save of this landblock's items can be queued while the read above runs and commit after it read the row: look again
+            // now, so a save queued during the read interval also latches this instance.
+            NoteSavePendingAtLoad();
             var factoryShardObjects = WorldObjectFactory.CreateWorldObjects(dynamics);
 
             actionQueue.EnqueueAction(new ActionEventDelegate(ActionType.Landblock_SpawnDynamicShardObjects, () =>
