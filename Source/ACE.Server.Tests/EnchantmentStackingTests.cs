@@ -9,69 +9,91 @@ namespace ACE.Server.Tests
     /// caster. A recast refreshes only when the new cast's power equals the stored one. The new cast carries the caster's aug
     /// level, but a bane cast on an item is stored WITHOUT an aug stamp (AugmentationLevelWhenCast null), so 400 + augs never
     /// equalled the stored 400 and every recast made a new layer. A caster with zero augs refreshed, as retail does.
+    /// The fix covers that case only: an item enchantment, the same spell, stored unstamped. Everything else compares as before.
     /// </summary>
     [TestClass]
     public class EnchantmentStackingTests
     {
         private const int BanePower = 400;
+        private const int AcidBane = 4391;
+        private const int BladeBane = 4393;
         private const long CasterAugs = 4105;
 
-        private static PropertiesEnchantmentRegistry Stored(int power, long? stampedAug) => new PropertiesEnchantmentRegistry
+        private static PropertiesEnchantmentRegistry Stored(int spellId, int power, long? stampedAug) => new PropertiesEnchantmentRegistry
         {
+            SpellId = spellId,
             PowerLevel = (uint)power,
             AugmentationLevelWhenCast = stampedAug,
         };
+
+        private static int Compare(long augs, int spellId, bool itemEnchantment, PropertiesEnchantmentRegistry entry)
+            => AddEnchantmentResult.ComparePower(BanePower, augs, spellId, itemEnchantment, entry);
 
         [TestMethod]
         public void UnstampedBane_RecastByAugmentedCaster_IsTheSamePower()
         {
             // the prod case: bane on armor, stored with no aug stamp, recast by a caster with 4105 augs
-            Assert.AreEqual(0, AddEnchantmentResult.ComparePower(BanePower, CasterAugs, Stored(BanePower, null)));
+            Assert.AreEqual(0, Compare(CasterAugs, AcidBane, true, Stored(AcidBane, BanePower, null)));
         }
 
         [TestMethod]
         public void UnstampedBane_RecastByZeroAugCaster_IsTheSamePower()
         {
-            Assert.AreEqual(0, AddEnchantmentResult.ComparePower(BanePower, 0, Stored(BanePower, null)));
+            Assert.AreEqual(0, Compare(0, AcidBane, true, Stored(AcidBane, BanePower, null)));
         }
 
         [TestMethod]
-        public void UnstampedEntry_StrongerStoredSpell_StillSurpassesTheAugmentedCast()
+        public void UnstampedBane_OtherSpellStronger_StillOutranksTheAugmentedCast()
         {
-            // a power-500 spell must not lose its rank because the other caster has augs
-            Assert.IsTrue(AddEnchantmentResult.ComparePower(BanePower, CasterAugs, Stored(500, null)) < 0);
+            // a different spell keeps the old comparison: the caster's augs count, so 400 + 4105 beats a stored 500
+            Assert.IsTrue(Compare(CasterAugs, AcidBane, true, Stored(BladeBane, 500, null)) > 0);
+        }
+
+        [TestMethod]
+        public void UnstampedEntry_DifferentSpell_KeepsTheOldComparison()
+        {
+            // e.g. Impenetrability (stamped, so it carries augs) against an unstamped power-900 shadow armor entry:
+            // it must keep beating it (the code comment in EnchantmentManager.BuildEntry), not rank below it
+            Assert.IsTrue(Compare(CasterAugs, 4407, true, Stored(5000, 900, null)) > 0);
+        }
+
+        [TestMethod]
+        public void UnstampedEntry_SameSpellOtherSchool_KeepsTheOldComparison()
+        {
+            // e.g. a Void DoT on a non-compressed target: unchanged, the caster's augs still make it surpass
+            Assert.IsTrue(Compare(CasterAugs, 6000, false, Stored(6000, BanePower, null)) > 0);
         }
 
         [TestMethod]
         public void UnstampedEntry_WeakerStoredSpell_IsSurpassed()
         {
-            Assert.IsTrue(AddEnchantmentResult.ComparePower(BanePower, CasterAugs, Stored(300, null)) > 0);
+            Assert.IsTrue(Compare(CasterAugs, AcidBane, true, Stored(BladeBane, 300, null)) > 0);
         }
 
         [TestMethod]
         public void StampedEntry_SameAugLevel_IsTheSamePower()
         {
             // Impenetrability: stamped, so a recast at the same aug level refreshes
-            Assert.AreEqual(0, AddEnchantmentResult.ComparePower(BanePower, CasterAugs, Stored(BanePower, CasterAugs)));
+            Assert.AreEqual(0, Compare(CasterAugs, 4407, true, Stored(4407, BanePower, CasterAugs)));
         }
 
         [TestMethod]
         public void StampedEntry_HigherAugLevel_Surpasses()
         {
             // unchanged: an aug gained since the stamp still makes a new, stronger layer
-            Assert.IsTrue(AddEnchantmentResult.ComparePower(BanePower, CasterAugs + 1, Stored(BanePower, CasterAugs)) > 0);
+            Assert.IsTrue(Compare(CasterAugs + 1, 4407, true, Stored(4407, BanePower, CasterAugs)) > 0);
         }
 
         [TestMethod]
         public void StampedEntry_LowerAugLevel_IsSurpassed()
         {
-            Assert.IsTrue(AddEnchantmentResult.ComparePower(BanePower, CasterAugs - 1, Stored(BanePower, CasterAugs)) < 0);
+            Assert.IsTrue(Compare(CasterAugs - 1, 4407, true, Stored(4407, BanePower, CasterAugs)) < 0);
         }
 
         [TestMethod]
         public void StampedZero_ZeroAugCaster_IsTheSamePower()
         {
-            Assert.AreEqual(0, AddEnchantmentResult.ComparePower(BanePower, 0, Stored(BanePower, 0)));
+            Assert.AreEqual(0, Compare(0, AcidBane, true, Stored(AcidBane, BanePower, 0)));
         }
     }
 }
