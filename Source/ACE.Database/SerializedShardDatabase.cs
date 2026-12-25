@@ -138,7 +138,6 @@ namespace ACE.Database
                         t.Start();
 
                         t.Wait();
-                        Interlocked.Increment(ref _completedWork);
 
 
                         if (stopwatch.ElapsedMilliseconds >= 5000)
@@ -152,6 +151,11 @@ namespace ACE.Database
                         log.Error($"[DATABASE] DoCharacterSaves task failed with exception: {ex}");
                         // perhaps add failure callbacks?
                         // swallow for now.  can't block other db work because 1 fails.
+                    }                    finally
+                    {
+                        // a faulted task finished too: readers of CompletedWork must see that a save ran
+                        if (t != null)
+                            Interlocked.Increment(ref _completedWork);
                     }
 
                 }
