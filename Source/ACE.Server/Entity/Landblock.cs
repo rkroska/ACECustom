@@ -197,6 +197,20 @@ namespace ACE.Server.Entity
         private DateTime lastFullDatabaseSave = DateTime.UtcNow;
         private DateTime nextFullDatabaseSave = DateTime.UtcNow + TimeSpan.FromSeconds(Random.Shared.NextDouble() * LandblockSaveBatch.FullResaveInterval.TotalSeconds);
 
+        // True when a save for this landblock (an earlier instance that unloaded) was still pending when this instance loaded. The rows it
+        // read may be about to be replaced, so this instance's memory can be stale: it writes only objects that change, never the
+        // unflagged hourly/unload full pass, for as long as it lives. (Before the full pass existed nothing wrote unchanged objects either.)
+        private volatile bool loadedWhileSavePending;
+
+        private void NoteSavePendingAtLoad()
+        {
+            if (loadedWhileSavePending || !LandblockSaveBatch.HasPendingSave(Id.Raw, VariationId))
+                return;
+
+            loadedWhileSavePending = true;
+            log.Warn($"[LANDBLOCK SAVE] Landblock {Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)} loaded while a save of it was still queued; it may hold stale copies, so its full re-save passes are skipped until it unloads.");
+        }
+
         // Changed objects the last successful bulk save wrote; written once more next cycle (see LandblockSaveBatch.Collect).
         private HashSet<WorldObject> saveRecheck;
 
@@ -333,6 +347,7 @@ namespace ACE.Server.Entity
             initSpawnAttempts++;
             initSpawnStartedTime = DateTime.UtcNow;
             initSpawnStillRunningLogged = false;
+            NoteSavePendingAtLoad();
 
             initSpawnTask = Task.Run(() =>
             {
@@ -938,6 +953,7 @@ namespace ACE.Server.Entity
         /// </summary>
         private void SpawnDynamicShardObjects()
         {
+            NoteSavePendingAtLoad();
             var dynamics = DatabaseManager.Shard.BaseDatabase.GetDynamicObjectsByLandblock(Id.Landblock, VariationId);
             var factoryShardObjects = WorldObjectFactory.CreateWorldObjects(dynamics);
 
@@ -2260,7 +2276,7 @@ namespace ACE.Server.Entity
 
             // The landblock is already out of the registry, so there is no later cycle to retry in: try twice, and say so loudly if both fail.
             if (!SaveDB(forceFull: true) && !SaveDB(forceFull: true))
-                log.Error($"[LANDBLOCK SAVE] UNLOAD {Id.Landblock:X4} v={VariationId?.ToString() ?? "null"}: collecting the final save failed twice; changes since the last successful save are lost");
+                log.Error($"[LANDBLOCK SAVE] UNLOAD {Id.Landblock:X4} v={VariationId?.ToString() ?? "null"}: the final save failed twice (collect error); changes since the last successful save may be lost");
             //Console.WriteLine($"Landblock.Unload({landblockID:X8}), removing {worldObjects.Count}");
             // remove all objects
             foreach (var wo in worldObjects.ToList())
@@ -2296,7 +2312,7 @@ namespace ACE.Server.Entity
             // The landblock stays registered, so a failed collect keeps every object in place (flags restored) for the next cycle to save.
             if (!SaveDB(forceFull: true) && !SaveDB(forceFull: true))
             {
-                log.Error($"[LANDBLOCK SAVE] DestroyAllNonPlayerObjects {Id.Landblock:X4}: collecting the final save failed twice; objects kept in place so their changes are not lost");
+                log.Error($"[LANDBLOCK SAVE] DestroyAllNonPlayerObjects {Id.Landblock:X4}: the final save failed twice (collect error); objects kept in place so their changes are not lost");
                 return;
             }
 
@@ -2319,14 +2335,14 @@ namespace ACE.Server.Entity
         /// shard. Flag handling is in <see cref="LandblockSaveBatch"/>.
         /// </summary>
         /// <param name="forceFull">unload, DestroyAllNonPlayerObjects: write every persisted object, flagged or not, if the last full pass is over 15 minutes old</param>
-        /// <returns>false when collecting the batch threw (nothing was queued; flags restored); true otherwise, including when there was nothing to save</returns>
+        /// <returns>false when collecting the batch threw or an object failed to collect (those stay flagged and a later cycle retries them); true otherwise, including when there was nothing to save</returns>
         private bool SaveDB(bool forceFull = false)
         {
             var now = DateTime.UtcNow;
 
             // A full pass is recorded as done only when it succeeds (a failed one stays due), and one that is still waiting in the
             // queue is not started again.
-            var full = !fullPassInFlight && LandblockSaveBatch.ShouldFullResave(forceFull, lastFullDatabaseSave, nextFullDatabaseSave, now);
+            var full = !fullPassInFlight && !loadedWhileSavePending && LandblockSaveBatch.ShouldFullResave(forceFull, lastFullDatabaseSave, nextFullDatabaseSave, now);
 
             var recheck = saveRecheck;
             saveRecheck = null;
@@ -2342,48 +2358,66 @@ namespace ACE.Server.Entity
 
             if (batch.Biotas.Count == 0)
             {
-                if (full)
+                // a failed object left the batch empty: it stays flagged and the next cycle retries it, so this pass is not done
+                if (full && !batch.HasFailures)
                     MarkFullPassDone(now);
-                return true;
+                return !batch.HasFailures;
             }
 
             if (full)
                 fullPassInFlight = true;
 
-            var lbName = $"{Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)}";
-            var parallelOptions = ACE.Common.ConfigManager.Config.Server.Threading.SaveParallelOptions;
-            var key = LandblockSaveBatch.BuildKey(Id.Raw, VariationId, full);
+            try
+            {
+                var lbName = $"{Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)}";
+                var parallelOptions = ACE.Common.ConfigManager.Config.Server.Threading.SaveParallelOptions;
+                var key = LandblockSaveBatch.BuildKey(Id.Raw, VariationId, full);
 
-            batch.Submit(
-                key,
-                (biotas, callback, k) => DatabaseManager.Shard.SaveBiotasInParallel(biotas, callback, k, parallelOptions),
-                action =>
-                {
-                    var finishAction = new ACE.Server.Entity.Actions.ActionChain();
-                    finishAction.AddAction(WorldManager.ActionQueue, ActionType.Landblock_ClearFlagsAfterSave, action);
-                    finishAction.EnqueueChain();
-                },
-                (result, fromWatchdog) =>
+                batch.Submit(
+                    key,
+                    (biotas, callback, k) => DatabaseManager.Shard.SaveBiotasInParallel(biotas, callback, k, parallelOptions),
+                    action =>
+                    {
+                        var finishAction = new ACE.Server.Entity.Actions.ActionChain();
+                        finishAction.AddAction(WorldManager.ActionQueue, ActionType.Landblock_ClearFlagsAfterSave, action);
+                        finishAction.EnqueueChain();
+                    },
+                    (result, fromWatchdog) =>
+                    {
+                        if (full)
+                        {
+                            fullPassInFlight = false;
+                            if (result && !batch.HasFailures)
+                                MarkFullPassDone(DateTime.UtcNow);
+                        }
+
+                        if (fromWatchdog)
+                            log.Error($"[LANDBLOCK SAVE] Bulk save for landblock {lbName} never reported back (its task threw); SaveInProgress cleared, ChangesDetected restored on {batch.Objects.Count} object(s) for retry.");
+                        else if (!result)
+                            log.Warn($"[LANDBLOCK SAVE] Bulk save for landblock {lbName} returned false; SaveInProgress cleared, ChangesDetected restored on {batch.Objects.Count} object(s) for retry.");
+
+                        // success: the changed objects are written once more next cycle. failure: the changed ones are retried by their
+                        // restored flags, and the unchanged ones it wrote (a recheck) go back to the recheck set; a failed full pass stays due.
+                        var pending = result ? batch.RecheckSet() : (full ? null : batch.IdleSet());
+                        saveRecheck = LandblockSaveBatch.Merge(saveRecheck, pending);
+                    },
+                    LandblockSaveBatch.PendingId(Id.Raw, VariationId));
+            }
+            catch (Exception ex)
+            {
+                // Collect already cleared the changed flags and holds SaveInProgress: give them back, or those changes would never be
+                // written. Resolve is once-only, so this is harmless if the batch did get queued and reports back later.
+                log.Error($"[LANDBLOCK SAVE] Queueing the bulk save for landblock {Id.Raw} threw; its objects are released and flagged for retry: {ex}");
+                if (batch.Resolve(false))
                 {
                     if (full)
-                    {
                         fullPassInFlight = false;
-                        if (result)
-                            MarkFullPassDone(DateTime.UtcNow);
-                    }
+                    saveRecheck = LandblockSaveBatch.Merge(saveRecheck, full ? null : batch.IdleSet());
+                }
+                return false;
+            }
 
-                    if (fromWatchdog)
-                        log.Error($"[LANDBLOCK SAVE] Bulk save for landblock {lbName} never reported back (its task threw); SaveInProgress cleared, ChangesDetected restored on {batch.Objects.Count} object(s) for retry.");
-                    else if (!result)
-                        log.Warn($"[LANDBLOCK SAVE] Bulk save for landblock {lbName} returned false; SaveInProgress cleared, ChangesDetected restored on {batch.Objects.Count} object(s) for retry.");
-
-                    // success: the changed objects are written once more next cycle. failure: the changed ones are retried by their
-                    // restored flags, and the unchanged ones it wrote (a recheck) go back to the recheck set; a failed full pass stays due.
-                    var pending = result ? batch.RecheckSet() : (full ? null : batch.IdleSet());
-                    saveRecheck = LandblockSaveBatch.Merge(saveRecheck, pending);
-                });
-
-            return true;
+            return !batch.HasFailures;
         }
 
         private bool fullPassInFlight;

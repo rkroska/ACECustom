@@ -56,6 +56,51 @@ namespace ACE.Server.Entity
         /// <summary>True when collecting threw: the batch is empty and nothing was queued (see <see cref="Collect"/>).</summary>
         public bool CollectFailed { get; private set; }
 
+        /// <summary>Objects whose own collection threw: left out of the batch with their flag raised so a later cycle retries them; the rest of the batch is unaffected.</summary>
+        public List<WorldObject> FailedObjects { get; } = new();
+
+        /// <summary>The batch is complete only if nothing failed to collect.</summary>
+        public bool HasFailures => CollectFailed || FailedObjects.Count > 0;
+
+        // Saves that were queued for a landblock and have not yet reported back, by landblock (raw id and variation). A landblock that
+        // loads while one is pending reads rows from the database that the pending save is about to replace (a reload reads the rows
+        // directly, not through the save queue), so it must not write unflagged objects from memory (see Landblock.loadedWhileSavePending).
+        private static readonly Dictionary<string, int> pendingSaves = new();
+
+        internal static string PendingId(uint landblockRaw, int? variation) => $"{landblockRaw}:{variation}";
+
+        /// <summary>True while a save queued for this landblock, by any instance of it, has not finished.</summary>
+        internal static bool HasPendingSave(uint landblockRaw, int? variation)
+        {
+            lock (pendingSaves)
+                return pendingSaves.TryGetValue(PendingId(landblockRaw, variation), out var n) && n > 0;
+        }
+
+        private string pendingId;
+
+        private void CountPending(string id)
+        {
+            pendingId = id;
+            lock (pendingSaves)
+                pendingSaves[id] = pendingSaves.TryGetValue(id, out var n) ? n + 1 : 1;
+        }
+
+        private void UncountPending()
+        {
+            var id = pendingId;
+            if (id == null)
+                return;
+
+            pendingId = null;
+            lock (pendingSaves)
+            {
+                if (pendingSaves.TryGetValue(id, out var n) && n > 1)
+                    pendingSaves[id] = n - 1;
+                else
+                    pendingSaves.Remove(id);
+            }
+        }
+
         public LandblockSaveBatch(bool isFullResave) { IsFullResave = isFullResave; }
 
         /// <summary>
@@ -149,6 +194,7 @@ namespace ACE.Server.Entity
                 batch.Biotas.Clear();
                 batch.Objects.Clear();
                 batch.Idle.Clear();
+                batch.FailedObjects.Clear();
             }
 
             return batch;
@@ -160,31 +206,41 @@ namespace ACE.Server.Entity
             {
                 var changed = wo.ChangesDetected;
 
+                var collected = true;
+
                 try
                 {
                     wo.SaveBiotaToDatabase(false);
                 }
-                catch
+                catch (Exception ex)
                 {
-                    // ShouldCollect saw SaveInProgress down, so any raised flag is this call's; the object stays dirty for the next cycle
-                    wo.SaveInProgress = false;
-                    throw;
-                }
-
-                if (changed)
-                {
-                    wo.ChangesDetected = false;
-                    Objects.Add(wo);
-                }
-                else
-                {
-                    // nothing to retry if this write fails, and no reason to hold other saves of it out meanwhile
+                    // One bad object must not stop the rest of the landblock from saving. ShouldCollect saw SaveInProgress down, so any
+                    // raised flag is this call's. The object stays (or becomes) dirty, so the next cycle retries it.
+                    collected = false;
                     wo.SaveInProgress = false;
                     wo.SaveStartTime = DateTime.MinValue;
-                    Idle.Add(wo);
+                    wo.ChangesDetected = true;
+                    FailedObjects.Add(wo);
+                    log.Error($"[LANDBLOCK SAVE] Collecting 0x{wo.Guid.Full:X8} ({wo.Name}) for a bulk save threw; it is left out of this save and stays flagged for retry: {ex}");
                 }
 
-                Biotas.Add((wo.Biota, wo.BiotaDatabaseLock));
+                if (collected)
+                {
+                    if (changed)
+                    {
+                        wo.ChangesDetected = false;
+                        Objects.Add(wo);
+                    }
+                    else
+                    {
+                        // nothing to retry if this write fails, and no reason to hold other saves of it out meanwhile
+                        wo.SaveInProgress = false;
+                        wo.SaveStartTime = DateTime.MinValue;
+                        Idle.Add(wo);
+                    }
+
+                    Biotas.Add((wo.Biota, wo.BiotaDatabaseLock));
+                }
             }
 
             // Only recurse into containers - most objects don't have inventory
@@ -208,8 +264,12 @@ namespace ACE.Server.Entity
         /// </summary>
         /// <param name="onWorldThread">runs an action in the world ActionQueue (flags change there only)</param>
         /// <param name="afterResolve">runs on the world thread, once, when the batch ends: (result, fromWatchdog)</param>
-        public void Submit(string key, SaveQueue queue, Action<Action> onWorldThread, Action<bool, bool> afterResolve)
+        /// <param name="landblockPendingId">the landblock's <see cref="PendingId"/>: counted as having a save pending until the batch ends, null for none</param>
+        public void Submit(string key, SaveQueue queue, Action<Action> onWorldThread, Action<bool, bool> afterResolve, string landblockPendingId = null)
         {
+            if (landblockPendingId != null)
+                CountPending(landblockPendingId);
+
             void Finish(bool result, bool fromWatchdog)
             {
                 onWorldThread(() =>
@@ -238,6 +298,7 @@ namespace ACE.Server.Entity
                 return false;
 
             resolved = true;
+            UncountPending();
             ClearSaveInProgress();
             if (!success)
                 RestoreChangesDetected();
