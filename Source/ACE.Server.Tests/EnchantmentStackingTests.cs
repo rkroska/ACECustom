@@ -9,7 +9,7 @@ namespace ACE.Server.Tests
     /// caster. A recast refreshes only when the new cast's power equals the stored one. The new cast carries the caster's aug
     /// level, but a bane cast on an item is stored WITHOUT an aug stamp (AugmentationLevelWhenCast null), so 400 + augs never
     /// equalled the stored 400 and every recast made a new layer. A caster with zero augs refreshed, as retail does.
-    /// The fix covers that case only: an item enchantment, the same spell, stored unstamped. Everything else compares as before.
+    /// The fix covers that case only: an item or creature enchantment, the same spell, stored unstamped (a bane on an item, a buff on another player). Everything else compares as before.
     /// </summary>
     [TestClass]
     public class EnchantmentStackingTests

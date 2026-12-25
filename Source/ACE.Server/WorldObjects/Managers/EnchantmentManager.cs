@@ -231,14 +231,18 @@ namespace ACE.Server.WorldObjects.Managers
                     refreshSpell.StatModValue = caster.CalculateDotEnchantment_StatModValue(spell, WorldObject, weapon, baseTick);
                 }
 
-                // A bane / surge cast on an item bakes the caster's item augs into its value but is stored with no aug stamp, so a
-                // recast by the same caster now refreshes this layer, as a zero-aug caster's always did (before, the caster's augs
-                // made every recast "surpass" and add a layer: 1,000+ layers of one bane on one piece of armor). Take the value a
-                // fresh cast would have now, which is what the newest layer used to give: it tracks the caster's current augs, up or
-                // down. Only the unstamped item case; every other refresh keeps its value exactly as before.
-                if (spell.School == MagicSchool.ItemEnchantment && !spell.IsDamageOverTime && refreshSpell.AugmentationLevelWhenCast == null)
+                // A bane / surge cast on an item, or a buff cast on another player, is stored with no aug stamp, so a recast by the
+                // same caster refreshes this layer, as a zero-aug caster's always did (before, the caster's augs made every recast
+                // "surpass" and add a layer: 1,000+ layers of one bane on one piece of armor). Take everything a fresh cast would
+                // have now, value AND stamp: the value tracks the caster's current augs up or down (what the newest layer used to
+                // give), and an old unstamped row of a spell that is stamped today (legacy data) picks up its stamp. Only the
+                // unstamped Item / Creature case; every other refresh keeps its value exactly as before.
+                if ((spell.School == MagicSchool.ItemEnchantment || spell.School == MagicSchool.CreatureEnchantment)
+                    && !spell.IsDamageOverTime && refreshSpell.AugmentationLevelWhenCast == null)
                 {
-                    refreshSpell.StatModValue = BuildEntry(spell, caster, weapon, equip).StatModValue;
+                    var fresh = BuildEntry(spell, caster, weapon, equip);
+                    refreshSpell.StatModValue = fresh.StatModValue;
+                    refreshSpell.AugmentationLevelWhenCast = fresh.AugmentationLevelWhenCast;
                 }
 
                 var timeRemaining = refreshSpell.Duration + refreshSpell.StartTime;
