@@ -280,6 +280,12 @@ namespace ACE.Entity.Enum.Properties
         /// </summary>
         PersonalLifestoneNextUse = 59100,
 
+        /// <summary>
+        /// Server-only: Player market - id of the last market wallet deposit/withdraw this character's bank took part in.
+        /// Saved together with the bank in the same character row, so after a crash the market can tell whether a
+        /// deposit or withdrawal reached the database. 59600, free in EVERY Property enum and every branch (2026-12-08).
+        /// </summary>
+        MarketLastOpId = 59600,
         /// <summary>Account Vault (2026-10-28): on an ACCOUNT Vault Page, the account id that owns it. Server-only.</summary>
         VaultAccount     = 50700,
 

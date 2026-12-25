@@ -23,6 +23,12 @@ namespace ACE.Server.WorldObjects
         public ObjectGuid LastOpenedContainerId { get; set; }
 
         /// <summary>
+        /// Goes up on every HandleActionUseItem, so a slow lookup (the market broker's shop) can tell
+        /// whether the player has used anything since it started, even the same chest again
+        /// </summary>
+        public uint UseGeneration { get; private set; }
+
+        /// <summary>
         /// This is set by Hook.ActOnUse
         /// </summary>
         public ObjectGuid LasUsedHookId { get; set; }
@@ -678,6 +684,8 @@ namespace ACE.Server.WorldObjects
         /// </summary>
         public void HandleActionUseItem(uint itemGuid)
         {
+            UseGeneration++;
+
             if (PKLogout)
             {
                 SendUseDoneEvent(WeenieError.YouHaveBeenInPKBattleTooRecently);
