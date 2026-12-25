@@ -202,6 +202,8 @@ namespace ACE.Server.Entity
         // unflagged hourly/unload full pass, for as long as it lives. (Before the full pass existed nothing wrote unchanged objects either.)
         private volatile bool loadedWhileSavePending;
 
+        private long loadCompletedBase = -1;
+
         private void NoteSavePendingAtLoad()
         {
             if (loadedWhileSavePending)
@@ -211,11 +213,19 @@ namespace ACE.Server.Entity
             // go through the shard queue without being counted per landblock, so any backlog at load counts as "a save may be pending".
             var queueCount = DatabaseManager.Shard?.PendingWork ?? 0;
             var batchPending = LandblockSaveBatch.HasPendingSave(Id.Raw, VariationId);
-            if (!LandblockSaveBatch.ShouldLatchAtLoad(batchPending, queueCount))
+
+            // A save queued and finished entirely while this load was reading rows leaves no backlog to see, yet it may have
+            // committed after the row it replaces was read: any save completing since the first sample counts too.
+            var completedNow = DatabaseManager.Shard?.CompletedWork ?? 0;
+            if (loadCompletedBase < 0)
+                loadCompletedBase = completedNow;
+            var completedDuringLoad = completedNow != loadCompletedBase;
+
+            if (!LandblockSaveBatch.ShouldLatchAtLoad(batchPending, queueCount, completedDuringLoad))
                 return;
 
             loadedWhileSavePending = true;
-            log.Info($"[LANDBLOCK SAVE] Landblock {Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)} loaded while a save may still be queued (its own bulk save pending: {batchPending}, shard queue: {queueCount}); it may hold stale copies, so its full re-save passes are skipped until it unloads.");
+            log.Info($"[LANDBLOCK SAVE] Landblock {Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)} loaded while a save may still be queued (its own bulk save pending: {batchPending}, shard queue: {queueCount}, saves finished during the load: {completedDuringLoad}); it may hold stale copies, so its full re-save passes are skipped until it unloads.");
         }
 
         // Changed objects the last successful bulk save wrote; written once more next cycle (see LandblockSaveBatch.Collect).

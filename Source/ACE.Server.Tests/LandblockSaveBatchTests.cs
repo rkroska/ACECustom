@@ -504,6 +504,7 @@ namespace ACE.Server.Tests
             Assert.IsTrue(LandblockSaveBatch.ShouldLatchAtLoad(false, 1));
             Assert.IsTrue(LandblockSaveBatch.ShouldLatchAtLoad(false, 250));
             Assert.IsTrue(LandblockSaveBatch.ShouldLatchAtLoad(true, 3));
+            Assert.IsTrue(LandblockSaveBatch.ShouldLatchAtLoad(false, 0, true), "a save that finished while the rows were being read can have committed after the read");
         }
 
         [TestMethod]

@@ -81,7 +81,7 @@ namespace ACE.Server.Entity
         /// individual item save of this landblock may be waiting in it), may have read rows that are about to be replaced, so it never
         /// writes unflagged objects from memory.
         /// </summary>
-        internal static bool ShouldLatchAtLoad(bool ownBulkSavePending, int shardQueueCount) => ownBulkSavePending || shardQueueCount > 0;
+        internal static bool ShouldLatchAtLoad(bool ownBulkSavePending, int shardQueueCount, bool savesCompletedDuringLoad = false) => ownBulkSavePending || shardQueueCount > 0 || savesCompletedDuringLoad;
 
         private string pendingId;
 

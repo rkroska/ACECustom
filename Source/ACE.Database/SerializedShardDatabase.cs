@@ -138,6 +138,7 @@ namespace ACE.Database
                         t.Start();
 
                         t.Wait();
+                        Interlocked.Increment(ref _completedWork);
 
 
                         if (stopwatch.ElapsedMilliseconds >= 5000)
@@ -185,11 +186,15 @@ namespace ACE.Database
         }
 
         private int _workerBusy;
+        private long _completedWork;
 
 
         public int QueueCount => _uniqueQueue.Count;
 
         /// <summary>Queued tasks plus the one the worker is running right now (QueueCount does not include the running task).</summary>
+        /// <summary>Tasks the worker has finished since start. A reader that sees this change across an interval knows a save ran inside it.</summary>
+        public long CompletedWork => Interlocked.Read(ref _completedWork);
+
         public int PendingWork => _uniqueQueue.Count + Volatile.Read(ref _workerBusy);
 
         public void GetCurrentQueueWaitTime(Action<TimeSpan> callback)
