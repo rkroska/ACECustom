@@ -76,6 +76,13 @@ namespace ACE.Server.Entity
                 return pendingSaves.TryGetValue(PendingId(landblockRaw, variation), out var n) && n > 0;
         }
 
+        /// <summary>
+        /// A landblock instance that loads while its own bulk save is pending, or while the shard save queue holds any backlog (an
+        /// individual item save of this landblock may be waiting in it), may have read rows that are about to be replaced, so it never
+        /// writes unflagged objects from memory.
+        /// </summary>
+        internal static bool ShouldLatchAtLoad(bool ownBulkSavePending, int shardQueueCount) => ownBulkSavePending || shardQueueCount > 0;
+
         private string pendingId;
 
         private void CountPending(string id)

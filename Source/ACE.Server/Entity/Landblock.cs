@@ -204,11 +204,18 @@ namespace ACE.Server.Entity
 
         private void NoteSavePendingAtLoad()
         {
-            if (loadedWhileSavePending || !LandblockSaveBatch.HasPendingSave(Id.Raw, VariationId))
+            if (loadedWhileSavePending)
+                return;
+
+            // Other writes of this landblock's items (a player's DeepSave or single-item save after taking something out of a chest)
+            // go through the shard queue without being counted per landblock, so any backlog at load counts as "a save may be pending".
+            var queueCount = DatabaseManager.Shard?.QueueCount ?? 0;
+            var batchPending = LandblockSaveBatch.HasPendingSave(Id.Raw, VariationId);
+            if (!LandblockSaveBatch.ShouldLatchAtLoad(batchPending, queueCount))
                 return;
 
             loadedWhileSavePending = true;
-            log.Warn($"[LANDBLOCK SAVE] Landblock {Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)} loaded while a save of it was still queued; it may hold stale copies, so its full re-save passes are skipped until it unloads.");
+            log.Warn($"[LANDBLOCK SAVE] Landblock {Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)} loaded while a save may still be queued (its own bulk save pending: {batchPending}, shard queue: {queueCount}); it may hold stale copies, so its full re-save passes are skipped until it unloads.");
         }
 
         // Changed objects the last successful bulk save wrote; written once more next cycle (see LandblockSaveBatch.Collect).

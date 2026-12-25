@@ -495,6 +495,18 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void ShouldLatchAtLoad_WhenOwnBulkSaveIsPending_OrAnyShardQueueBacklogExists()
+        {
+            // A reload that finds the shard queue non-empty cannot tell whether an individual item save of this landblock (a player
+            // taking an item out of a chest) is still waiting in it, so it must not write unflagged objects from memory.
+            Assert.IsFalse(LandblockSaveBatch.ShouldLatchAtLoad(false, 0));
+            Assert.IsTrue(LandblockSaveBatch.ShouldLatchAtLoad(true, 0));
+            Assert.IsTrue(LandblockSaveBatch.ShouldLatchAtLoad(false, 1));
+            Assert.IsTrue(LandblockSaveBatch.ShouldLatchAtLoad(false, 250));
+            Assert.IsTrue(LandblockSaveBatch.ShouldLatchAtLoad(true, 3));
+        }
+
+        [TestMethod]
         public void PendingSaves_AreCounted_UntilTheBatchEnds_ByLandblockAndVariation()
         {
             const uint lb = 0x7E7E0000;
