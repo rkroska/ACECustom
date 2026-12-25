@@ -233,15 +233,12 @@ namespace ACE.Server.WorldObjects.Managers
 
                 // A bane / surge cast on an item bakes the caster's item augs into its value but is stored with no aug stamp, so a
                 // recast by the same caster now refreshes this layer, as a zero-aug caster's always did (before, the caster's augs
-                // made every recast "surpass" and add a layer: 1,000+ layers of one bane on one piece of armor). Keep the better
-                // value, so an aug gained since the first cast still counts. Only the unstamped item case; every other refresh keeps
-                // its value exactly as before.
+                // made every recast "surpass" and add a layer: 1,000+ layers of one bane on one piece of armor). Take the value a
+                // fresh cast would have now, which is what the newest layer used to give: it tracks the caster's current augs, up or
+                // down. Only the unstamped item case; every other refresh keeps its value exactly as before.
                 if (spell.School == MagicSchool.ItemEnchantment && !spell.IsDamageOverTime && refreshSpell.AugmentationLevelWhenCast == null)
                 {
-                    var rebuilt = BuildEntry(spell, caster, weapon, equip);
-
-                    if (rebuilt.StatModValue > refreshSpell.StatModValue)
-                        refreshSpell.StatModValue = rebuilt.StatModValue;
+                    refreshSpell.StatModValue = BuildEntry(spell, caster, weapon, equip).StatModValue;
                 }
 
                 var timeRemaining = refreshSpell.Duration + refreshSpell.StartTime;
