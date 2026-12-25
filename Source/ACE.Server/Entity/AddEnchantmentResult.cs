@@ -91,17 +91,16 @@ namespace ACE.Server.Entity
             }
 
             var powerLevel = spell.Power;
-            var auggedPowerLevel = powerLevel + augmentLevel;
 
             foreach (var entry in entries.OrderByDescending(i => i.PowerLevel + (i.AugmentationLevelWhenCast ?? 0)))
             {
-                var entryAuggedPowerLevel = entry.PowerLevel + (entry.AugmentationLevelWhenCast ?? 0);
-                if (auggedPowerLevel > entryAuggedPowerLevel)
+                var powerOrder = ComparePower(powerLevel, augmentLevel, entry);
+                if (powerOrder > 0)
                 {
                     // surpassing existing spell
                     Surpass.Add(entry);
                 }
-                else if (auggedPowerLevel == entryAuggedPowerLevel)
+                else if (powerOrder == 0)
                 {
                     // refreshing existing spell
                     if (spell.Id == entry.SpellId)
@@ -146,7 +145,7 @@ namespace ACE.Server.Entity
                         }
                     }
                 }
-                else if (auggedPowerLevel < entryAuggedPowerLevel)
+                else if (powerOrder < 0)
                 {
                     // surpassed by existing spell
                     Surpassed.Add(entry);
@@ -161,6 +160,20 @@ namespace ACE.Server.Entity
 
             if (Refresh.Count > 0)
                 SetRefreshCaster(caster);
+        }
+
+        /// <summary>
+        /// How a new cast's power ranks against one stored enchantment: positive = surpasses it, 0 = same power, negative =
+        /// surpassed by it. The new cast's power includes the caster's aug level only when the stored entry carries an aug stamp
+        /// (AugmentationLevelWhenCast). An entry stored without one was built without the caster's augs (a bane cast on an item,
+        /// for one), so the cast ranks as a zero-aug caster's would: the same spell from the same caster refreshes.
+        /// </summary>
+        internal static int ComparePower(long spellPower, long casterAugmentLevel, PropertiesEnchantmentRegistry entry)
+        {
+            var auggedPowerLevel = spellPower + (entry.AugmentationLevelWhenCast.HasValue ? casterAugmentLevel : 0);
+            var entryAuggedPowerLevel = entry.PowerLevel + (entry.AugmentationLevelWhenCast ?? 0);
+
+            return auggedPowerLevel.CompareTo(entryAuggedPowerLevel);
         }
 
         public void SetStackType()
