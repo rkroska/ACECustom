@@ -2310,10 +2310,13 @@ namespace ACE.Server.Entity
             ProcessPendingWorldObjectAdditionsAndRemovals();
 
             // The landblock stays registered, so a failed collect keeps every object in place (flags restored) for the next cycle to save.
+            // Throw rather than return: every caller runs Init right after this to respawn, which on top of the objects left in place
+            // would double them; an exception ends the caller's action first, as a failing save did before (and the error is logged).
             if (!SaveDB(forceFull: true) && !SaveDB(forceFull: true))
             {
-                log.Error($"[LANDBLOCK SAVE] DestroyAllNonPlayerObjects {Id.Landblock:X4}: the final save failed twice (collect error); objects kept in place so their changes are not lost");
-                return;
+                var msg = $"[LANDBLOCK SAVE] DestroyAllNonPlayerObjects {Id.Landblock:X4}: the final save failed twice (collect error); objects kept in place so their changes are not lost, the reset is aborted";
+                log.Error(msg);
+                throw new InvalidOperationException(msg);
             }
 
             // remove all objects
