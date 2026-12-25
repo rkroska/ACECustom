@@ -507,39 +507,6 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void ReloadLatch_IsOffUntilBegun_AndLiftsWhenEveryMarkerHasRun()
-        {
-            var latch = new LandblockSaveBatch.ReloadLatch();
-            Assert.IsFalse(latch.Active);
-
-            latch.Begin();
-            Assert.IsTrue(latch.Active);
-            latch.End(true);
-            Assert.IsFalse(latch.Active, "the marker ran, so every write queued before the load has been written");
-
-            // two loads in a row (static read, then dynamic read): the first marker running must not lift the second hold
-            latch.Begin();
-            latch.Begin();
-            latch.End(true);
-            Assert.IsTrue(latch.Active);
-            latch.End(true);
-            Assert.IsFalse(latch.Active);
-        }
-
-        [TestMethod]
-        public void ReloadLatch_StaysOnForGood_WhenTheMarkerCouldNotBeQueued()
-        {
-            var latch = new LandblockSaveBatch.ReloadLatch();
-            latch.Begin();
-            latch.End(false);
-            Assert.IsTrue(latch.Active);
-
-            latch.Begin();
-            latch.End(true);
-            Assert.IsTrue(latch.Active, "a later marker must not lift a hold that could not be queued");
-        }
-
-        [TestMethod]
         public void PendingSaves_AreCounted_UntilTheBatchEnds_ByLandblockAndVariation()
         {
             const uint lb = 0x7E7E0000;

@@ -83,31 +83,6 @@ namespace ACE.Server.Entity
         /// </summary>
         internal static bool ShouldLatchAtLoad(bool ownBulkSavePending, int shardQueueCount) => ownBulkSavePending || shardQueueCount > 0;
 
-        /// <summary>
-        /// Keeps a freshly loaded landblock from writing unflagged objects from memory while writes queued BEFORE its load may still land
-        /// (it read rows those writes are about to replace). It lifts as soon as a marker queued behind them has run: the shard queue is
-        /// strictly ordered, so then everything that was pending at load has been written. If the marker cannot be queued the latch
-        /// stays on for the life of the instance (the safe side).
-        /// </summary>
-        internal sealed class ReloadLatch
-        {
-            private int markers;
-            private volatile bool stuck;
-
-            public bool Active => stuck || Volatile.Read(ref markers) > 0;
-
-            /// <summary>A marker is about to be queued behind the pending writes.</summary>
-            public void Begin() => Interlocked.Increment(ref markers);
-
-            /// <summary>The marker ran (or its queueing failed and the latch must hold): lift one hold.</summary>
-            public void End(bool queuedOk)
-            {
-                if (!queuedOk)
-                    stuck = true;
-                Interlocked.Decrement(ref markers);
-            }
-        }
-
         private string pendingId;
 
         private void CountPending(string id)
