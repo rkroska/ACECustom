@@ -123,6 +123,9 @@ namespace ACE.Database
                         Thread.Sleep(10); //thread sleep to avoid busy waiting
                         continue;
                     }
+                    // Marks the worker as occupied from before the dequeue until the task has finished, so PendingWork never reads
+                    // zero while a task is queued OR running (QueueCount alone drops to zero the moment the running task is dequeued).
+                    Volatile.Write(ref _workerBusy, 1);
                     Task t = _uniqueQueue.Dequeue();
 
                     try
@@ -174,11 +177,20 @@ namespace ACE.Database
                 {
                     break;
                 }
+                finally
+                {
+                    Volatile.Write(ref _workerBusy, 0);
+                }
             }
         }
 
+        private int _workerBusy;
+
 
         public int QueueCount => _uniqueQueue.Count;
+
+        /// <summary>Queued tasks plus the one the worker is running right now (QueueCount does not include the running task).</summary>
+        public int PendingWork => _uniqueQueue.Count + Volatile.Read(ref _workerBusy);
 
         public void GetCurrentQueueWaitTime(Action<TimeSpan> callback)
         {

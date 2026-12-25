@@ -209,7 +209,7 @@ namespace ACE.Server.Entity
 
             // Other writes of this landblock's items (a player's DeepSave or single-item save after taking something out of a chest)
             // go through the shard queue without being counted per landblock, so any backlog at load counts as "a save may be pending".
-            var queueCount = DatabaseManager.Shard?.QueueCount ?? 0;
+            var queueCount = DatabaseManager.Shard?.PendingWork ?? 0;
             var batchPending = LandblockSaveBatch.HasPendingSave(Id.Raw, VariationId);
             if (!LandblockSaveBatch.ShouldLatchAtLoad(batchPending, queueCount))
                 return;
