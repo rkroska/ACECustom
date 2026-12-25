@@ -26,8 +26,8 @@ namespace ACE.Server.Tests
             AugmentationLevelWhenCast = stampedAug,
         };
 
-        private static int Compare(long augs, int spellId, bool itemEnchantment, PropertiesEnchantmentRegistry entry)
-            => AddEnchantmentResult.ComparePower(BanePower, augs, spellId, itemEnchantment, entry);
+        private static int Compare(long augs, int spellId, bool augsOnlyWhenStamped, PropertiesEnchantmentRegistry entry)
+            => AddEnchantmentResult.ComparePower(BanePower, augs, spellId, augsOnlyWhenStamped, entry);
 
         [TestMethod]
         public void UnstampedBane_RecastByAugmentedCaster_IsTheSamePower()
@@ -68,6 +68,13 @@ namespace ACE.Server.Tests
         public void UnstampedEntry_WeakerStoredSpell_IsSurpassed()
         {
             Assert.IsTrue(Compare(CasterAugs, AcidBane, true, Stored(BladeBane, 300, null)) > 0);
+        }
+
+        [TestMethod]
+        public void UnstampedCreatureBuffOnAnother_RecastByAugmentedCaster_IsTheSamePower()
+        {
+            // Strength Other (creature school, cast on another player): stored unstamped, the caster's augs must not break the match
+            Assert.AreEqual(0, Compare(CasterAugs, 1346, true, Stored(1346, 400, null)));
         }
 
         [TestMethod]

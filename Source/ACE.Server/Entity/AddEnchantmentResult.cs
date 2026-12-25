@@ -94,7 +94,7 @@ namespace ACE.Server.Entity
 
             foreach (var entry in entries.OrderByDescending(i => i.PowerLevel + (i.AugmentationLevelWhenCast ?? 0)))
             {
-                var powerOrder = ComparePower(powerLevel, augmentLevel, (int)spell.Id, spell.School == ACE.Entity.Enum.MagicSchool.ItemEnchantment, entry);
+                var powerOrder = ComparePower(powerLevel, augmentLevel, (int)spell.Id, spell.School == ACE.Entity.Enum.MagicSchool.ItemEnchantment || spell.School == ACE.Entity.Enum.MagicSchool.CreatureEnchantment, entry);
                 if (powerOrder > 0)
                 {
                     // surpassing existing spell
@@ -166,14 +166,14 @@ namespace ACE.Server.Entity
         /// How a new cast's power ranks against one stored enchantment: positive = surpasses it, 0 = same power, negative =
         /// surpassed by it. The new cast's power includes the caster's aug level, and the stored entry's includes its
         /// AugmentationLevelWhenCast.
-        /// One exception: an ITEM enchantment stored without an aug stamp (a bane cast on an item), recast as the same spell.
+        /// One exception: an ITEM or CREATURE enchantment stored without an aug stamp (a bane cast on an item, a buff cast on another player), recast as the same spell.
         /// It was built without the caster's augs, so the recast ranks as a zero-aug caster's would and refreshes. Before, the
         /// caster's augs made every recast surpass it and add a layer (prod: 1,000+ layers of one bane on one piece of armor).
         /// Every other school and every other spell compares exactly as before.
         /// </summary>
-        internal static int ComparePower(long spellPower, long casterAugmentLevel, int spellId, bool itemEnchantment, PropertiesEnchantmentRegistry entry)
+        internal static int ComparePower(long spellPower, long casterAugmentLevel, int spellId, bool augsOnlyWhenStamped, PropertiesEnchantmentRegistry entry)
         {
-            var ignoreCasterAugs = itemEnchantment && entry.SpellId == spellId && !entry.AugmentationLevelWhenCast.HasValue;
+            var ignoreCasterAugs = augsOnlyWhenStamped && entry.SpellId == spellId && !entry.AugmentationLevelWhenCast.HasValue;
             var auggedPowerLevel = spellPower + (ignoreCasterAugs ? 0 : casterAugmentLevel);
             var entryAuggedPowerLevel = entry.PowerLevel + (entry.AugmentationLevelWhenCast ?? 0);
 
