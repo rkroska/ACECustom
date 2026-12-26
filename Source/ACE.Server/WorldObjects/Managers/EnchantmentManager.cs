@@ -209,7 +209,7 @@ namespace ACE.Server.WorldObjects.Managers
                 // for the same void caster re-casting the same DoT on a T11+ monster, the value is rebuilt below (IsZcVoidHarmfulOnCompressed)
 
                 var duration = spell.Duration;
-                if (caster is Player player && (player.AugmentationIncreasedSpellDuration > 0 || (player.LuminanceAugmentSpellDurationCount ?? 0) > 0 || player.GetZoneModifierBonus(ACE.Server.Managers.ZoneControl.ZoneModifiers.SpellDurationLevels) > 0) && spell.DotDuration == 0)
+                if (caster is Player player && (player.AugmentationIncreasedSpellDuration > 0 || (player.LuminanceAugmentSpellDurationCount ?? 0) > 0 || player.GetZoneModifierBonus(ACE.Server.Managers.ZoneControl.ZoneModifiers.SpellDurationLevels) > 0) && spell.DotDuration == 0 && !spell.IsFellowshipSpell)
                 {
                     duration *= 1.0f + (player.AugmentationIncreasedSpellDuration * 0.2f) + ((player.LuminanceAugmentSpellDurationCount ?? 0) * 0.05f)
                         + (player.GetZoneModifierBonus(ACE.Server.Managers.ZoneControl.ZoneModifiers.SpellDurationLevels) * 0.2f);
@@ -229,6 +229,21 @@ namespace ACE.Server.WorldObjects.Managers
                     var heartbeatInterval = WorldObject.HeartbeatInterval ?? 5.0f;
                     var baseTick = heartbeatInterval != 5.0f ? spell.GetDamagePerTick((float)heartbeatInterval) : spell.StatModVal;
                     refreshSpell.StatModValue = caster.CalculateDotEnchantment_StatModValue(spell, WorldObject, weapon, baseTick);
+                }
+
+                // A bane / surge cast on an item, or a buff cast on another player, is stored with no aug stamp, so a recast by the
+                // same caster refreshes this layer, as a zero-aug caster's always did (before, the caster's augs made every recast
+                // "surpass" and add a layer: 1,000+ layers of one bane on one piece of armor). Take everything a fresh cast would
+                // have now, value AND stamp: the value tracks the caster's current augs up or down (what the newest layer used to
+                // give), and an old unstamped row of a spell that is stamped today (legacy data) picks up its stamp. Only the
+                // unstamped Item / Creature case; every other refresh keeps its value exactly as before.
+                if (AddEnchantmentResult.IsItemOrCreatureSchool(spell)
+                    && !spell.IsDamageOverTime && refreshSpell.AugmentationLevelWhenCast == null)
+                {
+                    var fresh = BuildEntry(spell, caster, weapon, equip);
+                    refreshSpell.StatModValue = fresh.StatModValue;
+                    refreshSpell.AugmentationLevelWhenCast = fresh.AugmentationLevelWhenCast;
+                    duration = fresh.Duration; // a fellowship buff gets no duration augs (BuildEntry), same as a fresh cast
                 }
 
                 var timeRemaining = refreshSpell.Duration + refreshSpell.StartTime;

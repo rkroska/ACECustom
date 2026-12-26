@@ -91,17 +91,16 @@ namespace ACE.Server.Entity
             }
 
             var powerLevel = spell.Power;
-            var auggedPowerLevel = powerLevel + augmentLevel;
 
             foreach (var entry in entries.OrderByDescending(i => i.PowerLevel + (i.AugmentationLevelWhenCast ?? 0)))
             {
-                var entryAuggedPowerLevel = entry.PowerLevel + (entry.AugmentationLevelWhenCast ?? 0);
-                if (auggedPowerLevel > entryAuggedPowerLevel)
+                var powerOrder = ComparePower(powerLevel, augmentLevel, (int)spell.Id, IsItemOrCreatureSchool(spell), entry);
+                if (powerOrder > 0)
                 {
                     // surpassing existing spell
                     Surpass.Add(entry);
                 }
-                else if (auggedPowerLevel == entryAuggedPowerLevel)
+                else if (powerOrder == 0)
                 {
                     // refreshing existing spell
                     if (spell.Id == entry.SpellId)
@@ -146,7 +145,7 @@ namespace ACE.Server.Entity
                         }
                     }
                 }
-                else if (auggedPowerLevel < entryAuggedPowerLevel)
+                else if (powerOrder < 0)
                 {
                     // surpassed by existing spell
                     Surpassed.Add(entry);
@@ -162,6 +161,28 @@ namespace ACE.Server.Entity
             if (Refresh.Count > 0)
                 SetRefreshCaster(caster);
         }
+
+        /// <summary>
+        /// How a new cast's power ranks against one stored enchantment: positive = surpasses it, 0 = same power, negative =
+        /// surpassed by it. The new cast's power includes the caster's aug level, and the stored entry's includes its
+        /// AugmentationLevelWhenCast.
+        /// One exception: an ITEM or CREATURE enchantment stored without an aug stamp (a bane cast on an item, a buff cast on another player), recast as the same spell.
+        /// It was built without the caster's augs, so the recast ranks as a zero-aug caster's would and refreshes. Before, the
+        /// caster's augs made every recast surpass it and add a layer (prod: 1,000+ layers of one bane on one piece of armor).
+        /// Every other school and every other spell compares exactly as before.
+        /// </summary>
+        internal static int ComparePower(long spellPower, long casterAugmentLevel, int spellId, bool itemOrCreatureSchool, PropertiesEnchantmentRegistry entry)
+        {
+            var ignoreCasterAugs = itemOrCreatureSchool && entry.SpellId == spellId && !entry.AugmentationLevelWhenCast.HasValue;
+            var auggedPowerLevel = spellPower + (ignoreCasterAugs ? 0 : casterAugmentLevel);
+            var entryAuggedPowerLevel = entry.PowerLevel + (entry.AugmentationLevelWhenCast ?? 0);
+
+            return auggedPowerLevel.CompareTo(entryAuggedPowerLevel);
+        }
+
+        /// <summary>The Item and Creature enchantment schools: the only ones whose stacking and refresh the unstamped-layer rule covers.</summary>
+        internal static bool IsItemOrCreatureSchool(Spell spell)
+            => spell.School == ACE.Entity.Enum.MagicSchool.ItemEnchantment || spell.School == ACE.Entity.Enum.MagicSchool.CreatureEnchantment;
 
         public void SetStackType()
         {
@@ -204,11 +225,25 @@ namespace ACE.Server.Entity
             if (caster == null)
                 return;
 
-            foreach (var refresh in Refresh)
+            RefreshCaster = PickRefresh(Refresh, caster.Guid.Full) ?? RefreshCaster;
+        }
+
+        /// <summary>
+        /// Among the same-power layers by one caster, the one a recast refreshes: the HIGHEST LayerId, so it is the newest layer.
+        /// (An old unstamped layer and a newer stamped one from the same caster can both be here; refreshing the old one lets
+        /// TryRemoveEnchantment, which removes the first spell+caster match, drop the fresh one when the stamped layer expires.)
+        /// </summary>
+        internal static PropertiesEnchantmentRegistry PickRefresh(IEnumerable<PropertiesEnchantmentRegistry> candidates, uint casterObjectId)
+        {
+            PropertiesEnchantmentRegistry pick = null;
+
+            foreach (var refresh in candidates)
             {
-                if (refresh.CasterObjectId == caster.Guid.Full)
-                    RefreshCaster = refresh;
+                if (refresh.CasterObjectId == casterObjectId && (pick == null || refresh.LayerId >= pick.LayerId))
+                    pick = refresh;
             }
+
+            return pick;
         }
     }
 }
