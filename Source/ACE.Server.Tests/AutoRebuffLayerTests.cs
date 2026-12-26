@@ -44,6 +44,27 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void OwnLayerExpiring_IsNotHiddenByAnotherCastersPermanentLayer()
+        {
+            var own = Layer(1, 5400, -5000);     // 400 s left, cast by the player (7)
+            own.CasterObjectId = 7;
+            var item = Layer(2, -1.0, 0);        // permanent, cast by an equipped item (9)
+            item.CasterObjectId = 9;
+            Assert.AreSame(own, EnchantmentManager.PickLongestLasting(new[] { own, item }, 7));
+            Assert.AreSame(item, EnchantmentManager.PickLongestLasting(new[] { own, item }));
+        }
+
+        [TestMethod]
+        public void NoOwnLayer_FallsBackToTheLongestOfAll()
+        {
+            var a = Layer(1, 5400, -5000);
+            a.CasterObjectId = 9;
+            var b = Layer(2, 5400, -100);
+            b.CasterObjectId = 11;
+            Assert.AreSame(b, EnchantmentManager.PickLongestLasting(new[] { a, b }, 7));
+        }
+
+        [TestMethod]
         public void NoLayers_ReturnsNull()
         {
             Assert.IsNull(EnchantmentManager.PickLongestLasting(new List<PropertiesEnchantmentRegistry>()));

@@ -75,12 +75,12 @@ namespace ACE.Server.WorldObjects.Managers
         /// GetEnchantment returns the FIRST layer in collection order, which can be an old layer that is about to run out
         /// while a newer one has hours left (Auto-Rebuff Charm: NeedsRebuff read the old one and recast every 5 seconds).
         /// </summary>
-        public PropertiesEnchantmentRegistry GetLongestLastingEnchantment(uint spellID)
+        public PropertiesEnchantmentRegistry GetLongestLastingEnchantment(uint spellID, uint? preferCasterId = null)
         {
             WorldObject.BiotaDatabaseLock.EnterReadLock();
             try
             {
-                return PickLongestLasting(WorldObject.Biota.PropertiesEnchantmentRegistry?.Where(e => e.SpellId == (int)spellID));
+                return PickLongestLasting(WorldObject.Biota.PropertiesEnchantmentRegistry?.Where(e => e.SpellId == (int)spellID), preferCasterId);
             }
             finally
             {
@@ -88,13 +88,23 @@ namespace ACE.Server.WorldObjects.Managers
             }
         }
 
-        internal static PropertiesEnchantmentRegistry PickLongestLasting(IEnumerable<PropertiesEnchantmentRegistry> layers)
+        internal static PropertiesEnchantmentRegistry PickLongestLasting(IEnumerable<PropertiesEnchantmentRegistry> layers, uint? preferCasterId = null)
         {
             PropertiesEnchantmentRegistry best = null;
             var bestRemaining = double.MinValue;
 
             if (layers == null)
                 return null;
+
+            // With a preferred caster (the charm's own player), that caster's layers decide when it has any: a permanent or long
+            // layer of the same spell from an equipped item or another player must not hide an expiring layer of the player's own.
+            if (preferCasterId.HasValue)
+            {
+                var own = layers.Where(l => l.CasterObjectId == preferCasterId.Value).ToList();
+
+                if (own.Count > 0)
+                    layers = own;
+            }
 
             foreach (var layer in layers)
             {
