@@ -224,6 +224,12 @@ namespace ACE.Server.Managers
                 Thread.Sleep(10);
             }
 
+            // QueueCount drops when the last task is taken off the queue, not when it finishes: give the one still running a bounded
+            // time to complete (a stuck database must not hold the shutdown forever).
+            var runningTaskDeadline = DateTime.UtcNow.AddSeconds(30);
+            while (DatabaseManager.Shard.PendingWork > 0 && DateTime.UtcNow < runningTaskDeadline)
+                Thread.Sleep(10);
+
             // after every player and offline player save has been written
             PyrealLedger.Shutdown();
             EconomyLedger.Shutdown();

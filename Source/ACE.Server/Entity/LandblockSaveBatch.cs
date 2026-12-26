@@ -67,7 +67,8 @@ namespace ACE.Server.Entity
         // directly, not through the save queue), so it must not write unflagged objects from memory (see Landblock.loadedWhileSavePending).
         private static readonly Dictionary<string, int> pendingSaves = new();
 
-        internal static string PendingId(uint landblockRaw, int? variation) => $"{landblockRaw}:{variation}";
+        // Keyed on the landblock (the high 16 bits), so two instances built from different cell ids of one landblock share a key.
+        internal static string PendingId(uint landblockRaw, int? variation) => $"{landblockRaw >> 16}:{variation}";
 
         /// <summary>True while a save queued for this landblock, by any instance of it, has not finished.</summary>
         internal static bool HasPendingSave(uint landblockRaw, int? variation)
@@ -129,6 +130,15 @@ namespace ACE.Server.Entity
         internal static bool ShouldFullResave(bool forced, DateTime lastFull, DateTime nextFull, DateTime now)
         {
             return now >= nextFull || (forced && now - lastFull >= UnloadFullResaveMinAge);
+        }
+
+        /// <summary>
+        /// Whether this save also writes unchanged objects: the server setting is on, no full pass is already queued, the instance did
+        /// not load while a save of it was pending (its memory may be stale), and the pass is due (<see cref="ShouldFullResave"/>).
+        /// </summary>
+        internal static bool ShouldRunFullPass(bool enabled, bool fullPassInFlight, bool loadedWhileSavePending, bool forced, DateTime lastFull, DateTime nextFull, DateTime now)
+        {
+            return enabled && !fullPassInFlight && !loadedWhileSavePending && ShouldFullResave(forced, lastFull, nextFull, now);
         }
 
         /// <summary>Whether a landblock-owned object belongs in a batch.</summary>

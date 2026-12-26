@@ -2371,7 +2371,7 @@ namespace ACE.Server.Entity
 
             // A full pass is recorded as done only when it succeeds (a failed one stays due), and one that is still waiting in the
             // queue is not started again.
-            var full = ServerConfig.landblock_full_resave.Value && !fullPassInFlight && !loadedWhileSavePending && LandblockSaveBatch.ShouldFullResave(forceFull, lastFullDatabaseSave, nextFullDatabaseSave, now);
+            var full = LandblockSaveBatch.ShouldRunFullPass(ServerConfig.landblock_full_resave.Value, fullPassInFlight, loadedWhileSavePending, forceFull, lastFullDatabaseSave, nextFullDatabaseSave, now);
 
             var recheck = saveRecheck;
             saveRecheck = null;

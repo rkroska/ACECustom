@@ -593,6 +593,28 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void ShouldRunFullPass_NeedsTheSettingNoPassInFlightNoLatchAndADuePass()
+        {
+            var now = new System.DateTime(2026, 12, 24, 12, 0, 0, System.DateTimeKind.Utc);
+            var due = now.AddMinutes(-1);
+
+            Assert.IsTrue(LandblockSaveBatch.ShouldRunFullPass(true, false, false, false, now, due, now));
+            Assert.IsFalse(LandblockSaveBatch.ShouldRunFullPass(false, false, false, false, now, due, now), "setting off (the default): never");
+            Assert.IsFalse(LandblockSaveBatch.ShouldRunFullPass(false, false, false, true, now.AddHours(-2), due, now), "setting off: not even on unload");
+            Assert.IsFalse(LandblockSaveBatch.ShouldRunFullPass(true, true, false, false, now, due, now), "one already queued");
+            Assert.IsFalse(LandblockSaveBatch.ShouldRunFullPass(true, false, true, false, now, due, now), "latched: loaded while a save was pending");
+            Assert.IsFalse(LandblockSaveBatch.ShouldRunFullPass(true, false, false, false, now, now.AddMinutes(30), now), "not due");
+        }
+
+        [TestMethod]
+        public void PendingId_IsTheSameForEveryCellOfALandblock_AndDiffersByVariation()
+        {
+            Assert.AreEqual(LandblockSaveBatch.PendingId(0x00660114, null), LandblockSaveBatch.PendingId(0x0066FFFF, null));
+            Assert.AreNotEqual(LandblockSaveBatch.PendingId(0x00660114, null), LandblockSaveBatch.PendingId(0x00670114, null));
+            Assert.AreNotEqual(LandblockSaveBatch.PendingId(0x00660114, 1), LandblockSaveBatch.PendingId(0x00660114, 2));
+        }
+
+        [TestMethod]
         public void ObjectWithAPlayerGuid_IsNeverCollected_NorItsInventoryWalked()
         {
             var player = new Chest(W(WeenieType.Chest), new ObjectGuid(0x50000001));
