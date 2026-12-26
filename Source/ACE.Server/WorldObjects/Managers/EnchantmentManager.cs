@@ -1799,11 +1799,51 @@ namespace ACE.Server.WorldObjects.Managers
             // The elapsed time lives in each enchantment's StartTime, which the heartbeat lowers without raising ChangesDetected. A
             // persisted non-creature (a ground item, a chest) would otherwise reload with the time that elapsed since its last
             // other change given back, now that a bulk save no longer leaves every once-dirtied object flagged for good.
-            if (WorldObject is not Creature && WorldObject.Biota.PropertiesEnchantmentRegistry.Count > 0)
+            // Skipped for what a player carries or wears (the player save already covers it, and flagging it would rewrite every buffed
+            // piece of gear on each player save) and for enchantments that never run out (their StartTime does not matter).
+            if (WorldObject is not Creature && !IsHeldByPlayer(WorldObject) && HasTimedEnchantment())
                 WorldObject.ChangesDetected = true;
 
             foreach (var enchantment in expired)
                 Remove(enchantment);
+        }
+
+        private static bool IsHeldByPlayer(WorldObject wo)
+        {
+            if (wo.Wielder is Player)
+                return true;
+
+            // the item itself, or the pack it sits in, may be the player's
+            var holder = wo.Container;
+            for (var depth = 0; holder != null && depth < 4; depth++)
+            {
+                if (holder is Player)
+                    return true;
+                holder = holder.Container;
+            }
+
+            return false;
+        }
+
+        private bool HasTimedEnchantment()
+        {
+            var registry = WorldObject.Biota.PropertiesEnchantmentRegistry;
+            if (registry == null)
+                return false;
+
+            WorldObject.BiotaDatabaseLock.EnterReadLock();
+            try
+            {
+                foreach (var enchantment in registry)
+                    if (enchantment.Duration >= 0)
+                        return true;
+
+                return false;
+            }
+            finally
+            {
+                WorldObject.BiotaDatabaseLock.ExitReadLock();
+            }
         }
 
         /// <summary>

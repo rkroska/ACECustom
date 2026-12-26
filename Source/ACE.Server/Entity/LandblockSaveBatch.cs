@@ -325,7 +325,7 @@ namespace ACE.Server.Entity
         public HashSet<WorldObject> IdleSet()
         {
             var live = Idle.Where(o => !o.IsDestroyed).ToList();
-            return live.Count == 0 ? null : new HashSet<WorldObject>(live);
+            return live.Count == 0 ? null : new HashSet<WorldObject>(live, ReferenceEqualityComparer.Instance);
         }
 
         /// <summary>The union of two recheck sets (either may be null); null when both are.</summary>
@@ -333,7 +333,7 @@ namespace ACE.Server.Entity
         {
             if (a == null) return b;
             if (b == null) return a;
-            var merged = new HashSet<WorldObject>(a);
+            var merged = new HashSet<WorldObject>(a, ReferenceEqualityComparer.Instance);
             merged.UnionWith(b);
             return merged;
         }
@@ -342,7 +342,7 @@ namespace ACE.Server.Entity
         public HashSet<WorldObject> RecheckSet()
         {
             var live = Objects.Where(o => !o.IsDestroyed).ToList();
-            return live.Count == 0 ? null : new HashSet<WorldObject>(live);
+            return live.Count == 0 ? null : new HashSet<WorldObject>(live, ReferenceEqualityComparer.Instance);
         }
     }
 }

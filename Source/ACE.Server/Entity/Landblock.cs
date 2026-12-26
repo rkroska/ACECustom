@@ -2296,6 +2296,9 @@ namespace ACE.Server.Entity
                 throw new InvalidOperationException(msg);
             }
 
+            // From here the objects the save listed are gone from this landblock: a later failure to write them cannot be retried by it.
+            System.Threading.Interlocked.Increment(ref destroyGeneration);
+
             // remove all objects
             foreach (var wo in worldObjects.Where(i => i.Value is not Player).ToList())
             {
@@ -2350,6 +2353,7 @@ namespace ACE.Server.Entity
                 var lbName = $"{Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)}";
                 var parallelOptions = ACE.Common.ConfigManager.Config.Server.Threading.SaveParallelOptions;
                 var key = LandblockSaveBatch.BuildKey(Id.Raw, VariationId, isRecheck);
+                var generationAtSubmit = System.Threading.Volatile.Read(ref destroyGeneration);
 
                 batch.Submit(
                     key,
@@ -2363,8 +2367,8 @@ namespace ACE.Server.Entity
                     (result, fromWatchdog) =>
                     {
                         // Once the landblock has unloaded no later cycle exists: say so instead of promising a retry.
-                        var outcome = unloaded
-                            ? "the landblock has unloaded, so nothing will retry it and these changes may be lost"
+                        var outcome = unloaded || generationAtSubmit != System.Threading.Volatile.Read(ref destroyGeneration)
+                            ? "the landblock has unloaded or been reset, so nothing will retry it and these changes may be lost"
                             : "ChangesDetected restored for retry";
 
                         if (fromWatchdog)
@@ -2393,6 +2397,7 @@ namespace ACE.Server.Entity
 
         // Set when Unload starts: a save that fails after that has no later cycle to retry in.
         private volatile bool unloaded;
+        private int destroyGeneration;
 
         /// <summary>
         /// This is only used for very specific instances, such as broadcasting player deaths to the destination lifestone block

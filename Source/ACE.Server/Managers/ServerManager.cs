@@ -230,6 +230,9 @@ namespace ACE.Server.Managers
             while (DatabaseManager.Shard.PendingWork > 0 && DateTime.UtcNow < runningTaskDeadline)
                 Thread.Sleep(10);
 
+            if (DatabaseManager.Shard.PendingWork > 0)
+                log.Error("Shutdown gave up waiting 30 s for the database task that is still running; its changes may not have been written.");
+
             // after every player and offline player save has been written
             PyrealLedger.Shutdown();
             EconomyLedger.Shutdown();

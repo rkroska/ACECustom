@@ -338,7 +338,7 @@ namespace ACE.Server.Tests
             var batch = LandblockSaveBatch.Collect(ThenThrow(chest));
 
             Assert.AreEqual(0, batch.Biotas.Count, "nothing is queued");
-            Assert.IsTrue(batch.CollectFailed, "the caller keeps its rechecks and its full pass stays due");
+            Assert.IsTrue(batch.CollectFailed, "the caller keeps its rechecks");
             Assert.IsTrue(batch.HasFailures);
             Assert.AreEqual(0, batch.All.Count());
             foreach (var o in new WorldObject[] { a, c })
@@ -556,6 +556,29 @@ namespace ACE.Server.Tests
             var batch = LandblockSaveBatch.Collect(new[] { chest }, new HashSet<WorldObject> { item });
 
             Assert.AreEqual(1, batch.Biotas.Count);
+        }
+
+        [TestMethod]
+        public void RecheckSets_MatchTheInstanceNotTheGuid()
+        {
+            // A reloaded copy has the same guid as the instance it replaced (WorldObject.Equals compares guids). Its rechecked
+            // write could land on a row newer than the copy: only the very instance the save listed may stay in the set.
+            var original = Persisted(WorldItem());
+            original.ChangesDetected = true;
+            var batch = LandblockSaveBatch.Collect(new[] { original });
+
+            var reloaded = new GenericObject(W(WeenieType.Generic), original.Guid);
+            Persisted(reloaded);
+
+            var set = batch.RecheckSet();
+            Assert.IsTrue(set.Contains(original));
+            Assert.IsFalse(set.Contains(reloaded), "same guid, other instance");
+
+            var merged = LandblockSaveBatch.Merge(set, batch.IdleSet());
+            Assert.IsFalse(merged.Contains(reloaded));
+            var other = new HashSet<WorldObject>(ReferenceEqualityComparer.Instance) { reloaded };
+            Assert.IsTrue(LandblockSaveBatch.Merge(set, other).Contains(reloaded));
+            Assert.IsTrue(LandblockSaveBatch.Merge(set, other).Contains(original));
         }
 
         [TestMethod]
