@@ -71,6 +71,47 @@ namespace ACE.Server.WorldObjects.Managers
         }
 
         /// <summary>
+        /// Among all layers of one spell, the one that lasts longest (a permanent one, Duration &lt;= 0, counts as longest).
+        /// GetEnchantment returns the FIRST layer in collection order, which can be an old layer that is about to run out
+        /// while a newer one has hours left (Auto-Rebuff Charm: NeedsRebuff read the old one and recast every 5 seconds).
+        /// </summary>
+        public PropertiesEnchantmentRegistry GetLongestLastingEnchantment(uint spellID)
+        {
+            WorldObject.BiotaDatabaseLock.EnterReadLock();
+            try
+            {
+                return PickLongestLasting(WorldObject.Biota.PropertiesEnchantmentRegistry?.Where(e => e.SpellId == (int)spellID));
+            }
+            finally
+            {
+                WorldObject.BiotaDatabaseLock.ExitReadLock();
+            }
+        }
+
+        internal static PropertiesEnchantmentRegistry PickLongestLasting(IEnumerable<PropertiesEnchantmentRegistry> layers)
+        {
+            PropertiesEnchantmentRegistry best = null;
+            var bestRemaining = double.MinValue;
+
+            if (layers == null)
+                return null;
+
+            foreach (var layer in layers)
+            {
+                // StartTime counts down from 0 to -Duration, so remaining = Duration + StartTime; Duration <= 0 never expires
+                var remaining = layer.Duration > 0.0 ? layer.Duration + layer.StartTime : double.MaxValue;
+
+                if (best == null || remaining > bestRemaining)
+                {
+                    best = layer;
+                    bestRemaining = remaining;
+                }
+            }
+
+            return best;
+        }
+
+        /// <summary>
         /// Returns the enchantments for a specific spell from an equipment set
         /// </summary>
         public PropertiesEnchantmentRegistry GetEnchantment(uint spellID, EquipmentSet equipmentSet)
