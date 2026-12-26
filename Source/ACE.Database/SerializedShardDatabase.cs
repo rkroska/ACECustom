@@ -126,6 +126,7 @@ namespace ACE.Database
                     // Marks the worker as occupied from before the dequeue until the task has finished, so PendingWork never reads
                     // zero while a task is queued OR running (QueueCount alone drops to zero the moment the running task is dequeued).
                     Volatile.Write(ref _workerBusy, 1);
+                    Interlocked.Increment(ref _stateVersion);
                     Task t = _uniqueQueue.Dequeue();
 
                     try
@@ -180,11 +181,13 @@ namespace ACE.Database
                 finally
                 {
                     Volatile.Write(ref _workerBusy, 0);
+                    Interlocked.Increment(ref _stateVersion);
                 }
             }
         }
 
         private int _workerBusy;
+        private long _stateVersion;
 
 
         public int QueueCount => _uniqueQueue.Count;
@@ -194,13 +197,21 @@ namespace ACE.Database
         {
             get
             {
-                // busy, then count, then busy again: the worker raises busy BEFORE it dequeues and lowers it only after the task ends, so
-                // work that moves from the queue to the worker between the reads is still seen by one of them (a single pair of reads
-                // taken in either order can both miss it).
-                var busyBefore = Volatile.Read(ref _workerBusy);
-                var queued = _uniqueQueue.Count;
-                var busyAfter = Volatile.Read(ref _workerBusy);
-                return queued + (busyBefore | busyAfter);
+                // The worker raises busy BEFORE it dequeues and lowers it only after the task ends, and bumps _stateVersion at both
+                // changes. A reading counts only if the version did not move while busy and the queue count were read: then busy
+                // was steady and the count is a true snapshot (a running task can queue more work and finish between two reads,
+                // which would otherwise make both look empty). Enqueues only raise the count, so they cannot hide work.
+                for (var attempt = 0; attempt < 1000; attempt++)
+                {
+                    var before = Interlocked.Read(ref _stateVersion);
+                    var busy = Volatile.Read(ref _workerBusy);
+                    var queued = _uniqueQueue.Count;
+                    if (Interlocked.Read(ref _stateVersion) == before)
+                        return queued + busy;
+                }
+
+                // the worker kept changing state under every attempt: it is working, so report work pending
+                return Math.Max(1, _uniqueQueue.Count);
             }
         }
 
