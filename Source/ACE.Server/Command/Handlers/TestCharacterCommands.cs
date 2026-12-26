@@ -1052,6 +1052,7 @@ namespace ACE.Server.Command.Handlers
         {
             foreach (var s in spells)
                 wo.Biota.GetOrAddKnownSpell((int)s, wo.BiotaDatabaseLock, out _);
+            wo.ChangesDetected = true;
             if ((wo.GetProperty(PropertyInt.ItemSpellcraft) ?? 0) == 0)
                 wo.SetProperty(PropertyInt.ItemSpellcraft, 750);
             if ((wo.GetProperty(PropertyInt.ItemMaxMana) ?? 0) == 0)

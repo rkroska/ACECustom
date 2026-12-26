@@ -190,6 +190,9 @@ namespace ACE.Server.Entity
         // area) would otherwise all save in the same tick every 5 minutes and starve the thread pool. Unload still saves (SaveDB).
         private DateTime lastDatabaseSave = DateTime.UtcNow - TimeSpan.FromSeconds(Random.Shared.NextDouble() * databaseSaveInterval.TotalSeconds);
 
+        // Changed objects the last successful bulk save wrote; written once more next cycle (see LandblockSaveBatch.Collect).
+        private HashSet<WorldObject> saveRecheck;
+
         /// <summary>
         /// Landblocks which have been inactive for this many seconds will be dormant
         /// </summary>
@@ -323,7 +326,6 @@ namespace ACE.Server.Entity
             initSpawnAttempts++;
             initSpawnStartedTime = DateTime.UtcNow;
             initSpawnStillRunningLogged = false;
-
             initSpawnTask = Task.Run(() =>
             {
                 try
@@ -2248,7 +2250,10 @@ namespace ACE.Server.Entity
             if (rehomed > 0)
                 log.Warn($"[LbLife] UNLOAD {Id.Landblock:X4} v={VariationId?.ToString() ?? "null"}: re-homed {rehomed} object(s) belonging to a sibling variation out of this instance's physics cells");
 
-            SaveDB();
+            // The landblock is already out of the registry, so there is no later cycle to retry in: try twice, and say so loudly if both fail.
+            unloaded = true;
+            if (!SaveDB() && !SaveDB())
+                log.Error($"[LANDBLOCK SAVE] UNLOAD {Id.Landblock:X4} v={VariationId?.ToString() ?? "null"}: the final save failed twice (collect error); changes since the last successful save may be lost");
             //Console.WriteLine($"Landblock.Unload({landblockID:X8}), removing {worldObjects.Count}");
             // remove all objects
             foreach (var wo in worldObjects.ToList())
@@ -2281,7 +2286,15 @@ namespace ACE.Server.Entity
         {
             ProcessPendingWorldObjectAdditionsAndRemovals();
 
-            SaveDB();
+            // The landblock stays registered, so a failed collect keeps every object in place (flags restored) for the next cycle to save.
+            // Throw rather than return: every caller runs Init right after this to respawn, which on top of the objects left in place
+            // would double them; an exception ends the caller's action first, as a failing save did before (and the error is logged).
+            if (!SaveDB() && !SaveDB())
+            {
+                var msg = $"[LANDBLOCK SAVE] DestroyAllNonPlayerObjects {Id.Landblock:X4}: the final save failed twice (collect error); objects kept in place so their changes are not lost, the reset is aborted";
+                log.Error(msg);
+                throw new InvalidOperationException(msg);
+            }
 
             // remove all objects
             foreach (var wo in worldObjects.Where(i => i.Value is not Player).ToList())
@@ -2297,75 +2310,89 @@ namespace ACE.Server.Entity
             actionQueue.Clear();
         }
 
-        private void SaveDB()
+        /// <summary>
+        /// Writes this landblock's changed objects to the shard (flag handling is in <see cref="LandblockSaveBatch"/>), then, in a
+        /// queue task of its own, the objects it wrote last cycle once more.
+        /// </summary>
+        /// <returns>false when collecting the batch threw or an object failed to collect (those stay flagged and a later cycle retries them); true otherwise, including when there was nothing to save</returns>
+        private bool SaveDB()
         {
-            var biotas = new Collection<(Biota biota, ReaderWriterLockSlim rwLock)>();
-            var savedObjects = new List<WorldObject>();
+            var recheck = saveRecheck;
+            saveRecheck = null;
 
-            // First pass: only process objects that have changes or are containers
-            // This avoids iterating through static objects that never change
-            foreach (var wo in worldObjects.Values)
+            var batch = LandblockSaveBatch.Collect(worldObjects.Values, recheck);
+
+            if (batch.CollectFailed)
             {
-                // Skip objects that don't need persistence entirely
-                if (!wo.IsStaticThatShouldPersistToShard() && !wo.IsDynamicThatShouldPersistToShard())
-                    continue;
-
-                // Early exit optimization: skip objects with no changes and no inventory
-                if (!wo.ChangesDetected && wo is not Container)
-                    continue;
-
-                AddWorldObjectToBiotasSaveCollection(wo, biotas, savedObjects);
+                // nothing was queued: the rechecks stay pending
+                saveRecheck = LandblockSaveBatch.Merge(saveRecheck, recheck);
+                return false;
             }
 
-            if (biotas.Count > 0)
+            // The recheck writes go in a batch of their own, so a row that cannot be written cannot stop the changed objects.
+            var idle = batch.SplitIdle();
+
+            var ok = !batch.HasFailures;
+
+            if (batch.Biotas.Count > 0)
+                ok &= Submit(batch, false);
+
+            if (idle != null)
+                Submit(idle, true);
+
+            return ok;
+        }
+
+        private bool Submit(LandblockSaveBatch batch, bool isRecheck)
+        {
+            try
             {
-                DatabaseManager.Shard.SaveBiotasInParallel(
-                    biotas,
-                    result =>
+                var lbName = $"{Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)}";
+                var parallelOptions = ACE.Common.ConfigManager.Config.Server.Threading.SaveParallelOptions;
+                var key = LandblockSaveBatch.BuildKey(Id.Raw, VariationId, isRecheck);
+
+                batch.Submit(
+                    key,
+                    (biotas, callback, k) => DatabaseManager.Shard.SaveBiotasInParallel(biotas, callback, k, parallelOptions),
+                    action =>
                     {
-                        // Clear SaveInProgress flags on world thread for thread safety
-                        var clearFlagsAction = new ACE.Server.Entity.Actions.ActionChain();
-                        clearFlagsAction.AddAction(WorldManager.ActionQueue, ActionType.Landblock_ClearFlagsAfterSave, () =>
-                        {
-                            foreach (var wo in savedObjects)
-                            {
-                                if (!wo.IsDestroyed)
-                                    wo.SaveInProgress = false;
-                            }
-
-                            if (!result)
-                            {
-                                log.Warn($"[LANDBLOCK SAVE] Bulk save for landblock {Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)} returned false; SaveInProgress flags cleared to avoid stuck state.");
-                            }
-                        });
-                        clearFlagsAction.EnqueueChain();
+                        var finishAction = new ACE.Server.Entity.Actions.ActionChain();
+                        finishAction.AddAction(WorldManager.ActionQueue, ActionType.Landblock_ClearFlagsAfterSave, action);
+                        finishAction.EnqueueChain();
                     },
-                    $"SaveDB:Landblock:{this.Id.Raw}{(this.VariationId.HasValue ? $":v{this.VariationId.Value}" : string.Empty)}",
-                    ACE.Common.ConfigManager.Config.Server.Threading.SaveParallelOptions
-                );
+                    (result, fromWatchdog) =>
+                    {
+                        // Once the landblock has unloaded no later cycle exists: say so instead of promising a retry.
+                        var outcome = unloaded
+                            ? "the landblock has unloaded, so nothing will retry it and these changes may be lost"
+                            : "ChangesDetected restored for retry";
+
+                        if (fromWatchdog)
+                            log.Error($"[LANDBLOCK SAVE] Bulk save for landblock {lbName} never reported back (its task threw); SaveInProgress cleared, {outcome} on {batch.Objects.Count} object(s).");
+                        else if (!result)
+                            log.Warn($"[LANDBLOCK SAVE] Bulk save for landblock {lbName} returned false; SaveInProgress cleared, {outcome} on {batch.Objects.Count + batch.Idle.Count} object(s).");
+
+                        // success: the changed objects are written once more next cycle. failure: the changed ones are retried by their
+                        // restored flags, and the unchanged ones it wrote (a recheck) go back to the recheck set.
+                        var pending = result ? batch.RecheckSet() : batch.IdleSet();
+                        saveRecheck = LandblockSaveBatch.Merge(saveRecheck, pending);
+                    });
             }
+            catch (Exception ex)
+            {
+                // Collect already cleared the changed flags and holds SaveInProgress: give them back, or those changes would never be
+                // written. Resolve is once-only, so this is harmless if the batch did get queued and reports back later.
+                log.Error($"[LANDBLOCK SAVE] Queueing the bulk save for landblock {Id.Raw} threw; its objects are released and flagged for retry: {ex}");
+                if (batch.Resolve(false))
+                    saveRecheck = LandblockSaveBatch.Merge(saveRecheck, batch.IdleSet());
+                return false;
+            }
+
+            return true;
         }
 
-        private static void AddWorldObjectToBiotasSaveCollection(WorldObject wo, Collection<(Biota biota, ReaderWriterLockSlim rwLock)> biotas, List<WorldObject> savedObjects)
-        {
-            if (wo.ChangesDetected && !wo.SaveInProgress)
-            {
-                wo.SaveBiotaToDatabase(false);
-                biotas.Add((wo.Biota, wo.BiotaDatabaseLock));
-                savedObjects.Add(wo);
-            }
-
-            // Only recurse into containers - most objects don't have inventory
-            if (wo is Container container)
-            {
-                // Early exit if container is empty
-                if (container.Inventory.Count == 0)
-                    return;
-
-                foreach (var item in container.Inventory.Values)
-                    AddWorldObjectToBiotasSaveCollection(item, biotas, savedObjects);
-            }
-        }
+        // Set when Unload starts: a save that fails after that has no later cycle to retry in.
+        private volatile bool unloaded;
 
         /// <summary>
         /// This is only used for very specific instances, such as broadcasting player deaths to the destination lifestone block

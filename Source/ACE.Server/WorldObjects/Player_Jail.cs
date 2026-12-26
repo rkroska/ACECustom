@@ -375,11 +375,19 @@ namespace ACE.Server.WorldObjects
                 actionChain.AddAction(landblock, ActionType.Landblock_Init, () =>
                 {
                     log.Info($"[Jail Debug] ActionChain executing: resetting landblock variation {variationId}...");
-                    landblock.DestroyAllNonPlayerObjects();
-                    DatabaseManager.World.ClearCachedInstancesByLandblock(0x00C0, variationId);
-                    landblock.Init(variationId, true);
-                    if (releaseOwner.HasValue)
-                        ReleaseEscapeReservationAfterReset(releaseOwner.Value);
+                    try
+                    {
+                        landblock.DestroyAllNonPlayerObjects();
+                        DatabaseManager.World.ClearCachedInstancesByLandblock(0x00C0, variationId);
+                        landblock.Init(variationId, true);
+                    }
+                    finally
+                    {
+                        // DestroyAllNonPlayerObjects throws when its final save fails (the chamber is then left as it was, not reset);
+                        // the reservation must still be freed or the chamber stays reserved for good.
+                        if (releaseOwner.HasValue)
+                            ReleaseEscapeReservationAfterReset(releaseOwner.Value);
+                    }
                 });
                 actionChain.EnqueueChain();
             }
