@@ -243,6 +243,7 @@ namespace ACE.Server.WorldObjects.Managers
                     var fresh = BuildEntry(spell, caster, weapon, equip);
                     refreshSpell.StatModValue = fresh.StatModValue;
                     refreshSpell.AugmentationLevelWhenCast = fresh.AugmentationLevelWhenCast;
+                    duration = fresh.Duration; // a fellowship buff gets no duration augs (BuildEntry), same as a fresh cast
                 }
 
                 var timeRemaining = refreshSpell.Duration + refreshSpell.StartTime;

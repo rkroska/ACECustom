@@ -102,5 +102,25 @@ namespace ACE.Server.Tests
         {
             Assert.AreEqual(0, Compare(0, AcidBane, true, Stored(AcidBane, BanePower, 0)));
         }
+
+        [TestMethod]
+        public void PickRefresh_TakesTheNewestLayerOfTheSameCaster()
+        {
+            // an old unstamped layer (L1) and a newer stamped one (L2) from the same caster, both the same power: refresh L2,
+            // or the first-match removal of the stamped layer's expiry drops the fresh one
+            var l1 = new PropertiesEnchantmentRegistry { CasterObjectId = 7, LayerId = 1 };
+            var l2 = new PropertiesEnchantmentRegistry { CasterObjectId = 7, LayerId = 2 };
+            Assert.AreSame(l2, AddEnchantmentResult.PickRefresh(new[] { l1, l2 }, 7));
+            Assert.AreSame(l2, AddEnchantmentResult.PickRefresh(new[] { l2, l1 }, 7));
+        }
+
+        [TestMethod]
+        public void PickRefresh_IgnoresOtherCastersAndReturnsNullWhenNone()
+        {
+            var other = new PropertiesEnchantmentRegistry { CasterObjectId = 9, LayerId = 5 };
+            var mine = new PropertiesEnchantmentRegistry { CasterObjectId = 7, LayerId = 1 };
+            Assert.AreSame(mine, AddEnchantmentResult.PickRefresh(new[] { mine, other }, 7));
+            Assert.IsNull(AddEnchantmentResult.PickRefresh(new[] { other }, 7));
+        }
     }
 }

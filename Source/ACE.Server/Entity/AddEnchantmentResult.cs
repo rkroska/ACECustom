@@ -221,11 +221,25 @@ namespace ACE.Server.Entity
             if (caster == null)
                 return;
 
-            foreach (var refresh in Refresh)
+            RefreshCaster = PickRefresh(Refresh, caster.Guid.Full) ?? RefreshCaster;
+        }
+
+        /// <summary>
+        /// Among the same-power layers by one caster, the one a recast refreshes: the HIGHEST LayerId, so it is the newest layer.
+        /// (An old unstamped layer and a newer stamped one from the same caster can both be here; refreshing the old one lets
+        /// TryRemoveEnchantment, which removes the first spell+caster match, drop the fresh one when the stamped layer expires.)
+        /// </summary>
+        internal static PropertiesEnchantmentRegistry PickRefresh(IEnumerable<PropertiesEnchantmentRegistry> candidates, uint casterObjectId)
+        {
+            PropertiesEnchantmentRegistry pick = null;
+
+            foreach (var refresh in candidates)
             {
-                if (refresh.CasterObjectId == caster.Guid.Full)
-                    RefreshCaster = refresh;
+                if (refresh.CasterObjectId == casterObjectId && (pick == null || refresh.LayerId >= pick.LayerId))
+                    pick = refresh;
             }
+
+            return pick;
         }
     }
 }
