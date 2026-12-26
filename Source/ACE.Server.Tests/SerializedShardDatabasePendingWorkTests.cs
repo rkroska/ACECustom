@@ -37,14 +37,12 @@ namespace ACE.Server.Tests
                 Assert.AreEqual(1, db.QueueCount);
                 Assert.AreEqual(2, db.PendingWork);
 
-                var completedBefore = db.CompletedWork;
                 release.Set();
 
                 var deadline = DateTime.UtcNow.AddSeconds(10);
                 while (db.PendingWork != 0 && DateTime.UtcNow < deadline)
                     Thread.Sleep(10);
                 Assert.AreEqual(0, db.PendingWork, "the busy flag must clear once the queue has drained");
-                Assert.AreEqual(completedBefore + 2, db.CompletedWork, "both tasks have finished");
             }
             finally
             {

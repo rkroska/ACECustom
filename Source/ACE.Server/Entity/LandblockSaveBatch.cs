@@ -23,19 +23,14 @@ namespace ACE.Server.Entity
     /// Threads: <see cref="Collect"/> runs in the landblock tick phase; <see cref="Resolve"/> runs in the world ActionQueue
     /// phase. The two phases never overlap. The database thread only reads the biotas under their read locks.
     /// <para />
-    /// Two kinds of member: changed objects (<see cref="Objects"/>) hold SaveInProgress until the batch ends and get their flag
-    /// back if it fails. Idle objects (<see cref="Idle"/>: the hourly full re-save, and the one-cycle recheck) are only written:
-    /// they hold no flag, so an individual save of one (a stack split in a chest) is never rejected because of this batch.
+    /// Two kinds of member, saved in two separate queue tasks (<see cref="SplitIdle"/>): changed objects (<see cref="Objects"/>)
+    /// hold SaveInProgress until the batch ends and get their flag back if it fails. Idle objects (<see cref="Idle"/>, the
+    /// one-cycle recheck) are only written: they hold no flag, so an individual save of one (a stack split in a chest) is never
+    /// rejected because of this batch, and a recheck write that fails can never hold up the changed objects.
     /// </summary>
     internal sealed class LandblockSaveBatch
     {
         private static readonly ILog log = LogManager.GetLogger(System.Reflection.MethodBase.GetCurrentMethod().DeclaringType);
-
-        /// <summary>A landblock writes every persisted object it owns, flagged or not, at least this often (staggered per landblock).</summary>
-        internal static readonly TimeSpan FullResaveInterval = TimeSpan.FromHours(1);
-
-        /// <summary>Unload and DestroyAllNonPlayerObjects write every persisted object only if the landblock has gone this long without a full pass (a landblock that was just loaded holds exactly what the database holds, so only its changes need writing).</summary>
-        internal static readonly TimeSpan UnloadFullResaveMinAge = TimeSpan.FromMinutes(15);
 
         private static long sequence;
 
@@ -45,13 +40,11 @@ namespace ACE.Server.Entity
         /// <summary>Changed objects: SaveInProgress raised, ChangesDetected cleared by this batch.</summary>
         public List<WorldObject> Objects { get; } = new();
 
-        /// <summary>Unchanged objects written anyway (full re-save, recheck): no flag is held or changed.</summary>
+        /// <summary>Unchanged objects written anyway (the recheck): no flag is held or changed.</summary>
         public List<WorldObject> Idle { get; } = new();
 
         /// <summary>Every object in the batch.</summary>
         public IEnumerable<WorldObject> All => Objects.Concat(Idle);
-
-        public bool IsFullResave { get; }
 
         /// <summary>True when collecting threw: the batch is empty and nothing was queued (see <see cref="Collect"/>).</summary>
         public bool CollectFailed { get; private set; }
@@ -62,88 +55,23 @@ namespace ACE.Server.Entity
         /// <summary>The batch is complete only if nothing failed to collect.</summary>
         public bool HasFailures => CollectFailed || FailedObjects.Count > 0;
 
-        // Saves that were queued for a landblock and have not yet reported back, by landblock (raw id and variation). A landblock that
-        // loads while one is pending reads rows from the database that the pending save is about to replace (a reload reads the rows
-        // directly, not through the save queue), so it must not write unflagged objects from memory (see Landblock.loadedWhileSavePending).
-        private static readonly Dictionary<string, int> pendingSaves = new();
-
-        // Keyed on the landblock (the high 16 bits), so two instances built from different cell ids of one landblock share a key.
-        internal static string PendingId(uint landblockRaw, int? variation) => $"{landblockRaw >> 16}:{variation}";
-
-        /// <summary>True while a save queued for this landblock, by any instance of it, has not finished.</summary>
-        internal static bool HasPendingSave(uint landblockRaw, int? variation)
-        {
-            lock (pendingSaves)
-                return pendingSaves.TryGetValue(PendingId(landblockRaw, variation), out var n) && n > 0;
-        }
-
-        /// <summary>
-        /// A landblock instance that loads while its own bulk save is pending, or while the shard save queue holds any backlog (an
-        /// individual item save of this landblock may be waiting in it), may have read rows that are about to be replaced, so it never
-        /// writes unflagged objects from memory.
-        /// </summary>
-        internal static bool ShouldLatchAtLoad(bool ownBulkSavePending, int shardQueueCount, bool savesCompletedDuringLoad = false) => ownBulkSavePending || shardQueueCount > 0 || savesCompletedDuringLoad;
-
-        private string pendingId;
-
-        private void CountPending(string id)
-        {
-            pendingId = id;
-            lock (pendingSaves)
-                pendingSaves[id] = pendingSaves.TryGetValue(id, out var n) ? n + 1 : 1;
-        }
-
-        private void UncountPending()
-        {
-            var id = pendingId;
-            if (id == null)
-                return;
-
-            pendingId = null;
-            lock (pendingSaves)
-            {
-                if (pendingSaves.TryGetValue(id, out var n) && n > 1)
-                    pendingSaves[id] = n - 1;
-                else
-                    pendingSaves.Remove(id);
-            }
-        }
-
-        public LandblockSaveBatch(bool isFullResave) { IsFullResave = isFullResave; }
+        private readonly HashSet<WorldObject> members = new();
 
         /// <summary>
         /// The queue key of one batch. The queue replaces a queued task that has the same key and never runs the replaced
         /// task's callback, which would leave SaveInProgress raised on its objects and (now) their dirty flags cleared
-        /// with nothing written. So every batch gets a key of its own: <c>SaveDB:Landblock:{raw}[:v{variation}]:{s|f}{n}</c>
-        /// (s = changed objects only, f = full re-save, n = a running number), and its watchdog task adds <c>:w</c>.
+        /// with nothing written. So every batch gets a key of its own: <c>SaveDB:Landblock:{raw}[:v{variation}]:{s|r}{n}</c>
+        /// (s = changed objects, r = recheck of objects written last cycle, n = a running number), and its watchdog task adds <c>:w</c>.
         /// </summary>
-        internal static string BuildKey(uint landblockRaw, int? variation, bool full)
+        internal static string BuildKey(uint landblockRaw, int? variation, bool recheck = false)
         {
             var seq = Interlocked.Increment(ref sequence);
-            return $"SaveDB:Landblock:{landblockRaw}{(variation.HasValue ? $":v{variation.Value}" : string.Empty)}:{(full ? "f" : "s")}{seq}";
-        }
-
-        /// <summary>
-        /// Whether this save is a full re-save. The hourly pass (<paramref name="nextFull"/>, staggered per landblock) always is.
-        /// Unload and DestroyAllNonPlayerObjects (<paramref name="forced"/>) are only if the last full pass is old enough.
-        /// </summary>
-        internal static bool ShouldFullResave(bool forced, DateTime lastFull, DateTime nextFull, DateTime now)
-        {
-            return now >= nextFull || (forced && now - lastFull >= UnloadFullResaveMinAge);
-        }
-
-        /// <summary>
-        /// Whether this save also writes unchanged objects: the server setting is on, no full pass is already queued, the instance did
-        /// not load while a save of it was pending (its memory may be stale), and the pass is due (<see cref="ShouldFullResave"/>).
-        /// </summary>
-        internal static bool ShouldRunFullPass(bool enabled, bool fullPassInFlight, bool loadedWhileSavePending, bool forced, DateTime lastFull, DateTime nextFull, DateTime now)
-        {
-            return enabled && !fullPassInFlight && !loadedWhileSavePending && ShouldFullResave(forced, lastFull, nextFull, now);
+            return $"SaveDB:Landblock:{landblockRaw}{(variation.HasValue ? $":v{variation.Value}" : string.Empty)}:{(recheck ? "r" : "s")}{seq}";
         }
 
         /// <summary>Whether a landblock-owned object belongs in a batch.</summary>
         /// <param name="recheck">objects the previous successful batch wrote while they were changed (see <see cref="Collect"/>)</param>
-        internal static bool ShouldCollect(WorldObject wo, bool fullResave, ISet<WorldObject> recheck = null)
+        internal static bool ShouldCollect(WorldObject wo, ISet<WorldObject> recheck = null)
         {
             // SuppressShardPersistence: an ephemeral object never gets a row, even when it sits inside a persisted container.
             if (wo.IsDestroyed || wo.SaveInProgress || wo.SuppressShardPersistence)
@@ -152,55 +80,60 @@ namespace ACE.Server.Entity
             if (wo.ChangesDetected)
                 return true;
 
-            // Full re-save / recheck: an unflagged object is written only if it already has a row (or has been sent to be written). An
-            // object that was never saved and never changed (a regenerated chest item, a spawn) must not get a row from a safety net.
-            return (fullResave || (recheck != null && recheck.Contains(wo))) && wo.BiotaOriginatedFromOrHasBeenSavedToDatabase();
+            // Recheck: an unflagged object is written only if it already has a row (or has been sent to be written).
+            return recheck != null && recheck.Contains(wo) && wo.BiotaOriginatedFromOrHasBeenSavedToDatabase();
         }
 
         /// <summary>
         /// The persist filter the periodic save always used. IsDynamicThatShouldPersistToShard lets a generator-linked dynamic object
-        /// through only while ChangesDetected is raised, and this batch now lowers it, so a container of that kind that already has a
-        /// row would drop out and its items' changes would never be reached. A container that has a row stays eligible.
+        /// (and ammo) through only while ChangesDetected is raised, and this batch lowers it, so a container of that kind that already
+        /// has a row would drop out and its items' changes would never be reached, and a changed one would drop out of its own
+        /// recheck. A container that has a row, and an object waiting for its recheck write, stay eligible.
         /// </summary>
-        internal static bool IsPersistable(WorldObject wo)
+        internal static bool IsPersistable(WorldObject wo, ISet<WorldObject> recheck = null)
         {
             if (wo.IsStaticThatShouldPersistToShard() || wo.IsDynamicThatShouldPersistToShard())
                 return true;
 
-            return wo is Container && !wo.IsDestroyed && !wo.SuppressShardPersistence && wo.Guid.IsDynamic()
-                && wo.BiotaOriginatedFromOrHasBeenSavedToDatabase();
+            if (wo.IsDestroyed || wo.SuppressShardPersistence)
+                return false;
+
+            if (wo is Container && wo.Guid.IsDynamic() && wo.BiotaOriginatedFromOrHasBeenSavedToDatabase())
+                return true;
+
+            return recheck != null && recheck.Contains(wo) && wo.BiotaOriginatedFromOrHasBeenSavedToDatabase();
         }
 
         /// <summary>
         /// Walks the landblock's objects with the same rules the periodic save always used: the object must be a persistable
-        /// static or dynamic, and every container is searched for flagged items. A full re-save also takes unflagged objects
-        /// (see <see cref="ShouldCollect"/>).
+        /// static or dynamic, and every container is searched for flagged items.
         /// <para />
         /// <paramref name="recheck"/> is the set of objects the previous batch wrote while they were changed and reported success.
         /// They are written once more, even if nothing changed since. The database layer reports success for a write it skipped
         /// on a concurrency conflict (ShardDatabase.DoSaveBiota), and this batch cleared the flag when it collected them, so
-        /// without the second write such a change would wait for the hourly pass. Cost: a changed object is written twice.
+        /// without the second write such a change would wait for the next change. An object that left the landblock's own walk
+        /// since (a pack that a player picked up) is still written from its live memory. Cost: a changed object is written twice.
         /// <para />
         /// If anything throws part-way, the objects already collected are released and their flags restored, no save is queued,
         /// and the next cycle collects them again. The returned batch is then empty.
         /// </summary>
-        public static LandblockSaveBatch Collect(IEnumerable<WorldObject> worldObjects, bool fullResave, ISet<WorldObject> recheck = null)
+        public static LandblockSaveBatch Collect(IEnumerable<WorldObject> worldObjects, ISet<WorldObject> recheck = null)
         {
-            var batch = new LandblockSaveBatch(fullResave);
+            var batch = new LandblockSaveBatch();
 
             try
             {
                 foreach (var wo in worldObjects)
+                    batch.Add(wo, recheck, true);
+
+                // Rechecks the walk did not reach: the object is out of this landblock's containers now but is still the live copy.
+                if (recheck != null)
                 {
-                    // Skip objects that don't need persistence entirely
-                    if (!IsPersistable(wo))
-                        continue;
-
-                    // Early exit optimization: skip objects with no changes and no inventory
-                    if (!fullResave && !wo.ChangesDetected && wo is not Container && (recheck == null || !recheck.Contains(wo)))
-                        continue;
-
-                    batch.Add(wo, recheck);
+                    foreach (var wo in recheck)
+                    {
+                        if (!batch.members.Contains(wo))
+                            batch.Add(wo, recheck, false);
+                    }
                 }
             }
             catch (Exception ex)
@@ -211,15 +144,41 @@ namespace ACE.Server.Entity
                 batch.Biotas.Clear();
                 batch.Objects.Clear();
                 batch.Idle.Clear();
+                batch.members.Clear();
                 batch.FailedObjects.Clear();
             }
 
             return batch;
         }
 
-        private void Add(WorldObject wo, ISet<WorldObject> recheck)
+        private void Add(WorldObject wo, ISet<WorldObject> recheck, bool topLevel)
         {
-            if (ShouldCollect(wo, IsFullResave, recheck))
+            var inspect = false;
+
+            try
+            {
+                // Top level only: skip objects that don't need persistence entirely, and (early exit) objects with no changes
+                // and no inventory. Items inside a container are judged by ShouldCollect alone.
+                if (topLevel)
+                {
+                    if (!IsPersistable(wo, recheck))
+                        return;
+
+                    if (!wo.ChangesDetected && wo is not Container && (recheck == null || !recheck.Contains(wo)))
+                        return;
+                }
+
+                inspect = ShouldCollect(wo, recheck) && !members.Contains(wo);
+            }
+            catch (Exception ex)
+            {
+                // Log the guid only: the name is another property read that can throw the same way.
+                FailedObjects.Add(wo);
+                log.Error($"[LANDBLOCK SAVE] Inspecting 0x{wo.Guid.Full:X8} for a bulk save threw; it is left out of this save: {ex}");
+                return;
+            }
+
+            if (inspect)
             {
                 var changed = wo.ChangesDetected;
 
@@ -238,11 +197,13 @@ namespace ACE.Server.Entity
                     wo.SaveStartTime = DateTime.MinValue;
                     wo.ChangesDetected = true;
                     FailedObjects.Add(wo);
-                    log.Error($"[LANDBLOCK SAVE] Collecting 0x{wo.Guid.Full:X8} ({wo.Name}) for a bulk save threw; it is left out of this save and stays flagged for retry: {ex}");
+                    log.Error($"[LANDBLOCK SAVE] Collecting 0x{wo.Guid.Full:X8} for a bulk save threw; it is left out of this save and stays flagged for retry: {ex}");
                 }
 
                 if (collected)
                 {
+                    members.Add(wo);
+
                     if (changed)
                     {
                         wo.ChangesDetected = false;
@@ -267,8 +228,34 @@ namespace ACE.Server.Entity
                     return;
 
                 foreach (var item in container.Inventory.Values)
-                    Add(item, recheck);
+                    Add(item, recheck, false);
             }
+        }
+
+        /// <summary>
+        /// Moves the unchanged (recheck) objects into a batch of their own and leaves only the changed objects here, so one row that
+        /// cannot be written (SaveBiotasInParallel stops at the first failure) can never leave changed objects unsaved.
+        /// Returns null when there are no unchanged objects.
+        /// </summary>
+        public LandblockSaveBatch SplitIdle()
+        {
+            if (Idle.Count == 0)
+                return null;
+
+            var idle = new LandblockSaveBatch();
+            foreach (var wo in Idle)
+            {
+                idle.Idle.Add(wo);
+                idle.members.Add(wo);
+                idle.Biotas.Add((wo.Biota, wo.BiotaDatabaseLock));
+            }
+
+            Idle.Clear();
+            Biotas.Clear();
+            foreach (var wo in Objects)
+                Biotas.Add((wo.Biota, wo.BiotaDatabaseLock));
+
+            return idle;
         }
 
         /// <summary>Where a batch's save goes: the shard queue's SaveBiotasInParallel (callback gets the result), or a fake in a test.</summary>
@@ -281,12 +268,8 @@ namespace ACE.Server.Entity
         /// </summary>
         /// <param name="onWorldThread">runs an action in the world ActionQueue (flags change there only)</param>
         /// <param name="afterResolve">runs on the world thread, once, when the batch ends: (result, fromWatchdog)</param>
-        /// <param name="landblockPendingId">the landblock's <see cref="PendingId"/>: counted as having a save pending until the batch ends, null for none</param>
-        public void Submit(string key, SaveQueue queue, Action<Action> onWorldThread, Action<bool, bool> afterResolve, string landblockPendingId = null)
+        public void Submit(string key, SaveQueue queue, Action<Action> onWorldThread, Action<bool, bool> afterResolve)
         {
-            if (landblockPendingId != null)
-                CountPending(landblockPendingId);
-
             void Finish(bool result, bool fromWatchdog)
             {
                 onWorldThread(() =>
@@ -315,7 +298,6 @@ namespace ACE.Server.Entity
                 return false;
 
             resolved = true;
-            UncountPending();
             ClearSaveInProgress();
             if (!success)
                 RestoreChangesDetected();
