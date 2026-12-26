@@ -533,18 +533,17 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void RecheckObject_ThatLeftTheLandblocksContainers_IsStillWritten()
+        public void RecheckObject_ThatLeftTheLandblocksContainers_IsNotWrittenFromHere()
         {
-            // a pack the changed items sat in was picked up by a player: the landblock walk no longer reaches it
+            // a pack a player picked up: its owner's save covers it, a retained copy here could overwrite a newer one
             var pack = Persisted(DynamicChest());
             var item = Persisted(Item());
             item.ChangesDetected = true;
 
             var batch = LandblockSaveBatch.Collect(System.Array.Empty<WorldObject>(), new HashSet<WorldObject> { item, pack });
 
-            CollectionAssert.AreEquivalent(new[] { item, pack }, batch.All.ToList());
-            CollectionAssert.AreEqual(new[] { item }, batch.Objects, "the changed one is written as changed");
-            CollectionAssert.AreEqual(new[] { pack }, batch.Idle);
+            Assert.AreEqual(0, batch.Biotas.Count);
+            Assert.IsTrue(item.ChangesDetected, "left untouched");
         }
 
         [TestMethod]

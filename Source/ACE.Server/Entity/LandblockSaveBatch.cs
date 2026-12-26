@@ -112,7 +112,8 @@ namespace ACE.Server.Entity
         /// They are written once more, even if nothing changed since. The database layer reports success for a write it skipped
         /// on a concurrency conflict (ShardDatabase.DoSaveBiota), and this batch cleared the flag when it collected them, so
         /// without the second write such a change would wait for the next change. An object that left the landblock's own walk
-        /// since (a pack that a player picked up) is still written from its live memory. Cost: a changed object is written twice.
+        /// since (a pack that a player picked up) is deliberately NOT written from here: its owner's save covers it, and writing a retained
+        /// copy could overwrite a newer one after the owner logged out and in. Cost: a changed object is written twice.
         /// <para />
         /// If anything throws part-way, the objects already collected are released and their flags restored, no save is queued,
         /// and the next cycle collects them again. The returned batch is then empty.
@@ -125,16 +126,6 @@ namespace ACE.Server.Entity
             {
                 foreach (var wo in worldObjects)
                     batch.Add(wo, recheck, true);
-
-                // Rechecks the walk did not reach: the object is out of this landblock's containers now but is still the live copy.
-                if (recheck != null)
-                {
-                    foreach (var wo in recheck)
-                    {
-                        if (!batch.members.Contains(wo))
-                            batch.Add(wo, recheck, false);
-                    }
-                }
             }
             catch (Exception ex)
             {
