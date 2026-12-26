@@ -1796,6 +1796,12 @@ namespace ACE.Server.WorldObjects.Managers
 
             var expired = WorldObject.Biota.PropertiesEnchantmentRegistry.HeartBeatEnchantmentsAndReturnExpired(heartbeatInterval, WorldObject.BiotaDatabaseLock);
 
+            // The elapsed time lives in each enchantment's StartTime, which the heartbeat lowers without raising ChangesDetected. A
+            // persisted non-creature (a ground item, a chest) would otherwise reload with the time that elapsed since its last
+            // other change given back, now that a bulk save no longer leaves every once-dirtied object flagged for good.
+            if (WorldObject is not Creature && WorldObject.Biota.PropertiesEnchantmentRegistry.Count > 0)
+                WorldObject.ChangesDetected = true;
+
             foreach (var enchantment in expired)
                 Remove(enchantment);
         }

@@ -190,7 +190,19 @@ namespace ACE.Database
         public int QueueCount => _uniqueQueue.Count;
 
         /// <summary>Queued tasks plus the one the worker is running right now (QueueCount does not include the running task).</summary>
-        public int PendingWork => _uniqueQueue.Count + Volatile.Read(ref _workerBusy);
+        public int PendingWork
+        {
+            get
+            {
+                // busy, then count, then busy again: the worker raises busy BEFORE it dequeues and lowers it only after the task ends, so
+                // work that moves from the queue to the worker between the reads is still seen by one of them (a single pair of reads
+                // taken in either order can both miss it).
+                var busyBefore = Volatile.Read(ref _workerBusy);
+                var queued = _uniqueQueue.Count;
+                var busyAfter = Volatile.Read(ref _workerBusy);
+                return queued + (busyBefore | busyAfter);
+            }
+        }
 
         public void GetCurrentQueueWaitTime(Action<TimeSpan> callback)
         {
