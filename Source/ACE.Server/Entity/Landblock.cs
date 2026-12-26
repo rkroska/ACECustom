@@ -225,6 +225,11 @@ namespace ACE.Server.Entity
                 return;
 
             loadedWhileSavePending = true;
+
+            // The latch only gates the optional full pass; with it off (the default) there is nothing to report.
+            if (!ServerConfig.landblock_full_resave.Value)
+                return;
+
             log.Info($"[LANDBLOCK SAVE] Landblock {Id.Raw}{(VariationId.HasValue ? $":v{VariationId.Value}" : string.Empty)} loaded while a save may still be queued (its own bulk save pending: {batchPending}, shard queue: {queueCount}, saves finished during the load: {completedDuringLoad}); it may hold stale copies, so its full re-save passes are skipped until it unloads.");
         }
 
@@ -2366,7 +2371,7 @@ namespace ACE.Server.Entity
 
             // A full pass is recorded as done only when it succeeds (a failed one stays due), and one that is still waiting in the
             // queue is not started again.
-            var full = !fullPassInFlight && !loadedWhileSavePending && LandblockSaveBatch.ShouldFullResave(forceFull, lastFullDatabaseSave, nextFullDatabaseSave, now);
+            var full = ServerConfig.landblock_full_resave.Value && !fullPassInFlight && !loadedWhileSavePending && LandblockSaveBatch.ShouldFullResave(forceFull, lastFullDatabaseSave, nextFullDatabaseSave, now);
 
             var recheck = saveRecheck;
             saveRecheck = null;

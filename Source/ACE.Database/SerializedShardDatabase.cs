@@ -151,7 +151,8 @@ namespace ACE.Database
                         log.Error($"[DATABASE] DoCharacterSaves task failed with exception: {ex}");
                         // perhaps add failure callbacks?
                         // swallow for now.  can't block other db work because 1 fails.
-                    }                    finally
+                    }
+                    finally
                     {
                         // a faulted task finished too: readers of CompletedWork must see that a save ran
                         if (t != null)
@@ -195,10 +196,10 @@ namespace ACE.Database
 
         public int QueueCount => _uniqueQueue.Count;
 
-        /// <summary>Queued tasks plus the one the worker is running right now (QueueCount does not include the running task).</summary>
         /// <summary>Tasks the worker has finished since start. A reader that sees this change across an interval knows a save ran inside it.</summary>
         public long CompletedWork => Interlocked.Read(ref _completedWork);
 
+        /// <summary>Queued tasks plus the one the worker is running right now (QueueCount does not include the running task).</summary>
         public int PendingWork => _uniqueQueue.Count + Volatile.Read(ref _workerBusy);
 
         public void GetCurrentQueueWaitTime(Action<TimeSpan> callback)
