@@ -937,7 +937,7 @@ namespace ACE.Server.WorldObjects
                     continue;
 
                 // Check if the buff is missing entirely or expiring within 60 minutes
-                var entry = EnchantmentManager.GetEnchantment(spellID);
+                var entry = EnchantmentManager.GetLongestLastingEnchantment(spellID, Guid.Full); // the player's own longest-lasting layer, not the first one (an old layer near expiry made the charm recast every 5 s)
                 if (entry == null)
                     return true; // Missing — needs rebuff
 
