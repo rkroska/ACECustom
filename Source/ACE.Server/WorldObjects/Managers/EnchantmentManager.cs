@@ -237,7 +237,7 @@ namespace ACE.Server.WorldObjects.Managers
                 // have now, value AND stamp: the value tracks the caster's current augs up or down (what the newest layer used to
                 // give), and an old unstamped row of a spell that is stamped today (legacy data) picks up its stamp. Only the
                 // unstamped Item / Creature case; every other refresh keeps its value exactly as before.
-                if ((spell.School == MagicSchool.ItemEnchantment || spell.School == MagicSchool.CreatureEnchantment)
+                if (AddEnchantmentResult.IsItemOrCreatureSchool(spell)
                     && !spell.IsDamageOverTime && refreshSpell.AugmentationLevelWhenCast == null)
                 {
                     var fresh = BuildEntry(spell, caster, weapon, equip);

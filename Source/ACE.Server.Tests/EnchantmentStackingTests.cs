@@ -26,8 +26,8 @@ namespace ACE.Server.Tests
             AugmentationLevelWhenCast = stampedAug,
         };
 
-        private static int Compare(long augs, int spellId, bool augsOnlyWhenStamped, PropertiesEnchantmentRegistry entry)
-            => AddEnchantmentResult.ComparePower(BanePower, augs, spellId, augsOnlyWhenStamped, entry);
+        private static int Compare(long augs, int spellId, bool itemOrCreatureSchool, PropertiesEnchantmentRegistry entry)
+            => AddEnchantmentResult.ComparePower(BanePower, augs, spellId, itemOrCreatureSchool, entry);
 
         [TestMethod]
         public void UnstampedBane_RecastByAugmentedCaster_IsTheSamePower()

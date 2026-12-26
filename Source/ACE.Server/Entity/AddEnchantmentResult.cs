@@ -94,7 +94,7 @@ namespace ACE.Server.Entity
 
             foreach (var entry in entries.OrderByDescending(i => i.PowerLevel + (i.AugmentationLevelWhenCast ?? 0)))
             {
-                var powerOrder = ComparePower(powerLevel, augmentLevel, (int)spell.Id, spell.School == ACE.Entity.Enum.MagicSchool.ItemEnchantment || spell.School == ACE.Entity.Enum.MagicSchool.CreatureEnchantment, entry);
+                var powerOrder = ComparePower(powerLevel, augmentLevel, (int)spell.Id, IsItemOrCreatureSchool(spell), entry);
                 if (powerOrder > 0)
                 {
                     // surpassing existing spell
@@ -171,14 +171,18 @@ namespace ACE.Server.Entity
         /// caster's augs made every recast surpass it and add a layer (prod: 1,000+ layers of one bane on one piece of armor).
         /// Every other school and every other spell compares exactly as before.
         /// </summary>
-        internal static int ComparePower(long spellPower, long casterAugmentLevel, int spellId, bool augsOnlyWhenStamped, PropertiesEnchantmentRegistry entry)
+        internal static int ComparePower(long spellPower, long casterAugmentLevel, int spellId, bool itemOrCreatureSchool, PropertiesEnchantmentRegistry entry)
         {
-            var ignoreCasterAugs = augsOnlyWhenStamped && entry.SpellId == spellId && !entry.AugmentationLevelWhenCast.HasValue;
+            var ignoreCasterAugs = itemOrCreatureSchool && entry.SpellId == spellId && !entry.AugmentationLevelWhenCast.HasValue;
             var auggedPowerLevel = spellPower + (ignoreCasterAugs ? 0 : casterAugmentLevel);
             var entryAuggedPowerLevel = entry.PowerLevel + (entry.AugmentationLevelWhenCast ?? 0);
 
             return auggedPowerLevel.CompareTo(entryAuggedPowerLevel);
         }
+
+        /// <summary>The Item and Creature enchantment schools: the only ones whose stacking and refresh the unstamped-layer rule covers.</summary>
+        internal static bool IsItemOrCreatureSchool(Spell spell)
+            => spell.School == ACE.Entity.Enum.MagicSchool.ItemEnchantment || spell.School == ACE.Entity.Enum.MagicSchool.CreatureEnchantment;
 
         public void SetStackType()
         {
