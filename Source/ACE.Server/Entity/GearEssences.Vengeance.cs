@@ -18,6 +18,8 @@ namespace ACE.Server.Entity
     ///   - a merge only joins the same species (<see cref="VengeanceStacksMatch"/>), since it keeps the target's: a loot or
     ///     ground pickup the client aims at a stack by wcid alone goes to a carried stack of the same species
     ///     (<see cref="FindVengeanceStackFor"/>), else into a pack as a stack of its own; any other merge is refused;
+    ///   - the client is shown one item number per species (<see cref="ClientWcid"/>), so it and plugins such as VTank don't
+    ///     try to put two species together in the first place;
     ///   - a split copies the species and name (<see cref="CopyVengeanceSpecies"/>): the new stack is made from the weenie,
     ///     which names none. Every split that copies an item bounty's terms copies these too;
     ///   - a reward never tops up a carried stack (Player.GetCarriedStacksWithRoom): a bag made from the weenie names no species.
@@ -31,6 +33,15 @@ namespace ACE.Server.Entity
         /// <summary>The bag's use text (owner 2026-12-12). Plain ASCII: the client shows it.</summary>
         public const string VengeanceUseText = "Use on a tier 11 or higher zone weapon in your pack to make it a slayer of the kind of monster that "
             + "is imprinted on this bag. A weapon that already has a slayer will be overwritten with the slayer on this bag.";
+
+        /// <summary>
+        /// What the client is shown as a Bag of Vengeance's wcid: this plus the bag's species, so 78783001 to 78783999. The
+        /// block is reserved in docs/WCID_ALLOCATION_7878.md; these numbers only go to clients, no weenie has one.
+        /// </summary>
+        public const uint VengeanceClientWcidBase = 78783000;
+
+        /// <summary>The highest species that gets a client wcid of its own. Every CreatureType is below 1,000.</summary>
+        public const int VengeanceClientMaxSpecies = 999;
 
         /// <summary>True for a Bag of Vengeance item.</summary>
         public static bool IsVengeanceBag(WorldObject wo) => wo != null && wo.WeenieClassId == HuntWcid;
@@ -77,6 +88,24 @@ namespace ACE.Server.Entity
                 return false;
             return source.GetProperty(PropertyInt.GearEssenceHuntCreatureType) == target.GetProperty(PropertyInt.GearEssenceHuntCreatureType)
                 && string.Equals(source.Name, target.Name, System.StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// The wcid the client is shown for <paramref name="wo"/>: its own, except that a Bag of Vengeance gets one per
+        /// species. Why (2026-12-24): the Unreal client's auto-stack picks which two stacks go together by wcid alone (its
+        /// source, v188), and VTank players report errors stacking these bags too. With one wcid for every bag, auto-stack
+        /// kept trying to put different species together, and each try was refused. Nothing changes on the server: it knows
+        /// the bag by WeenieClassId as before, and the client messages that act on an item carry its guid, not this number.
+        /// It is worked out as the bag is sent and never saved, so the bags already out there get it too. A bag that names no
+        /// species keeps its own wcid. Tested.
+        /// </summary>
+        public static uint ClientWcid(WorldObject wo)
+        {
+            if (!IsVengeanceBag(wo))
+                return wo.WeenieClassId;
+
+            var species = wo.GetProperty(PropertyInt.GearEssenceHuntCreatureType) ?? 0;
+            return species >= 1 && species <= VengeanceClientMaxSpecies ? VengeanceClientWcidBase + (uint)species : wo.WeenieClassId;
         }
 
         /// <summary>
