@@ -6,7 +6,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace ACE.Server.Tests
 {
     /// <summary>
-    /// Auto-Rebuff Charm: NeedsRebuff must judge a buff by its longest-lasting layer. Reading the first layer meant an old layer
+    /// Auto-Rebuff Charm: NeedsRebuff must judge a buff by its longest-lasting layer, the player's own layers first. Reading the first layer meant an old layer
     /// under 60 minutes made the charm recast every 5 seconds even though a newer layer had hours left.
     /// </summary>
     [TestClass]

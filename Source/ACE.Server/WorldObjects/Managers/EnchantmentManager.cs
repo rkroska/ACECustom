@@ -71,7 +71,8 @@ namespace ACE.Server.WorldObjects.Managers
         }
 
         /// <summary>
-        /// Among all layers of one spell, the one that lasts longest (a permanent one, Duration &lt;= 0, counts as longest).
+        /// The layer of one spell that lasts longest (a permanent one, Duration &lt;= 0, counts as longest). When preferCasterId has
+        /// any layer of the spell, only that caster's layers are considered; otherwise all layers are.
         /// GetEnchantment returns the FIRST layer in collection order, which can be an old layer that is about to run out
         /// while a newer one has hours left (Auto-Rebuff Charm: NeedsRebuff read the old one and recast every 5 seconds).
         /// </summary>
