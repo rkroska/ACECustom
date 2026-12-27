@@ -798,7 +798,7 @@ namespace ACE.Server.WorldObjects
                 foreach (var item in containerItems)
                 {
                     if (!item.UseBackpackSlot && item.PlacementPosition >= placementPosition)
-                        item.PlacementPosition++;
+                        ShiftPlace(item, 1);
                 }
             }
             else
@@ -806,7 +806,7 @@ namespace ACE.Server.WorldObjects
                 foreach (var item in containerItems)
                 {
                     if (item.UseBackpackSlot && item.PlacementPosition >= placementPosition)
-                        item.PlacementPosition++;
+                        ShiftPlace(item, 1);
                 }
             }
 
@@ -883,6 +883,9 @@ namespace ACE.Server.WorldObjects
             return success;
         }
 
+        /// <summary>An item moves up or down one place because another one came or went.</summary>
+        protected virtual void ShiftPlace(WorldObject item, int by) => item.PlacementPosition += by;
+
         /// <summary>
         /// This will clear the ContainerId and PlacementPosition properties.<para />
         /// It will also subtract the EncumbranceVal and Value.
@@ -914,7 +917,7 @@ namespace ACE.Server.WorldObjects
                 {
                     // Only adjust items in same category (pack items OR containers)
                     if (invItem.UseBackpackSlot == useBackpackSlot && invItem.PlacementPosition > removedItemsPlacementPosition)
-                        invItem.PlacementPosition--;
+                        ShiftPlace(invItem, -1);
                 }
 
                 EncumbranceVal -= (item.EncumbranceVal ?? 0);

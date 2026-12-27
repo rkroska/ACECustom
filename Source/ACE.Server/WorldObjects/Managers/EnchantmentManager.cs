@@ -71,6 +71,58 @@ namespace ACE.Server.WorldObjects.Managers
         }
 
         /// <summary>
+        /// The layer of one spell that lasts longest (a permanent one, Duration &lt;= 0, counts as longest). When preferCasterId has
+        /// any layer of the spell, only that caster's layers are considered; otherwise all layers are.
+        /// GetEnchantment returns the FIRST layer in collection order, which can be an old layer that is about to run out
+        /// while a newer one has hours left (Auto-Rebuff Charm: NeedsRebuff read the old one and recast every 5 seconds).
+        /// </summary>
+        public PropertiesEnchantmentRegistry GetLongestLastingEnchantment(uint spellID, uint? preferCasterId = null)
+        {
+            WorldObject.BiotaDatabaseLock.EnterReadLock();
+            try
+            {
+                return PickLongestLasting(WorldObject.Biota.PropertiesEnchantmentRegistry?.Where(e => e.SpellId == (int)spellID), preferCasterId);
+            }
+            finally
+            {
+                WorldObject.BiotaDatabaseLock.ExitReadLock();
+            }
+        }
+
+        internal static PropertiesEnchantmentRegistry PickLongestLasting(IEnumerable<PropertiesEnchantmentRegistry> layers, uint? preferCasterId = null)
+        {
+            PropertiesEnchantmentRegistry best = null;
+            var bestRemaining = double.MinValue;
+
+            if (layers == null)
+                return null;
+
+            // With a preferred caster (the charm's own player), that caster's layers decide when it has any: a permanent or long
+            // layer of the same spell from an equipped item or another player must not hide an expiring layer of the player's own.
+            if (preferCasterId.HasValue)
+            {
+                var own = layers.Where(l => l.CasterObjectId == preferCasterId.Value).ToList();
+
+                if (own.Count > 0)
+                    layers = own;
+            }
+
+            foreach (var layer in layers)
+            {
+                // StartTime counts down from 0 to -Duration, so remaining = Duration + StartTime; Duration <= 0 never expires
+                var remaining = layer.Duration > 0.0 ? layer.Duration + layer.StartTime : double.MaxValue;
+
+                if (best == null || remaining > bestRemaining)
+                {
+                    best = layer;
+                    bestRemaining = remaining;
+                }
+            }
+
+            return best;
+        }
+
+        /// <summary>
         /// Returns the enchantments for a specific spell from an equipment set
         /// </summary>
         public PropertiesEnchantmentRegistry GetEnchantment(uint spellID, EquipmentSet equipmentSet)
@@ -209,7 +261,7 @@ namespace ACE.Server.WorldObjects.Managers
                 // for the same void caster re-casting the same DoT on a T11+ monster, the value is rebuilt below (IsZcVoidHarmfulOnCompressed)
 
                 var duration = spell.Duration;
-                if (caster is Player player && (player.AugmentationIncreasedSpellDuration > 0 || (player.LuminanceAugmentSpellDurationCount ?? 0) > 0 || player.GetZoneModifierBonus(ACE.Server.Managers.ZoneControl.ZoneModifiers.SpellDurationLevels) > 0) && spell.DotDuration == 0)
+                if (caster is Player player && (player.AugmentationIncreasedSpellDuration > 0 || (player.LuminanceAugmentSpellDurationCount ?? 0) > 0 || player.GetZoneModifierBonus(ACE.Server.Managers.ZoneControl.ZoneModifiers.SpellDurationLevels) > 0) && spell.DotDuration == 0 && !spell.IsFellowshipSpell)
                 {
                     duration *= 1.0f + (player.AugmentationIncreasedSpellDuration * 0.2f) + ((player.LuminanceAugmentSpellDurationCount ?? 0) * 0.05f)
                         + (player.GetZoneModifierBonus(ACE.Server.Managers.ZoneControl.ZoneModifiers.SpellDurationLevels) * 0.2f);
@@ -229,6 +281,21 @@ namespace ACE.Server.WorldObjects.Managers
                     var heartbeatInterval = WorldObject.HeartbeatInterval ?? 5.0f;
                     var baseTick = heartbeatInterval != 5.0f ? spell.GetDamagePerTick((float)heartbeatInterval) : spell.StatModVal;
                     refreshSpell.StatModValue = caster.CalculateDotEnchantment_StatModValue(spell, WorldObject, weapon, baseTick);
+                }
+
+                // A bane / surge cast on an item, or a buff cast on another player, is stored with no aug stamp, so a recast by the
+                // same caster refreshes this layer, as a zero-aug caster's always did (before, the caster's augs made every recast
+                // "surpass" and add a layer: 1,000+ layers of one bane on one piece of armor). Take everything a fresh cast would
+                // have now, value AND stamp: the value tracks the caster's current augs up or down (what the newest layer used to
+                // give), and an old unstamped row of a spell that is stamped today (legacy data) picks up its stamp. Only the
+                // unstamped Item / Creature case; every other refresh keeps its value exactly as before.
+                if (AddEnchantmentResult.IsItemOrCreatureSchool(spell)
+                    && !spell.IsDamageOverTime && refreshSpell.AugmentationLevelWhenCast == null)
+                {
+                    var fresh = BuildEntry(spell, caster, weapon, equip);
+                    refreshSpell.StatModValue = fresh.StatModValue;
+                    refreshSpell.AugmentationLevelWhenCast = fresh.AugmentationLevelWhenCast;
+                    duration = fresh.Duration; // a fellowship buff gets no duration augs (BuildEntry), same as a fresh cast
                 }
 
                 var timeRemaining = refreshSpell.Duration + refreshSpell.StartTime;

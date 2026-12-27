@@ -68,6 +68,8 @@ namespace ACE.Server.Managers
         public const string SrcFee = "Fee";
         /// <summary>An item used from the pack that turns into other items (a box of trade notes).</summary>
         public const string SrcItemUse = "ItemUse";
+        /// <summary>A move between a character's bank and the player market wallet (Market/MarketService). Creates nothing.</summary>
+        public const string SrcMarket = "Market";
         /// <summary>Currency a character already held when item tracking began (written once, at startup).</summary>
         public const string SrcOpening = "Opening";
         /// <summary>Records nothing: an item going back to where it came from after a failed action.</summary>

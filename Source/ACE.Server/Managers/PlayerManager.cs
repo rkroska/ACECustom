@@ -402,17 +402,56 @@ namespace ACE.Server.Managers
             return null;
         }
 
+        /// <summary>Every character once: both lists are read under one lock, so a login or logout between two reads can't
+        /// list a character twice or leave it out.</summary>
         public static List<IPlayer> GetAllPlayers()
         {
-            var offlinePlayers = GetAllOffline();
-            var onlinePlayers = GetAllOnline();
+            var (online, offline) = GetOnlineAndOffline();
 
-            var allPlayers = new List<IPlayer>();
+            var allPlayers = new List<IPlayer>(online.Count + offline.Count);
 
-            allPlayers.AddRange(offlinePlayers);
-            allPlayers.AddRange(onlinePlayers);
+            allPlayers.AddRange(offline);
+            allPlayers.AddRange(online);
 
             return allPlayers;
+        }
+
+        /// <summary>The online and offline lists read under one lock, so they show one state.</summary>
+        public static (List<Player> online, List<OfflinePlayer> offline) GetOnlineAndOffline()
+        {
+            playersLock.EnterReadLock();
+            try
+            {
+                return (new List<Player>(onlinePlayers.Values), new List<OfflinePlayer>(offlinePlayers.Values));
+            }
+            finally
+            {
+                playersLock.ExitReadLock();
+            }
+        }
+
+        /// <summary>True if a character of the account is online, or offline with a save still running. Read under one
+        /// lock: a login or logout can't slip between the online and offline checks.</summary>
+        public static bool AccountHasLiveCharacter(uint accountId)
+        {
+            playersLock.EnterReadLock();
+            try
+            {
+                if (!accountCharacters.TryGetValue(accountId, out var guids))
+                    return false;
+                foreach (var guid in guids)
+                {
+                    if (onlinePlayers.ContainsKey(guid))
+                        return true;
+                    if (offlinePlayers.TryGetValue(guid, out var offline) && offline.SaveInProgress)
+                        return true;
+                }
+                return false;
+            }
+            finally
+            {
+                playersLock.ExitReadLock();
+            }
         }
 
         /// <summary>

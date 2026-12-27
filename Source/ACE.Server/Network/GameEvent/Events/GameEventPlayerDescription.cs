@@ -66,6 +66,9 @@ namespace ACE.Server.Network.GameEvent.Events
 
             var _propertiesInt = Session.Player.GetAllPropertyInt().Where(x => SendOnLoginProperties.PropertiesInt.Contains(x.Key)).ToDictionary(i => i.Key, i => i.Value);
 
+            if (_propertiesInt.ContainsKey(PropertyInt.ContainersCapacity))
+                _propertiesInt[PropertyInt.ContainersCapacity] = Session.Player.ClientContainerCapacity;   // with the storage slot (VaultManager.Slot)
+
             if (_propertiesInt.Count != 0)
             {
                 propertyFlags |= DescriptionPropertyFlag.PropertyInt32;

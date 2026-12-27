@@ -503,11 +503,28 @@ namespace ACE.Entity.Enum.Properties
         /// in EVERY Property enum. Server-only - not an assessment property.</summary>
         BankLocked = 56300,
 
+        /// <summary>Market Broker (2026-12-10): on an NPC, a whole item handed to it goes into the giver's account market stash
+        /// (MarketService.Stash), from where it is listed in chat or on the website. 56400, free in EVERY Property enum.
+        /// Server-only - not an assessment property.</summary>
+        MarketBroker = 56400,
+
         /// <summary>T11+ Slash Rending (2026-10-28): on a melee weapon whose Slashing/Piercing damage type was rewritten to
         /// Slashing only (ZoneSlashRendDamageType.Normalize). Tells a converted weapon from one that was always Slashing, so
         /// only converted weapons play slashes in place of thrusts. 59000, free in EVERY Property enum on master and the
         /// deeds branch, and outside the loot property block (58000-58999). Server-only - not an assessment property.</summary>
         ZcSlashPierceToSlash = 59000,
+
+        /// <summary>Account Vault (2026-10-28): on an NPC WEENIE, marks a Vault Butler. Using it opens the storage plugin's
+        /// window, or tells where the storage slot is. Server-only - not an assessment property.</summary>
+        VaultButler = 50703,
+
+        /// <summary>Account Vault (2026-10-28): on a strongbox, its name (PropertyString.VaultPageLabel) was given by /storage sort, not
+        /// by the player - the next sort may change it. A strongbox the player named is left out of the sort. Server-only.</summary>
+        VaultPageAutoLabel = 50705,
+
+        /// <summary>Account Vault (2026-11-14): on a Storage Pack WEENIE, the pack adds a Personal Strongbox (this character's, attuned items)
+        /// instead of an account strongbox. Server-only.</summary>
+        VaultPackBound = 50708,
 
         // -- ILT Player UI Preferences -> see PropertyInt.DamageNumberFormat (50101) --
     }

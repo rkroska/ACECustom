@@ -286,7 +286,7 @@ namespace ACE.Server.Controllers
         private static HashSet<uint> hiddenParsed = new();
         private static readonly HashSet<uint> NothingHidden = new();
 
-        private static HashSet<uint> ParseHidden(string raw) =>
+        internal static HashSet<uint> ParseHidden(string raw) =>
             (raw ?? "").Split(new[] { ',', ' ', ';', '\t', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(s => uint.TryParse(s, out var w) ? w : 0).Where(w => w != 0).ToHashSet();
 

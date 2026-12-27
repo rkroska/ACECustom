@@ -14,6 +14,8 @@ interface ModalProps {
   cancelLabel?: string
   onConfirm?: () => void | Promise<void | boolean> | boolean
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl'
+  /** Leave out the built-in buttons, for a dialog that draws its own. */
+  hideFooter?: boolean
 }
 
 export default function Modal({
@@ -26,7 +28,8 @@ export default function Modal({
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   onConfirm,
-  maxWidth = 'md'
+  maxWidth = 'md',
+  hideFooter = false
 }: ModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false)
   
@@ -107,7 +110,7 @@ export default function Modal({
                   {children && <div className="mt-4">{children}</div>}
                 </div>
 
-                <div className="mt-8 flex flex-col-reverse sm:flex-row sm:justify-end gap-3">
+                <div className={hideFooter ? "hidden" : "mt-8 flex flex-col-reverse sm:flex-row sm:justify-end gap-3"}>
                   {(type === 'confirm' || type === 'info') && (
                     <button
                       type="button"

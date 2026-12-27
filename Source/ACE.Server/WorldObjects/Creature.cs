@@ -368,6 +368,10 @@ namespace ACE.Server.WorldObjects
             if (worldObject is Player dressingRoomPlayer && GetProperty(PropertyBool.DressingRoomAttendant) == true)
                 DressingRoom.HandleUse(dressingRoomPlayer, this);
 
+            // Account Vault: the storage NPC opens the plugin's window, or tells where the storage slot is.
+            if (worldObject is Player vaultPlayer && GetProperty(PropertyBool.VaultButler) == true)
+                VaultManager.OpenStorage(vaultPlayer);
+
             // The academy Mule Boost Crystal: done on the server (the weenie has no emotes).
             if (worldObject is Player mulePlayer && WeenieClassId == MuleAcademyCrystal.Wcid)
                 MuleAcademyCrystal.HandleUse(mulePlayer, this);

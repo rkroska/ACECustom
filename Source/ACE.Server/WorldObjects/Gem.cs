@@ -55,6 +55,13 @@ namespace ACE.Server.WorldObjects
         /// </summary>
         public override void ActOnUse(WorldObject activator)
         {
+            // Account Vault: a Storage Pack adds a strongbox (VaultManager.UsePack uses the pack up itself, only when the strongbox is made)
+            if (activator is Player packUser && VaultManager.IsStoragePack(this))
+            {
+                VaultManager.UsePack(packUser, this);
+                return;
+            }
+
             // Monster Capture System - POC: Handle capture crystals
             if (activator is Player player && MonsterCapture.IsCaptureCrystal(this))
             {

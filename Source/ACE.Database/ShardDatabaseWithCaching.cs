@@ -211,6 +211,9 @@ namespace ACE.Database
                         rwLock.ExitReadLock();
                     }
 
+                    if (WrittenElsewhere?.Invoke(biota.Id) == true)
+                        return true;
+
                     if (DoSaveBiota(context, existingBiota, out var persisted))
                     {
                         if (persisted && hasBankedPyreals)
@@ -252,6 +255,9 @@ namespace ACE.Database
                     rwLock.ExitReadLock();
                 }
 
+                if (WrittenElsewhere?.Invoke(biota.Id) == true)
+                    return true;
+
                 if (DoSaveBiota(context, existingBiota, out var persisted))
                 {
                     if (persisted && hasBankedPyreals)
@@ -262,6 +268,42 @@ namespace ACE.Database
                 }
 
                 return false;
+            }
+        }
+
+        protected override Biota ReadBiotaRow(ShardDbContext context, uint id) => base.GetBiota(context, id);
+
+        public override bool SaveBiotasTogether(Func<(IReadOnlyList<(ACE.Entity.Models.Biota biota, ReaderWriterLockSlim rwLock)> biotas, IReadOnlyList<uint> removed, long version)> what)
+        {
+            var asked = new HashSet<uint>();
+
+            try
+            {
+                return base.SaveBiotasTogether(() =>
+                {
+                    var (biotas, removed, version) = what();
+                    asked.UnionWith(biotas.Select(b => b.biota.Id));
+                    asked.UnionWith(removed);
+                    return (biotas, removed, version);
+                });
+            }
+            finally
+            {
+                foreach (var id in asked)
+                    InvalidateBiotaCache(id);
+            }
+        }
+
+        public override void MoveItems(IReadOnlyList<(uint item, uint container, int place)> moves)
+        {
+            try
+            {
+                base.MoveItems(moves);
+            }
+            finally
+            {
+                foreach (var (item, _, _) in moves)
+                    InvalidateBiotaCache(item);
             }
         }
 

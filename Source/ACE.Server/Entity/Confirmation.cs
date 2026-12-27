@@ -98,6 +98,13 @@ namespace ACE.Server.Entity
 
             if (source == null || target == null) return;
 
+            // Account Vault: put into storage while the question was open
+            if (source.Container is VaultPage || target.Container is VaultPage)
+            {
+                player.SendTransientError("Take it out of storage first");
+                return;
+            }
+
             RecipeManager.UseObjectOnTarget(player, source, target, true);
         }
     }

@@ -1,4 +1,5 @@
 using ACE.Entity.Enum;
+using ACE.Server.Managers;
 
 namespace ACE.Server.Network.GameAction.Actions
 {
@@ -10,7 +11,8 @@ namespace ACE.Server.Network.GameAction.Actions
             uint itemGuid = message.Payload.ReadUInt32();
             var location = (EquipMask)message.Payload.ReadInt32();
 
-            session.Player.HandleActionGetAndWieldItem(itemGuid, location);
+            if (!VaultManager.OverStorageWindow(session.Player, itemGuid))
+                session.Player.HandleActionGetAndWieldItem(itemGuid, location);
         }
     }
 }

@@ -215,6 +215,8 @@ namespace ACE.Server.Managers
             log.Info("Saving OfflinePlayers that have unsaved changes...");
             PlayerManager.SaveOfflinePlayersWithChanges();
 
+            VaultManager.SaveAllAtShutdown();   // Account Vault: a strongbox is in no landblock, nothing above wrote it
+
             // Wait for the database queue to empty
             logUpdateTS = DateTime.MinValue;
             int shardQueueCount;

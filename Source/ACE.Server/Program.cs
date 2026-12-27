@@ -441,6 +441,11 @@ namespace ACE.Server
             log.Info("Initializing BonusManager...");
             ACE.Server.Managers.Bonuses.BonusManager.Initialize();
 
+            // player market (2026-12-08): finds or makes the escrow holder and finishes anything a restart left half done,
+            // before the first login can arrive. Stays closed (and says why) if the holder is missing.
+            log.Info("Initializing Player Market...");
+            ACE.Server.Market.MarketService.Initialize();
+
             log.Info("Initializing InboundMessageManager...");
             InboundMessageManager.Initialize();
 
@@ -518,6 +523,7 @@ namespace ACE.Server
             }
 
             ServerStatusAnnouncer.AnnounceOnline(!ServerConfig.world_closed.Value);
+            InvasionAnnouncer.Start();
 
             // Start the Web Portal (optional — game server runs without it when disabled)
             if (ServerConfig.enable_web_portal.Value)

@@ -144,7 +144,10 @@ namespace ACE.Server.Web.Controllers
         private static DateTime _publicCachedUtc;
         private static readonly object _publicLock = new();
 
-        /// <summary>What is live right now (never next week's pick), plus collecting / active community goals. Cached 15 s.</summary>
+        /// <summary>
+        /// What is live right now (never next week's pick): this week's Town Network quest and Yaraq invasion, bonuses, and
+        /// collecting / active community goals. Cached 15 s.
+        /// </summary>
         [AllowAnonymous]
         [HttpGet("public")]
         public IActionResult Public()
@@ -161,6 +164,7 @@ namespace ACE.Server.Web.Controllers
                     {
                         nowUtc = now,
                         cap = snap.Cap,
+                        weekly = WeeklyRotations.Live(now),
                         bonuses = BonusManager.LiveSources().Select(s => new
                         {
                             name = s.Name,

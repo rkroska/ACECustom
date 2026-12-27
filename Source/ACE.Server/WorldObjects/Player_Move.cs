@@ -36,6 +36,23 @@ namespace ACE.Server.WorldObjects
 
         public void CreateMoveToChain(WorldObject target, Action<bool> callback, float? useRadius = null, bool rotate = true)
         {
+            // Account Vault: the open strongbox is with the player - nothing to walk to
+            if (target is VaultPage strongbox && strongbox == OpenStrongbox)
+            {
+                // a walk to something else under way ends here, as any new move-to ends it
+                if (FastTick)
+                {
+                    if (IsPlayerMovingTo2)
+                        StopExistingMoveToChains2();
+                    if (MoveToParams != null)
+                        CheckMoveToParams();   // as CreateMoveToChain2: the old walk's own action is ended too
+                }
+                else
+                    StopExistingMoveToChains();
+                callback(true);
+                return;
+            }
+
             if (FastTick)
             {
                 CreateMoveToChain2(target, callback, useRadius, rotate);
