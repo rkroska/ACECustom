@@ -227,13 +227,14 @@ namespace ACE.Server.Managers
             }
 
             // QueueCount drops when the last task is taken off the queue, not when it finishes: give the one still running a bounded
-            // time to complete (a stuck database must not hold the shutdown forever).
-            var runningTaskDeadline = DateTime.UtcNow.AddSeconds(30);
+            // time to complete (a stuck database must not hold the shutdown forever). A big final landblock save on a slow database can
+            // take minutes, so the limit is generous: cutting it off loses that save.
+            var runningTaskDeadline = DateTime.UtcNow.AddMinutes(5);
             while (DatabaseManager.Shard.PendingWork > 0 && DateTime.UtcNow < runningTaskDeadline)
                 Thread.Sleep(10);
 
             if (DatabaseManager.Shard.PendingWork > 0)
-                log.Error("Shutdown gave up waiting 30 s for the database task that is still running; its changes may not have been written.");
+                log.Error("Shutdown gave up waiting 5 minutes for the database task that is still running; its changes may not have been written.");
 
             // after every player and offline player save has been written
             PyrealLedger.Shutdown();

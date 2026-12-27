@@ -1866,8 +1866,10 @@ namespace ACE.Server.WorldObjects.Managers
             // The elapsed time lives in each enchantment's StartTime, which the heartbeat lowers without raising ChangesDetected. A
             // persisted non-creature (a ground item, a chest) would otherwise reload with the time that elapsed since its last
             // other change given back, now that a bulk save no longer leaves every once-dirtied object flagged for good.
-            // Skipped for what a player carries or wears (the player save already covers it, and flagging it would rewrite every buffed
-            // piece of gear on each player save) and for enchantments that never run out (their StartTime does not matter).
+            // Skipped for what a player carries or wears and for enchantments that never run out (their StartTime does not matter).
+            // The player save writes only items already marked changed, so a carried item's elapsed spell time is saved only when
+            // something else marks the item (as before this change); flagging every buffed piece here would rewrite all of a player's
+            // gear on each player save.
             if (WorldObject is not Creature && !IsHeldByPlayer(WorldObject) && HasTimedEnchantment())
                 WorldObject.ChangesDetected = true;
 
