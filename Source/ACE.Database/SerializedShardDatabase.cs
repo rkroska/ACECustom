@@ -123,6 +123,10 @@ namespace ACE.Database
                         Thread.Sleep(10); //thread sleep to avoid busy waiting
                         continue;
                     }
+                    // Marks the worker as occupied from before the dequeue until the task has finished, so PendingWork never reads
+                    // zero while a task is queued OR running (QueueCount alone drops to zero the moment the running task is dequeued).
+                    Volatile.Write(ref _workerBusy, 1);
+                    Interlocked.Increment(ref _stateVersion);
                     Task t = _uniqueQueue.Dequeue();
 
                     try
@@ -174,11 +178,42 @@ namespace ACE.Database
                 {
                     break;
                 }
+                finally
+                {
+                    Volatile.Write(ref _workerBusy, 0);
+                    Interlocked.Increment(ref _stateVersion);
+                }
             }
         }
 
+        private int _workerBusy;
+        private long _stateVersion;
+
 
         public int QueueCount => _uniqueQueue.Count;
+
+        /// <summary>Queued tasks plus the one the worker is running right now (QueueCount does not include the running task).</summary>
+        public int PendingWork
+        {
+            get
+            {
+                // The worker raises busy BEFORE it dequeues and lowers it only after the task ends, and bumps _stateVersion at both
+                // changes. A reading counts only if the version did not move while busy and the queue count were read: then busy
+                // was steady and the count is a true snapshot (a running task can queue more work and finish between two reads,
+                // which would otherwise make both look empty). Enqueues only raise the count, so they cannot hide work.
+                for (var attempt = 0; attempt < 1000; attempt++)
+                {
+                    var before = Interlocked.Read(ref _stateVersion);
+                    var busy = Volatile.Read(ref _workerBusy);
+                    var queued = _uniqueQueue.Count;
+                    if (Interlocked.Read(ref _stateVersion) == before)
+                        return queued + busy;
+                }
+
+                // the worker kept changing state under every attempt: it is working, so report work pending
+                return Math.Max(1, _uniqueQueue.Count);
+            }
+        }
 
         public void GetCurrentQueueWaitTime(Action<TimeSpan> callback)
         {
