@@ -243,6 +243,16 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
+            // Player market: the broker's window shows only this player's own items (MarketService.OpenShop)
+            if (GetProperty(PropertyBool.MarketBroker) == true)
+            {
+                Rotate(player);
+                ACE.Server.Market.MarketService.OpenShop(player, this);
+                // same close check as a normal vendor, so walking away clears LastOpenedContainerId (no far-away reopen)
+                StartCloseCheck(player);
+                return;
+            }
+
             var rotateTime = Rotate(player);    // vendor rotates towards player
 
             // TODO: remove this when DelayManager is not forward propagating current tick time
@@ -254,6 +264,11 @@ namespace ACE.Server.WorldObjects
             actionChain.AddAction(this, ActionType.Vendor_Approach, () => ApproachVendor(player, VendorType.Open));
             actionChain.EnqueueChain();
 
+            StartCloseCheck(player);
+        }
+
+        private void StartCloseCheck(Player player)
+        {
             if (lastPlayerInfo == null)
             {
                 var closeChain = new ActionChain();
@@ -274,6 +289,17 @@ namespace ACE.Server.WorldObjects
         public int LastApproachVendorItemCount { get; private set; }
         public long LastApproachVendorBytes { get; private set; }
         public double LastApproachVendorBuildMs { get; private set; }
+
+        /// <summary>Player market: opens this vendor's window showing <paramref name="items"/> (display copies kept by
+        /// MarketService) instead of its own stock.</summary>
+        public void ApproachMarketShop(Player player, IReadOnlyList<WorldObject> items)
+        {
+            player.Session?.Network.EnqueueSend(new GameEventApproachVendor(player.Session, this, 0, items));
+            player.LastOpenedContainerId = Guid;
+            // the window opens after a database read: the close check started on use may have ended meanwhile, so arm it
+            // again, or walking away would leave the window open with nothing to close it
+            StartCloseCheck(player);
+        }
 
         public void ApproachVendor(Player player, VendorType action = VendorType.Undef, long justSpentAmount = 0)
         {

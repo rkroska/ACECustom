@@ -199,6 +199,16 @@ namespace ACE.Server.WorldObjects
 
             ValidateCurrentLandblockTick();
 
+            // a mule walked off where mules may be (its house's outdoor landblock): to the Marketplace
+            try
+            {
+                MuleWhereaboutsTick();
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[MULE] {Name} (0x{Guid}): heartbeat whereabouts check failed", ex);
+            }
+
             ZoneLockMaxHealthTick();
 
             // T11+ gear lines on the character panel: catches what no equip event marks - the zone lock flipping at a

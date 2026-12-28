@@ -32,6 +32,24 @@ namespace ACE.Server.WorldObjects
                 Location = IsInJail() ? GetJailTeleportLocationSafe() : GetJailReleaseLocation();
             }
 
+            // A mule runs at top speed (Player.EnsureMuleRun; the player description below carries the skill)
+            EnsureMuleRun(send: false);
+
+            // A mule logs in where mules may be (Player.MuleMayBeAt): one left just outside the Linvak Extas camp starts at
+            // its drop spot, one left anywhere else in the Marketplace (Player.MuleFallbackFor, as the travel check)
+            if (IsTravelLockedMule && !MuleMayBeAt(Location, atLogin: true))
+            {
+                var muleStart = MuleFallbackFor(Location, out var fallbackLine);
+                var muleLine = fallbackLine == MuleCampLine ? MuleCampLine : MuleTravelLine + " You start in the Marketplace.";
+                Location = new Position(muleStart);
+
+                var muleMoveChain = new ActionChain();
+                muleMoveChain.AddDelaySeconds(5.0f);
+                muleMoveChain.AddAction(this, ActionType.PlayerNetworking_EnqueueSend, () =>
+                    Session?.Network.EnqueueSend(new GameMessageSystemChat(muleLine, ChatMessageType.Broadcast)));
+                muleMoveChain.EnqueueChain();
+            }
+
             // Log character login to char_tracker table
             CharacterTracker.LogCharacterLogin(this);
 
@@ -96,6 +114,9 @@ namespace ACE.Server.WorldObjects
             // the Triune retire (2026-11-22): the one-time move of the retired counters onto the augmentations, the gem renames
             // and the hunting numbers - before the description goes out, so the hunting numbers it carries match the moved counts
             ACE.Server.Managers.ZoneControl.AugMove.OnLogin(this);
+
+            // Account Vault: one more pack slot in what the client is told (VaultManager.Slot)
+            HasStorageSlot = VaultManager.SlotAvailable(this);
 
             // SendSelf will trigger the entrance into portal space
             SendSelf();
@@ -388,6 +409,13 @@ namespace ACE.Server.WorldObjects
                     }
                 }
             }
+
+            // Account Vault: the storage slot, after the player's own packs
+            actionChain.AddAction(this, ActionType.Vault_Page, () =>
+            {
+                if (Session?.Network == null) return;
+                VaultManager.SendSlot(this);
+            });
 
             int totalBatches = (itemCount + batchSize - 1) / batchSize;
             log.Debug($"[INVENTORY] {Name} (0x{Guid}) SendInventoryAndWieldedItems queued: " +

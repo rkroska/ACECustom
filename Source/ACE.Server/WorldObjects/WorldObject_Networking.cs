@@ -75,7 +75,7 @@ namespace ACE.Server.WorldObjects
 
             writer.Write((uint)weenieFlags);
             writer.WriteString16L(Name ?? string.Empty);
-            writer.WritePackedDword(WeenieClassId);
+            writer.WritePackedDword(GearEssences.ClientWcid(this));     // WeenieClassId, but one per species for Bags of Vengeance
             writer.WritePackedDwordOfKnownType(IconId, 0x6000000);
             writer.Write((uint)ItemType);
             writer.Write((uint)objDescriptionFlags);
@@ -91,7 +91,7 @@ namespace ACE.Server.WorldObjects
                 writer.Write(ItemCapacity ?? 0);
 
             if ((weenieFlags & WeenieHeaderFlag.ContainersCapacity) != 0)
-                writer.Write(ContainerCapacity ?? 0);
+                writer.Write(this is Player self ? (byte)self.ClientContainerCapacity : ContainerCapacity ?? 0);   // a player's: with the storage slot
 
             if ((weenieFlags & WeenieHeaderFlag.AmmoType) != 0)
                 writer.Write((ushort?)AmmoType ?? 0);

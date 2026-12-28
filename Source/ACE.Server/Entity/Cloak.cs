@@ -175,6 +175,10 @@ namespace ACE.Server.Entity
             else if (targetSelf)
                 target = defender;
 
+            // mules do not fight (Player.MuleRefusesCombat): a mule's cloak casts nothing at others, only on itself
+            if (defender is Player muleDefender && muleDefender.IsTravelLockedMule && target != defender)
+                return false;
+
             // cloak range?
 
             var msg = new GameMessageSystemChat($"The cloak of {defender.Name} weaves the magic of {spell.Name}!", ChatMessageType.Spellcasting);

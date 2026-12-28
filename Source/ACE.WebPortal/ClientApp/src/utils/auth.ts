@@ -17,7 +17,7 @@ export const DEFAULT_RESTRICTED_PAGE_MIN_LEVEL = 4;
 
 export const canAccessPage = (userLevel: number | null, pageAccess: Record<string, boolean> | null, pageKey: string): boolean => {
   // Player Tools is open to everyone; the server lists only the tools each login may see (PlayerToolsController).
-  if (pageKey === 'how-to-play' || pageKey === 'map' || pageKey === 'pet-breeding' || pageKey === 'pet-guide' || pageKey === 'player-tools' || pageKey === 'dressing-room' || pageKey === 'active-bonuses' || pageKey === 'beyond-retail' || pageKey === 't11-guide' || pageKey === 'recipes' || pageKey === 'patch-notes') return true;
+  if (pageKey === 'how-to-play' || pageKey === 'map' || pageKey === 'pet-breeding' || pageKey === 'pet-guide' || pageKey === 'player-tools' || pageKey === 'dressing-room' || pageKey === 'active-bonuses' || pageKey === 'beyond-retail' || pageKey === 't11-guide' || pageKey === 'recipes' || pageKey === 'patch-notes' || pageKey === 'market') return true;
   if (userLevel === null) return false;
   // Every signed-in visitor has a dashboard; each card checks its own page.
   if (pageKey === 'dashboard') return true;

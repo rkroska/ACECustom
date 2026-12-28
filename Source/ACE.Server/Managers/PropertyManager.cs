@@ -606,6 +606,12 @@ namespace ACE.Server.Managers
         public static ConfigProperty<bool> house_15day_account { get; private set; } = new(true, "if disabled, houses can be purchased with accounts created less than 15 days old");
         public static ConfigProperty<bool> house_30day_cooldown { get; private set; } = new(true, "if disabled, houses can be purchased without waiting 30 days between each purchase");
         public static ConfigProperty<bool> house_hook_limit { get; private set; } = new(true, "if disabled, house hook limits are ignored");
+        public static ConfigProperty<bool> vault_enabled { get; private set; } = new(true, "Account Vault: if disabled, /storage and the storage slot refuse and no strongbox opens; a character that logs in while it is disabled has no storage slot");
+        public static ConfigProperty<long> vault_max_pages { get; private set; } = new(50, "Account Vault: strongboxes one account may hold, every character's Personal Strongboxes counted (250 items each). Used as 1 to 255. A strongbox that already exists always opens, also above a lowered limit");
+        public static ConfigProperty<double> vault_sort_cooldown_minutes { get; private set; } = new(2.0, "Account Vault: the shortest time between two /storage sort runs on one account");
+        public static ConfigProperty<bool> vault_sort_enabled { get; private set; } = new(true, "Account Vault: if disabled, /storage sort (and the storage plugin's Sort) refuses; a sort under way finishes");
+        public static ConfigProperty<bool> vault_site_move { get; private set; } = new(false, "Account Vault: if enabled, players can move items on the website's Storage page (between their strongboxes, and to or from the packs of a character that is in the game) and sort their strongboxes there. Disabled = the page shows everything, and strongboxes can be renamed, given a picture and put in another order there, nothing more");
+        public static ConfigProperty<string> vault_excluded_items { get; private set; } = new("", "Account Vault: more items that never go into a strongbox, as wcids separated by commas. Everything the bank takes is refused anyway. One already in a strongbox can still be taken out");
         public static ConfigProperty<bool> house_hookgroup_limit { get; private set; } = new(true, "if disabled, house hook group limits are ignored");
         public static ConfigProperty<bool> house_per_char { get; private set; } = new(false, "if TRUE, allows 1 house per char instead of 1 house per account");
         public static ConfigProperty<bool> house_purchase_requirements { get; private set; } = new(true, "if disabled, requirements to purchase/rent house are not checked");
@@ -1430,6 +1436,8 @@ namespace ACE.Server.Managers
         public static ConfigProperty<long> discord_broadcast_level { get; private set; } = new(1, "Controls World Broadcasts. 0=None, 1=Info (@broadcast/@event), 2=Verbose.");
         public static ConfigProperty<long> discord_performance_level { get; private set; } = new(1, "Controls Performance Alerts. 0=None, 1=Info (Overload/Queue), 2=Verbose (ActionLag/SlowSave).");
         public static ConfigProperty<long> discord_server_status_channel { get; private set; } = new(0, "Discord channel id for server status posts: online, restart scheduled/cancelled, offline (planned or stopped on purpose), and back online after a crash. 0 = off. Use /modifylong discord_server_status_channel <channel id>.");
+        public static ConfigProperty<bool> discord_invasion_posts { get; private set; } = new(true, "Post in the Discord events channel (Config.js Chat.EventsChannelId) when the weekly invasion outside Yaraq changes. Use /modifybool discord_invasion_posts <true|false>.");
+        public static ConfigProperty<string> discord_invasion_last { get; private set; } = new("", "The last weekly invasion posted on Discord, so that a restart does not post it again. Set by the server.");
         public static ConfigProperty<long> discord_feedback_channel { get; private set; } = new(0, "Discord channel id for a staff post on every new bug report or idea sent through the web portal. 0 = off. Use /modifylong discord_feedback_channel <id>.");
         public static ConfigProperty<long> discord_ops_alert_channel { get; private set; } = new(0, "Discord channel id for staff alerts about server problems, e.g. an area where players keep getting stuck loading (stuck_area_*). 0 = off; the alert is still logged as [STUCK AREA]. Use /modifylong discord_ops_alert_channel <channel id>.");
 
@@ -1544,6 +1552,31 @@ namespace ACE.Server.Managers
 
         /// <summary>Pyreals charged when an @item-name request is made, refunded if it is denied.</summary>
         public static ConfigProperty<long> item_rename_fee { get; private set; } = new(12_500_000L, "Item rename: pyreals charged when an @item-name request is made (banked pyreals first, then pyreal coins in the pack), refunded to the bank if staff deny it. 12,500,000 = 50 MMD notes. 0 = free. Use /modifylong item_rename_fee.");
+
+        // -- Player market (2026-12-08) -------------------------------------------------------------
+        /// <summary>Master switch for the player market: listing, buying, deposits and claims. Off by default.</summary>
+        public static ConfigProperty<bool> market_enabled { get; private set; } = new(false, "Player market: if TRUE, players can list and buy with /market and on the portal, and deposit, withdraw and claim in game. FALSE stops new listings, buys and deposits; withdrawals and claims follow market_withdraw_enabled. Use /modifybool market_enabled.");
+
+        /// <summary>Lets money and items leave the market (withdraw, claim) while market_enabled is off, so a pause never traps anything.</summary>
+        public static ConfigProperty<bool> market_withdraw_enabled { get; private set; } = new(true, "Player market: if TRUE, players can withdraw from their market wallet and claim items even while market_enabled is FALSE. Set FALSE to pause withdrawals and claims only; for a full freeze set both switches FALSE (as @marketadmin freeze and the books check do). Use /modifybool market_withdraw_enabled.");
+
+        /// <summary>Sales tax as a fraction of the sale price, taken from the seller's proceeds in the sale's currency.</summary>
+        public static ConfigProperty<double> market_tax_rate { get; private set; } = new(0.0, "Player market: sales tax as a fraction of the price (0 = none, 0.01 = 1%), taken from the seller's proceeds in the sale's currency. Rounded down; at least 1 when the rate is above 0. Use /modifydouble market_tax_rate.");
+
+        /// <summary>The most active listings one account may have at once.</summary>
+        public static ConfigProperty<long> market_max_listings_per_account { get; private set; } = new(25, "Player market: the most items one account may have for sale at once. Use /modifylong market_max_listings_per_account.");
+
+        /// <summary>The most items one account may keep with the Market Broker (stashed, for sale or waiting to be collected).</summary>
+        public static ConfigProperty<long> market_max_stash_per_account { get; private set; } = new(100, "Player market: the most items one account may keep with the Market Broker (stashed, for sale or waiting to be collected). Use /modifylong market_max_stash_per_account.");
+
+        /// <summary>The lowest character level that may give items to the Market Broker (a hand-in rule).</summary>
+        public static ConfigProperty<long> market_min_level { get; private set; } = new(50, "Player market: the lowest character level that may give items to the Market Broker. It is a hand-in rule: items already with the broker can be listed at any level. Use /modifylong market_min_level.");
+
+        /// <summary>The longest a listing may run, in days.</summary>
+        public static ConfigProperty<long> market_max_listing_days { get; private set; } = new(14, "Player market: the longest a listing may run, in days. Use /modifylong market_max_listing_days.");
+
+        /// <summary>Seconds a brand-new buyout listing waits before anyone can buy it.</summary>
+        public static ConfigProperty<long> market_new_listing_delay_seconds { get; private set; } = new(60, "Player market: seconds after posting before a listing can be bought, so nobody can snipe a mispriced listing the instant it appears. Never more than half a listing's run. Use /modifylong market_new_listing_delay_seconds.");
     }
 
     public static class PropertyManager

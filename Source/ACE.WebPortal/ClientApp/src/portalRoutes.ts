@@ -38,6 +38,7 @@ import {
   Dices,
   Bug,
   ListChecks,
+  Archive,
 } from 'lucide-react'
 import { headingKey } from './modPages'
 
@@ -67,6 +68,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'dashboard', path: '/dashboard', label: 'Dashboard', section: 'Player', icon: LayoutDashboard, menu: 'start' },
   { key: 'how-to-play', path: '/how-to-play', label: 'How to Play', section: 'Player', icon: Rocket, menu: 'start' },
   { key: 'characters', path: '/characters', label: 'Characters', icon: User, menu: 'account' },
+  { key: 'storage', path: '/storage', label: 'Storage', section: 'Player', icon: Archive, menu: 'account' },
   { key: 'beyond-retail', path: '/beyond-retail', label: 'Beyond Retail', section: 'Player', icon: Sparkles, menu: 'start' },
   { key: 'leaderboards', path: '/leaderboards', label: 'Leaderboards', section: 'Player', icon: Trophy, menu: 'account' },
   { key: 'connection-history', path: '/connection-history', label: 'Connection History', section: 'Player', icon: Wifi, menu: 'account' },
@@ -77,6 +79,7 @@ export const PORTAL_ROUTES: PortalRouteDefinition[] = [
   { key: 'recipes', path: '/recipes', label: 'Recipes', section: 'Player', icon: FlaskConical, menu: 'guides' },
   { key: 'bag-tester', path: '/bag-tester', label: 'Salvage Bag Tester', section: 'Player', icon: Dices, menu: 'tools' },
   { key: 'active-bonuses', path: '/active-bonuses', label: 'Active Bonuses', section: 'Player', icon: Sparkles, menu: 'tools' },
+  { key: 'market', path: '/market', label: 'Market', section: 'Player', icon: Landmark, menu: 'tools' },
   { key: 'patch-notes', path: '/patch-notes', label: 'Patch Notes', section: 'Player', icon: FileText, menu: 'start' },
   { key: 'map', path: '/map', label: '3D Showroom', section: 'Player', icon: Globe, placeholder: false, menu: 'tools' },
   { key: 'pet-breeding', path: '/pet-breeding', label: 'Pet Breeding', section: 'Player', icon: Heart, menu: 'tools' },

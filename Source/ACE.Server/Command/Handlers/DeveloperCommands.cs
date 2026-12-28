@@ -3106,6 +3106,10 @@ namespace ACE.Server.Command.Handlers
 
             obj.Biota.GetOrAddKnownSpell((int)spellId, obj.BiotaDatabaseLock, out var spellAdded);
 
+            // the spellbook is not a WorldObject property, so nothing else raises the changed flag the periodic save looks for
+            if (spellAdded)
+                obj.ChangesDetected = true;
+
             var msg = spellAdded ? "added to" : "already on";
 
             session.Network.EnqueueSend(new GameMessageSystemChat($"{spell.Name} ({spell.Id}) {msg} {obj.Name}", ChatMessageType.Broadcast));
@@ -3134,6 +3138,9 @@ namespace ACE.Server.Command.Handlers
             }
 
             var spellRemoved = obj.Biota.TryRemoveKnownSpell((int)spellId, obj.BiotaDatabaseLock);
+
+            if (spellRemoved)
+                obj.ChangesDetected = true;
 
             var msg = spellRemoved ? "removed from" : "not found on";
 

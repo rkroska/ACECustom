@@ -1,5 +1,6 @@
 import { InventoryItem } from '../../types'
 import { getIconUrl, getIconBgClass } from '../../utils/icon'
+import { withRendLook } from '../../utils/imbues'
 
 interface InventoryItemCardProps {
   item: InventoryItem
@@ -17,8 +18,8 @@ export default function InventoryItemCard({ item, isHeader = false }: InventoryI
     <div className={`w-full grid ${GRID_COLS} gap-4 px-5 py-2.5 items-center group transition-colors hover:bg-white/[0.02]`}>
       <div className={`flex items-center gap-3 min-w-0 ${paddingLeft}`}>
         {item.iconId ? (
-          <div className={`p-0.5 shrink-0 ${getIconBgClass(item)}`}>
-            <img src={getIconUrl(item)} alt={item.name} className="w-7 h-7 object-contain" loading="lazy" />
+          <div className={`p-0.5 shrink-0 ${getIconBgClass(withRendLook(item))}`}>
+            <img src={getIconUrl(withRendLook(item))} alt={item.name} className="w-7 h-7 object-contain" loading="lazy" />
           </div>
         ) : (
           <div className="w-7 h-7 shrink-0" />

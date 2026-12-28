@@ -123,6 +123,10 @@ namespace ACE.Database
                         Thread.Sleep(10); //thread sleep to avoid busy waiting
                         continue;
                     }
+                    // Marks the worker as occupied from before the dequeue until the task has finished, so PendingWork never reads
+                    // zero while a task is queued OR running (QueueCount alone drops to zero the moment the running task is dequeued).
+                    Volatile.Write(ref _workerBusy, 1);
+                    Interlocked.Increment(ref _stateVersion);
                     Task t = _uniqueQueue.Dequeue();
 
                     try
@@ -174,11 +178,42 @@ namespace ACE.Database
                 {
                     break;
                 }
+                finally
+                {
+                    Volatile.Write(ref _workerBusy, 0);
+                    Interlocked.Increment(ref _stateVersion);
+                }
             }
         }
 
+        private int _workerBusy;
+        private long _stateVersion;
+
 
         public int QueueCount => _uniqueQueue.Count;
+
+        /// <summary>Queued tasks plus the one the worker is running right now (QueueCount does not include the running task).</summary>
+        public int PendingWork
+        {
+            get
+            {
+                // The worker raises busy BEFORE it dequeues and lowers it only after the task ends, and bumps _stateVersion at both
+                // changes. A reading counts only if the version did not move while busy and the queue count were read: then busy
+                // was steady and the count is a true snapshot (a running task can queue more work and finish between two reads,
+                // which would otherwise make both look empty). Enqueues only raise the count, so they cannot hide work.
+                for (var attempt = 0; attempt < 1000; attempt++)
+                {
+                    var before = Interlocked.Read(ref _stateVersion);
+                    var busy = Volatile.Read(ref _workerBusy);
+                    var queued = _uniqueQueue.Count;
+                    if (Interlocked.Read(ref _stateVersion) == before)
+                        return queued + busy;
+                }
+
+                // the worker kept changing state under every attempt: it is working, so report work pending
+                return Math.Max(1, _uniqueQueue.Count);
+            }
+        }
 
         public void GetCurrentQueueWaitTime(Action<TimeSpan> callback)
         {
@@ -242,6 +277,36 @@ namespace ACE.Database
         }
 
 
+        internal const int SaveTogetherAttempts = 3;
+        private long saveTogetherSequence;
+
+        /// <summary>
+        /// Queues <see cref="ShardDatabase.SaveBiotasTogether"/>. A failed save is tried again for all of them at once, before
+        /// the saves queued behind it. Every call has its own queue key: a pending save is never
+        /// replaced by a later one, so its callback always runs, with false only when every attempt failed.
+        /// </summary>
+        public void SaveBiotasTogether(IReadOnlyList<(ACE.Entity.Models.Biota biota, ReaderWriterLockSlim rwLock)> biotas, Action<bool> callback)
+        {
+            _uniqueQueue.Enqueue(new Task((x) =>
+            {
+                var result = false;
+                for (var attempt = 1; !result && attempt <= SaveTogetherAttempts; attempt++)
+                {
+                    // a save that throws still reports failure, as in SaveBiota
+                    try
+                    {
+                        result = BaseDatabase.SaveBiotasTogether(biotas);
+                    }
+                    catch (Exception ex)
+                    {
+                        log.Error($"[DATABASE] SaveBiotasTogether attempt {attempt} of {SaveTogetherAttempts} failed: {ex}");
+                    }
+                }
+
+                callback?.Invoke(result);
+            }, "SaveBiotasTogether: " + Interlocked.Increment(ref saveTogetherSequence)));
+        }
+
         public void SaveBiotasInParallel(IEnumerable<(ACE.Entity.Models.Biota biota, ReaderWriterLockSlim rwLock)> biotas, Action<bool> callback, string sourceTrace, ParallelOptions options = null)
         {
             _uniqueQueue.Enqueue(new Task((x) =>
@@ -249,6 +314,50 @@ namespace ACE.Database
                 var result = BaseDatabase.SaveBiotasInParallel(biotas, options);
                 callback?.Invoke(result);
             }, "SaveBiotasInParallel " + sourceTrace));
+        }
+
+        /// <summary>Account Vault: ShardDatabase.SaveBiotasTogether in turn with the other saves. The callback always runs: a save that
+        /// throws reports false (nothing was written). <paramref name="what"/> is asked when its turn comes: what has to be written together may
+        /// have grown since. <paramref name="key"/> must be one of a kind: a waiting task with the same key is replaced.</summary>
+        public void SaveBiotasTogether(Func<(IReadOnlyList<(ACE.Entity.Models.Biota biota, ReaderWriterLockSlim rwLock)> biotas, IReadOnlyList<uint> removed, long version)> what, Action<bool> callback, string key)
+        {
+            _uniqueQueue.Enqueue(new Task((x) =>
+            {
+                bool result;
+                try
+                {
+                    result = BaseDatabase.SaveBiotasTogether(what);
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[DATABASE] SaveBiotasTogether {key} failed, nothing of it was written: {ex}");
+                    result = false;
+                }
+
+                callback?.Invoke(result);
+            }, "SaveBiotasTogether " + key));
+        }
+
+        /// <summary>Account Vault: ShardDatabase.MoveItems in turn with the other saves. The callback always runs, false = nothing
+        /// was written.</summary>
+        public void MoveItems(IReadOnlyList<(uint item, uint container, int place)> moves, Action<bool> callback, string key)
+        {
+            _uniqueQueue.Enqueue(new Task((x) =>
+            {
+                bool result;
+                try
+                {
+                    BaseDatabase.MoveItems(moves);
+                    result = true;
+                }
+                catch (Exception ex)
+                {
+                    log.Error($"[DATABASE] MoveItems {key} failed, nothing of it was written: {ex}");
+                    result = false;
+                }
+
+                callback?.Invoke(result);
+            }, "MoveItems " + key));
         }
 
         public void RemoveBiota(uint id, Action<bool> callback)

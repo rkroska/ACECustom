@@ -38,6 +38,30 @@ namespace ACE.Server.WorldObjects
         private const int TRADE_NOTE_MAX_STACK = 250;
         private const int MMD_TRADE_NOTE_MAX_STACK = 5000;
 
+        /// <summary>What an unflagged mule may hold in hand: the same MaximumLuminance the luminance quest (Nalicana) sets.</summary>
+        public const long MuleMaximumLuminance = 25_000_000;
+
+        /// <summary>
+        /// Most luminance a character may hold in hand; 0 = not luminance flagged (no deposit, withdraw or incoming transfer).
+        /// The flag is MaximumLuminance, set by the luminance quest. A mule cannot do that quest, so every mule counts as
+        /// flagged by rule, old and new, online or not - nothing is written to the character. Olthoi players carry IsMule too
+        /// (the Olthoi vat sets it) and are not counted (as IsTravelLockedMule).
+        /// </summary>
+        public static long LuminanceCapacity(IPlayer player) => LuminanceCapacity(
+            player.GetProperty(PropertyInt64.MaximumLuminance),
+            player.GetProperty(PropertyBool.IsMule) ?? false,
+            (HeritageGroup)(player.GetProperty(PropertyInt.HeritageGroup) ?? 0));
+
+        /// <summary>The rule itself, from the stored values.</summary>
+        public static long LuminanceCapacity(long? maximumLuminance, bool isMule, HeritageGroup heritage)
+        {
+            if (maximumLuminance > 0)
+                return maximumLuminance.Value;
+
+            var isOlthoi = heritage == HeritageGroup.Olthoi || heritage == HeritageGroup.OlthoiAcid;
+            return isMule && !isOlthoi ? MuleMaximumLuminance : 0;
+        }
+
         /// <summary>
         /// Parses a number string with optional suffix (k, m, b, t, q).
         /// Supports: plain numbers (5, 1000), suffixed (10k, 1.5m), and decimals (1.55m, 1234k)
@@ -1130,8 +1154,8 @@ namespace ACE.Server.WorldObjects
                 return;
             }
             
-            // Verify player has luminance flagged (earned through gameplay)
-            if (!this.MaximumLuminance.HasValue || this.MaximumLuminance == 0)
+            // Verify player has luminance flagged (earned through gameplay, or a mule)
+            if (LuminanceCapacity(this) == 0)
             {
                 if (!suppressChat)
                     Session.Network.EnqueueSend(new GameMessageSystemChat("You have not been luminance flagged yet. Complete the luminance quest first.", ChatMessageType.System));
@@ -1240,8 +1264,9 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
-            // Verify player has luminance flagged (earned through gameplay)
-            if (!this.MaximumLuminance.HasValue || this.MaximumLuminance == 0)
+            // Verify player has luminance flagged (earned through gameplay, or a mule)
+            var capacity = LuminanceCapacity(this);
+            if (capacity == 0)
             {
                 Session.Network.EnqueueSend(new GameMessageSystemChat("You have not been luminance flagged yet. Complete the luminance quest first.", ChatMessageType.System));
                 return;
@@ -1254,13 +1279,13 @@ namespace ACE.Server.WorldObjects
                 return;
             }
 
-            // Check if player can hold the luminance (not exceed MaximumLuminance)
+            // Check if player can hold the luminance (not exceed the capacity)
             long currentAvailable = this.AvailableLuminance ?? 0;
-            long maxCanHold = (this.MaximumLuminance ?? 1500000) - currentAvailable;
+            long maxCanHold = capacity - currentAvailable;
             
             if (maxCanHold <= 0)
             {
-                Session.Network.EnqueueSend(new GameMessageSystemChat($"You cannot hold any more luminance. You are at your maximum capacity of {this.MaximumLuminance:N0}.", ChatMessageType.System));
+                Session.Network.EnqueueSend(new GameMessageSystemChat($"You cannot hold any more luminance. You are at your maximum capacity of {capacity:N0}.", ChatMessageType.System));
                 return;
             }
 
@@ -1268,7 +1293,8 @@ namespace ACE.Server.WorldObjects
             
                 lock (balanceLock)
                 {
-                this.AvailableLuminance += actualWithdraw;
+                // never held any = no value: null + amount stays null, and the withdrawn luminance would be lost
+                this.AvailableLuminance = (this.AvailableLuminance ?? 0) + actualWithdraw;
                 BankedLuminance -= actualWithdraw;
                 }
             
@@ -2243,8 +2269,8 @@ namespace ACE.Server.WorldObjects
                 targetOldBalance = offlinePlayerCheck.BankedPyreals ?? 0;
             }
 
-            // an offline recipient is saved immediately, the sender's debit with the next character save
-            using var ledgerScope = PyrealLedger.Begin(PyrealLedger.SrcTransfer, tarplayer.Guid.Full.ToString(), tarplayer.Name, this, counterpartSaved: tarplayer is OfflinePlayer);
+            // no counterpartSaved: an offline recipient is saved together with the sender's debit (SaveOfflineTransfer)
+            using var ledgerScope = PyrealLedger.Begin(PyrealLedger.SrcTransfer, tarplayer.Guid.Full.ToString(), tarplayer.Name, this);
 
             try
             {
@@ -2270,7 +2296,7 @@ namespace ACE.Server.WorldObjects
                         offlinePlayer.BankedPyreals += Amount;
                         LogDebug($"[BANK_DEBUG] Player: {Name} | Added {Amount:N0} to target player's BankedPyreals | New balance: {offlinePlayer.BankedPyreals:N0}");
                     }
-                    offlinePlayer.SaveBiotaToDatabase();
+                    PlayerManager.SaveOfflineTransfer(this, offlinePlayer);
                     
                     // Send confirmation to sender
                     Session.Network.EnqueueSend(new GameMessageSystemChat($"Transferred {Amount:N0} Pyreals to {offlinePlayer.Name} (offline)", ChatMessageType.System));
@@ -2394,7 +2420,7 @@ namespace ACE.Server.WorldObjects
                     {
                         offlinePlayer.BankedLegendaryKeys += Amount;
                     }
-                    offlinePlayer.SaveBiotaToDatabase();
+                    PlayerManager.SaveOfflineTransfer(this, offlinePlayer);
                     
                     // Send confirmation to sender
                     Session.Network.EnqueueSend(new GameMessageSystemChat($"Transferred {Amount:N0} Legendary Keys to {offlinePlayer.Name} (offline)", ChatMessageType.System));
@@ -2485,7 +2511,7 @@ namespace ACE.Server.WorldObjects
                     {
                         offlinePlayer.BankedMythicalKeys += Amount;
                     }
-                    offlinePlayer.SaveBiotaToDatabase();
+                    PlayerManager.SaveOfflineTransfer(this, offlinePlayer);
                     
                     // Send confirmation to sender
                     Session.Network.EnqueueSend(new GameMessageSystemChat($"Transferred {Amount:N0} Mythical Keys to {offlinePlayer.Name} (offline)", ChatMessageType.System));
@@ -2521,8 +2547,8 @@ namespace ACE.Server.WorldObjects
                     }
                 }
                 //Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt64(this, PropertyInt64.BankedMythicalKeys, this.BankedMythicalKeys ?? 0));
-                // Persist to database for significant transfers (performance optimization)
-                if (Amount > 1)
+                // Persist to database for significant transfers (performance optimization); SaveOfflineTransfer already did
+                if (Amount > 1 && tarplayer is not OfflinePlayer)
                 {
                     this.SavePlayerToDatabase();
                 }
@@ -2570,9 +2596,8 @@ namespace ACE.Server.WorldObjects
             {
                 var offlinePlayer = tarplayer as OfflinePlayer;
                 
-                // Verify target player has luminance flagged (earned through gameplay)
-                var targetMaxLuminance = offlinePlayer.GetProperty(PropertyInt64.MaximumLuminance);
-                if (!targetMaxLuminance.HasValue || targetMaxLuminance == 0)
+                // Verify target player has luminance flagged (earned through gameplay, or a mule)
+                if (LuminanceCapacity(offlinePlayer) == 0)
                 {
                     Session.Network.EnqueueSend(new GameMessageSystemChat($"{offlinePlayer.Name} has not been luminance flagged yet and cannot receive luminance transfers.", ChatMessageType.System));
                     return false;
@@ -2589,7 +2614,7 @@ namespace ACE.Server.WorldObjects
                 }
                 
                 offlinePlayer.BankedLuminance += Amount;
-                offlinePlayer.SaveBiotaToDatabase();
+                PlayerManager.SaveOfflineTransfer(this, offlinePlayer);
                 
                 // Send confirmation to sender
                 Session.Network.EnqueueSend(new GameMessageSystemChat($"Transferred {Amount:N0} Luminance to {offlinePlayer.Name} (offline)", ChatMessageType.System));
@@ -2598,8 +2623,8 @@ namespace ACE.Server.WorldObjects
             {
                 var onlinePlayer = (Player)tarplayer;
                 
-                // Verify target player has luminance flagged (earned through gameplay)
-                if (!onlinePlayer.MaximumLuminance.HasValue || onlinePlayer.MaximumLuminance == 0)
+                // Verify target player has luminance flagged (earned through gameplay, or a mule)
+                if (LuminanceCapacity(onlinePlayer) == 0)
                 {
                     Session.Network.EnqueueSend(new GameMessageSystemChat($"{onlinePlayer.Name} has not been luminance flagged yet and cannot receive luminance transfers.", ChatMessageType.System));
                     return false;
@@ -2636,8 +2661,8 @@ namespace ACE.Server.WorldObjects
                 }
                 
                 //Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt64(this, PropertyInt64.BankedLuminance, this.BankedLuminance ?? 0));
-                // Persist to database for significant transfers (performance optimization)
-                if (Amount > 100000)
+                // Persist to database for significant transfers (performance optimization); SaveOfflineTransfer already did
+                if (Amount > 100000 && tarplayer is not OfflinePlayer)
                 {
                     this.SavePlayerToDatabase();
                 }
@@ -2699,7 +2724,7 @@ namespace ACE.Server.WorldObjects
                     {
                         offlinePlayer.BankedEnlightenedCoins += Amount;
                     }
-                    offlinePlayer.SaveBiotaToDatabase();
+                    PlayerManager.SaveOfflineTransfer(this, offlinePlayer);
                     
                     // Send confirmation to sender
                     Session.Network.EnqueueSend(new GameMessageSystemChat($"Transferred {Amount:N0} Enlightened Coins to {offlinePlayer.Name} (offline)", ChatMessageType.System));
@@ -2735,8 +2760,8 @@ namespace ACE.Server.WorldObjects
                     }
                 }
                 //Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt64(this, PropertyInt64.BankedEnlightenedCoins, this.BankedEnlightenedCoins ?? 0));
-                // Persist to database for significant transfers (performance optimization)
-                if (Amount > 10)
+                // Persist to database for significant transfers (performance optimization); SaveOfflineTransfer already did
+                if (Amount > 10 && tarplayer is not OfflinePlayer)
                 {
                     this.SavePlayerToDatabase();
                 }
@@ -2799,7 +2824,7 @@ namespace ACE.Server.WorldObjects
                     {
                         offlinePlayer.BankedWeaklyEnlightenedCoins += Amount;
                     }
-                    offlinePlayer.SaveBiotaToDatabase();
+                    PlayerManager.SaveOfflineTransfer(this, offlinePlayer);
                     
                     // Send confirmation to sender
                     Session.Network.EnqueueSend(new GameMessageSystemChat($"Transferred {Amount:N0} Weakly Enlightened Coins to {offlinePlayer.Name} (offline)", ChatMessageType.System));
@@ -2835,8 +2860,8 @@ namespace ACE.Server.WorldObjects
                     }
                 }
                 //Session.Network.EnqueueSend(new GameMessagePrivateUpdatePropertyInt64(this, PropertyInt64.BankedWeaklyEnlightenedCoins, this.BankedWeaklyEnlightenedCoins ?? 0));
-                // Persist to database for significant transfers (performance optimization)
-                if (Amount > 10)
+                // Persist to database for significant transfers (performance optimization); SaveOfflineTransfer already did
+                if (Amount > 10 && tarplayer is not OfflinePlayer)
                 {
                     this.SavePlayerToDatabase();
                 }

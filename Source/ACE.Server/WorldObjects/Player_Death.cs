@@ -389,6 +389,9 @@ namespace ACE.Server.WorldObjects
             // Jailed players shouldn't drop normal items.
             if (IsInJail()) return [];
 
+            // A mule never drops anything, items or coins (Olthoi players keep their own rules: CalculateDeathItems_Olthoi)
+            if (IsTravelLockedMule) return [];
+
             // If cloaked as a creature, do not drop player items
             if (CloakStatus == CloakStatus.Creature || CloakStatus == CloakStatus.Hybrid) return [];
 
@@ -1099,6 +1102,10 @@ namespace ACE.Server.WorldObjects
         /// </summary>
         public List<WorldObject> CalculateDeathItems_Olthoi(Corpse corpse, bool hadVitae, bool killerIsOlthoiPlayer, bool killerIsPkPlayer)
         {
+            // a mule drops nothing on death (as CalculateDeathItems), slag from an Olthoi kill included
+            if (IsTravelLockedMule)
+                return [];
+
             if (killerIsOlthoiPlayer)
             {
                 var slag = LootGenerationFactory.RollSlag(this, hadVitae);

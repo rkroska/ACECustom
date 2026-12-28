@@ -215,6 +215,8 @@ namespace ACE.Server.Managers
             log.Info("Saving OfflinePlayers that have unsaved changes...");
             PlayerManager.SaveOfflinePlayersWithChanges();
 
+            VaultManager.SaveAllAtShutdown();   // Account Vault: a strongbox is in no landblock, nothing above wrote it
+
             // Wait for the database queue to empty
             logUpdateTS = DateTime.MinValue;
             int shardQueueCount;
@@ -223,6 +225,16 @@ namespace ACE.Server.Managers
                 logUpdateTS = LogStatusUpdate(logUpdateTS, $"Waiting for database queue ({shardQueueCount}) to empty...");
                 Thread.Sleep(10);
             }
+
+            // QueueCount drops when the last task is taken off the queue, not when it finishes: give the one still running a bounded
+            // time to complete (a stuck database must not hold the shutdown forever). A big final landblock save on a slow database can
+            // take minutes, so the limit is generous: cutting it off loses that save.
+            var runningTaskDeadline = DateTime.UtcNow.AddMinutes(5);
+            while (DatabaseManager.Shard.PendingWork > 0 && DateTime.UtcNow < runningTaskDeadline)
+                Thread.Sleep(10);
+
+            if (DatabaseManager.Shard.PendingWork > 0)
+                log.Error("Shutdown gave up waiting 5 minutes for the database task that is still running; its changes may not have been written.");
 
             // activity counters: write the world totals once more, including any whose write failed earlier
             try
