@@ -438,7 +438,7 @@ namespace ACE.Server.Managers
         /// does nothing for (SetSecondaryAttributeStat is an empty case; PromptAddAugment10 has none), luminance (that is what is
         /// being looked for) and the branching steps (followed instead).
         /// </summary>
-        private static bool IsOtherReward(PropertiesEmoteAction action)
+        internal static bool IsOtherReward(PropertiesEmoteAction action)
         {
             switch ((EmoteType)action.Type)
             {

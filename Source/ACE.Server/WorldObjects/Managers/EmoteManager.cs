@@ -64,6 +64,9 @@ namespace ACE.Server.WorldObjects.Managers
 
         private bool isBusy;
 
+        /// <summary>ILT: who the emotes in flight are for (0 = nobody, an idle motion): <see cref="TellIfBusy"/>.</summary>
+        private uint busyWith;
+
         /// <summary>ILT: InqAccountQuest claims this object holds until its emotes have finished (created on first use).</summary>
         private List<AccountQuestLimits.Claim> heldAccountClaims;
 
@@ -4317,6 +4320,7 @@ namespace ACE.Server.WorldObjects.Managers
                     heldAccountClaims.Add(claim);
             }
 
+            busyWith = player.Guid.Full;
             Enqueue(emoteSet, player, chainClaims: chainClaims);
         }
 
@@ -4340,12 +4344,65 @@ namespace ACE.Server.WorldObjects.Managers
             if (Nested == 0)
                 ReleaseHeldAccountClaims();
 
+            // a branch for someone else = two talks overlap (a click got in between two steps): nobody's own talk then
+            var with = targetObject?.Guid.Full ?? 0;
+            busyWith = !nested || busyWith == with ? with : 0;
+
             // start action chain
             Nested++;
             Enqueue(emoteSet, targetObject, chainClaims: chainClaims);
 
             return true;
         }
+
+        /// <summary>
+        /// ILT: an object talks to one player at a time, and a click while it is busy starts nothing (ExecuteEmoteSet). Tells
+        /// the player so, where the click could have earned something (<see cref="HandsOutRewards"/>). A player clicking again
+        /// during their own talk is told nothing. Nor is anyone who can't have clicked: portals and pressure plates are walked
+        /// into, and a hidden object is only set off by another one.
+        /// </summary>
+        private void TellIfBusy(EmoteCategory category, Creature activator)
+        {
+            if (!IsBusy || activator is not Player player || busyWith == player.Guid.Full)
+                return;
+
+            if (WorldObject is Portal || WorldObject is PressurePlate || WorldObject.Visibility)
+                return;
+
+            if (HasSet(_worldObject.Biota.PropertiesEmote, category, null))
+                SendBusyLine(player);
+        }
+
+        /// <summary>
+        /// ILT: the same for the answer to a yes/no question. The player's own talk counts too: whatever the object is busy
+        /// with, the answer is lost.
+        /// </summary>
+        public void TellIfAnswerLost(EmoteCategory category, string quest, Player player)
+        {
+            if (IsBusy && HasSet(_worldObject.Biota.PropertiesEmote, category, quest))
+                SendBusyLine(player);
+        }
+
+        private void SendBusyLine(Player player)
+        {
+            if (HandsOutRewards(_worldObject.Biota.PropertiesEmote))
+                player.Session?.Network.EnqueueSend(new GameMessageSystemChat($"{WorldObject.Name} is busy right now. Try again in a moment.", ChatMessageType.Broadcast));
+        }
+
+        internal static bool HasSet(IEnumerable<PropertiesEmote> sets, EmoteCategory category, string quest)
+            => sets != null && sets.Any(s => s.Category == category && (quest == null || string.Equals(s.Quest, quest, StringComparison.OrdinalIgnoreCase)));
+
+        /// <summary>
+        /// ILT: true when any of these sets has a step that gives a player something: a reward (BankLock.IsOtherReward),
+        /// luminance, a quest or bounty to do, or a quest stamp. False for objects that only chat, such as a plain shopkeeper.
+        /// </summary>
+        internal static bool HandsOutRewards(IEnumerable<PropertiesEmote> sets)
+            => sets != null && sets.Any(s => s.PropertiesEmoteAction.Any(a => BankLock.IsOtherReward(a)
+                || (EmoteType)a.Type is EmoteType.AwardLuminance or EmoteType.Enlightenment or EmoteType.AwardTieredDungeonPay
+                    or EmoteType.StartDynamicQuest or EmoteType.StartDynamicBounty
+                    or EmoteType.StampQuest or EmoteType.UpdateQuest or EmoteType.IncrementQuest
+                    or EmoteType.StampFellowQuest or EmoteType.UpdateFellowQuest
+                    or EmoteType.SetQuestCompletions or EmoteType.SetQuestBitsOn));
 
         public void Enqueue(PropertiesEmote emoteSet, WorldObject targetObject, int emoteIdx = 0, float delay = 0.0f, List<AccountQuestLimits.Claim> chainClaims = null)
         {
@@ -4938,6 +4995,8 @@ namespace ACE.Server.WorldObjects.Managers
             if (activator is Player goalViewer && ACE.Server.Managers.CommunityGoals.CommunityGoalManager.GoalIdFor(WorldObject) != null)
                 ACE.Server.Managers.CommunityGoals.CommunityGoalManager.ShowProgress(goalViewer, WorldObject);
 
+            TellIfBusy(EmoteCategory.Use, activator);
+
             ExecuteEmoteSet(EmoteCategory.Use, null, activator);
         }
 
@@ -4950,6 +5009,8 @@ namespace ACE.Server.WorldObjects.Managers
 
         public void OnActivation(Creature activator)
         {
+            TellIfBusy(EmoteCategory.Activation, activator);
+
             ExecuteEmoteSet(EmoteCategory.Activation, null, activator);
         }
 

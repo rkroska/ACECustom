@@ -180,6 +180,10 @@ namespace ACE.Server.Entity
 
             var category = response ? EmoteCategory.TestSuccess : EmoteCategory.TestFailure;
 
+            // ILT: an object busy with another player takes no answer. A question that timed out has had its own line
+            if (!timeout)
+                source?.EmoteManager.TellIfAnswerLost(category, Quest, player);
+
             if (ChainClaims == null)
                 source?.EmoteManager.ExecuteEmoteSet(category, Quest, player);
             else if (source != null)
