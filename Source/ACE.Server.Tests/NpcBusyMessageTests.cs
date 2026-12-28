@@ -10,7 +10,7 @@ namespace ACE.Server.Tests
 {
     /// <summary>
     /// The "is busy right now" line (2026-12-27): which objects can say it, and which click or answer it is for. That a dropped
-    /// click sends it, and that the player being served never sees it, needs a running world and is tested in game.
+    /// click sends it, and that a second click during the talk one's own click started does not, needs a running world and is tested in game.
     /// </summary>
     [TestClass]
     public class NpcBusyMessageTests
@@ -31,6 +31,8 @@ namespace ACE.Server.Tests
         [DataRow(EmoteType.UpdateFellowQuest)]
         [DataRow(EmoteType.SetQuestCompletions)]
         [DataRow(EmoteType.SetQuestBitsOn)]
+        [DataRow(EmoteType.EraseQuest)]
+        [DataRow(EmoteType.RemoveVitaePenalty)]
         [DataRow(EmoteType.Enlightenment)]
         [DataRow(EmoteType.AwardTieredDungeonPay)]
         [DataRow(EmoteType.StartDynamicQuest)]
@@ -79,6 +81,17 @@ namespace ACE.Server.Tests
             Assert.IsFalse(EmoteManager.HasSet(sets, EmoteCategory.TestSuccess, "Other"));
             Assert.IsFalse(EmoteManager.HasSet(sets, EmoteCategory.TestFailure, "Ready"));   // no set for a No: nothing was lost
             Assert.IsFalse(EmoteManager.HasSet(null, EmoteCategory.Use, null));
+        }
+
+        /// <summary>A No that only gets a farewell loses nothing. One that goes on to something else does, and so does any Yes.</summary>
+        [TestMethod]
+        public void HasSet_ANoThatOnlyGetsAFarewell()
+        {
+            var farewell = new[] { Step(EmoteType.TurnToTarget), Step(EmoteType.Motion), Step(EmoteType.Tell) };
+
+            Assert.IsFalse(EmoteManager.HasSet(new[] { Set(EmoteCategory.TestFailure, "Q", farewell) }, EmoteCategory.TestFailure, "Q"));
+            Assert.IsTrue(EmoteManager.HasSet(new[] { Set(EmoteCategory.TestSuccess, "Q", farewell) }, EmoteCategory.TestSuccess, "Q"));
+            Assert.IsTrue(EmoteManager.HasSet(new[] { Set(EmoteCategory.TestFailure, "Q", Step(EmoteType.Tell), Step(EmoteType.InqYesNo)) }, EmoteCategory.TestFailure, "Q"));
         }
 
         /// <summary>A password has to match. A set for any text is reached by a tell, but plain talk nearby is not for it.</summary>

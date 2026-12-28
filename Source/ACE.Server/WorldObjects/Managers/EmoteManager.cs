@@ -67,7 +67,7 @@ namespace ACE.Server.WorldObjects.Managers
         /// <summary>ILT: who the emotes in flight are for (0 = nobody, an idle motion): <see cref="TellIfBusy"/>.</summary>
         private uint busyWith;
 
-        /// <summary>ILT: the kind of set and the quest or phrase those emotes started from: <see cref="TellIfAnswerLost"/>.</summary>
+        /// <summary>ILT: the kind of set and the quest or phrase those emotes started from: <see cref="TellIfBusy"/>, <see cref="TellIfAnswerLost"/>.</summary>
         private (EmoteCategory? category, string phrase) busyFrom;
 
         /// <summary>ILT: InqAccountQuest claims this object holds until its emotes have finished (created on first use).</summary>
@@ -4239,7 +4239,7 @@ namespace ACE.Server.WorldObjects.Managers
             {
                 try
                 {
-                    ExecuteEmoteSet(emoteSet, targetObject, false);
+                    ExecuteEmoteSet(emoteSet, targetObject, false, phrase: quest);
                 }
                 catch (StackOverflowException)
                 {
@@ -4260,6 +4260,7 @@ namespace ACE.Server.WorldObjects.Managers
         {
             var chainClaims = executingClaims;
             var holdForClaims = chainClaims != null && chainClaims.Count > 0;
+            var from = busyFrom;
 
             // held until the set has started (it counts itself in Nested while it runs)
             if (holdForClaims)
@@ -4268,6 +4269,10 @@ namespace ACE.Server.WorldObjects.Managers
             var actionChain = new ActionChain();
             actionChain.AddAction(WorldObject, ActionType.EmoteManager_DoEnqueue, () =>
             {
+                // another player's short talk may have run in between (one still running keeps its own)
+                if (Nested == 0)
+                    busyFrom = from;
+
                 ExecuteEmoteSet(emoteSet, targetObject, true, chainClaims);
 
                 if (holdForClaims)
@@ -4335,7 +4340,8 @@ namespace ACE.Server.WorldObjects.Managers
         /// <param name="targetObject">An optional target, usually player</param>
         /// <param name="actionChain">For adding delays between emotes</param>
         /// <param name="chainClaims">ILT: the InqAccountQuest claims of the chain this set belongs to (EnqueueNestedSet).</param>
-        public bool ExecuteEmoteSet(PropertiesEmote emoteSet, WorldObject targetObject = null, bool nested = false, List<AccountQuestLimits.Claim> chainClaims = null)
+        /// <param name="phrase">ILT: what the player said, which a set for any text doesn't tell (its Quest is null).</param>
+        public bool ExecuteEmoteSet(PropertiesEmote emoteSet, WorldObject targetObject = null, bool nested = false, List<AccountQuestLimits.Claim> chainClaims = null, string phrase = null)
         {
             //if (Debug) Console.WriteLine($"{WorldObject.Name}.EmoteManager.ExecuteEmoteSet({emoteSet}, {targetObject}, {nested})");
 
@@ -4348,11 +4354,15 @@ namespace ACE.Server.WorldObjects.Managers
             if (Nested == 0)
                 ReleaseHeldAccountClaims();
 
-            // a branch for someone else = two talks overlap (a click got in between two steps): nobody's own talk then
-            var with = targetObject?.Guid.Full ?? 0;
-            busyWith = !nested || busyWith == with ? with : 0;
-            if (!nested)
-                busyFrom = (emoteSet?.Category, emoteSet?.Quest);
+            // a branch for someone else = two talks overlap (a click got in between two steps): nobody's own talk then.
+            // No set starts nothing: a vendor without a heartbeat set gets here for every customer
+            if (emoteSet != null)
+            {
+                var with = targetObject?.Guid.Full ?? 0;
+                busyWith = !nested || Nested == 0 || busyWith == with ? with : 0;
+                if (!nested)
+                    busyFrom = (emoteSet.Category, phrase ?? emoteSet.Quest);
+            }
 
             // start action chain
             Nested++;
@@ -4364,15 +4374,19 @@ namespace ACE.Server.WorldObjects.Managers
         /// <summary>
         /// ILT: an object talks to one player at a time, and a click while it is busy starts nothing (ExecuteEmoteSet). Tells
         /// the player so, where the click could have earned something (<see cref="HandsOutRewards"/>). A player clicking again
-        /// during their own talk is told nothing. Nor is anyone who can't have clicked: portals and pressure plates are walked
-        /// into, and a hidden object is only set off by another one.
+        /// during the talk their own click started is told nothing. Nor is anyone who can't have clicked: portals, pressure plates
+        /// and hotspots are walked into, and a hidden object is only set off by another one.
         /// </summary>
         private void TellIfBusy(EmoteCategory category, Creature activator)
         {
-            if (!IsBusy || activator is not Player player || busyWith == player.Guid.Full)
+            if (!IsBusy || activator is not Player player)
                 return;
 
-            if (WorldObject is Portal || WorldObject is PressurePlate || WorldObject.Visibility)
+            // their own talk after handing in an item, a password or an answer is another matter: this click was for the next step
+            if (busyWith == player.Guid.Full && busyFrom.category is EmoteCategory.Use or EmoteCategory.Activation)
+                return;
+
+            if (WorldObject is Portal or PressurePlate or Hotspot || WorldObject.Visibility)
                 return;
 
             // a shop still opens and a lifestone still binds: only the talk was missed
@@ -4385,14 +4399,15 @@ namespace ACE.Server.WorldObjects.Managers
         /// <summary>
         /// ILT: the same for what a player answers to a yes/no question, tells the object or says near it. The player's own talk
         /// counts too: an NPC that asks for a password is often still talking when it is given, and the answer is lost. Not so
-        /// when the player repeats what the object is answering already.
+        /// when the player repeats what the object is answering already (an answer is never a repeat: its question is gone).
         /// </summary>
         public void TellIfAnswerLost(EmoteCategory category, string quest, Player player)
         {
             if (!IsBusy || string.IsNullOrEmpty(quest))
                 return;
 
-            if (busyWith == player.Guid.Full && busyFrom.category == category && quest.Equals(busyFrom.phrase, StringComparison.OrdinalIgnoreCase))
+            if (category is EmoteCategory.ReceiveTalkDirect or EmoteCategory.HearChat && busyWith == player.Guid.Full
+                && busyFrom.category == category && quest.Equals(busyFrom.phrase, StringComparison.OrdinalIgnoreCase))
                 return;
 
             if (HasSet(_worldObject.Biota.PropertiesEmote, category, quest))
@@ -4409,15 +4424,21 @@ namespace ACE.Server.WorldObjects.Managers
 
         /// <summary>
         /// ILT: a set of this category, for this quest or phrase if one is given. A tell also reaches a set that takes any text.
-        /// Speech doesn't count there: everybody talking near such an object would be told that it is busy.
+        /// Speech doesn't count there: everybody talking near such an object would be told that it is busy. Nor does a No whose
+        /// own set is only a farewell: nothing was lost.
         /// </summary>
         internal static bool HasSet(IEnumerable<PropertiesEmote> sets, EmoteCategory category, string quest)
             => sets != null && sets.Any(s => s.Category == category && (quest == null || string.Equals(s.Quest, quest, StringComparison.OrdinalIgnoreCase)
-                || category == EmoteCategory.ReceiveTalkDirect && s.Quest == null));
+                || category == EmoteCategory.ReceiveTalkDirect && s.Quest == null) && (category != EmoteCategory.TestFailure || !OnlyTalks(s)));
+
+        private static bool OnlyTalks(PropertiesEmote set)
+            => set.PropertiesEmoteAction.All(a => (EmoteType)a.Type is EmoteType.Tell or EmoteType.Say or EmoteType.TextDirect
+                or EmoteType.DirectBroadcast or EmoteType.LocalBroadcast or EmoteType.WorldBroadcast or EmoteType.Act
+                or EmoteType.Motion or EmoteType.ForceMotion or EmoteType.Turn or EmoteType.TurnToTarget or EmoteType.Sound or EmoteType.PhysScript);
 
         /// <summary>
         /// ILT: true when any of these sets has a step that gives a player something: a reward (BankLock.IsOtherReward),
-        /// luminance, a quest or bounty to do, or a quest stamp. False for objects that only chat, such as a plain shopkeeper.
+        /// luminance, a quest or bounty to do, a quest stamp or timer, or vitae back. False for objects that only chat, such as a plain shopkeeper.
         /// </summary>
         internal static bool HandsOutRewards(IEnumerable<PropertiesEmote> sets)
             => sets != null && sets.Any(s => s.PropertiesEmoteAction.Any(a => BankLock.IsOtherReward(a)
@@ -4425,7 +4446,8 @@ namespace ACE.Server.WorldObjects.Managers
                     or EmoteType.StartDynamicQuest or EmoteType.StartDynamicBounty
                     or EmoteType.StampQuest or EmoteType.UpdateQuest or EmoteType.IncrementQuest
                     or EmoteType.StampFellowQuest or EmoteType.UpdateFellowQuest
-                    or EmoteType.SetQuestCompletions or EmoteType.SetQuestBitsOn));
+                    or EmoteType.SetQuestCompletions or EmoteType.SetQuestBitsOn
+                    or EmoteType.EraseQuest or EmoteType.RemoveVitaePenalty));
 
         public void Enqueue(PropertiesEmote emoteSet, WorldObject targetObject, int emoteIdx = 0, float delay = 0.0f, List<AccountQuestLimits.Claim> chainClaims = null)
         {
