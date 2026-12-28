@@ -47,13 +47,13 @@ namespace ACE.Server.Command.Handlers
             var gemsLine = AugGems.PayTierLine(huntTier, payTier);
             if (gemsLine != null)
                 Msg(gemsLine);
-            // luminance bank cap (zc_lum_bank_max_tier, 2026-12-06): read on the reward tier, everywhere - not only in a zone
+            // luminance bank cap (zc_lum_bank_max_tier, 2026-12-06): read on the reward tier; only kills in a zone above the cap
             if (ServerConfig.zc_lum_bank_max_tier.Value > 0)
             {
-                if (LumBankRule.Blocks(rewardTier, ServerConfig.zc_lum_bank_max_tier.Value))
-                    Msg($"Luminance: not banked above {LumBankRule.CapText()}. Your kills still give your fellows their usual share.");
+                if (rewardTier > ServerConfig.zc_lum_bank_max_tier.Value)
+                    Msg($"Luminance: you have the augs and Enlightenment for zones above {LumBankRule.CapText()}, so kills there pay you none. Your fellows still get their usual share, and all other Luminance is banked as normal.");
                 else if (rewardTier >= TierRewardScale.MinTier)
-                    Msg($"Luminance: banked as normal up to {LumBankRule.CapText()}; above it you stop banking luminance.");
+                    Msg($"Luminance: banked as normal. Once you have the augs and Enlightenment for zones above {LumBankRule.CapText()}, kills there pay you none.");
             }
 
             var here = ZoneControlManager.GetEffectiveVariation(player);

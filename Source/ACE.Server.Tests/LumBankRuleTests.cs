@@ -6,36 +6,41 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 namespace ACE.Server.Tests
 {
     /// <summary>
-    /// Luminance bank cap (zc_lum_bank_max_tier, owner 2026-12-06): above the cap a player banks no award luminance.
+    /// Luminance bank cap (zc_lum_bank_max_tier, owner 2026-12-06): with the augs for a zone above the cap a player banks no luminance from kills there.
     /// Pure rule plus the reward-tier ladder it reads; no DB, no player.
     /// </summary>
     [TestClass]
     public class LumBankRuleTests
     {
         [TestMethod]
-        public void Default_cap_15_banks_through_T15_and_stops_at_T16()
+        public void Default_cap_15_stops_only_T16_augs_on_T16_kills()
         {
-            Assert.IsFalse(LumBankRule.Blocks(0, 15), "below T11 always banks");
-            Assert.IsFalse(LumBankRule.Blocks(10, 15));
-            for (var t = 11; t <= 15; t++)
-                Assert.IsFalse(LumBankRule.Blocks(t, 15), $"T{t} banks");
-            for (var t = 16; t <= 25; t++)
-                Assert.IsTrue(LumBankRule.Blocks(t, 15), $"T{t} does not bank");
+            for (var player = 0; player <= 25; player++)
+                for (var kill = 0; kill <= 25; kill++)
+                    Assert.AreEqual(player >= 16 && kill >= 16, LumBankRule.Blocks(player, kill, 15), $"T{player} augs, T{kill} kill");
         }
 
         [TestMethod]
         public void Zero_or_negative_cap_is_off()
         {
-            Assert.IsFalse(LumBankRule.Blocks(25, 0));
-            Assert.IsFalse(LumBankRule.Blocks(25, -1));
+            Assert.IsFalse(LumBankRule.Blocks(25, 25, 0));
+            Assert.IsFalse(LumBankRule.Blocks(25, 25, -1));
         }
 
         [TestMethod]
         public void Cap_moves_the_line()
         {
-            Assert.IsFalse(LumBankRule.Blocks(20, 20));
-            Assert.IsTrue(LumBankRule.Blocks(21, 20));
-            Assert.IsTrue(LumBankRule.Blocks(11, 10), "a cap of 10 stops every T11+ player");
+            Assert.IsFalse(LumBankRule.Blocks(20, 20, 20));
+            Assert.IsFalse(LumBankRule.Blocks(21, 20, 20), "T21 augs still bank T20 kills");
+            Assert.IsTrue(LumBankRule.Blocks(21, 21, 20));
+            Assert.IsTrue(LumBankRule.Blocks(11, 11, 10), "a cap of 10 stops T11+ augs in T11+ zones");
+        }
+
+        [TestMethod]
+        public void A_kill_outside_the_zones_always_banks()
+        {
+            Assert.IsFalse(LumBankRule.Blocks(25, 0, 5), "retail kill");
+            Assert.IsFalse(LumBankRule.Blocks(25, TierRewardScale.BelowZoneTier, 5), "T10 kill, even under a cap below 10");
         }
 
         /// <summary>
@@ -55,27 +60,9 @@ namespace ACE.Server.Tests
             Assert.AreEqual(15, t15AugsEnl325);
             Assert.AreEqual(16, t16AugsEnl325);
             Assert.AreEqual(15, t16AugsEnl300);
-            Assert.IsFalse(LumBankRule.Blocks(t15AugsEnl325, 15), "T15 augs, ENL 325: banks");
-            Assert.IsTrue(LumBankRule.Blocks(t16AugsEnl325, 15), "T16 augs, ENL 325: does not bank");
-            Assert.IsFalse(LumBankRule.Blocks(t16AugsEnl300, 15), "T16 augs short of ENL 325: still T15, banks");
-        }
-
-        /// <summary>An offline patron (allegiance pass-up) is read from stored properties: same tier as a loaded player.</summary>
-        [TestMethod]
-        public void Offline_record_reads_the_same_tier()
-        {
-            var rows = WeaponScalingManager.BuildDefaults().Tiers;
-            var t16 = new System.Collections.Generic.Dictionary<ACE.Entity.Enum.Properties.PropertyInt64, long>
-            {
-                [ACE.Entity.Enum.Properties.PropertyInt64.LumAugCreatureCount] = 6500,
-                [ACE.Entity.Enum.Properties.PropertyInt64.LumAugItemCount] = 4500,
-                [ACE.Entity.Enum.Properties.PropertyInt64.LumAugLifeCount] = 4500,
-            };
-            long? Get(ACE.Entity.Enum.Properties.PropertyInt64 p) => t16.TryGetValue(p, out var v) ? v : null;
-
-            Assert.AreEqual(16, LumBankRule.StoredRewardTier(Get, 325, rows));
-            Assert.AreEqual(15, LumBankRule.StoredRewardTier(Get, 300, rows));
-            Assert.AreEqual(0, LumBankRule.StoredRewardTier(_ => null, 0, rows), "an empty record is below T11");
+            Assert.IsFalse(LumBankRule.Blocks(t15AugsEnl325, 16, 15), "T15 augs, ENL 325: banks");
+            Assert.IsTrue(LumBankRule.Blocks(t16AugsEnl325, 16, 15), "T16 augs, ENL 325: does not bank");
+            Assert.IsFalse(LumBankRule.Blocks(t16AugsEnl300, 16, 15), "T16 augs short of ENL 325: still T15, banks");
         }
     }
 }

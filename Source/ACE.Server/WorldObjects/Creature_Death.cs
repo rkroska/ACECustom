@@ -339,6 +339,8 @@ namespace ACE.Server.WorldObjects
             // Island + zc_t10_dip_extra_landblocks) passes BelowZoneTier (10) for the T10 dip (zc_t10_dip_enabled, owner 2026-12-03);
             // any other kill, and a player victim, passes 0.
             var zcKillTier = ACE.Server.Managers.ZoneControl.TierRewardScale.XpKillTier(this);
+            // luminance bank cap: the zone tier this creature stands in, Zone Control exempt or not (zcKillTier is 0 for an exempt one)
+            var lumCapTier = ACE.Server.Managers.ZoneControl.LumBankRule.KillZoneTier(this);
 
             var baseXp = WeenieKillXp;
             long? luminanceAward = LuminanceAward;
@@ -432,7 +434,7 @@ namespace ACE.Server.WorldObjects
                     {
                         // economy ledger: kill luminance is labeled with the creature
                         using (PyrealLedger.BeginFor(EconomyLedger.SrcKill, this))
-                            player.EarnLuminance(lumGrant, XpType.Kill, ShareType.All, tierForGrant, killTierForGrant);
+                            player.EarnLuminance(lumGrant, XpType.Kill, ShareType.All, tierForGrant, killTierForGrant, lumCapTier: lumCapTier);
                     }
                 };
 
