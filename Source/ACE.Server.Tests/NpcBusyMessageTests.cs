@@ -80,5 +80,18 @@ namespace ACE.Server.Tests
             Assert.IsFalse(EmoteManager.HasSet(sets, EmoteCategory.TestFailure, "Ready"));   // no set for a No: nothing was lost
             Assert.IsFalse(EmoteManager.HasSet(null, EmoteCategory.Use, null));
         }
+
+        /// <summary>A password has to match. A set for any text is reached by a tell, but plain talk nearby is not for it.</summary>
+        [TestMethod]
+        [DataRow(EmoteCategory.ReceiveTalkDirect, true)]
+        [DataRow(EmoteCategory.HearChat, false)]
+        public void HasSet_Speech(EmoteCategory category, bool anyTextCounts)
+        {
+            var password = new[] { Set(category, "Encapsulated") };
+
+            Assert.IsTrue(EmoteManager.HasSet(password, category, "encapsulated"));
+            Assert.IsFalse(EmoteManager.HasSet(password, category, "hello"));
+            Assert.AreEqual(anyTextCounts, EmoteManager.HasSet(new[] { Set(category, null) }, category, "hello"));
+        }
     }
 }
