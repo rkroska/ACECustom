@@ -105,9 +105,7 @@ namespace ACE.Server.Managers.ZoneControl
 
         /// <summary>Whether to warn a player who stands in a zone that pays them no kill luminance.</summary>
         /// <param name="lastSeen">When they last stood in one; 0 = not since login</param>
-        /// <param name="lastTier">The tier that zone named; a zone naming another tier warns at once</param>
-        public static bool ShouldWarn(double now, double lastSeen, int blockTier, int lastTier)
-            => lastSeen <= 0 || blockTier != lastTier || now - lastSeen >= WarnAgainSeconds;
+        public static bool ShouldWarn(double now, double lastSeen) => lastSeen <= 0 || now - lastSeen >= WarnAgainSeconds;
 
         /// <summary>
         /// Warns a player once when they enter a zone whose kills pay them no luminance (owner 2026-12-29: not after every kill).
@@ -123,16 +121,14 @@ namespace ACE.Server.Managers.ZoneControl
             if (player.IsDead || player.Teleporting)
                 return;
 
-            var blockTier = BlockTierAt(player);
             // the Tiered Colosseum pays nobody, whatever the zone says
-            if (!BlocksKill(player, blockTier) || TieredDungeons.TieredDungeonRegistry.TierAt(player.Location) != 0)
+            if (!BlocksKill(player, BlockTierAt(player)) || TieredDungeons.TieredDungeonRegistry.TierAt(player.Location) != 0)
                 return;
 
-            var warn = ShouldWarn(now, player.LumWarnLastSeen, blockTier, player.LumWarnTier);
+            var warn = ShouldWarn(now, player.LumWarnLastSeen);
             player.LumWarnLastSeen = now;
-            player.LumWarnTier = blockTier;
             if (warn)
-                player.SendMessage($"Kills in this zone pay you no Luminance, because you have the augs and Enlightenment for T{blockTier}. Fellows without them still get their usual share. Quests, items and vassals still pay you as normal.", ChatMessageType.Broadcast);
+                player.SendMessage("You gain no Luminance from your kills or your fellowship's kills in this zone.", ChatMessageType.Broadcast);
         }
     }
 }
