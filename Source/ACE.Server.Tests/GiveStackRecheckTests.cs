@@ -54,22 +54,37 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
-        public void SplitGive_ChecksTheStackBeforeItTakesUnitsOff()
+        public void NotHeld_WhenAWholeStackWasReplacedUnderTheSameGuid()
+        {
+            // a whole-stack give: the object now held under the guid is not the one the give looked up
+            var captured = Stack(100);
+            var heldNow = ACE.Server.Factories.WorldObjectFactory.CreateWorldObject(captured.Weenie, captured.Guid);
+            heldNow.SetStackSize(1);
+            Assert.AreEqual(captured.Guid, heldNow.Guid);
+            Assert.IsFalse(Player.GiveStackStillHeld(captured, heldNow));
+        }
+
+        [TestMethod]
+        public void Give_ChecksTheItemBeforeAnyPathTakesIt()
         {
             var source = TestSource.Read("ACE.Server", "WorldObjects", "Player_Inventory.cs");
             var start = source.IndexOf("private bool RemoveItemForGive(", StringComparison.Ordinal);
             Assert.IsTrue(start >= 0, "RemoveItemForGive not found");
 
             var guard = source.IndexOf("!GiveStackStillHeld(item, FindObject(item.Guid, SearchLocations.MyInventory | SearchLocations.MyEquippedItems", start, StringComparison.Ordinal);
+            var split = source.IndexOf("if (splitting) // We're splitting a stack", start, StringComparison.Ordinal);
             var adjust = source.IndexOf("AdjustStack(item, -amount, itemFoundInContainer, itemRootOwner)", start, StringComparison.Ordinal);
             var whole = source.IndexOf("// We're giving the whole object", start, StringComparison.Ordinal);
+            var dequip = source.IndexOf("TryDequipObjectWithNetworking(item.Guid", start, StringComparison.Ordinal);
+            var remove = source.IndexOf("TryRemoveFromInventoryWithNetworking(item.Guid, out _, RemoveFromInventoryAction.GiveItem)", start, StringComparison.Ordinal);
 
-            Assert.IsTrue(guard > start, "the split give must look the stack up again");
-            Assert.IsTrue(guard < adjust, "the look-up comes before the stack is reduced");
-            Assert.IsTrue(adjust < whole, "both sit in the split branch");
+            Assert.IsTrue(guard > start, "the give must look the item up again");
+            Assert.IsTrue(split > guard, "the look-up comes before the split branch, so every path passes it");
+            Assert.IsTrue(split < adjust && adjust < whole, "the split branch reduces the stack after the look-up");
+            Assert.IsTrue(whole < dequip && whole < remove, "the worn and whole-item paths come after the look-up");
 
-            // a stack that went into account storage keeps its own message from AdjustStack
-            StringAssert.Contains(source.Substring(guard - 80, 80), "!(item.Container is VaultPage)");
+            // only a stack being split that went into account storage keeps its own message from AdjustStack
+            StringAssert.Contains(source.Substring(guard - 80, 80), "!(splitting && item.Container is VaultPage)");
         }
     }
 }
