@@ -589,10 +589,9 @@ namespace ACE.Server.WorldObjects
             // verify player has enough currency
             if (AlternateCurrency == null)
             {
-                // bank lock (/banklock): CoinValue is a cached total that counts banked pyreals, and it can predate the lock -
-                // a locked buyer is measured again, against the coins they carry, before anything is sold to them
-                if (player.IsBankLocked)
-                    player.RefreshCoinValueAfterBankChange();
+                // CoinValue is a cached total that counts banked pyreals and can be out of date (for example after /banklock),
+                // so every buyer is measured again before the price check.
+                player.RefreshCoinValueAfterBankChange();
 
                 if (player.CoinValue < totalPrice)
                 {

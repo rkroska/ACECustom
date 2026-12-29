@@ -1320,6 +1320,7 @@ namespace ACE.Server.Command.Handlers
             // Deduct ClapCost for Coalesced Aetheria and Chunks
             using (PyrealLedger.Begin(PyrealLedger.SrcClap, "", "", session.Player))
                 session.Player.BankedPyreals -= totalClapCost;
+            session.Player.RefreshCoinValueAfterBankChange();   // the cached wealth total counts the bank
 
             // OPTIMIZATION: Track if we need to save to database (only save once at the end)
             // Save only if redComboCount > 30 or blueComboCount > 90

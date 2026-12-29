@@ -281,7 +281,11 @@ namespace ACE.Server.Entity
                 }
             }
             if (fromBank > 0)
+            {
                 player.BankedPyreals = bank - fromBank;
+                // CoinValue is a cached total that counts the bank: keep it in step
+                player.RefreshCoinValueAfterBankChange();
+            }
             return true;
         }
 
