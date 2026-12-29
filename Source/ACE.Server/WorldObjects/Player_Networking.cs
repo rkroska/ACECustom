@@ -35,6 +35,12 @@ namespace ACE.Server.WorldObjects
             // A mule runs at top speed (Player.EnsureMuleRun; the player description below carries the skill)
             EnsureMuleRun(send: false);
 
+            // A new character's recalls are locked until it walks out of the Training Academy. A mule made by the academy
+            // crystal never does (it logs out in there), so its lock ends here: a mule may recall to its house. Where any other
+            // recall may take a mule is up to MuleMayBeAt. Also frees the mules made before this.
+            if (IsTravelLockedMule && RecallsDisabled)
+                RecallsDisabled = false;
+
             // A mule logs in where mules may be (Player.MuleMayBeAt): one left just outside the Linvak Extas camp starts at
             // its drop spot, one left anywhere else in the Marketplace (Player.MuleFallbackFor, as the travel check)
             if (IsTravelLockedMule && !MuleMayBeAt(Location, atLogin: true))
