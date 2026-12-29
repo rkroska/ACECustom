@@ -11,10 +11,11 @@ namespace ACE.Server.Managers.ZoneControl
     /// punishing the players below them. In a zone whose kill luminance is off, a player with the augs and Enlightenment for that
     /// zone banks nothing from a kill: not their own share and not a fellow's share, and none of it passes up. In a zone above
     /// zc_lum_bank_max_tier that starts right above the setting: a T17 zone stops T16 augs too (<see cref="BlockTier"/>). The kill still
-    /// makes its luminance, and every fellow or Zone Share member without them gets the same share as before.
+    /// makes its luminance, and every fellow or Zone Share member without them gets the same share as before. While they stand in
+    /// such a zone they bank no share of a fellow's kill in another zone either (<see cref="BlocksShare"/>).
     ///
     /// Narrowed 2026-12-28 (owner: "the t16 player should still be able to receive all forms of lum, and pass up all forms of lum,
-    /// except from the t16 kills and fellowship while on t16"): kills in other zones or outside any zone, quest and item rewards,
+    /// except from the t16 kills and fellowship while on t16"): kills while in other zones or outside any zone, quest and item rewards,
     /// allegiance pass-up (received and passed on), transfers, sales, deposits and events all pay as normal.
     ///
     /// Per zone since 2026-12-28 (owner: "able to toggle on and off the ability to gain lum or not in any zone ... anything above
@@ -100,12 +101,23 @@ namespace ACE.Server.Managers.ZoneControl
             // the kill's side first: it is free, the player's own tier is not
             => player != null && blockTier > 0 && Blocks(TierHitGate.RewardTier(player), blockTier);
 
+        /// <summary>
+        /// Whether this player banks nothing from a share of a kill, their own or a fellow's: the zone of the kill pays them none, or
+        /// the zone they stand in does. The second half is for an Auto Fellow area, which shares across tiers: a T15 kill must not pay
+        /// a fellow who stands in T16 (owner 2026-12-29). Call on the player's own thread.
+        /// </summary>
+        /// <param name="killBlockTier"><see cref="BlockTierAt"/> the monster</param>
+        public static bool BlocksShare(Player player, int killBlockTier)
+            => BlocksKill(player, killBlockTier) || BlocksKill(player, BlockTierAt(player));
+
         /// <summary>A player back within this many seconds is not warned again, so crossing the zone's edge or dying does not repeat it.</summary>
         public const double WarnAgainSeconds = 300;
 
         /// <summary>Whether to warn a player who stands in a zone that pays them no kill luminance.</summary>
         /// <param name="lastSeen">When they last stood in one; 0 = not since login</param>
-        public static bool ShouldWarn(double now, double lastSeen) => lastSeen <= 0 || now - lastSeen >= WarnAgainSeconds;
+        /// <param name="lastTier">The <see cref="BlockTier"/> there; a zone that starts at another tier warns at once</param>
+        public static bool ShouldWarn(double now, double lastSeen, int blockTier, int lastTier)
+            => lastSeen <= 0 || blockTier != lastTier || now - lastSeen >= WarnAgainSeconds;
 
         /// <summary>
         /// Warns a player once when they enter a zone whose kills pay them no luminance (owner 2026-12-29: not after every kill).
@@ -122,11 +134,13 @@ namespace ACE.Server.Managers.ZoneControl
                 return;
 
             // the Tiered Colosseum pays nobody, whatever the zone says
-            if (!BlocksKill(player, BlockTierAt(player)) || TieredDungeons.TieredDungeonRegistry.TierAt(player.Location) != 0)
+            var blockTier = BlockTierAt(player);
+            if (!BlocksKill(player, blockTier) || TieredDungeons.TieredDungeonRegistry.TierAt(player.Location) != 0)
                 return;
 
-            var warn = ShouldWarn(now, player.LumWarnLastSeen);
+            var warn = ShouldWarn(now, player.LumWarnLastSeen, blockTier, player.LumWarnTier);
             player.LumWarnLastSeen = now;
+            player.LumWarnTier = blockTier;
             if (warn)
                 player.SendMessage("You gain no Luminance from your kills or your fellowship's kills in this zone.", ChatMessageType.Broadcast);
         }

@@ -113,10 +113,11 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void The_warning_comes_once_per_visit()
         {
-            Assert.IsTrue(LumBankRule.ShouldWarn(1000, 0), "first time since login");
-            Assert.IsFalse(LumBankRule.ShouldWarn(1002, 1000), "still standing there");
-            Assert.IsFalse(LumBankRule.ShouldWarn(1000 + LumBankRule.WarnAgainSeconds - 1, 1000), "back after a short trip");
-            Assert.IsTrue(LumBankRule.ShouldWarn(1000 + LumBankRule.WarnAgainSeconds, 1000), "a new visit");
+            Assert.IsTrue(LumBankRule.ShouldWarn(1000, 0, 16, 0), "first time since login");
+            Assert.IsFalse(LumBankRule.ShouldWarn(1002, 1000, 16, 16), "still standing there");
+            Assert.IsFalse(LumBankRule.ShouldWarn(1000 + LumBankRule.WarnAgainSeconds - 1, 1000, 16, 16), "back after a short trip");
+            Assert.IsTrue(LumBankRule.ShouldWarn(1000 + LumBankRule.WarnAgainSeconds, 1000, 16, 16), "a new visit");
+            Assert.IsTrue(LumBankRule.ShouldWarn(1002, 1000, 15, 16), "a zone that starts at another tier");
         }
 
         /// <summary>History's Revert asks for Admin exactly when the change moves the switch.</summary>

@@ -36,9 +36,10 @@ namespace ACE.Server.WorldObjects
         /// <summary>Zone Control: unix time this player is next due for a zone-effect tick (see ZoneEffectManager).</summary>
         public double ZoneEffectNextTick;
 
-        /// <summary>Kill luminance warning (LumBankRule.Tick): when to look next, and when this player last stood in a zone that
-        /// pays them none (0 = not since login).</summary>
+        /// <summary>Kill luminance warning (LumBankRule.Tick): when to look next, when this player last stood in a zone that pays
+        /// them none (0 = not since login), and the tier that zone starts at (LumBankRule.BlockTier).</summary>
         public double LumWarnNextTick, LumWarnLastSeen;
+        public int LumWarnTier;
 
         public void Player_Tick(double currentUnixTime)
         {

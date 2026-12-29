@@ -90,11 +90,11 @@ namespace ACE.Server.WorldObjects
                 if (xpType == XpType.Kill)
                     finalAmount = ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(finalAmount, this, killTier);
 
-                // kill luminance switched off in the zone of the kill (LumBankRule, owner 2026-12-06 and 2026-12-28): a player with the
-                // augs and Enlightenment for that zone banks no share of the kill - their own or a fellow's - and passes none of it up.
-                // The fellowship split already ran, so every fellow got their usual share; only this player's share stops here. Every
-                // other luminance (other zones, quests, items, allegiance pass-up, transfers) is banked as normal.
-                if ((xpType == XpType.Kill || xpType == XpType.Fellowship) && ACE.Server.Managers.ZoneControl.LumBankRule.BlocksKill(this, lumBlockTier))
+                // kill luminance switched off in the zone of the kill, or in the zone this player stands in (LumBankRule, owner 2026-12-06,
+                // 2026-12-28 and 2026-12-29): a player with the augs and Enlightenment for that zone banks no share of the kill - their own
+                // or a fellow's - and passes none of it up. The fellowship split already ran, so every fellow got their usual share; only
+                // this player's share stops here. Every other luminance (quests, items, allegiance pass-up, transfers) is banked as normal.
+                if ((xpType == XpType.Kill || xpType == XpType.Fellowship) && ACE.Server.Managers.ZoneControl.LumBankRule.BlocksShare(this, lumBlockTier))
                     return;   // no line per kill: the player is told once, on entering the zone (LumBankRule.Tick)
 
                 AddLuminance(finalAmount, xpType, shareType);

@@ -803,7 +803,7 @@ const ZoneControl = () => {
                         >
                           {selectedZone.luminanceOn ? 'On' : 'Off'}
                         </button>
-                        {selectedZone.luminanceSwitch !== 'auto' && overview?.canEditLuminance && (
+                        {selectedZone.luminanceSwitch !== 'auto' && selectedZone.hasLuminanceSwitch && overview?.canEditLuminance && (
                           <button
                             type="button"
                             disabled={busy || overviewError !== null}
@@ -899,7 +899,7 @@ const ZoneControl = () => {
                   {!loadError && rows.length > 0 && (
                     <div className="px-4 pt-3 pb-2"><StatsExample scope={scope} rank={rank} wcid={wcid} rows={rows} /></div>
                   )}
-                  {!loadError && rowsKey !== targetKey && <p className="p-8 text-center text-sm text-neutral-500">Loading...</p>}
+                  {!loadError && (rowsKey !== targetKey || (!overview && !overviewError)) && <p className="p-8 text-center text-sm text-neutral-500">Loading...</p>}
                   {/* the stat groups come with the zone list: without it nothing is known to be missing */}
                   {!loadError && overview && rowsKey === targetKey && grouped.length === 0 && (
                     <p className="p-8 text-center text-sm text-neutral-500">
