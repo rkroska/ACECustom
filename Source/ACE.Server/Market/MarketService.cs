@@ -1445,6 +1445,11 @@ namespace ACE.Server.Market
 
         private static void SaveClaim(Player p, WorldObject wo, long listingId, string to, string final, int attempt, bool unsure, long busyToken, Action<string> done)
         {
+            // the item reached the pack and has been used up since (consumed, handed in, merged into another stack): it was
+            // delivered. Saving it again would write a row back for an item that no longer exists - and that save's
+            // callback never reports for a destroyed item, so the claim would hang as well.
+            if (wo.IsDestroyed) { UsedUp(); return; }
+
             wo.SaveBiotaToDatabase(true, ok =>
             {
                 if (!ok) { Retry(false); return; }
@@ -1469,8 +1474,21 @@ namespace ACE.Server.Market
                 });
             });
 
+            void UsedUp()
+            {
+                // off the caller's thread (a save callback or the player's queue), like every other listing write here
+                Background("finish used-up claim", () =>
+                {
+                    log.Info($"{Tag} claim {listingId}: {wo.Name} (0x{wo.Guid.Full:X8}) was used up in {p.Name}'s pack before its save was confirmed; closing the listing as delivered");
+                    try { MarketDb.SetState(listingId, to, final); }
+                    finally { NotBusy(p.Guid.Full, busyToken); done($"{wo.Name} was delivered to your pack."); }
+                });
+            }
+
             void Retry(bool unreadable)
             {
+                // used up while the save was out: nothing left to save, and the listing must not be handed back
+                if (wo.IsDestroyed) { UsedUp(); return; }
                 // the item is in the pack in memory: never hand the listing back (that would allow a second claim). Retry.
                 wo.ChangesDetected = true;
                 // a save reported success but its read-back failed: it may have landed, so rolling back could leave the row
@@ -1492,6 +1510,7 @@ namespace ACE.Server.Market
                     // stash failure path (if the player logs out first, the logout save decides and the sweep follows the row)
                     p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () =>
                     {
+                        if (wo.IsDestroyed) { UsedUp(); return; }   // used up since the give-up was queued: delivered
                         // take the copy out of the pack in memory without saving it: the row still says escrow, so once nobody on
                         // the account is online the sweep hands the listing back to where it was and it can be collected again
                         // a save the player started after the check above (e.g. by moving the item) may still commit the
