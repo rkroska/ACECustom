@@ -430,5 +430,32 @@ namespace ACE.Server.Tests
             Assert.AreEqual("A", MarketText.NoArticle("A"));
             Assert.AreEqual("1,501,000 py", MarketCurrencies.Exact(1_501_000, MarketCurrency.Pyreals));
         }
+
+        [TestMethod]
+        public void SaveClaim_NeverSavesAnItemThatWasUsedUp()
+        {
+            // SaveClaim needs a live player, a save queue and the market database, so the order is pinned in the source:
+            // a claimed item that was consumed or merged away is destroyed, and saving it again would write its row back
+            var source = TestSource.Read("ACE.Server", "Market", "MarketService.cs");
+            var start = source.IndexOf("private static void SaveClaim(", System.StringComparison.Ordinal);
+            var end = source.IndexOf("// sweeps", start, System.StringComparison.Ordinal);
+            Assert.IsTrue(start >= 0 && end > start, "SaveClaim not found");
+            var body = source.Substring(start, end - start);
+
+            const string guard = "if (wo.IsDestroyed) { UsedUp(); return; }";
+            var first = body.IndexOf(guard, System.StringComparison.Ordinal);
+            var save = body.IndexOf("wo.SaveBiotaToDatabase(", System.StringComparison.Ordinal);
+            Assert.IsTrue(first >= 0 && first < save, "a destroyed item is checked before it is saved");
+
+            var retry = body.IndexOf("void Retry(bool unreadable)", System.StringComparison.Ordinal);
+            var inRetry = body.IndexOf(guard, retry, System.StringComparison.Ordinal);
+            var dirty = body.IndexOf("wo.ChangesDetected = true;", retry, System.StringComparison.Ordinal);
+            Assert.IsTrue(inRetry > retry && inRetry < dirty, "a destroyed item is not marked for another save");
+
+            // used up means delivered: the listing closes, it is never handed back
+            var usedUp = body.Substring(body.IndexOf("void UsedUp()", System.StringComparison.Ordinal), retry - body.IndexOf("void UsedUp()", System.StringComparison.Ordinal));
+            StringAssert.Contains(usedUp, "MarketDb.SetState(listingId, to, final);");
+            StringAssert.Contains(usedUp, "NotBusy(p.Guid.Full, busyToken);");
+        }
     }
 }
