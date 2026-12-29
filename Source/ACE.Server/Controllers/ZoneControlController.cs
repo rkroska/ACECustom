@@ -106,9 +106,9 @@ namespace ACE.Server.Web.Controllers
                         Landblocks = a.Landblocks?.Count ?? 0,
                         Stats = a.Profile?.Minion?.Stats?.Count ?? 0,
                         LuminanceSwitch = LumBankRule.SwitchText(a.KillLuminance),
-                        LuminanceOn = LumBankRule.BlockTier(a.Variation, a.KillLuminance, lumMaxTier) == 0,
+                        LuminanceOn = LumBankRule.IsOn(a, lumMaxTier),
                         LuminanceText = LumBankRule.Describe(a, lumMaxTier),
-                        HasLuminanceSwitch = LumBankRule.HasSwitch(a.Variation),
+                        HasLuminanceSwitch = LumBankRule.HasSwitch(a.Variation) && !LumBankRule.IsColosseum(a),
                         Wcids = (a.Profile?.WcidOverrides?.Keys ?? Enumerable.Empty<uint>()).OrderBy(w => w).ToList(),
                     }).ToList());
 

@@ -3328,11 +3328,19 @@ namespace ACE.Server.Managers.ZoneControl
             {
                 var a = FindArea(name);
                 if (a == null) return false;
+                var (wasVariation, wasLuminance) = (a.Variation, a.KillLuminance);
                 // the kill luminance switch was set for the old tier: a zone moved to another one follows that tier's own rule
                 if (a.Variation != variation)
                     a.KillLuminance = null;
                 a.Variation = variation;
-                Save();
+                try { Save(); }
+                catch
+                {
+                    // not stored: the zone stays on its old tier with its own switch, as SetKillLuminance does
+                    (a.Variation, a.KillLuminance) = (wasVariation, wasLuminance);
+                    RebuildIndexes();
+                    throw;
+                }
                 return true;
             }
         }

@@ -206,7 +206,7 @@ namespace ACE.Server.Command.Handlers
                 Msg("  /zonecontrol currency <name> add <itemWcid> <amount> [chance 0..1] [direct|corpse] | remove <itemWcid> | list   [--wcid <id>]   (per-kill bonus-currency drop table; direct = into the killer's inventory)");
                 Msg("  /zonecontrol boundary <name> <on|off|show>   (bounded: players at the zone's variation may only roam bounded-zone landblocks; variation 11+ only)");
                 Msg("  /zonecontrol zoneshare <name> <on|off|show>   (Zone Share: everyone in the zone shares kill XP, luminance and kill tasks as one fellowship; only while the zone is enabled)");
-                Msg("  /zonecontrol luminance <name> <on|off|auto|show>   (kill luminance for players with the augs and Enlightenment for the zone; auto = off above zc_lum_bank_max_tier; only while the zone is enabled)");
+                Msg("  /zonecontrol luminance <name> <on|off|auto|show>   (kill luminance for players with the augs and Enlightenment for the zone; auto = off above zc_lum_bank_max_tier, where a zone stops everyone past that tier; only while the zone is enabled)");
                 Msg("  /zonecontrol gearlock [list] | here [any] | add|remove <landblock hex> [variation|any]   (T11+ gear is suppressed on these landblocks)");
                 Msg("  /zonecontrol procallow [list] | add <spell id> | remove <spell id>   (proc spells T11+ monsters never resist for being on gear below T11)");
                 Msg("  /zonecontrol zonebounty show | on | off | add <wcid> <amount> <kills> <minutes> [qb=N] | set <id> <wcid> <amount> <kills> <minutes> [qb=N] | remove <id>   (ONE bounty, one count and one cooldown across every T11-T25 zone; replaces the zone bounties while on)");
@@ -339,7 +339,7 @@ namespace ACE.Server.Command.Handlers
                         // name,on (0/1, counts while the zone is enabled),its own switch (on|off|auto)
                         var lumMax = ServerConfig.zc_lum_bank_max_tier.Value;
                         SendChunked(session, "[[ZCAK]]" + string.Join("|", ZoneControlManager.ListAreas().OrderBy(z => z.Name)
-                            .Select(z => $"{z.Name},{(LumBankRule.BlockTier(z.Variation, z.KillLuminance, lumMax) == 0 ? 1 : 0)},{LumBankRule.SwitchText(z.KillLuminance)}")));
+                            .Select(z => $"{z.Name},{(LumBankRule.IsOn(z, lumMax) ? 1 : 0)},{LumBankRule.SwitchText(z.KillLuminance)}")));
                         if (!ZoneFellowshipManager.LoadFailed)   // unread (review 2026-11-06): no empty list that looks like "no areas"
                             SendChunked(session, ZoneFellowshipManager.AreasWire());   // the Auto Fellow page (2026-11-05)
                         else

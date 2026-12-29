@@ -54,7 +54,7 @@ namespace ACE.Server.Command.Handlers
                 if (Managers.TieredDungeons.TieredDungeonRegistry.TierAt(player.Location) != 0)
                     Msg("Luminance: kills in the Tiered Colosseum pay none.");
                 else if (LumBankRule.Blocks(rewardTier, lumBlockTier))
-                    Msg($"Luminance: this zone pays none for kills to players with the augs and Enlightenment for T{lumBlockTier}, so you bank none here. Fellows without them still get their usual share, and all other Luminance is banked as normal.");
+                    Msg($"Luminance: this zone pays none for kills to players with the augs and Enlightenment for T{lumBlockTier}, so you bank none here. Fellows without them still get their usual share. Quests, items, vassals and kills in zones that pay you Luminance are banked as normal.");
                 else if (lumBlockTier > 0)
                     Msg($"Luminance: you bank it here as normal. Once you have the augs and Enlightenment for T{lumBlockTier}, kills in this zone pay you none.");
                 else

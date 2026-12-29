@@ -251,8 +251,12 @@ namespace ACE.Server.Tests
         [TestMethod]
         public void EditRule_MatchesTheChatCommand() => Assert.AreEqual(AccessLevel.Developer, ZoneControlController.MinEditLevel);
 
-        /// <summary>/zonecontrol luminance refuses anyone below Admin; the portal's switch must too.</summary>
+        /// <summary>/zonecontrol luminance refuses anyone below Admin; the portal's switch must too, and let an Admin in.</summary>
         [TestMethod]
-        public void LuminanceSwitch_NeedsAdminAsTheChatCommand() => Assert.IsFalse(ZoneControlController.LevelMayEditLuminance(AccessLevel.Developer));
+        public void LuminanceSwitch_NeedsAdminAsTheChatCommand()
+        {
+            Assert.IsFalse(ZoneControlController.LevelMayEditLuminance(AccessLevel.Developer));
+            Assert.IsTrue(ZoneControlController.LevelMayEditLuminance(AccessLevel.Admin));
+        }
     }
 }

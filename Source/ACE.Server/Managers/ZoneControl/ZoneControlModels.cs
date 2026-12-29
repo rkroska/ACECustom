@@ -39,8 +39,8 @@ namespace ACE.Server.Managers.ZoneControl
         public bool ZoneShare { get; set; }
 
         /// <summary>Kill luminance for players who have the augs and Enlightenment for this zone (owner 2026-12-28): true = they
-        /// bank it, false = they do not, null = the tier rule zc_lum_bank_max_tier decides (T11-T15 yes, T16 and up no). See
-        /// LumBankRule. Only while the zone is Enabled. Missing on deserialize of older stores = null.</summary>
+        /// bank it, false = they do not, null = the tier rule zc_lum_bank_max_tier decides (T11-T15 yes, T16 and up no). A zone
+        /// above that setting stops everyone past it, so a T17 zone stops T16 augs too. See LumBankRule. Only while the zone is Enabled. Missing on deserialize of older stores = null.</summary>
         public bool? KillLuminance { get; set; }
 
         /// <summary>Bounty (owner 2026-09-23; called "KillReward" in code until 2026-09-26): an item every N kills per player, at most once

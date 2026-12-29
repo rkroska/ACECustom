@@ -95,11 +95,7 @@ namespace ACE.Server.WorldObjects
                 // The fellowship split already ran, so every fellow got their usual share; only this player's share stops here. Every
                 // other luminance (other zones, quests, items, allegiance pass-up, transfers) is banked as normal.
                 if ((xpType == XpType.Kill || xpType == XpType.Fellowship) && ACE.Server.Managers.ZoneControl.LumBankRule.BlocksKill(this, lumBlockTier))
-                {
-                    if (xpType == XpType.Kill && finalAmount > 0)
-                        Session?.Network.EnqueueSend(new GameMessageSystemChat($"This zone pays no Luminance to players with the augs and Enlightenment for T{lumBlockTier}: {finalAmount.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} was not banked.", ChatMessageType.Broadcast));
-                    return;
-                }
+                    return;   // no line per kill: the player is told once, on entering the zone (LumBankRule.Tick)
 
                 AddLuminance(finalAmount, xpType, shareType);
             }

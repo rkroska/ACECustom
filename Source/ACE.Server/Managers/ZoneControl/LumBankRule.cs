@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 
+using ACE.Entity.Enum;
 using ACE.Server.WorldObjects;
 
 namespace ACE.Server.Managers.ZoneControl
@@ -8,7 +9,8 @@ namespace ACE.Server.Managers.ZoneControl
     /// <summary>
     /// Kill luminance per zone (owner 2026-12-06, zc_lum_bank_max_tier): luminance is being phased out at the top tiers without
     /// punishing the players below them. In a zone whose kill luminance is off, a player with the augs and Enlightenment for that
-    /// zone banks nothing from a kill: not their own share and not a fellow's share, and none of it passes up. The kill still
+    /// zone banks nothing from a kill: not their own share and not a fellow's share, and none of it passes up. In a zone above
+    /// zc_lum_bank_max_tier that starts right above the setting: a T17 zone stops T16 augs too (<see cref="BlockTier"/>). The kill still
     /// makes its luminance, and every fellow or Zone Share member without them gets the same share as before.
     ///
     /// Narrowed 2026-12-28 (owner: "the t16 player should still be able to receive all forms of lum, and pass up all forms of lum,
@@ -52,11 +54,20 @@ namespace ACE.Server.Managers.ZoneControl
         /// <summary>A zone's own switch as text: on, off, or auto (not set, the tier rule decides).</summary>
         public static string SwitchText(bool? zoneSwitch) => zoneSwitch == null ? "auto" : zoneSwitch.Value ? "on" : "off";
 
+        /// <summary>True for a zone made of Tiered Colosseum copies only: OnDeath_GrantXP pays no luminance there, whatever the zone says.</summary>
+        public static bool IsColosseum(ControlledArea zone)
+            => zone.Landblocks is { Count: > 0 } blocks && blocks.All(lb => TieredDungeons.TieredDungeonRegistry.FindCopyAt(lb, zone.Variation) != null);
+
+        /// <summary>Whether the zone counts as on: everyone banks from its kills (while it is enabled).</summary>
+        public static bool IsOn(ControlledArea zone, long maxTier) => IsOn(zone.Variation, zone.KillLuminance, IsColosseum(zone), maxTier);
+
+        /// <summary><see cref="IsOn(ControlledArea, long)"/> from the zone's values.</summary>
+        public static bool IsOn(int zoneTier, bool? zoneSwitch, bool colosseum, long maxTier) => !colosseum && BlockTier(zoneTier, zoneSwitch, maxTier) == 0;
+
         /// <summary>One zone's kill luminance in words, for the command and the portal.</summary>
         public static string Describe(ControlledArea zone, long maxTier)
         {
-            // OnDeath_GrantXP pays no luminance in a Tiered Colosseum copy, whatever its zone says
-            if (zone.Landblocks is { Count: > 0 } blocks && blocks.All(lb => TieredDungeons.TieredDungeonRegistry.FindCopyAt(lb, zone.Variation) != null))
+            if (IsColosseum(zone))
                 return "none: kills in the Tiered Colosseum pay no Luminance, with the switch on or off.";
             return Describe(zone.Variation, zone.KillLuminance, zone.Enabled, maxTier);
         }
@@ -88,5 +99,40 @@ namespace ACE.Server.Managers.ZoneControl
         public static bool BlocksKill(Player player, int blockTier)
             // the kill's side first: it is free, the player's own tier is not
             => player != null && blockTier > 0 && Blocks(TierHitGate.RewardTier(player), blockTier);
+
+        /// <summary>A player back within this many seconds is not warned again, so crossing the zone's edge or dying does not repeat it.</summary>
+        public const double WarnAgainSeconds = 300;
+
+        /// <summary>Whether to warn a player who stands in a zone that pays them no kill luminance.</summary>
+        /// <param name="lastSeen">When they last stood in one; 0 = not since login</param>
+        /// <param name="lastTier">The tier that zone named; a zone naming another tier warns at once</param>
+        public static bool ShouldWarn(double now, double lastSeen, int blockTier, int lastTier)
+            => lastSeen <= 0 || blockTier != lastTier || now - lastSeen >= WarnAgainSeconds;
+
+        /// <summary>
+        /// Warns a player once when they enter a zone whose kills pay them no luminance (owner 2026-12-29: not after every kill).
+        /// Also when it starts to be true where they stand: the switch goes off, or they reach the tier. Called each Player_Tick,
+        /// self-timed to 2 seconds.
+        /// </summary>
+        public static void Tick(Player player, double now)
+        {
+            if (now < player.LumWarnNextTick)
+                return;
+            player.LumWarnNextTick = now + 2;
+
+            if (player.IsDead || player.Teleporting)
+                return;
+
+            var blockTier = BlockTierAt(player);
+            // the Tiered Colosseum pays nobody, whatever the zone says
+            if (!BlocksKill(player, blockTier) || TieredDungeons.TieredDungeonRegistry.TierAt(player.Location) != 0)
+                return;
+
+            var warn = ShouldWarn(now, player.LumWarnLastSeen, blockTier, player.LumWarnTier);
+            player.LumWarnLastSeen = now;
+            player.LumWarnTier = blockTier;
+            if (warn)
+                player.SendMessage($"Kills in this zone pay you no Luminance, because you have the augs and Enlightenment for T{blockTier}. Fellows without them still get their usual share. Quests, items and vassals still pay you as normal.", ChatMessageType.Broadcast);
+        }
     }
 }

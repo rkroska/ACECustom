@@ -36,6 +36,11 @@ namespace ACE.Server.WorldObjects
         /// <summary>Zone Control: unix time this player is next due for a zone-effect tick (see ZoneEffectManager).</summary>
         public double ZoneEffectNextTick;
 
+        /// <summary>Kill luminance warning (LumBankRule.Tick): when to look next, when this player last stood in a zone that pays
+        /// them none (0 = not since login), and the tier that zone named.</summary>
+        public double LumWarnNextTick, LumWarnLastSeen;
+        public int LumWarnTier;
+
         public void Player_Tick(double currentUnixTime)
         {
             if (CharacterSaveFailed)
@@ -73,6 +78,9 @@ namespace ACE.Server.WorldObjects
             // Zone Control: per-zone player effects (DoT, etc.), self-timed so ticks can be as fast as 1s
             // regardless of the 5s heartbeat.
             ACE.Server.Managers.ZoneControl.ZoneEffectManager.Tick(this, currentUnixTime);
+
+            // Kill luminance off in this zone: tell a player it stops once, when they enter (self-timed, 2 s)
+            ACE.Server.Managers.ZoneControl.LumBankRule.Tick(this, currentUnixTime);
 
             // Auto fellowship (2026-11-05): join / leave the zone fellowship of the Zone Share area we stand in (self-timed, 2 s)
             ZoneFellowshipManager.Tick(this, currentUnixTime);

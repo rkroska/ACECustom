@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using ACE.Server.Managers.WeaponScaling;
 using ACE.Server.Managers.ZoneControl;
 
@@ -84,6 +85,39 @@ namespace ACE.Server.Tests
                 Assert.AreEqual("ON: everyone banks it (the switch is for T11-T25 zones).", LumBankRule.Describe(tier, null, true, 15));
             var plain = new ControlledArea { Name = "z", Variation = 16, Enabled = true };
             StringAssert.StartsWith(LumBankRule.Describe(plain, 15), "OFF: ", "a zone without landblocks is no Colosseum zone");
+        }
+
+        [TestMethod]
+        public void A_Colosseum_zone_is_never_on()
+        {
+            foreach (var zoneSwitch in new bool?[] { null, true, false })
+                Assert.IsFalse(LumBankRule.IsOn(16, zoneSwitch, true, 15), $"switch {LumBankRule.SwitchText(zoneSwitch)}");
+            Assert.IsFalse(LumBankRule.IsOn(12, true, true, 15));
+
+            Assert.IsTrue(LumBankRule.IsOn(16, true, false, 15));
+            Assert.IsFalse(LumBankRule.IsOn(16, null, false, 15));
+            Assert.IsTrue(LumBankRule.IsOn(15, null, false, 15));
+            Assert.IsTrue(LumBankRule.IsOn(new ControlledArea { Name = "z", Variation = 16, KillLuminance = true }, 15), "a zone without landblocks is no Colosseum zone");
+
+            // the real Colosseum landblocks: only a zone of nothing else counts as one
+            var colosseum = new ControlledArea { Name = "z", Variation = 16, KillLuminance = true, Landblocks = new HashSet<ushort> { 0x00AF, 0x00B0 } };
+            Assert.IsTrue(LumBankRule.IsColosseum(colosseum));
+            Assert.IsFalse(LumBankRule.IsOn(colosseum, 15));
+            StringAssert.StartsWith(LumBankRule.Describe(colosseum, 15), "none: ");
+            colosseum.Landblocks.Add(0xF65B);
+            Assert.IsFalse(LumBankRule.IsColosseum(colosseum));
+            Assert.IsTrue(LumBankRule.IsOn(colosseum, 15));
+        }
+
+        /// <summary>One warning on entering, none while staying or when coming right back (owner 2026-12-29).</summary>
+        [TestMethod]
+        public void The_warning_comes_once_per_visit()
+        {
+            Assert.IsTrue(LumBankRule.ShouldWarn(1000, 0, 16, 0), "first time since login");
+            Assert.IsFalse(LumBankRule.ShouldWarn(1002, 1000, 16, 16), "still standing there");
+            Assert.IsFalse(LumBankRule.ShouldWarn(1000 + LumBankRule.WarnAgainSeconds - 1, 1000, 16, 16), "back after a short trip");
+            Assert.IsTrue(LumBankRule.ShouldWarn(1000 + LumBankRule.WarnAgainSeconds, 1000, 16, 16), "a new visit");
+            Assert.IsTrue(LumBankRule.ShouldWarn(1002, 1000, 15, 16), "a zone that names another tier");
         }
 
         /// <summary>History's Revert asks for Admin exactly when the change moves the switch.</summary>

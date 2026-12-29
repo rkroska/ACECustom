@@ -447,7 +447,9 @@ namespace ACE.Server.WorldObjects
                 {
                     var (zcRank, rankSrc) = ACE.Server.Managers.ZoneControl.ZoneControlManager.ResolveRankForCreature(this);
                     var rank = ACE.Server.Managers.ZoneScaling.ZoneRank.Key(zcRank) + "/" + rankSrc;
-                    log.Info($"[KILLXP] {Name} ({WeenieClassId}, {rank}) -> {player.Name}: share {damagePercent:P0}, xp {xpGrant:N0} of {baseXp:N0}, lum {(hasLum ? lumGrant.ToString("N0") : "none")}, zone-authored xp={killProfile.Has(ACE.Server.Managers.ZoneScaling.ZoneStat.XpKill)} lum={killProfile.Has(ACE.Server.Managers.ZoneScaling.ZoneStat.LumAward)}");
+                    // the amount is the kill's, before the fellowship split; fellows below the line still bank their part of it
+                    var lumBlocked = hasLum && ACE.Server.Managers.ZoneControl.LumBankRule.BlocksKill(player, lumBlockTier) ? $" (off here from T{lumBlockTier} augs: {player.Name} banks none)" : "";
+                    log.Info($"[KILLXP] {Name} ({WeenieClassId}, {rank}) -> {player.Name}: share {damagePercent:P0}, xp {xpGrant:N0} of {baseXp:N0}, lum {(hasLum ? lumGrant.ToString("N0") : "none")}, zone-authored xp={killProfile.Has(ACE.Server.Managers.ZoneScaling.ZoneStat.XpKill)} lum={killProfile.Has(ACE.Server.Managers.ZoneScaling.ZoneStat.LumAward)}{lumBlocked}");
                 }
             }
 
