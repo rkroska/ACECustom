@@ -149,7 +149,7 @@ namespace ACE.Server.Command.Handlers
             + "appearance <name> <palette|shade|scale|translucency|shiny|setup|clothing|palettebase|motion|sound|icon> <value> [--wcid <id>] | clearappearance <name> [field] [--wcid <id>] | copylook <name> <donorWcid> [--wcid <id>] | draftslot <name> [release] | copydraft <name> <destWcid> | becomemob <donorWcid> --wcid <id> | seticon <wcid> <iconDid|clear> [layer] | "
             + "modifier <name> <add|remove|list|catalog|band|slots|special|chance> [args] [--wcid <id>] | "
             + "currency <name> <add|remove|list> [itemWcid] [amount] [chance] [direct|corpse] [--wcid <id>] | "
-            + "boundary <name> <on|off|show> | zoneshare <name> <on|off|show> | afarea <list|create|delete|<area> ...> (Auto Fellow areas) | bounty <name> <show|on|off|add|set|remove> | zonebounty <show|on|off|add|set|remove> | regionbounty <vod|t10> <show|on|off|add|set|remove|itemodds> | bountyweight list|<wcid> [<weight|clear> <places>|off|on|reset] | bountypool <place> | bountytable list|<name> <show|add|set|remove|delete> | procallow [list|add|remove] <spell id> | gearlock [list|here|add|remove] | dungeon <verb> (one-player room dungeons; /zonecontrol dungeon lists them) | survey <name> [lbHex] | quests <name> | terrain <name> <hex> <type|clear> | "
+            + "boundary <name> <on|off|show> | zoneshare <name> <on|off|show> | luminance <name> <on|off|auto|show> | afarea <list|create|delete|<area> ...> (Auto Fellow areas) | bounty <name> <show|on|off|add|set|remove> | zonebounty <show|on|off|add|set|remove> | regionbounty <vod|t10> <show|on|off|add|set|remove|itemodds> | bountyweight list|<wcid> [<weight|clear> <places>|off|on|reset] | bountypool <place> | bountytable list|<name> <show|add|set|remove|delete> | procallow [list|add|remove] <spell id> | gearlock [list|here|add|remove] | dungeon <verb> (one-player room dungeons; /zonecontrol dungeon lists them) | survey <name> [lbHex] | quests <name> | terrain <name> <hex> <type|clear> | "
             + "mobinfo <wcid> | geninfo <wcid> | genlist [zone] | genedit <wcid> delay|radius|stagger|init|max <value> | "
             + "craft <material> <itemtype> auto|allow|deny | craft list|get|test|enabled|mintier|components | "
             + "effect <name> [dot on|off | dmg <amount> | type <name|percent> | interval <secs>] | reload")]
@@ -206,6 +206,7 @@ namespace ACE.Server.Command.Handlers
                 Msg("  /zonecontrol currency <name> add <itemWcid> <amount> [chance 0..1] [direct|corpse] | remove <itemWcid> | list   [--wcid <id>]   (per-kill bonus-currency drop table; direct = into the killer's inventory)");
                 Msg("  /zonecontrol boundary <name> <on|off|show>   (bounded: players at the zone's variation may only roam bounded-zone landblocks; variation 11+ only)");
                 Msg("  /zonecontrol zoneshare <name> <on|off|show>   (Zone Share: everyone in the zone shares kill XP, luminance and kill tasks as one fellowship; only while the zone is enabled)");
+                Msg("  /zonecontrol luminance <name> <on|off|auto|show>   (kill luminance for players with the augs and Enlightenment for the zone; auto = off above zc_lum_bank_max_tier; only while the zone is enabled)");
                 Msg("  /zonecontrol gearlock [list] | here [any] | add|remove <landblock hex> [variation|any]   (T11+ gear is suppressed on these landblocks)");
                 Msg("  /zonecontrol procallow [list] | add <spell id> | remove <spell id>   (proc spells T11+ monsters never resist for being on gear below T11)");
                 Msg("  /zonecontrol zonebounty show | on | off | add <wcid> <amount> <kills> <minutes> [qb=N] | set <id> <wcid> <amount> <kills> <minutes> [qb=N] | remove <id>   (ONE bounty, one count and one cooldown across every T11-T25 zone; replaces the zone bounties while on)");
@@ -333,6 +334,12 @@ namespace ACE.Server.Command.Handlers
                         // Chunked (review 2026-09-24): with every zone's rewards on it the line can pass the chat-line size
                         // that stalls the client; the plugin reassembles [[ZC+]] pieces into the one [[ZCA]] line.
                         SendChunked(session, sb.ToString());
+
+                        // Kill luminance (2026-12-28), a line of its own because the bounty rewards end the [[ZCA]] row:
+                        // name,on (0/1, counts while the zone is enabled),its own switch (on|off|auto)
+                        var lumMax = ServerConfig.zc_lum_bank_max_tier.Value;
+                        SendChunked(session, "[[ZCAK]]" + string.Join("|", ZoneControlManager.ListAreas().OrderBy(z => z.Name)
+                            .Select(z => $"{z.Name},{(LumBankRule.BlockTier(z.Variation, z.KillLuminance, lumMax) == 0 ? 1 : 0)},{LumBankRule.SwitchText(z.KillLuminance)}")));
                         if (!ZoneFellowshipManager.LoadFailed)   // unread (review 2026-11-06): no empty list that looks like "no areas"
                             SendChunked(session, ZoneFellowshipManager.AreasWire());   // the Auto Fellow page (2026-11-05)
                         else
@@ -669,8 +676,10 @@ namespace ACE.Server.Command.Handlers
                         // owner 2026-10-04 (review): v0-v10 is retail - a zone there would put Zone Control combat on retail monsters
                         if (variation < VariationManager.EndgameMinVariation)
                         { Msg($"Zones live on v{VariationManager.EndgameMinVariation} and above (v{variation} is retail - Zone Control never touches it)."); return; }
+                        var lumWas = ZoneControlManager.GetArea(name) is { KillLuminance: not null } lumArea && lumArea.Variation != variation;
                         if (!ZoneControlManager.SetVariation(name, variation)) { Msg($"No zone '{name}'."); return; }
-                        Msg($"'{name}' Variation set to v{variation}. Now governs monsters/effects at that variation.");
+                        Msg($"'{name}' Variation set to v{variation}. Now governs monsters/effects at that variation."
+                            + (lumWas ? " Its own kill luminance switch was cleared: it follows the new tier." : ""));
                         // A boundary can't live on a retail variation â€” moving a bounded zone to <= 10 drops it.
                         var moved = ZoneControlManager.GetArea(name);
                         if (moved != null && moved.Bounded && variation < ZoneControlManager.MinBoundedVariation)
@@ -2850,6 +2859,30 @@ namespace ACE.Server.Command.Handlers
                         return;
                     }
 
+                    case "luminance":
+                    {
+                        // Kill luminance per zone (owner 2026-12-28, LumBankRule): on / off for this zone, auto = zc_lum_bank_max_tier
+                        if (args.Count < 3) { Msg("Usage: luminance <name> <on|off|auto|show>"); return; }
+                        var area = ZoneControlManager.GetArea(args[1]);
+                        if (area == null) { Msg($"No zone '{args[1]}' (create it first)."); return; }
+                        var op = args[2].ToLowerInvariant();
+                        if (op != "show" && op != "on" && op != "off" && op != "auto") { Msg("op must be on | off | auto | show"); return; }
+
+                        if (op != "show")
+                        {
+                            if (session != null && session.AccessLevel < AccessLevel.Admin) { Msg("Changing a zone's luminance needs Admin access."); return; }
+
+                            var before = LumBankRule.SwitchText(area.KillLuminance);
+                            var refused = ZoneControlManager.SetKillLuminance(area.Name, op == "auto" ? null : op == "on");
+                            if (refused != null) { Msg(refused); return; }
+                            PlayerManager.BroadcastToAuditChannel(session?.Player, $"zone '{area.Name}' v{area.Variation} kill luminance: {before} -> {op}");
+                            area = ZoneControlManager.GetArea(area.Name) ?? area;
+                        }
+
+                        Msg($"'{area.Name}' v{area.Variation} kill luminance {LumBankRule.Describe(area, ServerConfig.zc_lum_bank_max_tier.Value)}");
+                        return;
+                    }
+
                     case "survey":
                     {
                         if (args.Count < 2) { Msg("Usage: survey <name> [lbHex]"); return; }
@@ -3018,6 +3051,7 @@ namespace ACE.Server.Command.Handlers
                                 Enabled = false,
                                 Bounded = czSrc.Bounded,
                                 ZoneShare = czSrc.ZoneShare,
+                                // KillLuminance stays unset: a copy on another tier follows that tier's own default
                                 Bounty = czSrc.Bounty?.Clone() ?? new BountyConfig(),
                                 Notes = $"cloned from '{czSrc.Name}' (v{czSrc.Variation})",
                                 Landblocks = new HashSet<ushort>(czSrc.Landblocks),

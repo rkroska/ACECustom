@@ -201,7 +201,7 @@ namespace ACE.Server.Managers.ZoneControl
                 Caution = "A value of 0 means no luminance at all for that monster; it does not fall back to the monster's own value. "
                     + "A clone zone pays only a share of this award, set by the clone zone reward multiplier. "
                     + "If the server setting zc_tier_dip_xp_enabled is on, each player's share is also cut or raised by the tier dip. "
-                    + "When the server setting zc_lum_bank_max_tier is above 0 (default 15), players with the augs and Enlightenment for a zone above it bank none of it in zones above it; fellows without them still bank their usual share. 0 turns this off. "
+                    + "While the zone's Kill Luminance switch is off, players with the augs and Enlightenment for it bank none of it (/zonecontrol luminance <zone> show names the tier); fellows without them still bank their usual share. A zone without its own switch is off when its tier is above the server setting zc_lum_bank_max_tier (default 15, 0 = never). "
                     + "Luminance is a currency: doubling this stat doubles a source in the economy ledger, so watch the supply.",
                 Related = new[] { ZoneStat.XpKill, ZoneStat.BonusCurrency },
             });

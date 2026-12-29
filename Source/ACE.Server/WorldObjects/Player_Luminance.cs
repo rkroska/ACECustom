@@ -12,7 +12,7 @@ namespace ACE.Server.WorldObjects
         /// <summary>
         /// Applies luminance modifiers before adding luminance
         /// </summary>
-        public void EarnLuminance(long amount, XpType xpType, ShareType shareType = ShareType.All, int monsterTier = 0, int killTier = 0, int lumCapTier = 0)
+        public void EarnLuminance(long amount, XpType xpType, ShareType shareType = ShareType.All, int monsterTier = 0, int killTier = 0, int lumBlockTier = 0)
         {
             if (IsOlthoiPlayer || IsMule)
                 return;
@@ -42,15 +42,15 @@ namespace ACE.Server.WorldObjects
                 m_amount = (long)Math.Round(amount * quest * enlightenment * enchantment * modifier);
             }           
 
-            GrantLuminance(m_amount, xpType, shareType, monsterTier, killTier, lumCapTier: lumCapTier);
+            GrantLuminance(m_amount, xpType, shareType, monsterTier, killTier, lumBlockTier: lumBlockTier);
         }
 
         /// <summary>
         /// Directly grants luminance to the player, without any additional luminance modifiers
         /// </summary>
         /// <param name="killTier">Tier rewards: the T11+ Zone Control tier of the kill, 0 for any other luminance (see TierRewardScale.ScaleXp)</param>
-        /// <param name="lumCapTier">The zone tier the monster died in, for the luminance bank cap only (LumBankRule.KillZoneTier); 0 for any other luminance</param>
-        public void GrantLuminance(long amount, XpType xpType, ShareType shareType = ShareType.All, int monsterTier = 0, int killTier = 0, int lumCapTier = 0)
+        /// <param name="lumBlockTier">For a kill in a zone whose kill luminance is off: the tier of augs from which a player banks none of it (LumBankRule.BlockTierAt); 0 for any other luminance</param>
+        public void GrantLuminance(long amount, XpType xpType, ShareType shareType = ShareType.All, int monsterTier = 0, int killTier = 0, int lumBlockTier = 0)
         {
             if (IsOlthoiPlayer)
                 return;
@@ -62,7 +62,7 @@ namespace ACE.Server.WorldObjects
                 var zoneMembers = ZoneShareManager.MembersFor(this);
                 if (zoneMembers != null)
                 {
-                    ACE.Server.Entity.Fellowship.ShareLuminanceAmong(zoneMembers, (ulong)amount, xpType, shareType & ~ShareType.Fellowship, this, monsterTier, killTier, lumCapTier: lumCapTier);
+                    ACE.Server.Entity.Fellowship.ShareLuminanceAmong(zoneMembers, (ulong)amount, xpType, shareType & ~ShareType.Fellowship, this, monsterTier, killTier, lumBlockTier: lumBlockTier);
                     return;
                 }
             }
@@ -71,7 +71,7 @@ namespace ACE.Server.WorldObjects
             {
                 // this will divy up the luminance, and re-call this function
                 // with ShareType.Fellowship removed
-                Fellowship.SplitLuminance((ulong)amount, xpType, shareType, this, monsterTier, killTier, lumCapTier: lumCapTier);
+                Fellowship.SplitLuminance((ulong)amount, xpType, shareType, this, monsterTier, killTier, lumBlockTier: lumBlockTier);
             }
             else
             {
@@ -90,19 +90,14 @@ namespace ACE.Server.WorldObjects
                 if (xpType == XpType.Kill)
                     finalAmount = ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(finalAmount, this, killTier);
 
-                // luminance bank cap (zc_lum_bank_max_tier, owner 2026-12-06, narrowed 2026-12-28): a player with the augs and
-                // Enlightenment for a zone above the cap banks no share of
-                // a kill made in a zone above the cap - their own kill or a fellow's - and passes none of it up. The fellowship split already
-                // ran, so every fellow got their usual share; only this player's share stops here. Kills in lower zones and every other
-                // luminance (quests, items, allegiance pass-up, transfers) are banked as normal.
-                if ((xpType == XpType.Kill || xpType == XpType.Fellowship) && ACE.Server.Managers.ZoneControl.LumBankRule.BlocksKill(this, lumCapTier))
+                // kill luminance switched off in the zone of the kill (LumBankRule, owner 2026-12-06 and 2026-12-28): a player with the
+                // augs and Enlightenment for that zone banks no share of the kill - their own or a fellow's - and passes none of it up.
+                // The fellowship split already ran, so every fellow got their usual share; only this player's share stops here. Every
+                // other luminance (other zones, quests, items, allegiance pass-up, transfers) is banked as normal.
+                if ((xpType == XpType.Kill || xpType == XpType.Fellowship) && ACE.Server.Managers.ZoneControl.LumBankRule.BlocksKill(this, lumBlockTier))
                 {
                     if (xpType == XpType.Kill && finalAmount > 0)
-                    {
-                        var cap = ACE.Server.Managers.ZoneControl.LumBankRule.CapText();
-                        var fellows = Fellowship != null ? " Fellows without them still bank their share." : "";
-                        Session?.Network.EnqueueSend(new GameMessageSystemChat($"You have the augs and Enlightenment for zones above {cap}, so kills there pay you no Luminance: {finalAmount:N0} was not banked.{fellows}", ChatMessageType.Broadcast));
-                    }
+                        Session?.Network.EnqueueSend(new GameMessageSystemChat($"This zone pays no Luminance to players with the augs and Enlightenment for T{lumBlockTier}: {finalAmount.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} was not banked.", ChatMessageType.Broadcast));
                     return;
                 }
 

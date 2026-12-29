@@ -70,7 +70,7 @@ Later rulings replaced three of these (marked "now"); the rest still hold.
   ever turned on, record it as an economy sink (EconomyLedger): tax leaves the wallets, so the Economy page would
   otherwise show it as an unexplained supply drop.
 - Suggested price from comparable sales, per currency.
-- Currencies at launch: pyreals, luminance, Enlightened Coins. Market lum payouts are NOT subject to the T16+ bank cap.
+- Currencies at launch: pyreals, luminance, Enlightened Coins. Market lum payouts are always banked (only kill luminance can be switched off, per zone).
 
 ## Invariant
 The item's own biota row is the truth for where an item is. A listing row never moves an item; it only

@@ -34,6 +34,18 @@ namespace ACE.Server.Web.Controllers
             return account != null && LevelMayEdit((AccessLevel)account.AccessLevel);
         }
 
+        /// <summary>A zone's kill luminance switch needs Admin, as /zonecontrol luminance does (the stats need Developer).</summary>
+        internal static bool LevelMayEditLuminance(AccessLevel level) => level >= AccessLevel.Admin && LevelMayEdit(level);
+
+        private bool CanEditLuminanceNow()
+        {
+            var id = CurrentAccountId;
+            if (id == null)
+                return false;
+            var account = DatabaseManager.Authentication.GetAccountById(id.Value);
+            return account != null && LevelMayEditLuminance((AccessLevel)account.AccessLevel);
+        }
+
         private IActionResult Run(Func<IActionResult> action, string what)
         {
             try
@@ -83,6 +95,7 @@ namespace ACE.Server.Web.Controllers
 
             return Run(() =>
             {
+                var lumMaxTier = ServerConfig.zc_lum_bank_max_tier.Value;
                 var zones = ZoneControlManager.ReadAreas(areas => areas
                     .OrderBy(a => a.Variation).ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
                     .Select(a => new
@@ -92,6 +105,10 @@ namespace ACE.Server.Web.Controllers
                         a.Enabled,
                         Landblocks = a.Landblocks?.Count ?? 0,
                         Stats = a.Profile?.Minion?.Stats?.Count ?? 0,
+                        LuminanceSwitch = LumBankRule.SwitchText(a.KillLuminance),
+                        LuminanceOn = LumBankRule.BlockTier(a.Variation, a.KillLuminance, lumMaxTier) == 0,
+                        LuminanceText = LumBankRule.Describe(a, lumMaxTier),
+                        HasLuminanceSwitch = LumBankRule.HasSwitch(a.Variation),
                         Wcids = (a.Profile?.WcidOverrides?.Keys ?? Enumerable.Empty<uint>()).OrderBy(w => w).ToList(),
                     }).ToList());
 
@@ -102,8 +119,45 @@ namespace ACE.Server.Web.Controllers
                         Stats = ZoneControlManager.ReadVariationDefault(v, d => d?.Profile?.Stats?.Count ?? 0),
                     }).ToList();
 
-                return Ok(new { Zones = zones, Defaults = defaults, CanEdit = CanEditNow(), Groups = ZoneStatCatalog.Groups });
+                return Ok(new { Zones = zones, Defaults = defaults, CanEdit = CanEditNow(), CanEditLuminance = CanEditLuminanceNow(), Groups = ZoneStatCatalog.Groups });
             }, "overview");
+        }
+
+        public sealed class LuminanceEditRequest
+        {
+            public string Zone { get; set; }
+            /// <summary>on | off | auto (auto = the tier rule, zc_lum_bank_max_tier)</summary>
+            public string Switch { get; set; }
+            /// <summary>The switch the page showed. Refused when the zone holds something else now; null = not checked.</summary>
+            public string Expected { get; set; }
+        }
+
+        /// <summary>A zone's kill luminance switch (owner 2026-12-28), the same as /zonecontrol luminance.</summary>
+        [HttpPost("zone/luminance")]
+        public IActionResult SetLuminance([FromBody] LuminanceEditRequest request)
+        {
+            if (!CanEditLuminanceNow())
+                return StatusCode(403, new { Message = "Changing a zone's luminance needs Admin access (the same as /zonecontrol luminance)." });
+            var op = (request?.Switch ?? "").Trim().ToLowerInvariant();
+            if (op is not ("on" or "off" or "auto"))
+                return BadRequest(new { Message = "The switch must be on, off or auto." });
+
+            return Run(() =>
+            {
+                var zone = ZoneControlManager.GetArea(request.Zone);
+                if (zone == null)
+                    return NotFound(new { Message = $"No zone '{request.Zone}'." });
+                var actor = PortalActor();
+                var before = LumBankRule.SwitchText(zone.KillLuminance);
+                using (ZoneControlChangeLog.ActingAs(actor))
+                {
+                    var refused = ZoneControlManager.SetKillLuminance(zone.Name, op == "auto" ? null : op == "on", request.Expected);
+                    if (refused != null)
+                        return Conflict(new { Message = refused });
+                }
+                PlayerManager.BroadcastToAuditChannel(null, $"[portal] {actor.Name} zone '{zone.Name}' v{zone.Variation} kill luminance: {before} -> {op}");
+                return Ok(new { Message = $"{zone.Name}: kill luminance {(op == "auto" ? "follows its tier again" : op)}" });
+            }, "luminance edit");
         }
 
         /// <summary>Admin help for every known stat (ZoneStatHelp) and the "How Zone Control works" guide. A stat with no entry yet
@@ -428,6 +482,19 @@ namespace ACE.Server.Web.Controllers
             return BountyOf(c.OldJson) != BountyOf(c.NewJson);
         }
 
+        /// <summary>Whether a logged change moves a zone's kill luminance switch, which needs Admin to change: History's Revert must not
+        /// let a Developer do what the switch itself refuses (review 2026-12-28, the same hole bounties had).</summary>
+        internal static bool TouchesLuminance(ZoneControlChange c)
+        {
+            if (c.Kind != ZoneControlChangeLog.KindSection || c.Section?.StartsWith("zone:", StringComparison.Ordinal) != true)
+                return false;
+            static bool? SwitchOf(string json) => json == null ? null
+                : (bool?)ZoneControlManager.Prop(Newtonsoft.Json.Linq.JToken.Parse(json), nameof(ControlledArea.KillLuminance));
+            return SwitchOf(c.OldJson) != SwitchOf(c.NewJson);
+        }
+
+        private const string LuminanceRevertRefused = "That change includes a zone's luminance switch, which needs Admin access to change. Nothing was changed.";
+
         private const string BountyRevertRefused = "That change includes bounty settings, which need Admin access to change. Nothing was changed.";
 
         /// <summary>The rows sent plus every other row saved together with them (same batch id). History lists one zone's rows only and
@@ -480,6 +547,8 @@ namespace ACE.Server.Web.Controllers
                 var all = WithWholeSaves(request.Ids.Distinct().ToList()).All;
                 if (all.Any(TouchesBounties) && !CanEditBountiesNow())
                     return StatusCode(403, new { Message = BountyRevertRefused });
+                if (all.Any(TouchesLuminance) && !CanEditLuminanceNow())
+                    return StatusCode(403, new { Message = LuminanceRevertRefused });
                 var result = ZoneControlRevert.RevertAll(all, actor, request.Reason, request.Approved);
                 if (result.Reverted.Count > 0)
                     PlayerManager.BroadcastToAuditChannel(null, $"[portal] {actor.Name} zonecontrol reverted {result.Reverted.Count} changes together"
@@ -512,6 +581,8 @@ namespace ACE.Server.Web.Controllers
                     return NotFound(new { Message = "No such change." });
                 if (TouchesBounties(change) && !CanEditBountiesNow())
                     return StatusCode(403, new { Message = BountyRevertRefused });
+                if (TouchesLuminance(change) && !CanEditLuminanceNow())
+                    return StatusCode(403, new { Message = LuminanceRevertRefused });
                 if (change.Kind == ZoneControlChangeLog.KindSection)
                 {
                     // a zone created or removed in the same save as other changes is half of a rename (or a clone): reverting it alone

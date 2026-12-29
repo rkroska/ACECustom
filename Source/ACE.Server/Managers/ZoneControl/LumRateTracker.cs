@@ -34,7 +34,7 @@ namespace ACE.Server.Managers.ZoneControl
 
     /// <summary>
     /// Luminance each character banked from kills and fellowship shares, per UTC clock hour, for the player's own dashboard.
-    /// Only what was actually banked counts, so spending it, holding it or being over the bank cap never changes an hour.
+    /// Only what was actually banked counts, so spending it, holding it or standing in a zone that pays no luminance never changes an hour.
     /// Amounts wait in memory and are written once a minute. An hour is "covered" when the recorder ran from its start to its
     /// end (it is marked once it has ended); an hour that is not covered shows as not recorded rather than as nothing earned.
     /// </summary>

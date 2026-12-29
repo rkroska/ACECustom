@@ -705,7 +705,7 @@ namespace ACE.Server.Entity
         /// <param name="amount">The input amount of luminance</param>
         /// <param name="xpType">The type of lumaniance (quest luminance is handled differently)</param>
         /// <param name="player">The fellowship member who originated the luminance</param>
-        public void SplitLuminance(ulong amount, XpType xpType, ShareType shareType, Player player, int monsterTier = 0, int killTier = 0, int lumCapTier = 0)
+        public void SplitLuminance(ulong amount, XpType xpType, ShareType shareType, Player player, int monsterTier = 0, int killTier = 0, int lumBlockTier = 0)
         {
             // https://asheron.fandom.com/wiki/Announcements_-_2002/02_-_Fever_Dreams#Letter_to_the_Players_1
 
@@ -723,7 +723,7 @@ namespace ACE.Server.Entity
 
                 if (fellowshipMembers.Count == 0)
                 {
-                    GrantOnMemberThread(player, () => player.GrantLuminance((long)amount, xpType, shareType, monsterTier, killTier, lumCapTier: lumCapTier));
+                    GrantOnMemberThread(player, () => player.GrantLuminance((long)amount, xpType, shareType, monsterTier, killTier, lumBlockTier: lumBlockTier));
                     return;
                 }
 
@@ -737,7 +737,7 @@ namespace ACE.Server.Entity
                 }
 
                 ZoneFellowshipManager.DropLeeches(this, player, eligibleMembers);   // anti-leech (2026-11-05): an area fellowship's rule
-                ShareLuminanceAmong(eligibleMembers, amount, xpType, shareType, player, monsterTier, killTier, lumCapTier: lumCapTier);
+                ShareLuminanceAmong(eligibleMembers, amount, xpType, shareType, player, monsterTier, killTier, lumBlockTier: lumBlockTier);
             }
         }
 
@@ -745,7 +745,7 @@ namespace ACE.Server.Entity
         /// The luminance twin of <see cref="ShareXpAmong"/>: the fellowship's eligible fellows, or everyone in a Zone Share area.
         /// shareType must already have ShareType.Fellowship removed.
         /// </summary>
-        internal static void ShareLuminanceAmong(List<(Player Member, double Scalar)> eligibleMembers, ulong amount, XpType xpType, ShareType shareType, Player player, int monsterTier, int killTier = 0, int lumCapTier = 0)
+        internal static void ShareLuminanceAmong(List<(Player Member, double Scalar)> eligibleMembers, ulong amount, XpType xpType, ShareType shareType, Player player, int monsterTier, int killTier = 0, int lumBlockTier = 0)
         {
             var totalAmount = amount * GetMemberSharePercent(eligibleMembers.Count);
             // T10 dip (off unless zc_t10_dip_enabled): a sub-T11 member's share of a below-T11 kill takes the killer's cut; the
@@ -759,7 +759,7 @@ namespace ACE.Server.Entity
                 if (member == player && ServerConfig.fellowship_additive.Value)
                 {
                     var additiveLumType = fellowXpType;
-                    GrantOnMemberThread(player, () => player.GrantLuminance((long)amount, additiveLumType, shareType, monsterTier, killTier, lumCapTier: lumCapTier));
+                    GrantOnMemberThread(player, () => player.GrantLuminance((long)amount, additiveLumType, shareType, monsterTier, killTier, lumBlockTier: lumBlockTier));
                     continue;
                 }
 
@@ -777,7 +777,7 @@ namespace ACE.Server.Entity
                 // tier dip (off unless zc_tier_dip_xp_enabled): each member's own credit, read on the member's own thread
                 var dipTier = xpType == XpType.Kill ? killTier : 0;
                 var dipKiller = member == player ? ACE.Server.Managers.ZoneControl.TierRewardScale.NoKiller : killerTier;
-                GrantOnMemberThread(member, () => lumMember.GrantLuminance(ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(lumShare, lumMember, dipTier, dipKiller), fellowXpType, shareType, lumCapTier: lumCapTier));
+                GrantOnMemberThread(member, () => lumMember.GrantLuminance(ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(lumShare, lumMember, dipTier, dipKiller), fellowXpType, shareType, lumBlockTier: lumBlockTier));
             }
         }
 

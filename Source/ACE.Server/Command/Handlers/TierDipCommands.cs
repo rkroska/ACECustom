@@ -47,13 +47,18 @@ namespace ACE.Server.Command.Handlers
             var gemsLine = AugGems.PayTierLine(huntTier, payTier);
             if (gemsLine != null)
                 Msg(gemsLine);
-            // luminance bank cap (zc_lum_bank_max_tier, 2026-12-06): read on the reward tier; only kills in a zone above the cap
-            if (ServerConfig.zc_lum_bank_max_tier.Value > 0)
+            // kill luminance per zone (LumBankRule, 2026-12-28): what this player banks from kills where they stand now
+            if (rewardTier >= TierRewardScale.MinTier)
             {
-                if (rewardTier > ServerConfig.zc_lum_bank_max_tier.Value)
-                    Msg($"Luminance: you have the augs and Enlightenment for zones above {LumBankRule.CapText()}, so kills there pay you none. Your fellows still get their usual share, and all other Luminance is banked as normal.");
-                else if (rewardTier >= TierRewardScale.MinTier)
-                    Msg($"Luminance: banked as normal. Once you have the augs and Enlightenment for zones above {LumBankRule.CapText()}, kills there pay you none.");
+                var lumBlockTier = LumBankRule.BlockTierAt(player);
+                if (Managers.TieredDungeons.TieredDungeonRegistry.TierAt(player.Location) != 0)
+                    Msg("Luminance: kills in the Tiered Colosseum pay none.");
+                else if (LumBankRule.Blocks(rewardTier, lumBlockTier))
+                    Msg($"Luminance: this zone pays none for kills to players with the augs and Enlightenment for T{lumBlockTier}, so you bank none here. Fellows without them still get their usual share, and all other Luminance is banked as normal.");
+                else if (lumBlockTier > 0)
+                    Msg($"Luminance: you bank it here as normal. Once you have the augs and Enlightenment for T{lumBlockTier}, kills in this zone pay you none.");
+                else
+                    Msg("Luminance: kills here are banked as normal.");
             }
 
             var here = ZoneControlManager.GetEffectiveVariation(player);

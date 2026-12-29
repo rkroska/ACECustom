@@ -1,16 +1,23 @@
+using System;
+using System.Linq;
+
 using ACE.Server.WorldObjects;
 
 namespace ACE.Server.Managers.ZoneControl
 {
     /// <summary>
-    /// Luminance bank cap (owner 2026-12-06, zc_lum_bank_max_tier): luminance is being phased out at the top tiers without
-    /// punishing the players below them. A player with the augs and Enlightenment for a zone above the cap banks nothing from kills made in a zone above
-    /// the cap: not their own share of a kill and not a fellow's share, and none of it passes up. The kill still makes its
-    /// luminance, and every fellow or Zone Share member without them gets the same share as before.
+    /// Kill luminance per zone (owner 2026-12-06, zc_lum_bank_max_tier): luminance is being phased out at the top tiers without
+    /// punishing the players below them. In a zone whose kill luminance is off, a player with the augs and Enlightenment for that
+    /// zone banks nothing from a kill: not their own share and not a fellow's share, and none of it passes up. The kill still
+    /// makes its luminance, and every fellow or Zone Share member without them gets the same share as before.
     ///
     /// Narrowed 2026-12-28 (owner: "the t16 player should still be able to receive all forms of lum, and pass up all forms of lum,
-    /// except from the t16 kills and fellowship while on t16"): kills in lower zones or outside any zone, quest and item rewards,
+    /// except from the t16 kills and fellowship while on t16"): kills in other zones or outside any zone, quest and item rewards,
     /// allegiance pass-up (received and passed on), transfers, sales, deposits and events all pay as normal.
+    ///
+    /// Per zone since 2026-12-28 (owner: "able to toggle on and off the ability to gain lum or not in any zone ... anything above
+    /// t15 defaulting to off"): ControlledArea.KillLuminance switches one zone on or off; while it is not set,
+    /// zc_lum_bank_max_tier decides - zones above it are off. Only an ENABLED zone can be off: a layer number alone blocks nothing.
     ///
     /// Tiers are zones, not characters: the player's number here is only the highest zone tier their augs and Enlightenment reach,
     /// <see cref="TierHitGate.RewardTier"/> - Creature/Item/Life plus each tier's Enlightenment - not
@@ -20,34 +27,66 @@ namespace ACE.Server.Managers.ZoneControl
     /// </summary>
     public static class LumBankRule
     {
-        /// <summary>True when a player of <paramref name="rewardTier"/> banks no luminance from a kill at <paramref name="killTier"/>
-        /// (<see cref="KillZoneTier"/>, below 11 = not in a zone) under <paramref name="maxTier"/> (0 or less = off).</summary>
-        public static bool Blocks(int rewardTier, int killTier, long maxTier)
-            => maxTier > 0 && rewardTier > maxTier && killTier >= TierRewardScale.MinTier && killTier > maxTier;
-
-        /// <summary>The T11+ zone tier a creature stands in, 0 for anywhere else. Unlike TierRewardScale.KillTier it also counts a
-        /// creature Zone Control does not govern (an exempt WCID, generator or flag): the cap is about the place, not the rewards.</summary>
-        public static int KillZoneTier(Creature creature)
+        /// <summary>
+        /// The tier of augs and Enlightenment from which a player banks no luminance from kills in a zone; 0 = everyone banks.
+        /// </summary>
+        /// <param name="zoneTier">The zone's tier; anything outside T11-T25 is no zone and never blocks</param>
+        /// <param name="zoneSwitch">The zone's own switch (ControlledArea.KillLuminance): on, off, or null = <paramref name="maxTier"/> decides</param>
+        /// <param name="maxTier">zc_lum_bank_max_tier: zones above it are off unless switched on; 0 or less = no zone is off by itself</param>
+        public static int BlockTier(int zoneTier, bool? zoneSwitch, long maxTier)
         {
-            if (creature == null || creature is Player)
+            if (!HasSwitch(zoneTier))
                 return 0;
 
-            var tier = ZoneControlManager.GetEffectiveVariation(creature);
-            return tier >= TierRewardScale.MinTier && tier <= ZoneRare.MaxTier ? tier : 0;
+            var aboveCap = maxTier > 0 && zoneTier > maxTier;
+            if (zoneSwitch ?? !aboveCap)
+                return 0;
+
+            // above the cap the line stays right above it (T16 augs bank in no T17 zone either); below it, it is the zone's own tier
+            return aboveCap ? (int)Math.Max(maxTier + 1, TierRewardScale.MinTier) : zoneTier;
         }
 
-        /// <summary>The live rule for this player's share of a kill at <paramref name="killTier"/>.</summary>
-        public static bool BlocksKill(Player player, int killTier)
+        /// <summary>True when a player of <paramref name="rewardTier"/> banks nothing under <paramref name="blockTier"/> (<see cref="BlockTier"/>).</summary>
+        public static bool Blocks(int rewardTier, int blockTier) => blockTier > 0 && rewardTier >= blockTier;
+
+        /// <summary>A zone's own switch as text: on, off, or auto (not set, the tier rule decides).</summary>
+        public static string SwitchText(bool? zoneSwitch) => zoneSwitch == null ? "auto" : zoneSwitch.Value ? "on" : "off";
+
+        /// <summary>One zone's kill luminance in words, for the command and the portal.</summary>
+        public static string Describe(ControlledArea zone, long maxTier)
         {
-            var max = ServerConfig.zc_lum_bank_max_tier.Value;
-            // the kill's tier first: it is free, the player's own tier is not
-            if (player == null || !Blocks(int.MaxValue, killTier, max))
-                return false;
-
-            return Blocks(TierHitGate.RewardTier(player), killTier, max);
+            // OnDeath_GrantXP pays no luminance in a Tiered Colosseum copy, whatever its zone says
+            if (zone.Landblocks is { Count: > 0 } blocks && blocks.All(lb => TieredDungeons.TieredDungeonRegistry.FindCopyAt(lb, zone.Variation) != null))
+                return "none: kills in the Tiered Colosseum pay no Luminance, with the switch on or off.";
+            return Describe(zone.Variation, zone.KillLuminance, zone.Enabled, maxTier);
         }
 
-        /// <summary>The cap as players see it, for chat lines: "T15".</summary>
-        public static string CapText() => $"T{ServerConfig.zc_lum_bank_max_tier.Value}";
+        /// <summary>True for the zones the switch works on: T11-T25.</summary>
+        public static bool HasSwitch(int zoneTier) => zoneTier >= TierRewardScale.MinTier && zoneTier <= ZoneRare.MaxTier;
+
+        /// <summary><see cref="Describe(ControlledArea, long)"/> from the zone's values.</summary>
+        public static string Describe(int zoneTier, bool? zoneSwitch, bool enabled, long maxTier)
+        {
+            if (!HasSwitch(zoneTier))
+                return $"ON: everyone banks it (the switch is for T{TierRewardScale.MinTier}-T{ZoneRare.MaxTier} zones).";
+
+            var blockTier = BlockTier(zoneTier, zoneSwitch, maxTier);
+            return (blockTier == 0 ? "ON: everyone banks it" : $"OFF: players with the augs and Enlightenment for T{blockTier} bank none, everyone else as normal")
+                + (zoneSwitch != null ? " (set for this zone)." : maxTier > 0 ? $" (by tier: zones above T{maxTier} are off)." : " (by tier: no zone is off).")
+                + (blockTier == 0 || enabled ? "" : " The zone is disabled, so right now everyone banks there.");
+        }
+
+        /// <summary><see cref="BlockTier"/> for the enabled zone this object stands in; 0 outside every zone. Also for a creature
+        /// Zone Control does not govern (an exempt WCID, generator or flag): the switch is about the place, not the monster.</summary>
+        public static int BlockTierAt(WorldObject wo)
+        {
+            var zone = ZoneControlManager.ResolveKillLuminance(wo);
+            return zone == null ? 0 : BlockTier(zone.Value.Tier, zone.Value.Switch, ServerConfig.zc_lum_bank_max_tier.Value);
+        }
+
+        /// <summary>The rule for this player's share of a kill that was made under <paramref name="blockTier"/>.</summary>
+        public static bool BlocksKill(Player player, int blockTier)
+            // the kill's side first: it is free, the player's own tier is not
+            => player != null && blockTier > 0 && Blocks(TierHitGate.RewardTier(player), blockTier);
     }
 }
