@@ -4955,10 +4955,28 @@ namespace ACE.Server.WorldObjects
             Session.Network.EnqueueSend(new GameEventTell(target, "Hmm... Something isn't quite right with this IOU. I can't seem to make out what its for. I'm sorry!", this, ChatMessageType.Tell));
         }
 
+        /// <summary>
+        /// True when the stack a give captured before its walk is still the object the giver holds under that guid:
+        /// <paramref name="foundNow"/> is what a fresh search of the pack and worn items returned (null when it left).
+        /// </summary>
+        internal static bool GiveStackStillHeld(WorldObject captured, WorldObject foundNow)
+            => captured != null && !captured.IsDestroyed && ReferenceEquals(captured, foundNow);
+
         private bool RemoveItemForGive(WorldObject item, Container itemFoundInContainer, bool itemWasEquipped, Container itemRootOwner, int amount, out WorldObject itemToGive, bool destroy = false)
         {
             if (item.StackSize > 1 && amount < item.StackSize) // We're splitting a stack
             {
+                // The give lands after a walk, and 'item' was looked up before it: it has to be the same object, still carried
+                // or worn. A stack that went into account storage is left to AdjustStack, which tells the player where it is.
+                if (!(item.Container is VaultPage)
+                    && !GiveStackStillHeld(item, FindObject(item.Guid, SearchLocations.MyInventory | SearchLocations.MyEquippedItems, out _, out _, out _)))
+                {
+                    SendTransientError($"{item.Name} is no longer there");
+                    Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
+                    itemToGive = null;
+                    return false;
+                }
+
                 if (!AdjustStack(item, -amount, itemFoundInContainer, itemRootOwner))
                 {
                     Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
