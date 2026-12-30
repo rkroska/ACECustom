@@ -70,6 +70,19 @@ namespace ACE.Server.Tests
             ""AppearanceByWcid"": {}
         }";
 
+        /// <summary>The kill luminance switch: a store from before it loads as "not set", and on / off / not set survive a save.</summary>
+        [TestMethod]
+        public void KillLuminance_OldStoreIsUnset_AndTheSwitchSurvivesASave()
+        {
+            Assert.IsNull(JsonConvert.DeserializeObject<ControlledArea>(LegacyAreaJson).KillLuminance);
+            foreach (var on in new bool?[] { true, false, null })
+            {
+                var saved = JsonConvert.SerializeObject(new ControlledArea { Name = "z", Variation = 16, KillLuminance = on });
+                var area = JsonConvert.DeserializeObject<ControlledArea>(saved);
+                Assert.AreEqual(on, area.KillLuminance);
+            }
+        }
+
         [TestMethod]
         public void LegacyStore_ZoneStatsStillLoad()
         {

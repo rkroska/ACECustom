@@ -62,7 +62,9 @@ feature/t11-guide. Anything not confirmed is marked **unconfirmed**. Numbers tha
 
 - Luminance per kill: the zone's `lum_award` by rank, read live as `tiers[].killLum` (null = no positive tier-default number; a zone or monster override, or the monster's own value, can still pay luminance). Not read from
   the local DB here (the local server runs an older tree), so no values are quoted in this sheet.
-  The luminance bank cap (`zc_lum_bank_max_tier`) is on a different branch and not on this one: **not shown**.
+  Kill luminance can be off per zone: by default in every zone above `zc_lum_bank_max_tier` (T15), or by the zone's own switch
+  (`/zonecontrol luminance`, portal Zone Control page). There, players with the augs and Enlightenment for it bank none from kills
+  (see `LumBankRule`). The guide page does not say so yet: **not shown**.
 - Coins: `coinsPerKill` by tier, with the coin-hour slowdown (`prestigeCoins.falloff`).
 - Tier dip: `tierDip.step` per tier below your own, floor `tierDip.floor`; Thaelaryn Island (T10) cut `t10Dip`.
 

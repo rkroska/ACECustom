@@ -12,18 +12,10 @@ namespace ACE.Server.WorldObjects
         /// <summary>
         /// Applies luminance modifiers before adding luminance
         /// </summary>
-        public void EarnLuminance(long amount, XpType xpType, ShareType shareType = ShareType.All, int monsterTier = 0, int killTier = 0)
+        public void EarnLuminance(long amount, XpType xpType, ShareType shareType = ShareType.All, int monsterTier = 0, int killTier = 0, int lumBlockTier = 0)
         {
             if (IsOlthoiPlayer || IsMule)
                 return;
-
-            // luminance bank cap (zc_lum_bank_max_tier): a quest reward from an NPC is not banked above the cap. Only here, not in
-            // AddLuminance: the Paragon Collector pays for a handed-over item with XpType.Quest through GrantLuminance, and a sale stays paid.
-            if (xpType == XpType.Quest && ACE.Server.Managers.ZoneControl.LumBankRule.BlocksBanking(this))
-            {
-                Session?.Network.EnqueueSend(new GameMessageSystemChat($"Luminance is not banked above {ACE.Server.Managers.ZoneControl.LumBankRule.CapText()}, so this quest's Luminance was not banked.", ChatMessageType.Broadcast));
-                return;
-            }
 
             // following the same model as Player_Xp
             var questModifier = ServerConfig.quest_lum_modifier.Value;
@@ -50,14 +42,15 @@ namespace ACE.Server.WorldObjects
                 m_amount = (long)Math.Round(amount * quest * enlightenment * enchantment * modifier);
             }           
 
-            GrantLuminance(m_amount, xpType, shareType, monsterTier, killTier);
+            GrantLuminance(m_amount, xpType, shareType, monsterTier, killTier, lumBlockTier: lumBlockTier);
         }
 
         /// <summary>
         /// Directly grants luminance to the player, without any additional luminance modifiers
         /// </summary>
         /// <param name="killTier">Tier rewards: the T11+ Zone Control tier of the kill, 0 for any other luminance (see TierRewardScale.ScaleXp)</param>
-        public void GrantLuminance(long amount, XpType xpType, ShareType shareType = ShareType.All, int monsterTier = 0, int killTier = 0)
+        /// <param name="lumBlockTier">For a kill in a zone whose kill luminance is off: the tier of augs from which a player banks none of it (LumBankRule.BlockTierAt); 0 for any other luminance</param>
+        public void GrantLuminance(long amount, XpType xpType, ShareType shareType = ShareType.All, int monsterTier = 0, int killTier = 0, int lumBlockTier = 0)
         {
             if (IsOlthoiPlayer)
                 return;
@@ -69,7 +62,7 @@ namespace ACE.Server.WorldObjects
                 var zoneMembers = ZoneShareManager.MembersFor(this);
                 if (zoneMembers != null)
                 {
-                    ACE.Server.Entity.Fellowship.ShareLuminanceAmong(zoneMembers, (ulong)amount, xpType, shareType & ~ShareType.Fellowship, this, monsterTier, killTier);
+                    ACE.Server.Entity.Fellowship.ShareLuminanceAmong(zoneMembers, (ulong)amount, xpType, shareType & ~ShareType.Fellowship, this, monsterTier, killTier, lumBlockTier: lumBlockTier);
                     return;
                 }
             }
@@ -78,7 +71,7 @@ namespace ACE.Server.WorldObjects
             {
                 // this will divy up the luminance, and re-call this function
                 // with ShareType.Fellowship removed
-                Fellowship.SplitLuminance((ulong)amount, xpType, shareType, this, monsterTier, killTier);
+                Fellowship.SplitLuminance((ulong)amount, xpType, shareType, this, monsterTier, killTier, lumBlockTier: lumBlockTier);
             }
             else
             {
@@ -97,26 +90,19 @@ namespace ACE.Server.WorldObjects
                 if (xpType == XpType.Kill)
                     finalAmount = ACE.Server.Managers.ZoneControl.TierRewardScale.ScaleXp(finalAmount, this, killTier);
 
+                // kill luminance switched off in the zone of the kill, or in the zone this player stands in (LumBankRule, owner 2026-12-06,
+                // 2026-12-28 and 2026-12-29): a player with the augs and Enlightenment for that zone banks no share of the kill - their own
+                // or a fellow's - and passes none of it up. The fellowship split already ran, so every fellow got their usual share; only
+                // this player's share stops here. Every other luminance (quests, items, allegiance pass-up, transfers) is banked as normal.
+                if ((xpType == XpType.Kill || xpType == XpType.Fellowship) && ACE.Server.Managers.ZoneControl.LumBankRule.BlocksShare(this, lumBlockTier))
+                    return;   // no line per kill: the player is told once, on entering the zone (LumBankRule.Tick)
+
                 AddLuminance(finalAmount, xpType, shareType);
             }
         }
 
         private void AddLuminance(long amount, XpType xpType, ShareType shareType)
         {
-            // luminance bank cap (zc_lum_bank_max_tier, owner 2026-12-06): above the cap a player's share of kill luminance - their own
-            // kill or a fellow's - is not banked and passes nothing up. The fellowship split already ran, so every fellow got their usual
-            // share; only this player's share stops here.
-            if ((xpType == XpType.Kill || xpType == XpType.Fellowship) && ACE.Server.Managers.ZoneControl.LumBankRule.BlocksBanking(this))
-            {
-                if (xpType == XpType.Kill && amount > 0)
-                {
-                    var cap = ACE.Server.Managers.ZoneControl.LumBankRule.CapText();
-                    var fellows = Fellowship != null ? $" Fellows at {cap} and below still bank their share." : "";
-                    Session?.Network.EnqueueSend(new GameMessageSystemChat($"Luminance is not banked above {cap}, so {amount:N0} Luminance was not banked.{fellows}", ChatMessageType.Broadcast));
-                }
-                return;
-            }
-
             // bank lock (/banklock): every award is banked, and a locked bank takes nothing in - so nothing is paid, and where a
             // paid award would say "You've banked", the player is told it was not. The allegiance's share still goes up: that
             // is not this character's bank.

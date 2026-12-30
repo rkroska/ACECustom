@@ -145,6 +145,7 @@ namespace ACE.Server.Managers.ZoneControl
             public HashSet<uint> ExemptGenerators;           // master switch per generator (2026-09-03): nor anything these spawn
             public ZoneEffects Effects;                      // immutable copy (readers never touch the live zone)
             public bool ZoneShare;                           // Zone Share (2026-09-23): the whole zone shares kills as one fellowship
+            public bool? KillLuminance;                      // kill luminance switch (2026-12-28), null = zc_lum_bank_max_tier decides
             public BountyConfig Bounty;              // Bounty (2026-09-23): immutable copy
             public ZoneAppearance AppearanceDefault;         // cosmetic default (separate from stats)
             public Dictionary<uint, ZoneAppearance> AppearanceByWcid; // per-WCID cosmetic overlays
@@ -962,6 +963,7 @@ namespace ACE.Server.Managers.ZoneControl
                 ExemptGenerators = area.Profile.ExemptGenerators != null ? new HashSet<uint>(area.Profile.ExemptGenerators) : new HashSet<uint>(),
                 Effects = ZoneEffects.Merge(def?.Effects, area.Effects),
                 ZoneShare = area.ZoneShare,
+                KillLuminance = area.KillLuminance,
                 Bounty = area.Bounty?.Clone(),
                 AppearanceDefault = apZone,
                 AppearanceByWcid = apWcid,
@@ -1407,6 +1409,20 @@ namespace ACE.Server.Managers.ZoneControl
         {
             var best = EndgameZoneRef(player);
             return best != null && best.ZoneShare ? best.Name : null;
+        }
+
+        /// <summary>
+        /// The kill luminance switch (owner 2026-12-28) of the zone this object stands in and that zone's tier, or null outside
+        /// every enabled v11+ zone. Most-specific zone wins. A creature the zone does not govern (an exempt WCID, generator or
+        /// flag) still stands in it. Not tied to the Zone Control master switch: the zone's lum_award is paid without it too, so
+        /// switching it off must not open the luminance of the top zones (review 2026-12-28). Lock-free snapshot read.
+        /// </summary>
+        public static (int Tier, bool? Switch)? ResolveKillLuminance(WorldObject wo)
+        {
+            if (wo == null || GetEffectiveVariation(wo) < VariationManager.EndgameMinVariation)
+                return null;
+            var best = GoverningZoneRef(wo);
+            return best == null ? null : (best.Variation, best.KillLuminance);
         }
 
         /// <summary>
@@ -3275,6 +3291,36 @@ namespace ACE.Server.Managers.ZoneControl
             }
         }
 
+        /// <summary>Set a zone's kill luminance switch (owner 2026-12-28): true = on, false = off, null = the tier rule
+        /// (zc_lum_bank_max_tier). Null = saved, else why nothing was changed. <paramref name="expected"/> is the switch the editor
+        /// was looking at (LumBankRule.SwitchText), null = not checked. Save() rebuilds the snapshot the kill reads.</summary>
+        public static string SetKillLuminance(string name, bool? on, string expected = null)
+        {
+            EnsureInitialized();
+            lock (_lock)
+            {
+                var a = FindArea(name);
+                if (a == null)
+                    return $"No zone '{name}'. Nothing changed.";
+                if (a.Variation < VariationManager.EndgameMinVariation || a.Variation > ZoneRare.MaxTier)
+                    return $"The luminance switch is for T{VariationManager.EndgameMinVariation}-T{ZoneRare.MaxTier} zones - '{a.Name}' is on v{a.Variation}, where kills always pay luminance. Nothing changed.";
+                var now = LumBankRule.SwitchText(a.KillLuminance);
+                if (expected != null && !expected.Equals(now, StringComparison.OrdinalIgnoreCase))
+                    return $"The luminance switch of '{a.Name}' changed since you loaded it: it is now {now}. Nothing changed.";
+                var was = a.KillLuminance;
+                a.KillLuminance = on;
+                try { Save(); }
+                catch
+                {
+                    // not stored: the switch goes back, in the zone and in the snapshot the kill reads, so nothing shows a value that is not there
+                    a.KillLuminance = was;
+                    RebuildIndexes();
+                    throw;
+                }
+                return null;
+            }
+        }
+
         public static bool SetVariation(string name, int variation)
         {
             EnsureInitialized();
@@ -3282,8 +3328,19 @@ namespace ACE.Server.Managers.ZoneControl
             {
                 var a = FindArea(name);
                 if (a == null) return false;
+                var (wasVariation, wasLuminance) = (a.Variation, a.KillLuminance);
+                // the kill luminance switch was set for the old tier: a zone moved to another one follows that tier's own rule
+                if (a.Variation != variation)
+                    a.KillLuminance = null;
                 a.Variation = variation;
-                Save();
+                try { Save(); }
+                catch
+                {
+                    // not stored: the zone stays on its old tier with its own switch, as SetKillLuminance does
+                    (a.Variation, a.KillLuminance) = (wasVariation, wasLuminance);
+                    RebuildIndexes();
+                    throw;
+                }
                 return true;
             }
         }

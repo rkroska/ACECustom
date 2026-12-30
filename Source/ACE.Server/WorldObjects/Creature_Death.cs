@@ -339,6 +339,9 @@ namespace ACE.Server.WorldObjects
             // Island + zc_t10_dip_extra_landblocks) passes BelowZoneTier (10) for the T10 dip (zc_t10_dip_enabled, owner 2026-12-03);
             // any other kill, and a player victim, passes 0.
             var zcKillTier = ACE.Server.Managers.ZoneControl.TierRewardScale.XpKillTier(this);
+            // kill luminance switched off here: the tier of augs from which a player banks none of it, 0 = everyone banks. Read once, at
+            // the kill, for every share. The zone counts for an exempt creature too (zcKillTier is 0 for that one)
+            var lumBlockTier = this is Player ? 0 : ACE.Server.Managers.ZoneControl.LumBankRule.BlockTierAt(this);
 
             var baseXp = WeenieKillXp;
             long? luminanceAward = LuminanceAward;
@@ -432,7 +435,7 @@ namespace ACE.Server.WorldObjects
                     {
                         // economy ledger: kill luminance is labeled with the creature
                         using (PyrealLedger.BeginFor(EconomyLedger.SrcKill, this))
-                            player.EarnLuminance(lumGrant, XpType.Kill, ShareType.All, tierForGrant, killTierForGrant);
+                            player.EarnLuminance(lumGrant, XpType.Kill, ShareType.All, tierForGrant, killTierForGrant, lumBlockTier: lumBlockTier);
                     }
                 };
 
@@ -444,7 +447,9 @@ namespace ACE.Server.WorldObjects
                 {
                     var (zcRank, rankSrc) = ACE.Server.Managers.ZoneControl.ZoneControlManager.ResolveRankForCreature(this);
                     var rank = ACE.Server.Managers.ZoneScaling.ZoneRank.Key(zcRank) + "/" + rankSrc;
-                    log.Info($"[KILLXP] {Name} ({WeenieClassId}, {rank}) -> {player.Name}: share {damagePercent:P0}, xp {xpGrant:N0} of {baseXp:N0}, lum {(hasLum ? lumGrant.ToString("N0") : "none")}, zone-authored xp={killProfile.Has(ACE.Server.Managers.ZoneScaling.ZoneStat.XpKill)} lum={killProfile.Has(ACE.Server.Managers.ZoneScaling.ZoneStat.LumAward)}");
+                    // the amount is the kill's, before the fellowship split; fellows below the line still bank their part of it
+                    var lumBlocked = hasLum && ACE.Server.Managers.ZoneControl.LumBankRule.BlocksKill(player, lumBlockTier) ? $" (off here from T{lumBlockTier} augs: {player.Name} banks none)" : "";
+                    log.Info($"[KILLXP] {Name} ({WeenieClassId}, {rank}) -> {player.Name}: share {damagePercent:P0}, xp {xpGrant:N0} of {baseXp:N0}, lum {(hasLum ? lumGrant.ToString("N0") : "none")}, zone-authored xp={killProfile.Has(ACE.Server.Managers.ZoneScaling.ZoneStat.XpKill)} lum={killProfile.Has(ACE.Server.Managers.ZoneScaling.ZoneStat.LumAward)}{lumBlocked}");
                 }
             }
 

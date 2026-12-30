@@ -13,6 +13,10 @@ interface ZoneSummary {
   enabled: boolean
   landblocks: number
   stats: number
+  luminanceSwitch: 'on' | 'off' | 'auto'
+  luminanceOn: boolean
+  luminanceText: string
+  hasLuminanceSwitch: boolean
   wcids: number[]
 }
 
@@ -20,6 +24,7 @@ interface Overview {
   zones: ZoneSummary[]
   defaults: { variation: number; stats: number }[]
   canEdit: boolean
+  canEditLuminance: boolean
   groups: string[]
 }
 
@@ -295,6 +300,8 @@ const ZoneControl = () => {
   const [groupRevert, setGroupRevert] = useState<{ group: ChangeGroup; plan: GroupPlan } | null>(null)
   const [busy, setBusy] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
+  // the zone list has an error of its own: only a good zone read may clear it, and a good stats read must not hide it
+  const [overviewError, setOverviewError] = useState<string | null>(null)
   const [toast, setToast] = useState<{ message: string; variant: AdminToastVariant } | null>(null)
   const [help, setHelp] = useState<HelpData | null>(null)
   const [openHelp, setOpenHelp] = useState<Record<string, boolean>>({})
@@ -332,8 +339,9 @@ const ZoneControl = () => {
   const loadOverview = useCallback(async () => {
     try {
       setOverview(await api.get<Overview>('/api/zonecontrol/overview'))
+      setOverviewError(null)
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Failed to load zones.')
+      setOverviewError(err instanceof Error ? err.message : 'Failed to load zones.')
     }
   }, [])
 
@@ -508,6 +516,21 @@ const ZoneControl = () => {
     } catch (err) {
       await failEdit(err)
     } finally {
+      setBusy(false)
+    }
+  }
+
+  const setLuminance = async (zone: ZoneSummary, to: 'on' | 'off' | 'auto') => {
+    if (busy) return
+    setBusy(true)
+    try {
+      const result = await api.post<{ message: string; logged?: boolean }>('/api/zonecontrol/zone/luminance', { zone: zone.name, switch: to, expected: zone.luminanceSwitch })
+      setToast({ message: result?.message ?? 'Saved', variant: result?.logged === false ? 'warning' : 'success' })
+    } catch (err) {
+      setToast({ message: err instanceof Error ? err.message : 'Could not change the switch.', variant: 'error' })
+    } finally {
+      // the switch shows what the server holds, after a refusal too
+      await Promise.all([loadOverview(), loadChanges()])
       setBusy(false)
     }
   }
@@ -745,7 +768,7 @@ const ZoneControl = () => {
             />
           ) : !scope ? (
             <div className="flex-1 flex items-center justify-center p-8 text-sm text-neutral-500">
-              {loadError ?? 'Pick a tier Default or a zone to see its stats.'}
+              {overviewError ?? loadError ?? 'Pick a tier Default or a zone to see its stats.'}
             </div>
           ) : (
             <>
@@ -760,6 +783,42 @@ const ZoneControl = () => {
                         ? `Variation ${scope.variation}${selectedZone?.enabled ? '' : ', disabled'}. Values set here override the tier Default.`
                         : `Every zone at v${scope.variation} that does not set a stat inherits it from here.`}
                     </p>
+                    {overviewError && !selectedZone && (
+                      <p role="alert" className="mt-2 text-xs text-red-400">Could not read the zone list ({overviewError}). Reload the page.</p>
+                    )}
+                    {selectedZone && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                        <span className="font-medium text-neutral-300">Kill Luminance</span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={selectedZone.luminanceOn}
+                          aria-label={`Kill Luminance in ${selectedZone.name}`}
+                          disabled={!overview?.canEditLuminance || !selectedZone.hasLuminanceSwitch || overviewError !== null || busy}
+                          title={!selectedZone.hasLuminanceSwitch ? 'This zone has no switch' : overview?.canEditLuminance ? undefined : 'Changing this needs Admin access'}
+                          onClick={() => setLuminance(selectedZone, selectedZone.luminanceOn ? 'off' : 'on')}
+                          className={`w-12 rounded-full px-2 py-0.5 font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                            selectedZone.luminanceOn ? 'bg-emerald-600 text-white' : 'bg-neutral-700 text-neutral-200'
+                          }`}
+                        >
+                          {selectedZone.luminanceOn ? 'On' : 'Off'}
+                        </button>
+                        {selectedZone.luminanceSwitch !== 'auto' && selectedZone.hasLuminanceSwitch && overview?.canEditLuminance && (
+                          <button
+                            type="button"
+                            disabled={busy || overviewError !== null}
+                            title="Take this zone's own setting away: its tier decides again"
+                            onClick={() => setLuminance(selectedZone, 'auto')}
+                            className="text-blue-400 hover:text-blue-300 disabled:opacity-60"
+                          >
+                            Back to tier rule
+                          </button>
+                        )}
+                        {overviewError
+                          ? <span className="text-red-400">Could not read the zone again, so this may be out of date. Reload the page.</span>
+                          : <span className="text-neutral-500">{selectedZone.luminanceText}</span>}
+                      </div>
+                    )}
                   </div>
                   <div className="flex gap-1">
                     <button type="button" className={tabClass(view === 'stats')} onClick={() => setView('stats')}>Stats</button>
@@ -840,8 +899,9 @@ const ZoneControl = () => {
                   {!loadError && rows.length > 0 && (
                     <div className="px-4 pt-3 pb-2"><StatsExample scope={scope} rank={rank} wcid={wcid} rows={rows} /></div>
                   )}
-                  {!loadError && rowsKey !== targetKey && <p className="p-8 text-center text-sm text-neutral-500">Loading...</p>}
-                  {!loadError && rowsKey === targetKey && grouped.length === 0 && (
+                  {!loadError && (rowsKey !== targetKey || (!overview && !overviewError)) && <p className="p-8 text-center text-sm text-neutral-500">Loading...</p>}
+                  {/* the stat groups come with the zone list: without it nothing is known to be missing */}
+                  {!loadError && overview && rowsKey === targetKey && grouped.length === 0 && (
                     <p className="p-8 text-center text-sm text-neutral-500">
                       {onlySet && !search ? 'Nothing is set on this row. Turn off "Only set on this row" or search to add a stat.' : 'No stats match.'}
                     </p>
