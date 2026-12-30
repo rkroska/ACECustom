@@ -4964,19 +4964,22 @@ namespace ACE.Server.WorldObjects
 
         private bool RemoveItemForGive(WorldObject item, Container itemFoundInContainer, bool itemWasEquipped, Container itemRootOwner, int amount, out WorldObject itemToGive, bool destroy = false)
         {
-            if (item.StackSize > 1 && amount < item.StackSize) // We're splitting a stack
-            {
-                // The give lands after a walk, and 'item' was looked up before it: it has to be the same object, still carried
-                // or worn. A stack that went into account storage is left to AdjustStack, which tells the player where it is.
-                if (!(item.Container is VaultPage)
-                    && !GiveStackStillHeld(item, FindObject(item.Guid, SearchLocations.MyInventory | SearchLocations.MyEquippedItems, out _, out _, out _)))
-                {
-                    SendTransientError($"{item.Name} is no longer there");
-                    Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
-                    itemToGive = null;
-                    return false;
-                }
+            var splitting = item.StackSize > 1 && amount < item.StackSize;
 
+            // The give lands after a walk, and 'item' was looked up before it: it has to be the same object, still carried
+            // or worn, whether part of it or all of it is given. A stack being split that went into account storage is
+            // left to AdjustStack, which tells the player where it is.
+            if (!(splitting && item.Container is VaultPage)
+                && !GiveStackStillHeld(item, FindObject(item.Guid, SearchLocations.MyInventory | SearchLocations.MyEquippedItems, out _, out _, out _)))
+            {
+                SendTransientError($"{item.Name} is no longer there");
+                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
+                itemToGive = null;
+                return false;
+            }
+
+            if (splitting) // We're splitting a stack
+            {
                 if (!AdjustStack(item, -amount, itemFoundInContainer, itemRootOwner))
                 {
                     Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
