@@ -404,13 +404,19 @@ namespace ACE.Server.WorldObjects
                 if (over.HasValue)
                     return over.Value;
 
-                // murmur3 fmix32 - cheap, deterministic, well-distributed
-                uint h = Guid.Full;
-                h ^= h >> 16; h *= 0x7feb352d;
-                h ^= h >> 15; h *= 0x846ca68b;
-                h ^= h >> 16;
-                return (h & 1) == 0;
+                return IsMaleByGuid(Guid.Full);
             }
+        }
+
+        /// <summary>The sex an essence with no override has: derived from its guid alone.</summary>
+        public static bool IsMaleByGuid(uint guid)
+        {
+            // murmur3 fmix32 - cheap, deterministic, well-distributed
+            uint h = guid;
+            h ^= h >> 16; h *= 0x7feb352d;
+            h ^= h >> 15; h *= 0x846ca68b;
+            h ^= h >> 16;
+            return (h & 1) == 0;
         }
 
         public string SexName => IsMale ? "Male" : "Female";

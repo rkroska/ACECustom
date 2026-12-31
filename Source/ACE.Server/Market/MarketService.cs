@@ -1345,7 +1345,14 @@ namespace ACE.Server.Market
                             try
                             {
                                 var shownAs = ACE.Database.Adapter.BiotaConverter.ConvertToEntityBiota(biotas[listing]);
+                                var itemGuid = shownAs.Id;
                                 shownAs.Id = guid;
+                                // an essence with no set sex takes it from its guid: the copy shows the item's, not its own
+                                if (shownAs.WeenieType == WeenieType.PetDevice)
+                                {
+                                    shownAs.PropertiesBool ??= new Dictionary<PropertyBool, bool>();
+                                    shownAs.PropertiesBool.TryAdd(PropertyBool.PetIsMaleOverride, PetDevice.IsMaleByGuid(itemGuid));
+                                }
                                 wo = WorldObjectFactory.CreateWorldObject(shownAs);
                             }
                             catch (Exception ex) { log.Error($"{Tag} broker shop: could not show listing {listing}: {ex.Message}"); return null; }
