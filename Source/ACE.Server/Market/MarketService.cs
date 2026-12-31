@@ -812,6 +812,9 @@ namespace ACE.Server.Market
                 var now = p.FindObject(itemGuid, Player.SearchLocations.MyInventory | Player.SearchLocations.MyEquippedItems, out _, out _, out var nowEquipped);
                 if (now != item) again = "That item isn't in your pack.";
                 else if (!GateLive(p.Guid.Full, busyToken)) again = "That took too long; hand it to me again.";
+                // nothing leaves the pack for the market while an action of this character is still on its way: that action
+                // looked its items up before it started
+                else if (HasActionUnderWay(p)) again = StashWaitsForAction;
                 else if (p.SaveInProgress || item.SaveInProgress) again = "Your character is saving. Try again in a moment.";
                 else if (!SameAsSnapshot(item, snap)) again = "That item changed while I was looking at it (split, used or tinkered). Hand it to me again.";
                 else again = MarketRules.RefusalReason(FactsFrom(item, nowEquipped, p.IsTrading && p.ItemsInTradeWindow.Contains(item.Guid)));
@@ -1167,6 +1170,14 @@ namespace ACE.Server.Market
         // the broker's shop (Caleb, 2026-12-12): her vendor window lists only the viewing account's items (bought and
         // waiting, plus its own stash) at no cost, and "buying" one claims it through Claim. The shown items are
         // display copies made from the escrow rows: never saved, never placed in the world, kept per character.
+        //
+        // A display copy never carries the guid of the item it shows; it gets one of its own for as long as the window
+        // lists it. Decal, which most clients run, keeps what a vendor's window lists apart from the objects it knows,
+        // by guid, and keeps that list until another vendor is opened; an object created under a guid on that list never
+        // reaches its object list. The collected item was then in the pack on the server and unknown to every plugin
+        // until the next login (measured 2026-12-31: with the guid listed it is missing, at an equal and at a higher
+        // instance stamp; with the guid not listed it shows at once). So the guid of a held item is only ever sent to a
+        // client as the item itself.
 
         /// <summary>Most items one shop window shows.</summary>
         public const int ShopMaxItems = 100;
@@ -1175,7 +1186,55 @@ namespace ACE.Server.Market
         {
             public uint Broker;
             public DateTime At;
+            /// <summary>The display copy and its listing, by the guid the window shows it under. Read and changed only
+            /// under a lock on the view: the player's thread uses it, and the prune (Tick) gives its guids back.</summary>
             public Dictionary<uint, (WorldObject Item, long Listing)> Items;
+            /// <summary>Set once the view's guids were given back or passed on to the next view.</summary>
+            public bool Closed;
+        }
+
+        /// <summary>
+        /// What the window shows next: one entry per held listing, keyed by the guid it is shown under. A listing the
+        /// window already shows (<paramref name="shown"/>) keeps its entry and guid; a new one gets a guid from
+        /// <paramref name="newGuid"/> and a copy from <paramref name="build"/> (null: not shown). Every guid no longer
+        /// shown, or taken for a copy that could not be built, goes to <paramref name="giveBack"/>. Pure, for tests.
+        /// </summary>
+        internal static Dictionary<uint, (T Item, long Listing)> NextShopItems<T>(IReadOnlyDictionary<uint, (T Item, long Listing)> shown,
+            IEnumerable<long> held, Func<uint> newGuid, Func<long, uint, T> build, Action<uint> giveBack) where T : class
+        {
+            var before = new Dictionary<long, (uint Guid, T Item)>();
+            if (shown != null)
+                foreach (var kv in shown)
+                    if (!before.TryAdd(kv.Value.Listing, (kv.Key, kv.Value.Item))) giveBack(kv.Key);
+
+            var next = new Dictionary<uint, (T Item, long Listing)>();
+            var listed = new HashSet<long>();
+            foreach (var listing in held)
+            {
+                if (!listed.Add(listing)) continue;
+                if (before.Remove(listing, out var kept)) { next[kept.Guid] = (kept.Item, listing); continue; }
+                var guid = newGuid();
+                // no guid to be had, or one an entry here already uses (which must not be given back): not shown
+                if (guid == ObjectGuid.Invalid.Full || next.ContainsKey(guid) || before.Values.Any(e => e.Guid == guid)) continue;
+                var item = build(listing, guid);
+                if (item == null) { giveBack(guid); continue; }
+                next[guid] = (item, listing);
+            }
+            foreach (var gone in before.Values) giveBack(gone.Guid);
+            return next;
+        }
+
+        /// <summary>Gives back the guids of a view that is no longer shown. Safe to call more than once.</summary>
+        private static void CloseShopView(ShopView view)
+        {
+            if (view == null) return;
+            lock (view)
+            {
+                if (view.Closed) return;
+                view.Closed = true;
+                foreach (var guid in view.Items.Keys) GuidManager.RecycleDynamicGuid(new ObjectGuid(guid));
+                view.Items.Clear();
+            }
         }
 
         /// <summary>The shop each character last opened (character guid -> view).</summary>
@@ -1254,15 +1313,47 @@ namespace ACE.Server.Market
                     if (p.Session == null || broker.IsDestroyed || p.LastOpenedContainerId != openedBefore || p.UseGeneration != useBefore) return;
                     // walked away while the read ran: no window from across the room (the vendor's own close check rule)
                     if (p.CurrentLandblock == null || broker.CurrentLandblock == null || (broker.UseRadius is float radius && broker.GetCylinderDistance(p) > radius)) return;
-                    var view = new Dictionary<uint, (WorldObject Item, long Listing)>();
-                    foreach (var (l, b) in rows)
+                    // the view this one replaces hands its entries on: a listing still held keeps its copy and guid
+                    Dictionary<uint, (WorldObject Item, long Listing)> shown = null;
+                    if (shopViews.TryGetValue(charId, out var last))
                     {
-                        WorldObject wo;
-                        try { wo = WorldObjectFactory.CreateWorldObject(b); }
-                        catch (Exception ex) { log.Error($"{Tag} broker shop: could not show listing {l.Id}: {ex.Message}"); continue; }
-                        if (wo == null) continue;
-                        wo.Value = 0; // shown free: taking your own item back costs nothing (display copy only, never saved)
-                        view[wo.Guid.Full] = (wo, l.Id);
+                        lock (last)
+                        {
+                            if (!last.Closed) { shown = last.Items; last.Closed = true; }
+                        }
+                    }
+                    var biotas = new Dictionary<long, ACE.Database.Models.Shard.Biota>();
+                    foreach (var (l, b) in rows) biotas.TryAdd(l.Id, b);
+                    Dictionary<uint, (WorldObject Item, long Listing)> view;
+                    try
+                    {
+                    view = NextShopItems(shown, rows.Select(r => r.Listing.Id), () => GuidManager.NewDynamicGuid().Full,
+                        (listing, guid) =>
+                        {
+                            // the copy is built from the item's row under the window's guid, not the item's own
+                            // (set on a converted copy: the row object as read is left as it is)
+                            WorldObject wo;
+                            try
+                            {
+                                var shownAs = ACE.Database.Adapter.BiotaConverter.ConvertToEntityBiota(biotas[listing]);
+                                shownAs.Id = guid;
+                                wo = WorldObjectFactory.CreateWorldObject(shownAs);
+                            }
+                            catch (Exception ex) { log.Error($"{Tag} broker shop: could not show listing {listing}: {ex.Message}"); return null; }
+                            if (wo == null) return null;
+                            wo.Value = 0; // shown free: taking your own item back costs nothing (display copy only, never saved)
+                            return wo;
+                        },
+                        guid => GuidManager.RecycleDynamicGuid(new ObjectGuid(guid)));
+                    }
+                    catch (Exception ex)
+                    {
+                        // the old view was taken over above and no new one stands: its guids go back here
+                        log.Error($"{Tag} broker shop: could not build the window for {p.Name}: {ex.Message}");
+                        if (shown != null)
+                            foreach (var guid in shown.Keys) GuidManager.RecycleDynamicGuid(new ObjectGuid(guid));
+                        shopViews.TryRemove(charId, out _);
+                        return;
                     }
                     shopViews[charId] = new ShopView { Broker = broker.Guid.Full, At = DateTime.UtcNow, Items = view };
                     broker.ApproachMarketShop(p, view.Values.Select(v => v.Item).ToList());
@@ -1277,9 +1368,12 @@ namespace ACE.Server.Market
         {
             item = null;
             if (p == null || broker == null || !shopViews.TryGetValue(p.Guid.Full, out var view) || view.Broker != broker.Guid.Full) return false;
-            if (!view.Items.TryGetValue(itemGuid, out var entry)) return false;
-            item = entry.Item;
-            return true;
+            lock (view)
+            {
+                if (view.Closed || !view.Items.TryGetValue(itemGuid, out var entry)) return false;
+                item = entry.Item;
+                return true;
+            }
         }
 
         /// <summary>"Buy" in the broker's shop: each chosen item is claimed through <see cref="Claim"/> (which re-checks the
@@ -1294,8 +1388,17 @@ namespace ACE.Server.Market
                 return;
             }
             var ids = new List<long>();
-            foreach (var g in itemGuids.Distinct())
-                if (view.Items.Remove(g, out var entry)) ids.Add(entry.Listing);
+            lock (view)
+            {
+                if (!view.Closed)
+                    foreach (var g in itemGuids.Distinct())
+                        if (view.Items.Remove(g, out var entry))
+                        {
+                            ids.Add(entry.Listing);
+                            // no longer shown under this guid; the item itself arrives under its own
+                            GuidManager.RecycleDynamicGuid(new ObjectGuid(g));
+                        }
+            }
             if (ids.Count == 0) { BrokerTell(p, brokerName, "That is no longer in my window. Talk to me again to see what I hold for you."); return; }
             ClaimEach(p, new Queue<long>(ids), msg => BrokerTell(p, brokerName, msg), "Make room in your pack and talk to me again.",
                 () => { if (p.LastOpenedContainerId == broker.Guid && !broker.IsDestroyed) OpenShop(p, broker); });
@@ -1306,7 +1409,7 @@ namespace ACE.Server.Market
         {
             var cutoff = DateTime.UtcNow - TimeSpan.FromMinutes(30);
             foreach (var kv in shopViews)
-                if (kv.Value.At < cutoff) shopViews.TryRemove(kv); // only this snapshot: a view reopened meanwhile stays
+                if (kv.Value.At < cutoff && shopViews.TryRemove(kv)) CloseShopView(kv.Value); // only this snapshot: a view reopened meanwhile stays
         }
 
         /// <summary>Why the broker won't take this item as handed over (dragged onto her or put on her sell tab), or null.
@@ -1331,11 +1434,16 @@ namespace ACE.Server.Market
             {
                 report(msg);
                 // a general failure (stash full, market paused, save trouble) would repeat for the rest: stop and say so.
-                // A refusal of this one item (-1) moves on to the next
-                if (id == 0 && itemGuids.Count > 0) { report($"I didn't take the other {itemGuids.Count}. They are still in your pack."); itemGuids.Clear(); }
+                // A refusal of this one item (-1) moves on to the next; an action under way would refuse the rest too
+                if ((id == 0 || msg == StashWaitsForAction) && itemGuids.Count > 0) { report($"I didn't take the other {itemGuids.Count}. They are still in your pack."); itemGuids.Clear(); }
                 StashEach(p, itemGuids, report, finished);
             })));
         }
+
+        /// <summary>The replies of a claim that stop a run of claims (ClaimEach), and of a hand-in refused for the same reason.</summary>
+        internal const string ClaimPackFull = "Your pack is full or too heavy. Make room and try again.";
+        internal const string ClaimWaitsForAction = "Finish what you are doing first, then collect it.";
+        internal const string StashWaitsForAction = "Finish what you are doing first, then hand it in.";
 
         /// <summary>Claims one at a time: the next starts when the previous one reports back. A full pack stops the run
         /// (every later one would fail the same way) and <paramref name="whenFull"/> says what to do next.
@@ -1347,8 +1455,10 @@ namespace ACE.Server.Market
             p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, () => Claim(p, id, msg =>
             {
                 report(msg);
-                if (ids.Count > 0 && !msg.StartsWith("Your pack is full")) { ClaimEach(p, ids, report, whenFull, finished); return; }
-                if (ids.Count > 0) report($"{ids.Count} more waiting. {whenFull}");
+                // a full pack or an action under way would refuse every later one the same way
+                var waits = msg == ClaimWaitsForAction;
+                if (ids.Count > 0 && msg != ClaimPackFull && !waits) { ClaimEach(p, ids, report, whenFull, finished); return; }
+                if (ids.Count > 0) report($"{ids.Count} more waiting. {(waits ? "Collect them when you are done." : whenFull)}");
                 if (finished != null) p.EnqueueAction(new ActionEventDelegate(ActionType.Market_PlayerAction, finished));
             })));
         }
@@ -1414,11 +1524,17 @@ namespace ACE.Server.Market
             void Deliver()
             {
                 if (!GateLive(p.Guid.Full, busyToken)) { Undo("That took too long; try the claim again."); return; }
+                // nothing is delivered into the pack while an inventory action of this character is still on its way (a walk
+                // to its target, or a pickup motion): that action looked its items up before it started. Nothing has moved
+                // yet, so the listing goes back to where it was and can be collected right after.
+                if (HasActionUnderWay(p)) { Undo(ClaimWaitsForAction); return; }
                 if (p.FindObject(l.ItemGuid, Player.SearchLocations.Everywhere, out _, out _, out _) != null) { Undo("You already have that item."); return; }
                 var wo = WorldObjectFactory.CreateWorldObject(dbBiota);
                 if (wo == null) { Undo("That item could not be made; staff will look at it."); return; }
                 if (!p.CheckUniques(wo)) { Undo("You can't carry another one of those."); return; }
-                if (!p.TryCreateInInventoryWithNetworking(wo)) { Undo("Your pack is full or too heavy. Make room and try again."); return; }
+                // built again on the guid the item had when it was handed in. The broker's window never shows an item under
+                // that guid (see ShopView), so to the client this is the item it knew coming back, or one it never saw
+                if (!p.TryCreateInInventoryWithNetworking(wo)) { Undo(ClaimPackFull); return; }
 
                 SaveClaim(p, wo, listingId, to, final, 0, false, busyToken, done);
             }
@@ -1442,6 +1558,15 @@ namespace ACE.Server.Market
                 });
             }
         }
+
+        /// <summary>
+        /// True while the character has a walk to a target under way (either movement mode) or is in a pickup motion,
+        /// with or without another pickup waiting behind it. Read on the player's thread.
+        /// </summary>
+        internal static bool HasActionUnderWay(Player p) => ActionUnderWay(p.IsPlayerMovingTo, p.IsPlayerMovingTo2, p.IsBusy, p.NextPickup != null);
+
+        internal static bool ActionUnderWay(bool walking, bool walkingFastTick, bool busy, bool pickupWaiting) =>
+            walking || walkingFastTick || busy || pickupWaiting;
 
         private static void SaveClaim(Player p, WorldObject wo, long listingId, string to, string final, int attempt, bool unsure, long busyToken, Action<string> done)
         {

@@ -140,8 +140,9 @@ is online) : claimed/returned; no item row at all -> frozen for staff.
 Broker shop (Caleb, 2026-12-12): the broker NPC is a Vendor (weenie type 12, buys nothing). Use opens her window with
 only the viewer's items: GiveBackItems(Claimable) = bought and waiting, plus the account's own stash (unlisted,
 expired or never listed), first 100, only rows whose container is escrow. They are display copies made from the
-escrow biotas (same guid, Value 0, never saved or placed), kept per character in MarketService.shopViews (pruned
-after 30 min) so appraisal works. Buying one runs ShopBuy -> ClaimEach -> Claim, which re-checks the listing and
+escrow biotas (a guid of their own per listing - never the item's, see the note at ShopView: an object created under
+a guid the window lists stays unknown to Decal - Value 0, never saved or placed), kept per character in
+MarketService.shopViews (pruned after 30 min, guids given back) so appraisal works. Buying one runs ShopBuy -> ClaimEach -> Claim, which re-checks the listing and
 the escrow row as /market claim does; the window refreshes afterwards. Her sell tab is the hand-in (Caleb,
 2026-12-13: dragging an item onto a vendor opens the sell tab): "selling" pays nothing and runs StashEach -> Stash
 for each item, one at a time, with the same refusals as a drag (BrokerTakeRefusal), then refreshes her window.

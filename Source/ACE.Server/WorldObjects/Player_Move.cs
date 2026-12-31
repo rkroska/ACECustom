@@ -90,7 +90,9 @@ namespace ACE.Server.WorldObjects
                     actionChain.AddDelaySeconds(rotateTime);
                     actionChain.AddAction(this, ActionType.PlayerMove_SetLastMoveAndCallCallback, () =>
                     {
-                        lastCompletedMove = thisMoveToChainNumber;
+                        // never back below a later move that finished during the turn (as MoveToChain)
+                        if (thisMoveToChainNumber > lastCompletedMove)
+                            lastCompletedMove = thisMoveToChainNumber;
                         callback(true);
                     });
                     actionChain.EnqueueChain();
