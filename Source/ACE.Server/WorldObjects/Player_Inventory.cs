@@ -154,6 +154,11 @@ namespace ACE.Server.WorldObjects
 
             if (amount >= (item.StackSize ?? 1))
             {
+                // the caller may have looked 'item' up before a wait: what the pack holds under that guid now must still be
+                // the same object, or its stack size above was not the size of what is about to be removed
+                if (!ReferenceEquals(GetInventoryItem(item.Guid), item))
+                    return false;
+
                 if (!TryRemoveFromInventory(item.Guid, out item))
                     return false;
 
@@ -165,7 +170,8 @@ namespace ACE.Server.WorldObjects
             {
                 var stack = FindObject(item.Guid, SearchLocations.MyInventory | SearchLocations.MyEquippedItems, out var stackFoundInContainer, out var stackRootOwner, out _);
 
-                if (stack == null || stackRootOwner == null)
+                // the same rule as above: part of a stack is only taken from the object the caller passed
+                if (stack == null || stackRootOwner == null || !ReferenceEquals(stack, item))
                     return false;
 
                 if (!AdjustStack(stack, -amount, stackFoundInContainer, stackRootOwner))
@@ -864,6 +870,10 @@ namespace ACE.Server.WorldObjects
             var pickupAnimationLength = motionTable.GetAnimationLength(CurrentMotionState.Stance, MotionPickup, MotionCommand.Ready);
             pickupChain.AddDelaySeconds(pickupAnimationLength);
 
+            // counted as a delayed action until the caller's action, added to this chain next, runs (it lowers the count
+            // first thing: DelayedActionRuns)
+            DelayedActionQueued();
+
             return pickupChain;
         }
 
@@ -952,6 +962,14 @@ namespace ACE.Server.WorldObjects
             if (stack.Container is VaultPage && stack.Container != container)
             {
                 SendTransientError($"{stack.Name} is in your storage now");
+                return false;
+            }
+
+            // the same for every caller that looked the stack up before a wait: what its owner holds under that guid now
+            // must still be this object (a stack on the ground has no owner to ask)
+            if (!StillHeldBy(stack, rootContainer))
+            {
+                SendTransientError($"{stack.Name} is no longer there");
                 return false;
             }
 
@@ -1772,9 +1790,35 @@ namespace ACE.Server.WorldObjects
             return true;
         }
 
+        /// <summary>
+        /// True when <paramref name="item"/>, looked up earlier, is still the object <paramref name="rootOwner"/> holds under
+        /// that guid: this player's packs and worn items, or another container's contents. An item with no owner (on the
+        /// ground) is not checked here.
+        /// </summary>
+        private bool StillHeldBy(WorldObject item, Container rootOwner)
+        {
+            if (rootOwner == null)
+                return true;
+
+            var heldNow = rootOwner == this
+                ? FindObject(item.Guid, SearchLocations.MyInventory | SearchLocations.MyEquippedItems, out _, out _, out _)
+                : rootOwner.GetInventoryItem(item.Guid) ?? (rootOwner as Creature)?.GetEquippedItem(item.Guid);
+
+            return GiveStackStillHeld(item, heldNow);
+        }
+
         private bool DoHandleActionPutItemInContainer(WorldObject item, Container itemRootOwner, bool itemWasEquipped, Container container, Container containerRootOwner, int placement)
         {
             //Console.WriteLine($"-> DoHandleActionPutItemInContainer({item.Name}, {itemRootOwner?.Name}, {itemWasEquipped}, {container?.Name}, {containerRootOwner?.Name}, {placement})");
+
+            // The move can land after a walk or a stance change, and 'item' was looked up before it: what its owner holds
+            // under that guid now must still be the same object, because the steps below take the item out by guid.
+            if (!StillHeldBy(item, itemRootOwner))
+            {
+                SendTransientError($"{item.Name} is no longer there");
+                Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
+                return false;
+            }
 
             Position prevLocation = null;
             Landblock prevLandblock = null;
@@ -1974,6 +2018,8 @@ namespace ACE.Server.WorldObjects
 
             actionChain.AddAction(this, ActionType.PlayerInventory_DropItem, () =>
             {
+                DelayedActionRuns();   // the motion's wait is over, whatever follows
+
                 if (CurrentLandblock == null) // Maybe we were teleported as we were motioning to drop the item
                 {
                     Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full, WeenieError.ActionCancelled));
@@ -1982,6 +2028,16 @@ namespace ACE.Server.WorldObjects
 
                 if (VaultManager.OverStorageWindow(this, itemGuid))   // a quick drag: its hold came after the drop was asked for
                 {
+                    EnqueueBroadcastMotion(new Motion(CurrentMotionState.Stance));
+                    return;
+                }
+
+                // the drop lands after the motion, and 'item' was looked up before it: it must still be the same object,
+                // carried or worn, because it is taken out by guid below
+                if (!StillHeldBy(item, this))
+                {
+                    SendTransientError($"{item.Name} is no longer there");
+                    Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full));
                     EnqueueBroadcastMotion(new Motion(CurrentMotionState.Stance));
                     return;
                 }
@@ -2188,6 +2244,16 @@ namespace ACE.Server.WorldObjects
 
                         if (!StrongboxStillOpen(itemGuid, rootOwner, null))
                         {
+                            EnqueuePickupDone(pickupMotion);
+                            return;
+                        }
+
+                        // the item was looked up before the walk: where it was, the same object must still be there, because
+                        // it is taken out by guid below
+                        if (!StillHeldBy(item, rootOwner))
+                        {
+                            SendTransientError($"{item.Name} is no longer there");
+                            Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, itemGuid, WeenieError.ActionCancelled));
                             EnqueuePickupDone(pickupMotion);
                             return;
                         }
@@ -3345,6 +3411,8 @@ namespace ACE.Server.WorldObjects
 
             actionChain.AddAction(this, ActionType.PlayerInventory_StackableSplitToLandblock, () =>
             {
+                DelayedActionRuns();   // the motion's wait is over, whatever follows
+
                 if (CurrentLandblock == null) // Maybe we were teleported as we were motioning to drop the item
                 {
                     Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId, WeenieError.ActionCancelled));
@@ -4921,12 +4989,30 @@ namespace ACE.Server.WorldObjects
 
                             if (item != null)
                             {
+                                // room for the reward is checked while the IOU is still in the pack: an IOU is only
+                                // taken for something that can be handed over
+                                // (a single IOU frees the slot it fills, so a full pack still has room for a plain item)
+                                var iouSlotFrees = (iouToTurnIn.StackSize ?? 1) <= 1 && !item.UseBackpackSlot && HasEnoughBurdenToAddToInventory(item);
+                                if (!CanAddToInventory(item) && !iouSlotFrees)
+                                {
+                                    Session.Network.EnqueueSend(new GameEventTell(target, $"I have a {item.Name} for it, but your pack is full or too heavy. Make room and hand me the IOU again.", this, ChatMessageType.Tell));
+                                    item.Destroy();   // never handed over: release it and its guid
+                                    return;
+                                }
+
+                                // the IOU is taken first, and nothing is handed over unless it was: it was looked up before
+                                // the walk here, and may have left the pack since (RemoveItemForGive tells the player)
+                                if (!RemoveItemForGive(iouToTurnIn, null, false, null, 1, out _, true))
+                                {
+                                    item.Destroy();   // never handed over: release it and its guid
+                                    return;
+                                }
+
                                 Session.Network.EnqueueSend(new GameEventTell(target, $"You're in luck! This {item.Name} was just left here the other day.", this, ChatMessageType.Tell));
                                 Session.Network.EnqueueSend(new GameEventTell(target, "I'll trade it to you for this IOU.", this, ChatMessageType.Tell));
                                 Session.Network.EnqueueSend(new GameMessageSystemChat($"You give {target.Name} {iouToTurnIn.Name}.", ChatMessageType.Broadcast));
                                 target.EnqueueBroadcast(new GameMessageSound(target.Guid, Sound.ReceiveItem));
 
-                                RemoveItemForGive(iouToTurnIn, null, false, null, 1, out _, true);
                                 success = TryCreateInInventoryWithNetworking(item);
 
                                 if (success)
@@ -4939,6 +5025,13 @@ namespace ACE.Server.WorldObjects
                                         RushNextPlayerSave(5);
 
                                     log.Debug($"[IOU] {Name} (0x{Guid}) traded in a IOU (0x{iouToTurnIn.Guid}) for {wcid} which became {item.Name} (0x{item.Guid}).");
+                                }
+                                else
+                                {
+                                    // not expected after the room check above: the reward is released, and the loss is on record
+                                    log.Warn($"[IOU] {Name} (0x{Guid}) gave an IOU (0x{iouToTurnIn.Guid}) for {wcid} and {item.Name} could not be added to the pack.");
+                                    Session.Network.EnqueueSend(new GameEventTell(target, $"I could not hand you the {item.Name}. Please tell an admin: your IOU was for item {wcid}.", this, ChatMessageType.Tell));
+                                    item.Destroy();
                                 }
                                 return;
                             }

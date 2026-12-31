@@ -668,6 +668,15 @@ namespace ACE.Server.WorldObjects
 
                 CreateMoveToChain(target, (success) =>
                 {
+                    // the item was looked up before the walk or turn: it is only used if it is still the object carried
+                    // or worn under that id
+                    if (success && !StillHeldBy(sourceItem, this))
+                    {
+                        SendTransientError($"Cannot find the {sourceItem.Name}");
+                        SendUseDoneEvent();
+                        return;
+                    }
+
                     if (success)
                         sourceItem.HandleActionUseOnTarget(this, target);
                     else

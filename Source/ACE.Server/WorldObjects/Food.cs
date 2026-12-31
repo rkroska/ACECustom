@@ -69,8 +69,8 @@ namespace ACE.Server.WorldObjects
         {
             if (player.IsDead) return;
 
-            // verify item is still valid
-            if (player.FindObject(Guid.Full, Player.SearchLocations.MyInventory) == null)
+            // verify item is still valid: the pack must still hold this very object (this runs after the motion)
+            if (!ReferenceEquals(player.FindObject(Guid.Full, Player.SearchLocations.MyInventory), this))
             {
                 //player.SendWeenieError(WeenieError.ObjectGone);   // results in 'Unable to move object!' transient error
                 player.SendTransientError($"Cannot find the {Name}");   // custom message

@@ -22,6 +22,25 @@ namespace ACE.Server.WorldObjects
 
         public bool IsPlayerMovingTo => moveToChainCounter > lastCompletedMove;
 
+        /// <summary>
+        /// How many actions of this character are waiting out a short delay with their items already looked up, and are
+        /// not shown by IsPlayerMovingTo, IsPlayerMovingTo2 or IsBusy: the turn in place before a use, and the motion
+        /// before a drop to the ground. Raised when the delay is queued and lowered by the delayed action itself, which
+        /// always runs while the character is in the world (a cancelled move does not skip it).
+        /// </summary>
+        private int delayedActionsPending;
+
+        /// <summary>True while such a delayed action has not run yet.</summary>
+        public bool HasDelayedActionPending => Volatile.Read(ref delayedActionsPending) > 0;
+
+        private void DelayedActionQueued() => Interlocked.Increment(ref delayedActionsPending);
+
+        private void DelayedActionRuns()
+        {
+            if (Interlocked.Decrement(ref delayedActionsPending) < 0)
+                Interlocked.Exchange(ref delayedActionsPending, 0);
+        }
+
         private int GetNextMoveToChainNumber()
         {
             return Interlocked.Increment(ref moveToChainCounter);
@@ -88,9 +107,15 @@ namespace ACE.Server.WorldObjects
                     var rotateTime = Rotate(target);
                     var actionChain = new ActionChain();
                     actionChain.AddDelaySeconds(rotateTime);
+                    // the callback below runs even if the move is stopped during the turn (IsPlayerMovingTo is false
+                    // from then on), so the turn is counted on its own until it has run
+                    DelayedActionQueued();
                     actionChain.AddAction(this, ActionType.PlayerMove_SetLastMoveAndCallCallback, () =>
                     {
-                        lastCompletedMove = thisMoveToChainNumber;
+                        DelayedActionRuns();
+                        // never back below a later move that finished during the turn (as MoveToChain)
+                        if (thisMoveToChainNumber > lastCompletedMove)
+                            lastCompletedMove = thisMoveToChainNumber;
                         callback(true);
                     });
                     actionChain.EnqueueChain();
