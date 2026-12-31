@@ -4991,7 +4991,9 @@ namespace ACE.Server.WorldObjects
                             {
                                 // room for the reward is checked while the IOU is still in the pack: an IOU is only
                                 // taken for something that can be handed over
-                                if (!CanAddToInventory(item))
+                                // (a single IOU frees the slot it fills, so a full pack still has room for a plain item)
+                                var iouSlotFrees = (iouToTurnIn.StackSize ?? 1) <= 1 && !item.UseBackpackSlot && HasEnoughBurdenToAddToInventory(item);
+                                if (!CanAddToInventory(item) && !iouSlotFrees)
                                 {
                                     Session.Network.EnqueueSend(new GameEventTell(target, $"I have a {item.Name} for it, but your pack is full or too heavy. Make room and hand me the IOU again.", this, ChatMessageType.Tell));
                                     item.Destroy();   // never handed over: release it and its guid

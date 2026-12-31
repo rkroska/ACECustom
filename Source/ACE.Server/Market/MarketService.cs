@@ -1287,6 +1287,8 @@ namespace ACE.Server.Market
             {
                 var rows = new List<(MarketListing Listing, ACE.Database.Models.Shard.Biota Biota)>();
                 int more;
+                // held for the account but not showable now (row missing, or not in escrow: mid-claim or for staff)
+                var unshown = new List<long>();
                 try
                 {
                     var items = GiveBackItems(MarketDb.Claimable(account), account);
@@ -1297,6 +1299,7 @@ namespace ACE.Server.Market
                         // only what is really in escrow: anything else is mid-claim or for staff
                         var c = b?.BiotaPropertiesIID?.FirstOrDefault(x => x.Type == (ushort)PropertyInstanceId.Container)?.Value;
                         if (b != null && c == EscrowGuid) rows.Add((l, b));
+                        else unshown.Add(l.Id);
                     }
                 }
                 catch (Exception ex)
@@ -1369,11 +1372,20 @@ namespace ACE.Server.Market
                         if (shown != null)
                             foreach (var guid in shown.Keys) GuidManager.RecycleDynamicGuid(new ObjectGuid(guid));
                         shopViews.TryRemove(charId, out _);
+                        BrokerTell(p, brokerName, "I can't check my books right now. Try again in a moment.");
                         return;
                     }
                     shopViews[charId] = new ShopView { Broker = broker.Guid.Full, At = DateTime.UtcNow, Items = view };
                     broker.ApproachMarketShop(p, view.Values.Select(v => v.Item).ToList());
-                    if (view.Count == 0) BrokerTell(p, brokerName, "I hold nothing for you right now. Sell me an item to put it on the market: I pay nothing now, I keep it in your market stash.");
+                    // the window is the only way a player collects: one she holds but can't show is said, never "nothing"
+                    var shownListings = new HashSet<long>(view.Values.Select(v => v.Listing));
+                    unshown.AddRange(rows.Select(r => r.Listing.Id).Where(id => !shownListings.Contains(id)));
+                    if (unshown.Count > 0)
+                    {
+                        log.Warn($"{Tag} broker shop: {unshown.Count} held listing(s) not shown to {p.Name}: {string.Join(", ", unshown.Take(20))}");
+                        BrokerTell(p, brokerName, $"I hold {unshown.Count} of your items that I can't show right now. Talk to me again in a moment; if they still don't show, ask staff for help.");
+                    }
+                    else if (view.Count == 0) BrokerTell(p, brokerName, "I hold nothing for you right now. Sell me an item to put it on the market: I pay nothing now, I keep it in your market stash.");
                     else if (more > 0) BrokerTell(p, brokerName, $"I hold {more} more for you than fit in my window. Take some back, then talk to me again.");
                 }));
             });

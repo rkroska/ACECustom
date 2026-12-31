@@ -97,7 +97,9 @@ namespace ACE.Server.Tests
         {
             var start = At("private void HandleIOUTurnIn(WorldObject target, WorldObject iouToTurnIn)", 0, "the IOU method");
 
-            var room = At("if (!CanAddToInventory(item))", start, "the room check");
+            var room = At("if (!CanAddToInventory(item) && !iouSlotFrees)", start, "the room check");
+            // a full pack still takes a plain reward for a single IOU: the IOU's own slot comes free
+            At("var iouSlotFrees = (iouToTurnIn.StackSize ?? 1) <= 1 && !item.UseBackpackSlot && HasEnoughBurdenToAddToInventory(item);", start, "the IOU slot rule");
             var take = At("if (!RemoveItemForGive(iouToTurnIn, null, false, null, 1, out _, true))", start, "the checked removal");
             var reward = At("success = TryCreateInInventoryWithNetworking(item);", start, "the reward");
             var end = At("Something isn't quite right with this IOU", start, "the end of the method");
@@ -179,6 +181,8 @@ namespace ACE.Server.Tests
             var same = At("out var foundInNow, out _, out _) != stack", toGround, "its same-object check");
             adjust = At("if (!AdjustStack(stack, -amount, stackFoundInContainer, stackRootOwner))", toGround, "its stack change");
             Assert.IsTrue(same < adjust);
+            var wieldSplit = Source.IndexOf("public void HandleActionStackableSplitToWield(", StringComparison.Ordinal);
+            Assert.IsTrue(wieldSplit < toGround || adjust < wieldSplit, "the ground split's checks are its own, not the wield split's");
 
             // to a wield slot, after a walk
             var toWield = At("public void HandleActionStackableSplitToWield(uint stackId, EquipMask wieldedLocation, int amount)", 0, "split to wield");
@@ -220,7 +224,7 @@ namespace ACE.Server.Tests
                 seen++;
                 i++;
             }
-            Assert.IsTrue(seen >= 3, "the give, the move and the drop each tell the player");
+            Assert.AreEqual(6, seen, "each of the six re-checks (splits, give, move, wield, drop) tells the player");
         }
     }
 }

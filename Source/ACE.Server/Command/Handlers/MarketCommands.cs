@@ -40,8 +40,8 @@ namespace ACE.Server.Command.Handlers
             "  /market search <words>                 - items for sale\n" +
             "  /market buy <#>                        - shows the price and how to confirm; your bank pays\n" +
             // "/market claim" is left out on purpose: it is for staff only (see Claim)
-            "To collect what you bought or take a stash item back, use a Market Broker's window: it lists everything\n" +
-            "held for you; buy an item there to take it, free.\n" +
+            "To collect what you bought or take a stash item back, use a Market Broker's window: it lists what she\n" +
+            "holds for you that is not up for sale; buy an item there to take it, free.\n" +
             "Amounts: 250000, 250k, 1.5m, 2b (a dot for decimals, no commas). New listings can be bought after a short wait.\n" +
             "She refuses packs, part stacks, currency, attuned, retained, earned gems, quest, timed or partly used items.";
 
