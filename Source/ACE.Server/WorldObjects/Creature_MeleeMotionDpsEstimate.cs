@@ -82,7 +82,9 @@ namespace ACE.Server.WorldObjects
 
                     var animLength = MotionTableAnim.GetAnimationLength(motionTableId, stance, resolved.Value, animSpeed);
                     var frames = MotionTableAnim.GetAttackFrames(motionTableId, stance, resolved.Value);
-                    var strikes = frames.Count == 0 ? 1 : frames.Count;
+                    if (frames.Count == 0)
+                        continue;
+                    var strikes = frames.Count;
                     var period = animLength + meanMeleeDelaySeconds;
                     if (period <= 0)
                         continue;
