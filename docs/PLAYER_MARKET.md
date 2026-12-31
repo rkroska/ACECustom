@@ -45,7 +45,7 @@ ships switched off (`market_enabled` defaults to FALSE), so the deploy itself ch
     (60 s by default) after listing, or the buy is refused as too soon. On the buying account, run `/market wallet`
     and `/market withdraw` anything in the pyreal wallet first: the website only pays from the bank when the wallet
     can't cover the price. Then buy one in game and the other on the website, check the buy box says it pays from
-    the bank, `/market claim` both, and check the seller's bank was paid twice. Keep a character on the seller's
+    the bank, collect both from a Market Broker, and check the seller's bank was paid twice. Keep a character on the seller's
     account logged in: sale money only pays into a bank while one is online.
 
 Rollback:
@@ -146,7 +146,7 @@ MarketService.shopViews (pruned after 30 min, guids given back) so appraisal wor
 the escrow row as /market claim does; the window refreshes afterwards. Her sell tab is the hand-in (Caleb,
 2026-12-13: dragging an item onto a vendor opens the sell tab): "selling" pays nothing and runs StashEach -> Stash
 for each item, one at a time, with the same refusals as a drag (BrokerTakeRefusal), then refreshes her window.
-/market claim all stays as the fallback.
+Players collect only here: `/market claim` refuses them and stays for staff (access level above Player).
 
 Bank first (Caleb, 2026-12-13: "use the bank as long as it's safe"): market_wallet.unpaid is sale money owed to a
 bank (Credit proceeds; spending caps it at free). PayOut withdraws min(unpaid, free) per currency to an online
@@ -191,7 +191,7 @@ Done and compiling (Release x64), tests passing (17 unit in MarketTests, 10 DB i
 - MarketPricing: comps (same wcid; tiered gear widens to item type + tier), 60 days, ranked by set + spell overlap,
   quick/fair/high = 25/50/75th percentile per unit; < 5 sales = no prices; PriceWarning < 30% or > 3x fair.
 - /market commands (Command/Handlers/MarketCommands.cs): wallet, deposit, withdraw, price, list (item you last
-  appraised), search, buy (in game: first call shows the price, repeat with the price to buy), claim [id|all], cancel,
+  appraised), search, buy (in game: first call shows the price, repeat with the price to buy), claim [id|all] (staff only), cancel,
   mine. Staff: @marketadmin books | freeze | open | listing <id>.
 - MarketController (api/market): status, search, listing/{id} (+ price), history, wallet, mine, characters,
   characters/{id}/items (refusal per item), price, POST list (online via player thread, offline via ListOffline),
@@ -299,7 +299,7 @@ Goal: items enter the market only in person, through a Market Broker NPC; everyt
   The item is saved into escrow as a listing row in state `stashed` (no price). Broker says what to do next.
 - List / re-price / unlist from chat (`/market list <stash#> <price> <cur> [days]`, `/market unlist <#>`) or the web.
   No item moves: only the row state changes (stashed <-> active). Works for offline characters with no row moves.
-- Expired or unlisted -> back to `stashed` (relist in one step). Take an item home with `/market claim <#>` or by
+- Expired or unlisted -> back to `stashed` (relist in one step). Take an item home by
   using the broker (claims as today: online, item created in the pack).
 - Removed: offline web listing (DB row move, login lock, offlineMovesInFlight), web pack reads (CharacterItems),
   appraise-and-list from the pack. Online escrow save stays (one path: the broker).

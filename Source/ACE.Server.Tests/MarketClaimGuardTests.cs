@@ -180,6 +180,22 @@ namespace ACE.Server.Tests
         }
 
         [TestMethod]
+        public void PlayersCollectAtTheBroker_NotByChatCommand()
+        {
+            var handler = TestSource.Read("ACE.Server", "Command", "Handlers", "MarketCommands.cs");
+            var claim = handler.IndexOf("private static void Claim(", StringComparison.Ordinal);
+            Assert.IsTrue(claim >= 0, "the chat claim");
+            var gate = handler.IndexOf("if (session.AccessLevel <= AccessLevel.Player) { Tagged(session, \"Collect your items from a Market Broker.\"); return; }", claim, StringComparison.Ordinal);
+            var collects = handler.IndexOf("MarketService.ClaimEach(", claim, StringComparison.Ordinal);
+            Assert.IsTrue(gate > claim && collects > gate, "players are refused before anything is collected");
+            Assert.IsFalse(handler.Contains("  /market claim"), "the help does not offer it");
+
+            var bought = MarketService.BuyMessage(BuyResult.Ok, new MarketListing { Name = "Lead Scarab", Price = 3 });
+            StringAssert.EndsWith(bought, "Collect it from a Market Broker.");
+            Assert.IsFalse(TestSource.Read("ACE.Server", "Market", "MarketService.cs").Contains("/market claim <"), "no tell asks a player to type it");
+        }
+
+        [TestMethod]
         public void ATurnInPlace_AndADropMotion_CountAsAnActionUnderWayUntilTheirActionRuns()
         {
             var move = TestSource.Read("ACE.Server", "WorldObjects", "Player_Move.cs");

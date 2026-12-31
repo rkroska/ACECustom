@@ -39,9 +39,9 @@ namespace ACE.Server.Command.Handlers
             "  /market unlist <#>                     - take it off sale; it goes back to your stash\n" +
             "  /market search <words>                 - items for sale\n" +
             "  /market buy <#>                        - shows the price and how to confirm; your bank pays\n" +
-            "  /market claim all                      - collect everything you bought\n" +
-            "  /market claim <#>                      - collect one bought item, or take a stash item back\n" +
-            "Or use Tamsin's window: it lists everything she holds for you; buy an item to take it back, free.\n" +
+            // "/market claim" is left out on purpose: it is for staff only (see Claim)
+            "To collect what you bought or take a stash item back, use a Market Broker's window: it lists everything\n" +
+            "held for you; buy an item there to take it, free.\n" +
             "Amounts: 250000, 250k, 1.5m, 2b (a dot for decimals, no commas). New listings can be bought after a short wait.\n" +
             "She refuses packs, part stacks, currency, attuned, retained, earned gems, quest, timed or partly used items.";
 
@@ -115,7 +115,7 @@ namespace ACE.Server.Command.Handlers
                     sb.Append('\n');
                 }
                 var claim = MarketDb.Claimable(account).Count(l => l.State == ListingState.Sold && l.BuyerAccount == account);
-                if (claim > 0) sb.Append($"  {claim} bought item(s) waiting: /market claim all\n");
+                if (claim > 0) sb.Append($"  {claim} bought item(s) waiting: collect them from a Market Broker.\n");
                 // what sold lately (a seller who was offline sees here which item went and for how much)
                 var sales = MarketDb.RecentSales(account, 7, 5);
                 if (sales.Count > 0)
@@ -321,6 +321,9 @@ namespace ACE.Server.Command.Handlers
 
         private static void Claim(Session session, Player p, string[] args)
         {
+            // players collect at a Market Broker's window; the command stays for staff (test tooling uses it)
+            if (session.AccessLevel <= AccessLevel.Player) { Tagged(session, "Collect your items from a Market Broker."); return; }
+
             var account = MarketService.AccountOf(p);
             long? only = null;
             if (args.Length > 0 && args[0].ToLowerInvariant() != "all")
@@ -354,7 +357,7 @@ namespace ACE.Server.Command.Handlers
                     var l = MarketDb.GetListing(id);
                     if (l == null || l.SellerAccount != account) Tagged(session, "That isn't one of your listings. /market stash shows your numbers.");
                     else if (l.SoldAt.HasValue) Tagged(session, $"#{id} already sold for {MarketCurrencies.Format(l.Price, l.Currency)}. The money pays into your bank while you are online; until then it waits in your market wallet (/market wallet).");
-                    else if (ListingState.ReturnsToSeller(l.State)) Tagged(session, $"#{id} isn't for sale; it is already in your stash. /market claim {id} takes it back.");
+                    else if (ListingState.ReturnsToSeller(l.State)) Tagged(session, $"#{id} isn't for sale; it is already in your stash. A Market Broker gives it back to you.");
                     else Tagged(session, $"#{id} isn't for sale right now.");
                 }
             });
@@ -374,9 +377,9 @@ namespace ACE.Server.Command.Handlers
                     {
                         ListingState.Active => $"for sale, ends {Ends(l.EndsAt)}",
                         ListingState.PendingEscrow => "going to the broker",
-                        ListingState.Stashed or ListingState.Expired or ListingState.Cancelled => "in stash (/market list, or /market claim to take it back)",
+                        ListingState.Stashed or ListingState.Expired or ListingState.Cancelled => "in stash (/market list, or take it back at a Market Broker)",
                         ListingState.Sold when l.SellerAccount == account => $"sold to {l.BuyerName}",
-                        ListingState.Sold => "bought, waiting for /market claim",
+                        ListingState.Sold => "bought, waiting at a Market Broker",
                         ListingState.Claiming or ListingState.Returning => "being delivered",
                         ListingState.Frozen => "held by staff",
                         _ => l.State,

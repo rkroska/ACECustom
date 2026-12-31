@@ -543,7 +543,7 @@ namespace ACE.Server.Market
                     {
                         log.Error($"{Tag} wallet buy of {listingId} by {name} failed: {ex.Message}");
                         ok = false;
-                        said = $"The market couldn't finish that buy. If #{listingId} isn't waiting for /market claim, the money is still in your market wallet (/market wallet).";
+                        said = $"The market couldn't finish that buy. If #{listingId} isn't waiting at a Market Broker, the money is still in your market wallet (/market wallet).";
                     }
                     say(said);
                     finished?.Invoke(ok, said);
@@ -600,7 +600,7 @@ namespace ACE.Server.Market
                         // the buy may or may not have committed: either way the money is the buyer's (the item, or the
                         // wallet), so nothing is refunded on a guess
                         log.Error($"{Tag} bank-paid buy of {listingId} by {name} failed: {ex.Message}");
-                        var unsure = $"The market couldn't finish that buy. {MarketCurrencies.Format(shortfall, c)} came from your bank: if #{listingId} isn't waiting for /market claim, the money is in your market wallet (/market wallet, /market withdraw).";
+                        var unsure = $"The market couldn't finish that buy. {MarketCurrencies.Format(shortfall, c)} came from your bank: if #{listingId} isn't waiting at a Market Broker, the money is in your market wallet (/market wallet, /market withdraw).";
                         say(unsure);
                         finished?.Invoke(false, unsure);
                         return;
@@ -787,7 +787,7 @@ namespace ACE.Server.Market
                     if (id == null)
                     {
                         NotBusy(p.Guid.Full, busyToken);
-                        done(0, $"I already hold that item, or I hold {ServerConfig.market_max_stash_per_account.Value} items for you, which is the most I can keep. Take some back first (/market stash, then /market claim <#>).");
+                        done(0, $"I already hold that item, or I hold {ServerConfig.market_max_stash_per_account.Value} items for you, which is the most I can keep. Take some back first (/market stash shows them; a Market Broker gives them back).");
                         return;
                     }
                     listingId = id.Value;
@@ -967,7 +967,7 @@ namespace ACE.Server.Market
 
         public static string BuyMessage(BuyResult r, MarketListing l) => r switch
         {
-            BuyResult.Ok => $"You bought {l.Name} for {MarketCurrencies.Format(l.Price, l.Currency)}. Collect it with /market claim.",
+            BuyResult.Ok => $"You bought {l.Name} for {MarketCurrencies.Format(l.Price, l.Currency)}. Collect it from a Market Broker.",
             BuyResult.NotFound => "No such listing.",
             BuyResult.NotActive => "That listing is no longer for sale.",
             BuyResult.Ended => "That listing has ended.",
@@ -1072,7 +1072,7 @@ namespace ACE.Server.Market
                 if (sold == 0 && waiting == 0) return;
                 var parts = new List<string>();
                 if (sold > 0) parts.Add($"{sold} of your item{(sold == 1 ? "" : "s")} sold while you were away (the money goes to your bank; /market wallet shows which)");
-                if (waiting > 0) parts.Add($"{waiting} bought item{(waiting == 1 ? "" : "s")} waiting for you (talk to the market broker, or /market claim all)");
+                if (waiting > 0) parts.Add($"{waiting} bought item{(waiting == 1 ? "" : "s")} waiting for you (collect from a Market Broker)");
                 Reply(p, string.Join("; ", parts) + ".");
             });
         }
