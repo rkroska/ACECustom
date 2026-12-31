@@ -375,7 +375,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
     stopPending()
     if (!watching) return
     setMsg(done.boughtByMe
-      ? { kind: 'ok', text: 'Bought. Collect it in game with /market claim.' }
+      ? { kind: 'ok', text: 'Bought. Collect it in game from a Market Broker.' }
       : { kind: 'bad', text: 'Your purchase did not go through: the listing is no longer for sale. Check /market wallet in game.' })
   }, [data])
   const watchPending = () => {
@@ -386,7 +386,7 @@ function ListingDetail({ id, status }: { id: number; status: MarketStatus | null
     pendingTimer.current = window.setInterval(() => {
       if (++pendingTries.current > 6) {
         stopPending()
-        setMsg({ kind: 'warn', text: 'The purchase is still finishing in game. Check /market claim in game, or reload this page in a minute.' })
+        setMsg({ kind: 'warn', text: 'The purchase is still finishing in game. Check with a Market Broker in game, or reload this page in a minute.' })
         return
       }
       load()

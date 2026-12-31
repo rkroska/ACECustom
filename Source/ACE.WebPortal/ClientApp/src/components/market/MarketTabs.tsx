@@ -76,7 +76,7 @@ export function Sell({ status, closed }: { status: MarketStatus | null; closed: 
       <div className={`${cardCls} space-y-3`}>
         <h3 className="text-sm font-bold text-white">1. Pick an item from your stash</h3>
         <p className="text-xs text-neutral-400">To sell something, give it to the Market Broker in the Marketplace. It waits here, off your
-          character, until you list it. Use /market claim &lt;#&gt; in game to take an item back.</p>
+          character, until you list it. A Market Broker in game gives an item back.</p>
         {itemErr && <Notice kind="bad">{itemErr}</Notice>}
         {loadingItems && <div className="text-sm text-neutral-500">Loading your stash...</div>}
         <ul className="max-h-[28rem] overflow-y-auto divide-y divide-neutral-900">
@@ -213,12 +213,12 @@ export function Mine({ closed }: { closed: boolean }) {
         <div className="font-semibold text-white">Your bank pays and gets paid</div>
         <div>When something of yours sells, the money goes to your bank by itself, on whichever character of yours is online. Buying in game pays from your bank. Buying here pays from this wallet first; if it is short, the bank of a character you have logged in covers the rest.</div>
         <div>Keep money here to buy on the website while none of your characters is logged in: <code className="text-blue-300">/market deposit &lt;amount&gt; &lt;py|lum|ec&gt;</code> fills it from your bank, <code className="text-blue-300">/market withdraw</code> takes it back.</div>
-        <div>To sell, sell items to Tamsin (Market Stash) in the Marketplace: she pays nothing then, and they wait in your stash until you list them. Her window, or <code className="text-blue-300">/market claim all</code>, gives you what you bought.</div>
+        <div>To sell, sell items to Tamsin (Market Stash) in the Marketplace: she pays nothing then, and they wait in your stash until you list them. Her window gives you what you bought.</div>
       </div>
       {wallet && wallet.waiting.some(l => l.boughtByMe) && (
         <div className={cardCls}>
           <h3 className="text-sm font-bold text-white mb-1">Items waiting for you</h3>
-          <p className="text-xs text-neutral-400 mb-2">Collect in game with /market claim all</p>
+          <p className="text-xs text-neutral-400 mb-2">Collect in game from a Market Broker</p>
           <ul className="space-y-1">
             {wallet.waiting.filter(l => l.boughtByMe).map(l => (
               <li key={l.id} className="flex items-center gap-3 text-sm"><ItemIcon item={l} size={28} /><ItemName name={l.name} stack={l.stackSize} /><span className="text-neutral-500 text-xs">{l.boughtByMe ? 'Bought' : stateLabel(l.state)}</span></li>
