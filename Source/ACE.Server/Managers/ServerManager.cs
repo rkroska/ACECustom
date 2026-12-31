@@ -236,6 +236,17 @@ namespace ACE.Server.Managers
             if (DatabaseManager.Shard.PendingWork > 0)
                 log.Error("Shutdown gave up waiting 5 minutes for the database task that is still running; its changes may not have been written.");
 
+            // activity counters: write the world totals once more, including any whose write failed earlier
+            try
+            {
+                if (!ActivityCounters.FlushAll())
+                    log.Error("[ActivityCounters] some world totals could not be saved at shutdown");
+            }
+            catch (Exception ex)
+            {
+                log.Error($"[ActivityCounters] flush at shutdown failed: {ex.Message}");
+            }
+
             // after every player and offline player save has been written
             PyrealLedger.Shutdown();
             EconomyLedger.Shutdown();
