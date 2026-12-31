@@ -66,9 +66,17 @@ namespace ACE.Server.Tests
 
             // no guid to be had: nothing is shown and nothing is given back
             back.Clear();
-            var none = MarketService.NextShopItems<string>(null, new long[] { 1 }, () => ACE.Entity.ObjectGuid.Invalid.Full, (listing, guid) => "ok", back.Add);
-            Assert.AreEqual(0, none.Count);
-            Assert.AreEqual(0, back.Count);
+            // (the allocator returns GuidManager.InvalidGuid then; 0 is refused as well)
+            StringAssert.Contains(TestSource.Read("ACE.Server", "Managers", "GuidManager.cs"), "public static uint InvalidGuid { get; } = uint.MaxValue;");
+            Assert.AreEqual(uint.MaxValue, MarketService.NoGuidLeft);
+            foreach (var noGuid in new[] { uint.MaxValue, ACE.Entity.ObjectGuid.Invalid.Full })
+            {
+                var built = 0;
+                var none = MarketService.NextShopItems<string>(null, new long[] { 1 }, () => noGuid, (listing, guid) => { built++; return "ok"; }, back.Add);
+                Assert.AreEqual(0, none.Count);
+                Assert.AreEqual(0, built, "no copy is built without a guid");
+                Assert.AreEqual(0, back.Count);
+            }
         }
 
         [TestMethod]
@@ -118,7 +126,10 @@ namespace ACE.Server.Tests
             Assert.IsTrue(ACE.Server.Market.MarketService.ActionUnderWay(false, false, false, true), "a pickup waiting behind another");
 
             var source = TestSource.Read("ACE.Server", "Market", "MarketService.cs");
-            StringAssert.Contains(source, "ActionUnderWay(p.IsPlayerMovingTo, p.IsPlayerMovingTo2, p.IsBusy, p.NextPickup != null)");
+            Assert.IsTrue(ACE.Server.Market.MarketService.ActionUnderWay(false, false, false, false, true, false), "an interrupted walk whose action is not settled yet");
+            Assert.IsTrue(ACE.Server.Market.MarketService.ActionUnderWay(false, false, false, false, false, true), "a turn in place or a drop motion");
+            StringAssert.Contains(source, "ActionUnderWay(p.IsPlayerMovingTo, p.IsPlayerMovingTo2, p.IsBusy, p.NextPickup != null,");
+            StringAssert.Contains(source, "p.MoveToParams?.Callback != null, p.HasDelayedActionPending);");
 
             var deliver = source.IndexOf("void Deliver()", StringComparison.Ordinal);
             var gate = source.IndexOf("if (!GateLive(p.Guid.Full, busyToken))", deliver, StringComparison.Ordinal);
@@ -152,6 +163,50 @@ namespace ACE.Server.Tests
             StringAssert.Contains(source.Substring(each, 1200), "msg != ClaimPackFull && !waits");
             StringAssert.Contains(source.Substring(each, 1200), "var waits = msg == ClaimWaitsForAction;");
             StringAssert.Contains(source, "Undo(ClaimPackFull)");
+        }
+
+        [TestMethod]
+        public void ARunOfHandIns_StopsOnAReplyThatWouldRepeat_AndGoesOnAfterARefusalOfOneItem()
+        {
+            Assert.IsTrue(MarketService.StashRunStops(0, "The market could not take that right now."), "a general failure");
+            Assert.IsTrue(MarketService.StashRunStops(-1, MarketService.StashWaitsForAction), "an action under way");
+            Assert.IsFalse(MarketService.StashRunStops(-1, "That item isn't in your pack."), "a refusal of this one item");
+            Assert.IsFalse(MarketService.StashRunStops(57, "Taken."), "an item taken");
+
+            var source = TestSource.Read("ACE.Server", "Market", "MarketService.cs");
+            var each = source.IndexOf("public static void StashEach(", StringComparison.Ordinal);
+            Assert.IsTrue(each >= 0, "StashEach not found");
+            StringAssert.Contains(source.Substring(each, 1200), "if (StashRunStops(id, msg) && itemGuids.Count > 0)");
+        }
+
+        [TestMethod]
+        public void ATurnInPlace_AndADropMotion_CountAsAnActionUnderWayUntilTheirActionRuns()
+        {
+            var move = TestSource.Read("ACE.Server", "WorldObjects", "Player_Move.cs");
+            var turn = move.IndexOf("var rotateTime = Rotate(target);", StringComparison.Ordinal);
+            Assert.IsTrue(turn >= 0, "the turn in place");
+            var queued = move.IndexOf("DelayedActionQueued();", turn, StringComparison.Ordinal);
+            var action = move.IndexOf("ActionType.PlayerMove_SetLastMoveAndCallCallback", turn, StringComparison.Ordinal);
+            var runs = move.IndexOf("DelayedActionRuns();", action, StringComparison.Ordinal);
+            var callback = move.IndexOf("callback(true);", action, StringComparison.Ordinal);
+            Assert.IsTrue(queued > turn && action > queued && runs > action && callback > runs, "counted when queued, and no longer once the delayed action runs");
+
+            var inventory = TestSource.Read("ACE.Server", "WorldObjects", "Player_Inventory.cs");
+            var chain = inventory.IndexOf("private ActionChain StartPickupChain()", StringComparison.Ordinal);
+            Assert.IsTrue(chain >= 0, "the drop motion");
+            var counted = inventory.IndexOf("DelayedActionQueued();", chain, StringComparison.Ordinal);
+            Assert.IsTrue(counted > chain && counted < inventory.IndexOf("return pickupChain;", chain, StringComparison.Ordinal));
+
+            // every chain started there lowers the count first thing in its own action
+            var kinds = new[] { "ActionType.PlayerInventory_DropItem, () =>", "ActionType.PlayerInventory_StackableSplitToLandblock, () =>" };
+            Assert.AreEqual(kinds.Length, inventory.Split("= StartPickupChain();").Length - 1);
+            foreach (var kind in kinds)
+            {
+                var at = inventory.IndexOf(kind, StringComparison.Ordinal);
+                Assert.IsTrue(at >= 0, kind);
+                var first = string.Concat(inventory.Substring(at + kind.Length, 80).Where(c => !char.IsWhiteSpace(c)));
+                Assert.IsTrue(first.StartsWith("{DelayedActionRuns();", StringComparison.Ordinal), "the count is lowered before anything can return");
+            }
         }
 
         [TestMethod]

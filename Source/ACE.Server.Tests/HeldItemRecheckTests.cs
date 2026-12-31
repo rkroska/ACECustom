@@ -97,11 +97,59 @@ namespace ACE.Server.Tests
         {
             var start = At("private void HandleIOUTurnIn(WorldObject target, WorldObject iouToTurnIn)", 0, "the IOU method");
 
+            var room = At("if (!CanAddToInventory(item))", start, "the room check");
             var take = At("if (!RemoveItemForGive(iouToTurnIn, null, false, null, 1, out _, true))", start, "the checked removal");
-            var release = At("item.Destroy();", take, "the release of the unused reward");
             var reward = At("success = TryCreateInInventoryWithNetworking(item);", start, "the reward");
+            var end = At("Something isn't quite right with this IOU", start, "the end of the method");
 
-            Assert.IsTrue(take < release && release < reward, "the reward is made only after the IOU was taken; otherwise it is released");
+            Assert.IsTrue(room < take, "the IOU is only taken when the reward fits");
+            Assert.IsTrue(take < reward && reward < end, "the reward is handed over only after the IOU was taken");
+
+            // a reward that is not handed over is released: no room, the IOU not taken, the add failed
+            var releases = 0;
+            for (var i = Source.IndexOf("item.Destroy();", room, StringComparison.Ordinal); i >= 0 && i < end; i = Source.IndexOf("item.Destroy();", i + 1, StringComparison.Ordinal))
+                releases++;
+            Assert.AreEqual(3, releases);
+            Assert.IsTrue(At("item.Destroy();", room, "the release for no room") < take);
+            Assert.IsTrue(At("item.Destroy();", take, "the release when the IOU was not taken") < reward);
+            Assert.IsTrue(At("item.Destroy();", reward, "the release when the add failed") < end);
+        }
+
+        [TestMethod]
+        public void AUseThatWaits_GoesOnOnlyWithTheObjectStillHeld()
+        {
+            // a use on a target, after the walk or turn
+            var use = TestSource.Read("ACE.Server", "WorldObjects", "Player_Use.cs");
+            var walk = use.IndexOf("CreateMoveToChain(target, (success) =>", StringComparison.Ordinal);
+            Assert.IsTrue(walk >= 0, "the walk of a use on a target");
+            var check = use.IndexOf("if (success && !StillHeldBy(sourceItem, this))", walk, StringComparison.Ordinal);
+            var used = use.IndexOf("sourceItem.HandleActionUseOnTarget(this, target);", walk, StringComparison.Ordinal);
+            Assert.IsTrue(check > walk && used > check, "the item is checked when the walk ends, before it is used");
+
+            // a gem with a Yes / No: the gem is looked up again on Yes, and its use checks the object itself
+            var gem = TestSource.Read("ACE.Server", "WorldObjects", "Gem.cs");
+            var answer = gem.IndexOf("void onResponse(bool response, bool _)", StringComparison.Ordinal);
+            Assert.IsTrue(answer >= 0, "the answer handler");
+            var body = gem.Substring(answer, 500);
+            StringAssert.Contains(body, "if (player.FindObject(Guid.Full, Player.SearchLocations.MyInventory) is Gem held)");
+            StringAssert.Contains(body, "held.ActOnUse(player, true);");
+            Assert.IsFalse(body.Contains("ActOnUse(activator, true)"), "never the object the question was asked for");
+            var useGem = gem.IndexOf("public void UseGem(Player player)", StringComparison.Ordinal);
+            Assert.IsTrue(useGem >= 0, "the gem's use");
+            var same = gem.IndexOf("if (!ReferenceEquals(player.FindObject(Guid.Full, Player.SearchLocations.MyInventory), this))", useGem, StringComparison.Ordinal);
+            var cast = gem.IndexOf("if (SpellDID.HasValue)", useGem, StringComparison.Ordinal);
+            Assert.IsTrue(same > useGem && cast > same, "the effect comes after the same-object check");
+
+            // food and drink, after the motion
+            StringAssert.Contains(TestSource.Read("ACE.Server", "WorldObjects", "Food.cs"),
+                "if (!ReferenceEquals(player.FindObject(Guid.Full, Player.SearchLocations.MyInventory), this))");
+
+            // tailoring and essence refills check both items again after the motion, as objects
+            foreach (var file in new[] { TestSource.Read("ACE.Server", "Entity", "Tailoring.cs"), TestSource.Read("ACE.Server", "WorldObjects", "PetDevice.cs") })
+            {
+                StringAssert.Contains(file, "if (!ReferenceEquals(player.FindObject(source.Guid.Full, Player.SearchLocations.MyInventory), source))");
+                StringAssert.Contains(file, "if (!ReferenceEquals(player.FindObject(target.Guid.Full, Player.SearchLocations.MyInventory), target))");
+            }
         }
 
         [TestMethod]

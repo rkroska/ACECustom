@@ -1215,7 +1215,7 @@ namespace ACE.Server.Market
                 if (before.Remove(listing, out var kept)) { next[kept.Guid] = (kept.Item, listing); continue; }
                 var guid = newGuid();
                 // no guid to be had, or one an entry here already uses (which must not be given back): not shown
-                if (guid == ObjectGuid.Invalid.Full || next.ContainsKey(guid) || before.Values.Any(e => e.Guid == guid)) continue;
+                if (guid == ObjectGuid.Invalid.Full || guid == NoGuidLeft || next.ContainsKey(guid) || before.Values.Any(e => e.Guid == guid)) continue;
                 var item = build(listing, guid);
                 if (item == null) { giveBack(guid); continue; }
                 next[guid] = (item, listing);
@@ -1224,7 +1224,16 @@ namespace ACE.Server.Market
             return next;
         }
 
-        /// <summary>Gives back the guids of a view that is no longer shown. Safe to call more than once.</summary>
+        /// <summary>What the guid allocator returns when it has none left (GuidManager.InvalidGuid).</summary>
+        internal const uint NoGuidLeft = uint.MaxValue;
+
+        /// <summary>
+        /// Gives back the guids of a view that is no longer shown. Safe to call more than once.
+        /// A guid given back (here, when its item is collected, or when a later window no longer lists it) may still be
+        /// on the list a client keeps of the last vendor window. What bounds that: the allocator hands a returned guid
+        /// out again only after its recycle time (six hours), and a client drops the list at the next vendor window it
+        /// opens and at login. The same holds for the wares of every other vendor, whose guids come from the same pool.
+        /// </summary>
         private static void CloseShopView(ShopView view)
         {
             if (view == null) return;
@@ -1435,10 +1444,14 @@ namespace ACE.Server.Market
                 report(msg);
                 // a general failure (stash full, market paused, save trouble) would repeat for the rest: stop and say so.
                 // A refusal of this one item (-1) moves on to the next; an action under way would refuse the rest too
-                if ((id == 0 || msg == StashWaitsForAction) && itemGuids.Count > 0) { report($"I didn't take the other {itemGuids.Count}. They are still in your pack."); itemGuids.Clear(); }
+                if (StashRunStops(id, msg) && itemGuids.Count > 0) { report($"I didn't take the other {itemGuids.Count}. They are still in your pack."); itemGuids.Clear(); }
                 StashEach(p, itemGuids, report, finished);
             })));
         }
+
+        /// <summary>True when the reply to one hand-in would be the reply to every later one of the run too: a general
+        /// failure (id 0), or an action of the character under way. A refusal of the one item (-1) is not.</summary>
+        internal static bool StashRunStops(long id, string msg) => id == 0 || msg == StashWaitsForAction;
 
         /// <summary>The replies of a claim that stop a run of claims (ClaimEach), and of a hand-in refused for the same reason.</summary>
         internal const string ClaimPackFull = "Your pack is full or too heavy. Make room and try again.";
@@ -1561,12 +1574,17 @@ namespace ACE.Server.Market
 
         /// <summary>
         /// True while the character has a walk to a target under way (either movement mode) or is in a pickup motion,
-        /// with or without another pickup waiting behind it. Read on the player's thread.
+        /// with or without another pickup waiting behind it; also while a walk that was interrupted still has its action
+        /// to settle (fast-tick movement keeps it until the character next comes to rest, or starts another move), and
+        /// while a turn in place or a drop motion has its delayed action still to run. Each of these ends by itself:
+        /// the delayed actions always run, and the kept action is settled by the next tick at rest after any movement
+        /// or motion, by the next move-to, and is gone with the character object at logout. Read on the player's thread.
         /// </summary>
-        internal static bool HasActionUnderWay(Player p) => ActionUnderWay(p.IsPlayerMovingTo, p.IsPlayerMovingTo2, p.IsBusy, p.NextPickup != null);
+        internal static bool HasActionUnderWay(Player p) => ActionUnderWay(p.IsPlayerMovingTo, p.IsPlayerMovingTo2, p.IsBusy, p.NextPickup != null,
+            p.MoveToParams?.Callback != null, p.HasDelayedActionPending);
 
-        internal static bool ActionUnderWay(bool walking, bool walkingFastTick, bool busy, bool pickupWaiting) =>
-            walking || walkingFastTick || busy || pickupWaiting;
+        internal static bool ActionUnderWay(bool walking, bool walkingFastTick, bool busy, bool pickupWaiting, bool moveActionWaiting = false, bool delayedActionWaiting = false) =>
+            walking || walkingFastTick || busy || pickupWaiting || moveActionWaiting || delayedActionWaiting;
 
         private static void SaveClaim(Player p, WorldObject wo, long listingId, string to, string final, int attempt, bool unsure, long busyToken, Action<string> done)
         {

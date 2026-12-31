@@ -115,11 +115,12 @@ namespace ACE.Server.Entity
             if (source == target)
                 return WeenieError.YouDoNotPassCraftingRequirements;
 
-            // ensure both source and target are in player's inventory
-            if (player.FindObject(source.Guid.Full, Player.SearchLocations.MyInventory) == null)
+            // ensure both source and target are in player's inventory, as these very objects: this is checked again after
+            // the motion, and what is changed and what is used up must be what the pack holds then
+            if (!ReferenceEquals(player.FindObject(source.Guid.Full, Player.SearchLocations.MyInventory), source))
                 return WeenieError.YouDoNotPassCraftingRequirements;
 
-            if (player.FindObject(target.Guid.Full, Player.SearchLocations.MyInventory) == null)
+            if (!ReferenceEquals(player.FindObject(target.Guid.Full, Player.SearchLocations.MyInventory), target))
                 return WeenieError.YouDoNotPassCraftingRequirements;
 
             // verify not retained item

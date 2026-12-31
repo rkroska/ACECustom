@@ -870,6 +870,10 @@ namespace ACE.Server.WorldObjects
             var pickupAnimationLength = motionTable.GetAnimationLength(CurrentMotionState.Stance, MotionPickup, MotionCommand.Ready);
             pickupChain.AddDelaySeconds(pickupAnimationLength);
 
+            // counted as a delayed action until the caller's action, added to this chain next, runs (it lowers the count
+            // first thing: DelayedActionRuns)
+            DelayedActionQueued();
+
             return pickupChain;
         }
 
@@ -2014,6 +2018,8 @@ namespace ACE.Server.WorldObjects
 
             actionChain.AddAction(this, ActionType.PlayerInventory_DropItem, () =>
             {
+                DelayedActionRuns();   // the motion's wait is over, whatever follows
+
                 if (CurrentLandblock == null) // Maybe we were teleported as we were motioning to drop the item
                 {
                     Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, item.Guid.Full, WeenieError.ActionCancelled));
@@ -3405,6 +3411,8 @@ namespace ACE.Server.WorldObjects
 
             actionChain.AddAction(this, ActionType.PlayerInventory_StackableSplitToLandblock, () =>
             {
+                DelayedActionRuns();   // the motion's wait is over, whatever follows
+
                 if (CurrentLandblock == null) // Maybe we were teleported as we were motioning to drop the item
                 {
                     Session.Network.EnqueueSend(new GameEventInventoryServerSaveFailed(Session, stackId, WeenieError.ActionCancelled));
@@ -4981,6 +4989,15 @@ namespace ACE.Server.WorldObjects
 
                             if (item != null)
                             {
+                                // room for the reward is checked while the IOU is still in the pack: an IOU is only
+                                // taken for something that can be handed over
+                                if (!CanAddToInventory(item))
+                                {
+                                    Session.Network.EnqueueSend(new GameEventTell(target, $"I have a {item.Name} for it, but your pack is full or too heavy. Make room and hand me the IOU again.", this, ChatMessageType.Tell));
+                                    item.Destroy();   // never handed over: release it and its guid
+                                    return;
+                                }
+
                                 // the IOU is taken first, and nothing is handed over unless it was: it was looked up before
                                 // the walk here, and may have left the pack since (RemoveItemForGive tells the player)
                                 if (!RemoveItemForGive(iouToTurnIn, null, false, null, 1, out _, true))
@@ -5006,6 +5023,13 @@ namespace ACE.Server.WorldObjects
                                         RushNextPlayerSave(5);
 
                                     log.Debug($"[IOU] {Name} (0x{Guid}) traded in a IOU (0x{iouToTurnIn.Guid}) for {wcid} which became {item.Name} (0x{item.Guid}).");
+                                }
+                                else
+                                {
+                                    // not expected after the room check above: the reward is released, and the loss is on record
+                                    log.Warn($"[IOU] {Name} (0x{Guid}) gave an IOU (0x{iouToTurnIn.Guid}) for {wcid} and {item.Name} could not be added to the pack.");
+                                    Session.Network.EnqueueSend(new GameEventTell(target, $"I could not hand you the {item.Name}. Please tell an admin: your IOU was for item {wcid}.", this, ChatMessageType.Tell));
+                                    item.Destroy();
                                 }
                                 return;
                             }

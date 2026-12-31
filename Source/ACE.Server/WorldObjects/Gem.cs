@@ -144,7 +144,16 @@ namespace ACE.Server.WorldObjects
             if (RareId != null && player.GetCharacterOption(CharacterOption.ConfirmUseOfRareGems) && !confirmed)
             {
                 var msg = $"Are you sure you want to use {Name}?";
-                void onResponse(bool response, bool _) { if (response) { ActOnUse(activator, true); } }
+                // the answer can come much later: the gem is looked up again, and the use goes on with what the pack holds
+                // under that id now, so that the effect and the gem used up are always the same object
+                void onResponse(bool response, bool _)
+                {
+                    if (!response) return;
+                    if (player.FindObject(Guid.Full, Player.SearchLocations.MyInventory) is Gem held)
+                        held.ActOnUse(player, true);
+                    else
+                        player.SendTransientError($"Cannot find the {Name}");
+                }
                 var confirm = new Confirmation_Custom(player.Guid, onResponse);
                 if (!player.ConfirmationManager.EnqueueSend(confirm, msg))
                     player.SendWeenieError(WeenieError.ConfirmationInProgress);
@@ -190,8 +199,8 @@ namespace ACE.Server.WorldObjects
             // before this) - nothing is missing, so no "Cannot find" line (2026-11-01)
             if (IsDestroyed) return;
 
-            // verify item is still valid
-            if (player.FindObject(Guid.Full, Player.SearchLocations.MyInventory) == null)
+            // verify item is still valid: the pack must still hold this very object (the use may land after a wait)
+            if (!ReferenceEquals(player.FindObject(Guid.Full, Player.SearchLocations.MyInventory), this))
             {
                 //player.SendWeenieError(WeenieError.ObjectGone);   // results in 'Unable to move object!' transient error
                 player.SendTransientError($"Cannot find the {Name}");   // custom message
