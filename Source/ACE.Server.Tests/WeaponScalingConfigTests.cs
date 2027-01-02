@@ -101,7 +101,7 @@ namespace ACE.Server.Tests
                 s.HitShare = 0.85;
             WeaponScalingManager.Normalize(cfg);
             foreach (var kv in cfg.Scripts)
-                Assert.AreEqual(WeaponScalingManager.HitShareFamilies.Contains(kv.Key), kv.Value.HitShare.HasValue, kv.Key);
+                Assert.AreEqual(kv.Key is "sword_ms" or "dagger_ms", kv.Value.HitShare.HasValue, kv.Key);
         }
 
         // ── Locked defaults (plan §4 / §7) ──

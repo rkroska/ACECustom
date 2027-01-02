@@ -711,7 +711,7 @@ namespace ACE.Server.Managers.WeaponScaling
                     if (s.KMax < s.KMin)
                         (s.KMin, s.KMax) = (s.KMax, s.KMin);
                     s.Variance = Math.Max(0, Math.Min(0.95, s.Variance));
-                    s.HitShare = HitShareFamilies.Contains(kv.Key) ? CleanHitShare(s.HitShare) : null;   // an imported file can hold it anywhere
+                    s.HitShare = HitShareFamilies.Contains(kv.Key.Trim()) ? CleanHitShare(s.HitShare) : null;   // an imported file can hold it anywhere
 
                     // Grade ladder: rebuild with the case-insensitive comparer (JSON loses it),
                     // drop unknown sub-grade keys, clamp negatives. An EMPTY dictionary is

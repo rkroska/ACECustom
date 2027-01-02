@@ -488,7 +488,7 @@ namespace ACE.Server.Command.Handlers
                     var kField = args[2].ToLowerInvariant();
                     if (kField != "kmin" && kField != "kmax" && kField != "variance")
                     {
-                        Msg("script: field must be kmin, kmax, variance, ladder, grade or hitshare.");
+                        Msg("script: field must be kmin, kmax or variance (ladder, grade and hitshare have their own form, see /weaponscale).");
                         return;
                     }
                     var scriptFound = false;
