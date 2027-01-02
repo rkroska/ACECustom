@@ -777,7 +777,8 @@ namespace ACE.Server.Entity
 
             // Multi-strike balance (owner 2027-01-01): each hit of a player's double / triple strike keeps its family's share of the
             // finished damage (zone lock: none, like the scaling flat above)
-            if (playerAttacker != null && !Managers.ZoneControl.ZoneControlManager.WeaponPowerSuppressed(Weapon, playerAttacker))
+            if (playerAttacker != null && AttackType.IsMultiStrike()
+                && !Managers.ZoneControl.ZoneControlManager.WeaponPowerSuppressed(Weapon, playerAttacker))
             {
                 MultiStrikeHitMod = Managers.WeaponScaling.WeaponScalingCombat.MultiStrikeHitMod(Weapon, AttackType, playerAttacker.PowerLevel);
                 Damage *= MultiStrikeHitMod;
@@ -1316,6 +1317,9 @@ namespace ACE.Server.Entity
                 info += $"SetCritDamageMod: {SetCritDamageMod:F4} (Dexterous set, on the final crit)\n";
             if (IsCritical && CrushCritBonusMod != 1.0f)
                 info += $"CrushCritBonusMod: {CrushCritBonusMod:F4} (Crushing Blow, on the final crit)\n";
+
+            if (MultiStrikeHitMod != 1.0f)
+                info += $"MultiStrikeHitMod: {MultiStrikeHitMod:F4} (on the finished hit, in DamageMitigated too)\n";
 
             if (PkDamageResistanceMod != 0.0f && PkDamageResistanceMod != 1.0f)
                 info += $"PkDamageResistanceMod: {PkDamageResistanceMod}\n";

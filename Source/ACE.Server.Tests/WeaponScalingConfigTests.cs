@@ -2,6 +2,7 @@ using System.Linq;
 
 using ACE.Entity.Enum;
 using ACE.Entity.Enum.Properties;
+using ACE.Server.Managers;
 using ACE.Server.Managers.WeaponScaling;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -75,7 +76,7 @@ namespace ACE.Server.Tests
         {
             var cfg = ShareConfig(null);
             Assert.AreEqual(1.0f, WeaponScalingCombat.MultiStrikeHitMod(Blade(AttackType.DoubleSlash), cfg, AttackType.DoubleSlash, 1.0f));
-            Assert.IsFalse(JsonConvert.SerializeObject(cfg).Contains("HitShare"), "an unset share leaves the store as it was");
+            Assert.IsFalse(StoreJson.Serialize(cfg).Contains("HitShare"), "an unset share leaves the store as it was");
         }
 
         [TestMethod]
@@ -87,9 +88,20 @@ namespace ACE.Server.Tests
             Assert.IsNull(ShareConfig(4).Scripts["sword_ms"].HitShare);
             Assert.IsNull(ShareConfig(double.NaN).Scripts["sword_ms"].HitShare);
 
-            var back = WeaponScalingManager.Normalize(JsonConvert.DeserializeObject<WeaponScalingConfig>(JsonConvert.SerializeObject(ShareConfig(0.85))));
+            var back = WeaponScalingManager.Normalize(StoreJson.Deserialize<WeaponScalingConfig>(StoreJson.Serialize(ShareConfig(0.85))));
             Assert.AreEqual(0.85, back.Scripts["sword_ms"].HitShare);
             Assert.IsNull(back.Scripts["dagger_ms"].HitShare);
+        }
+
+        [TestMethod]
+        public void HitShare_StaysOnTheMultiStrikeFamilies()
+        {
+            var cfg = WeaponScalingManager.BuildDefaults();
+            foreach (var s in cfg.Scripts.Values)
+                s.HitShare = 0.85;
+            WeaponScalingManager.Normalize(cfg);
+            foreach (var kv in cfg.Scripts)
+                Assert.AreEqual(WeaponScalingManager.HitShareFamilies.Contains(kv.Key), kv.Value.HitShare.HasValue, kv.Key);
         }
 
         // ── Locked defaults (plan §4 / §7) ──

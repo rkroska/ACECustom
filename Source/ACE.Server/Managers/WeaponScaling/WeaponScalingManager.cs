@@ -498,8 +498,12 @@ namespace ACE.Server.Managers.WeaponScaling
         /// cap; see the plan's EV-normalization section before changing the constants.)</summary>
         public static double EvNormalization(double vEff) => 2.0 / (2.0 - 0.25 * vEff);
 
-        /// <summary>The lowest hit share a multi-strike family can be given.</summary>
-        public const double MinHitShare = 0.1;
+        /// <summary>The lowest hit share a multi-strike family can be given. The power bar itself already scales a hit by bar + 0.5;
+        /// below 0.6 the cut outgrows that and a full bar would hit softer than a shorter one.</summary>
+        public const double MinHitShare = 0.6;
+
+        /// <summary>The families a hit share works on: the only multi-strike keys WeaponScalingCombat.GetFamilyKey returns.</summary>
+        public static readonly IReadOnlySet<string> HitShareFamilies = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sword_ms", "dagger_ms" };
 
         /// <summary>A usable hit share: <see cref="MinHitShare"/> up to (not including) 1, or null (no cut) for 1 and above,
         /// not set, or not a number.</summary>
@@ -707,7 +711,7 @@ namespace ACE.Server.Managers.WeaponScaling
                     if (s.KMax < s.KMin)
                         (s.KMin, s.KMax) = (s.KMax, s.KMin);
                     s.Variance = Math.Max(0, Math.Min(0.95, s.Variance));
-                    s.HitShare = CleanHitShare(s.HitShare);
+                    s.HitShare = HitShareFamilies.Contains(kv.Key) ? CleanHitShare(s.HitShare) : null;   // an imported file can hold it anywhere
 
                     // Grade ladder: rebuild with the case-insensitive comparer (JSON loses it),
                     // drop unknown sub-grade keys, clamp negatives. An EMPTY dictionary is
