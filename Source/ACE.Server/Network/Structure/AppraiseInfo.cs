@@ -1773,6 +1773,15 @@ namespace ACE.Server.Network.Structure
                 }
                 else
                     effectDescriptions.Insert(0, $"- Weapon Grade: {wsGrade}");
+
+                // Multi-strike balance (owner 2027-01-01): the damage line above is before the cut, so the weapon says it. Worded by the
+                // strike: some of these weapons thrust once at a low bar or with a shield, and that hit is not cut
+                if (!zcLocked && ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.GetHitShareScript(weapon, wsCfg) is { } hitShares)
+                {
+                    var (lowShare, highShare, lowestAtFull) = ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.HitShareRange(weapon, hitShares);
+                    var (low, high) = ((int)Math.Round(lowShare * 100), (int)Math.Round(highShare * 100));
+                    effectDescriptions.Insert(1, $"- Multi-strike: each hit deals {(low == high ? $"{low}%" : $"{low}-{high}%")} damage" + (lowestAtFull && low < high ? " (lowest at full power)" : ""));
+                }
             }
 
             // "Properties: 2 of 5" right under Weapon Grade (owner 2026-10-04): the cards that use a slot and the tier's

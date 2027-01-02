@@ -1,5 +1,8 @@
 using System.Linq;
 
+using ACE.Entity.Enum;
+using ACE.Entity.Enum.Properties;
+using ACE.Server.Managers;
 using ACE.Server.Managers.WeaponScaling;
 
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -16,6 +19,123 @@ namespace ACE.Server.Tests
     [TestClass]
     public class WeaponScalingConfigTests
     {
+        // ── Multi-strike hit share (owner 2027-01-01) ──
+
+        private static ACE.Server.WorldObjects.MeleeWeapon Blade(AttackType attackType, int? quality = 725)
+        {
+            var w = new ACE.Server.WorldObjects.MeleeWeapon(
+                new ACE.Entity.Models.Weenie { WeenieClassId = 424272, ClassName = "TestScaledBlade", WeenieType = WeenieType.MeleeWeapon },
+                new ACE.Entity.ObjectGuid(0xF0004272));
+            w.SetProperty(PropertyInt.WeaponType, (int)WeaponType.Sword);
+            w.SetProperty(PropertyInt.AttackType, (int)attackType);
+            w.SetProperty(PropertyInt.WeaponAugScaleTier, 11);
+            if (quality.HasValue)
+                w.SetProperty(PropertyInt.WeaponAugScaleQuality, quality.Value);
+            return w;
+        }
+
+        private static WeaponScalingConfig ShareConfig(double? share)
+        {
+            var cfg = WeaponScalingManager.BuildDefaults();
+            cfg.Enabled = true;
+            cfg.Scripts["sword_ms"].HitShare = share;
+            return WeaponScalingManager.Normalize(cfg);
+        }
+
+        [DataTestMethod]
+        [DataRow(0.0f, 1.0f, 0.9f)]
+        [DataRow(0.25f, 0.9625f, 0.85f)]
+        [DataRow(0.5f, 0.925f, 0.8f)]
+        [DataRow(0.75f, 0.8875f, 0.75f)]
+        [DataRow(1.0f, 0.85f, 0.7f)]
+        [DataRow(3.0f, 0.85f, 0.7f)]
+        public void HitShare_FollowsThePowerBar(float bar, float fullOnly, float allThree)
+        {
+            Assert.AreEqual(fullOnly, WeaponScalingCombat.HitShareMod(new WeaponScalingScript { HitShare = 0.85 }, bar), 1e-6f);
+            Assert.AreEqual(allThree, WeaponScalingCombat.HitShareMod(new WeaponScalingScript { HitShare = 0.7, HitShareHalf = 0.8, HitShareFast = 0.9 }, bar), 1e-6f);
+            Assert.AreEqual(1.0f, WeaponScalingCombat.HitShareMod(new WeaponScalingScript(), bar));
+            Assert.AreEqual(1.0f, WeaponScalingCombat.HitShareMod(null, bar));
+        }
+
+        [TestMethod]
+        public void HitShare_CutsOnlyAStampedWeaponsMultiStrikes()
+        {
+            var cfg = ShareConfig(0.85);
+            var rapier = Blade(AttackType.DoubleSlash | AttackType.DoubleThrust);
+
+            foreach (var swing in new[] { AttackType.DoubleSlash, AttackType.DoubleThrust, AttackType.TripleSlash, AttackType.OffhandDoubleSlash })
+                Assert.AreEqual(0.85f, WeaponScalingCombat.MultiStrikeHitMod(rapier, cfg, swing, 1.0f), 1e-6f, $"{swing}");
+            foreach (var swing in new[] { AttackType.Thrust, AttackType.Slash, AttackType.OffhandThrust })
+                Assert.AreEqual(1.0f, WeaponScalingCombat.MultiStrikeHitMod(rapier, cfg, swing, 1.0f), $"{swing}");
+
+            Assert.AreEqual(1.0f, WeaponScalingCombat.MultiStrikeHitMod(Blade(AttackType.Slash), cfg, AttackType.DoubleSlash, 1.0f), "a single-strike family");
+            Assert.AreEqual(1.0f, WeaponScalingCombat.MultiStrikeHitMod(Blade(AttackType.DoubleSlash, null), cfg, AttackType.DoubleSlash, 1.0f), "an unstamped weapon");
+            Assert.AreEqual(1.0f, WeaponScalingCombat.MultiStrikeHitMod(null, cfg, AttackType.DoubleSlash, 1.0f), "no weapon");
+
+            cfg.Enabled = false;
+            Assert.AreEqual(1.0f, WeaponScalingCombat.MultiStrikeHitMod(rapier, cfg, AttackType.DoubleSlash, 1.0f), "the system switched off");
+        }
+
+        [DataTestMethod]
+        [DataRow(AttackType.DoubleSlash | AttackType.DoubleThrust, 0.9f)]
+        [DataRow(AttackType.Thrust | AttackType.DoubleSlash | AttackType.DoubleThrust, 0.9f)]   // alone it thrusts once at a low bar, in a pair twice
+        [DataRow(AttackType.DoubleThrust, 0.9f)]                        // alone it always thrusts once, with a shield or in a pair twice
+        [DataRow(AttackType.Thrust | AttackType.DoubleThrust, 0.834f)]
+        [DataRow(AttackType.Thrust | AttackType.DoubleSlash, 0.834f)]   // thrusts once below a third of the bar: that hit is not cut
+        [DataRow(AttackType.Thrust | AttackType.TripleSlash, 0.834f)]
+        public void HitShareRange_CountsOnlyTheBarsThatStrikeTwice(AttackType attackType, float highest)
+        {
+            var (low, high, lowestAtFull) = WeaponScalingCombat.HitShareRange(Blade(attackType), new WeaponScalingScript { HitShare = 0.7, HitShareHalf = 0.8, HitShareFast = 0.9 });
+            Assert.AreEqual(0.7f, low, 1e-6f);
+            Assert.AreEqual(highest, high, 1e-6f);
+            Assert.IsTrue(lowestAtFull);
+
+            Assert.IsFalse(WeaponScalingCombat.HitShareRange(Blade(attackType), new WeaponScalingScript { HitShare = 0.9, HitShareHalf = 0.7, HitShareFast = 0.9 }).LowestAtFull);
+        }
+
+        [TestMethod]
+        public void HitShare_NotSetChangesNothing()
+        {
+            var cfg = ShareConfig(null);
+            Assert.AreEqual(1.0f, WeaponScalingCombat.MultiStrikeHitMod(Blade(AttackType.DoubleSlash), cfg, AttackType.DoubleSlash, 1.0f));
+            Assert.IsFalse(StoreJson.Serialize(cfg).Contains("HitShare"), "an unset share leaves the store as it was");
+        }
+
+        [TestMethod]
+        public void HitShare_NormalizeAndRoundTrip()
+        {
+            Assert.AreEqual(0.85, ShareConfig(0.85).Scripts["sword_ms"].HitShare);
+            Assert.AreEqual(WeaponScalingManager.MinHitShare, ShareConfig(-2).Scripts["sword_ms"].HitShare);
+            Assert.IsNull(ShareConfig(1).Scripts["sword_ms"].HitShare);
+            Assert.IsNull(ShareConfig(4).Scripts["sword_ms"].HitShare);
+            Assert.IsNull(ShareConfig(double.NaN).Scripts["sword_ms"].HitShare);
+
+            var back = WeaponScalingManager.Normalize(StoreJson.Deserialize<WeaponScalingConfig>(StoreJson.Serialize(ShareConfig(0.85))));
+            Assert.AreEqual(0.85, back.Scripts["sword_ms"].HitShare);
+            Assert.IsNull(back.Scripts["dagger_ms"].HitShare);
+
+            var cfg = ShareConfig(0.657);
+            (cfg.Scripts["sword_ms"].HitShareHalf, cfg.Scripts["sword_ms"].HitShareFast) = (0.1, double.NaN);
+            WeaponScalingManager.Normalize(cfg);
+            Assert.AreEqual(WeaponScalingManager.MinHitShare, cfg.Scripts["sword_ms"].HitShareHalf);
+            Assert.IsNull(cfg.Scripts["sword_ms"].HitShareFast);
+
+            (cfg.Scripts["sword_ms"].HitShare, cfg.Scripts["sword_ms"].HitShareHalf, cfg.Scripts["sword_ms"].HitShareFast) = (1, 1, 1);
+            WeaponScalingManager.Normalize(cfg);
+            Assert.IsFalse(StoreJson.Serialize(cfg).Contains("HitShare"), "no share below 1 = nothing stored");
+        }
+
+        [TestMethod]
+        public void HitShare_StaysOnTheMultiStrikeFamilies()
+        {
+            var cfg = WeaponScalingManager.BuildDefaults();
+            foreach (var s in cfg.Scripts.Values)
+                s.HitShare = 0.85;
+            WeaponScalingManager.Normalize(cfg);
+            foreach (var kv in cfg.Scripts)
+                Assert.AreEqual(kv.Key is "sword_ms" or "dagger_ms", kv.Value.HitShare.HasValue, kv.Key);
+        }
+
         // ── Locked defaults (plan §4 / §7) ──
 
         [TestMethod]

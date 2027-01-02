@@ -166,7 +166,7 @@ namespace ACE.Server.Command.Handlers
             E("Dungeons", "/zonecontrol dungeon doors show", "[seconds] | clear", "TEST TOOL: one of each door in a row in front of you, named, for a few seconds. Needs room_assign_test_tools (clear works without). Admin."),
 
             // ── Weapon scaling ────────────────────────────────────────────────
-            E("Weapon Scaling", "/weaponscale", "show | enable on|off | tier <t> cap|minwield|minwieldcreature|minwieldlife|minwieldskillcharm <n> | tier add|remove <t> | script <name> kmin|kmax|variance <v> | script <name> ladder <anchorS>|clear | script <name> grade <S..F-> <k> | script add|remove <name> | grade ... | kc min|max <v> | sync on|off | reset | reload | tighten", "Weapon aug-scaling config."),
+            E("Weapon Scaling", "/weaponscale", "show | enable on|off | tier <t> cap|minwield|minwieldcreature|minwieldlife|minwieldskillcharm <n> | tier add|remove <t> | script <name> kmin|kmax|variance <v> | script <name> ladder <anchorS>|clear | script <name> grade <S..F-> <k> | script sword_ms|dagger_ms hitshare <full> [half] [fast] | script add|remove <name> | grade ... | kc min|max <v> | sync on|off | reset | reload | tighten", "Weapon aug-scaling config."),
 
             // ── Character forge ───────────────────────────────────────────────
             E("Character", "/testchar", "T0 | set attrs|vitals|level|enl|augs|charms|raugs <csv> | apply skills,spells,aetheria,manastone | extra <keys> | save | report | gems | charms | print <wcid>", "Test-character builder behind the Character tab."),

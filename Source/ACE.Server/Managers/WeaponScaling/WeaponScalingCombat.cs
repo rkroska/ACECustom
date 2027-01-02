@@ -216,6 +216,75 @@ namespace ACE.Server.Managers.WeaponScaling
             return (float)(k * Math.Min(augs, tierRow.Cap) * HoneFactor(weapon, ACE.Server.Entity.ForgeMath.ForgeLine.MaxDamage)) * EvNormalization(weapon);
         }
 
+        /// <summary>
+        /// Multi-strike balance (owner 2027-01-01). A double / triple strike waits for the power bar once but adds the melee
+        /// augmentation and Blood Drinker flats on EVERY hit, so it pulls ahead of a single strike as those grow; the family k only
+        /// reaches the weapon-grade part. This scales the WHOLE hit by the family's share at this bar (HitShareMod): the shorter the
+        /// wait, the smaller the lead, so the shares are meant to rise toward an empty bar. Judged by the swing, not the weapon: a multi-strike weapon that thrusts once is not cut.
+        /// </summary>
+        /// <param name="weapon">The weapon that hit.</param>
+        /// <param name="attackType">The attack type of this swing.</param>
+        /// <param name="powerLevel">The power bar of this swing, 0 to 1.</param>
+        /// <returns>The multiplier for the finished hit; 1 when the rule does not apply.</returns>
+        public static float MultiStrikeHitMod(WorldObject weapon, AttackType attackType, float powerLevel)
+            => MultiStrikeHitMod(weapon, WeaponScalingManager.Current, attackType, powerLevel);
+
+        /// <summary>MultiStrikeHitMod against an explicit config (the live one above; tests pass their own).</summary>
+        /// <param name="weapon">The weapon that hit.</param>
+        /// <param name="cfg">The weapon-scaling config.</param>
+        /// <param name="attackType">The attack type of this swing.</param>
+        /// <param name="powerLevel">The power bar of this swing, 0 to 1.</param>
+        /// <returns>The multiplier for the finished hit; 1 when the rule does not apply.</returns>
+        public static float MultiStrikeHitMod(WorldObject weapon, WeaponScalingConfig cfg, AttackType attackType, float powerLevel)
+            => attackType.IsMultiStrike() ? HitShareMod(GetHitShareScript(weapon, cfg), powerLevel) : 1.0f;
+
+        /// <summary>The family row of a stamped weapon that has a hit share.</summary>
+        /// <param name="weapon">The weapon.</param>
+        /// <param name="cfg">The weapon-scaling config.</param>
+        /// <returns>The row, or null when no hit share applies.</returns>
+        public static WeaponScalingScript GetHitShareScript(WorldObject weapon, WeaponScalingConfig cfg)
+            => TryResolve(weapon, cfg, out _, out _) && cfg.Scripts.TryGetValue(GetFamilyKey(weapon), out var script)
+                && script.HitShare.HasValue ? script : null;
+
+        /// <summary>The lowest and highest share a weapon's double / triple strikes can get, for its examine text. Only the bars at which
+        /// it can strike more than once count, held alone, with a shield or in a pair: some of these weapons only thrust once below
+        /// WorldObject.ThrustThreshold, and that hit is not cut.</summary>
+        /// <param name="weapon">The weapon.</param>
+        /// <param name="script">Its family's row (GetHitShareScript).</param>
+        /// <returns>The lowest and highest share, and whether the lowest is the full bar's.</returns>
+        public static (float Low, float High, bool LowestAtFull) HitShareRange(WorldObject weapon, WeaponScalingScript script)
+        {
+            var full = HitShareMod(script, 1.0f);
+            float low = full, high = full;
+            foreach (var bar in new[] { 0.5f, WorldObject.ThrustThreshold, 0.0f })
+            {
+                var multiStrike = false;
+                foreach (var stance in new[] { MotionStance.SwordCombat, MotionStance.SwordShieldCombat, MotionStance.DualWieldCombat })
+                    multiStrike |= weapon.GetAttackType(stance, bar, false).IsMultiStrike();
+                if (!multiStrike)
+                    continue;
+                var share = HitShareMod(script, bar);
+                low = Math.Min(low, share);
+                high = Math.Max(high, share);
+            }
+            return (low, high, low == full);
+        }
+
+        /// <summary>The share at a power bar: straight lines from the empty bar's share to the half one's to the full one's.</summary>
+        /// <param name="script">The family's row, null for no cut.</param>
+        /// <param name="powerLevel">The power bar, 0 to 1.</param>
+        /// <returns>The damage multiplier.</returns>
+        public static float HitShareMod(WeaponScalingScript script, float powerLevel)
+        {
+            if (script?.HitShare is not double full)
+                return 1.0f;
+
+            var fast = script.HitShareFast ?? 1.0;
+            var half = script.HitShareHalf ?? (fast + full) / 2;
+            var bar = Math.Clamp(powerLevel, 0.0f, 1.0f);
+            return (float)(bar < 0.5f ? fast + (half - fast) * bar * 2 : half + (full - half) * (bar * 2 - 1));
+        }
+
         /// <summary>LIVE EV normalization (owner 2026-08-03): editing a family's Variance
         /// auto-rebalances its flat term, so wilder families never fall behind steady ones —
         /// families all author the SAME k and stay equal in total expected damage at the
