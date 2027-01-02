@@ -1778,8 +1778,9 @@ namespace ACE.Server.Network.Structure
                 // strike: some of these weapons thrust once at a low bar or with a shield, and that hit is not cut
                 if (!zcLocked && ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.GetHitShareScript(weapon, wsCfg) is { } hitShares)
                 {
-                    string Share(float bar) => (ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.HitShareMod(hitShares, bar) * 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
-                    effectDescriptions.Insert(1, $"- Double and triple strikes: each hit deals {Share(1.0f)}% damage at full power, {Share(0.5f)}% at half, {Share(0.0f)}% at none");
+                    var shares = new[] { 1.0f, 0.5f, 0.0f }.Select(bar => (int)Math.Round(ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.HitShareMod(hitShares, bar) * 100)).ToArray();
+                    var (low, high) = (shares.Min(), shares.Max());
+                    effectDescriptions.Insert(1, $"- Multi-strike: each hit deals {(low == high ? $"{low}%" : $"{low}-{high}%")} damage" + (shares[0] == low && low < high ? " (lowest at full power)" : ""));
                 }
             }
 
