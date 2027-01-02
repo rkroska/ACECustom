@@ -196,6 +196,8 @@ namespace ACE.Server.WorldObjects
             // Post-mitigation extras, in order.
             if (de.DamageSource?.GetProperty(PropertyBool.IsSplitArrow) == true)
                 r.Add("splitArrow", true);
+            if (de.MultiStrikeHitMod != 1.0f)
+                r.Add("multiStrikeHitMod", de.MultiStrikeHitMod);
             if (def.IsEnraged && def is not Player)
                 r.Add("enrageReduction", def.EnrageDamageReduction ?? 0.0f);
             if (def is Player)

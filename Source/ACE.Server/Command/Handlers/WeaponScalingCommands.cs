@@ -169,7 +169,7 @@ namespace ACE.Server.Command.Handlers
                 Msg("  /weaponscale script <name> kmin <v> | kmax <v> | variance <v>   per-loot-script k range + Scheme C family variance");
                 Msg("  /weaponscale script <name> ladder <anchorS> | ladder clear   seed/drop the 16-rung grade ladder (+18 pct per grade)");
                 Msg("  /weaponscale script <name> grade <S|A+|A|A-|..|F-> <k>   author ONE rung");
-                Msg("  /weaponscale script sword_ms|dagger_ms hitshare <full> [half] [fast]   damage share (0.6-1) of each multi-strike hit by power bar (1 = no cut)");
+                Msg($"  /weaponscale script sword_ms|dagger_ms hitshare <full> [half] [fast]   damage share ({F(WeaponScalingManager.MinHitShare)}-1) of each multi-strike hit by power bar (1 = no cut)");
                 Msg("  /weaponscale ladder <name>       print a family's 16 rungs with step pct");
                 Msg("  /weaponscale script add <name> [kmin] [kmax] | script remove <name>");
                 Msg("  /weaponscale kc min <v> | kc max <v>   crit-channel coefficient range");

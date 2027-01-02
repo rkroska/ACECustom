@@ -246,6 +246,26 @@ namespace ACE.Server.Managers.WeaponScaling
             => TryResolve(weapon, cfg, out _, out _) && cfg.Scripts.TryGetValue(GetFamilyKey(weapon), out var script)
                 && script.HitShare.HasValue ? script : null;
 
+        /// <summary>The lowest and highest share a weapon's double / triple strikes can get, for its examine text. Only the bars at which
+        /// it swings more than once count: some of these weapons thrust once below WorldObject.ThrustThreshold, and that hit is not cut.</summary>
+        /// <param name="weapon">The weapon.</param>
+        /// <param name="script">Its family's row (GetHitShareScript).</param>
+        /// <returns>The lowest and highest share, and whether the lowest is the full bar's.</returns>
+        public static (float Low, float High, bool LowestAtFull) HitShareRange(WorldObject weapon, WeaponScalingScript script)
+        {
+            var full = HitShareMod(script, 1.0f);
+            float low = full, high = full;
+            foreach (var bar in new[] { 0.5f, WorldObject.ThrustThreshold, 0.0f })
+            {
+                if (!weapon.GetAttackType(MotionStance.SwordCombat, bar, false).IsMultiStrike())
+                    continue;
+                var share = HitShareMod(script, bar);
+                low = Math.Min(low, share);
+                high = Math.Max(high, share);
+            }
+            return (low, high, low == full);
+        }
+
         /// <summary>The share at a power bar: straight lines from the empty bar's share to the half one's to the full one's.</summary>
         /// <param name="script">The family's row, null for no cut.</param>
         /// <param name="powerLevel">The power bar, 0 to 1.</param>

@@ -76,6 +76,20 @@ namespace ACE.Server.Tests
             Assert.AreEqual(1.0f, WeaponScalingCombat.MultiStrikeHitMod(rapier, cfg, AttackType.DoubleSlash, 1.0f), "the system switched off");
         }
 
+        [DataTestMethod]
+        [DataRow(AttackType.DoubleSlash | AttackType.DoubleThrust, 0.9f)]
+        [DataRow(AttackType.Thrust | AttackType.DoubleSlash, 0.834f)]   // thrusts once below a third of the bar: that hit is not cut
+        [DataRow(AttackType.Thrust | AttackType.TripleSlash, 0.834f)]
+        public void HitShareRange_CountsOnlyTheBarsThatStrikeTwice(AttackType attackType, float highest)
+        {
+            var (low, high, lowestAtFull) = WeaponScalingCombat.HitShareRange(Blade(attackType), new WeaponScalingScript { HitShare = 0.7, HitShareHalf = 0.8, HitShareFast = 0.9 });
+            Assert.AreEqual(0.7f, low, 1e-6f);
+            Assert.AreEqual(highest, high, 1e-6f);
+            Assert.IsTrue(lowestAtFull);
+
+            Assert.IsFalse(WeaponScalingCombat.HitShareRange(Blade(attackType), new WeaponScalingScript { HitShare = 0.9, HitShareHalf = 0.7, HitShareFast = 0.9 }).LowestAtFull);
+        }
+
         [TestMethod]
         public void HitShare_NotSetChangesNothing()
         {
