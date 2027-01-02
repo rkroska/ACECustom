@@ -42,14 +42,19 @@ namespace ACE.Server.Tests
             return WeaponScalingManager.Normalize(cfg);
         }
 
-        [TestMethod]
-        public void HitShare_FollowsThePowerBar()
+        [DataTestMethod]
+        [DataRow(0.0f, 1.0f, 0.9f)]
+        [DataRow(0.25f, 0.9625f, 0.85f)]
+        [DataRow(0.5f, 0.925f, 0.8f)]
+        [DataRow(0.75f, 0.8875f, 0.75f)]
+        [DataRow(1.0f, 0.85f, 0.7f)]
+        [DataRow(3.0f, 0.85f, 0.7f)]
+        public void HitShare_FollowsThePowerBar(float bar, float fullOnly, float allThree)
         {
-            Assert.AreEqual(0.85f, WeaponScalingCombat.HitShareMod(0.85, 1.0f), 1e-6f);
-            Assert.AreEqual(0.925f, WeaponScalingCombat.HitShareMod(0.85, 0.5f), 1e-6f);
-            Assert.AreEqual(1.0f, WeaponScalingCombat.HitShareMod(0.85, 0.0f));
-            Assert.AreEqual(0.85f, WeaponScalingCombat.HitShareMod(0.85, 3.0f), 1e-6f, "a bar above full never cuts deeper");
-            Assert.AreEqual(1.0f, WeaponScalingCombat.HitShareMod(null, 1.0f));
+            Assert.AreEqual(fullOnly, WeaponScalingCombat.HitShareMod(new WeaponScalingScript { HitShare = 0.85 }, bar), 1e-6f);
+            Assert.AreEqual(allThree, WeaponScalingCombat.HitShareMod(new WeaponScalingScript { HitShare = 0.7, HitShareHalf = 0.8, HitShareFast = 0.9 }, bar), 1e-6f);
+            Assert.AreEqual(1.0f, WeaponScalingCombat.HitShareMod(new WeaponScalingScript(), bar));
+            Assert.AreEqual(1.0f, WeaponScalingCombat.HitShareMod(null, bar));
         }
 
         [TestMethod]
@@ -91,6 +96,16 @@ namespace ACE.Server.Tests
             var back = WeaponScalingManager.Normalize(StoreJson.Deserialize<WeaponScalingConfig>(StoreJson.Serialize(ShareConfig(0.85))));
             Assert.AreEqual(0.85, back.Scripts["sword_ms"].HitShare);
             Assert.IsNull(back.Scripts["dagger_ms"].HitShare);
+
+            var cfg = ShareConfig(0.657);
+            (cfg.Scripts["sword_ms"].HitShareHalf, cfg.Scripts["sword_ms"].HitShareFast) = (0.1, double.NaN);
+            WeaponScalingManager.Normalize(cfg);
+            Assert.AreEqual(WeaponScalingManager.MinHitShare, cfg.Scripts["sword_ms"].HitShareHalf);
+            Assert.IsNull(cfg.Scripts["sword_ms"].HitShareFast);
+
+            (cfg.Scripts["sword_ms"].HitShare, cfg.Scripts["sword_ms"].HitShareHalf, cfg.Scripts["sword_ms"].HitShareFast) = (1, 1, 1);
+            WeaponScalingManager.Normalize(cfg);
+            Assert.IsFalse(StoreJson.Serialize(cfg).Contains("HitShare"), "no share below 1 = nothing stored");
         }
 
         [TestMethod]

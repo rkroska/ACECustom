@@ -80,10 +80,18 @@ namespace ACE.Server.Managers.WeaponScaling
         public Dictionary<string, double> Grades { get; set; }
 
         /// <summary>Multi-strike families only: the share of its whole damage a double / triple strike hit keeps at a FULL power
-        /// bar, augmentations and crits included (owner 2027-01-01). The cut shrinks with the bar and is gone at an empty one
-        /// (WeaponScalingCombat.HitShareMod). Null = not set = no cut, and the store then holds no field for it.</summary>
+        /// bar, augmentations and crits included (owner 2027-01-01). Null = not set = no cut at any bar, and the store then holds no
+        /// field for it. Between the full, half and empty bar the share runs in straight lines (WeaponScalingCombat.HitShareMod).</summary>
         [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
         public double? HitShare { get; set; }
+
+        /// <summary>The share at a half bar. Null = midway between the full and the empty one.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public double? HitShareHalf { get; set; }
+
+        /// <summary>The share at an empty bar. Null = 1, no cut.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public double? HitShareFast { get; set; }
 
         /// <summary>True when this family resolves off an authored ladder rather than the lerp.
         /// Gates BOTH k resolution and the variance sub-grade snap, so the two never disagree.</summary>
@@ -505,12 +513,21 @@ namespace ACE.Server.Managers.WeaponScaling
         /// <summary>The families a hit share works on: the only multi-strike keys WeaponScalingCombat.GetFamilyKey returns.</summary>
         public static readonly IReadOnlySet<string> HitShareFamilies = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "sword_ms", "dagger_ms" };
 
-        /// <summary>A usable hit share: <see cref="MinHitShare"/> up to (not including) 1, or null (no cut) for 1 and above,
-        /// not set, or not a number.</summary>
-        /// <param name="share">The authored value.</param>
-        /// <returns>The value combat uses.</returns>
-        public static double? CleanHitShare(double? share)
-            => share is double v && v < 1.0 ? Math.Max(MinHitShare, v) : null;
+        /// <summary>Makes a family's hit shares usable: each from <see cref="MinHitShare"/> to 1, not a number = not set. Nothing is
+        /// kept on a family that has no hit share, or when no share is below 1.</summary>
+        /// <param name="script">The family's row.</param>
+        /// <param name="multiStrike">True for the families in <see cref="HitShareFamilies"/>.</param>
+        private static void CleanHitShare(WeaponScalingScript script, bool multiStrike)
+        {
+            static double? Clean(double? share) => share is double v && !double.IsNaN(v) ? Math.Clamp(v, MinHitShare, 1.0) : null;
+
+            var full = multiStrike ? Clean(script.HitShare) : null;
+            var half = full.HasValue ? Clean(script.HitShareHalf) : null;
+            var fast = full.HasValue ? Clean(script.HitShareFast) : null;
+            if (!(full < 1.0 || half < 1.0 || fast < 1.0))
+                full = half = fast = null;
+            (script.HitShare, script.HitShareHalf, script.HitShareFast) = (full, half, fast);
+        }
 
         /// <summary>v_eff for a family variance + tighten at a given quality.</summary>
         public static double EffectiveVariance(double familyVariance, double tighten, int quality)
@@ -711,7 +728,7 @@ namespace ACE.Server.Managers.WeaponScaling
                     if (s.KMax < s.KMin)
                         (s.KMin, s.KMax) = (s.KMax, s.KMin);
                     s.Variance = Math.Max(0, Math.Min(0.95, s.Variance));
-                    s.HitShare = HitShareFamilies.Contains(kv.Key.Trim()) ? CleanHitShare(s.HitShare) : null;   // an imported file can hold it anywhere
+                    CleanHitShare(s, HitShareFamilies.Contains(kv.Key.Trim()));   // an imported file can hold it anywhere
 
                     // Grade ladder: rebuild with the case-insensitive comparer (JSON loses it),
                     // drop unknown sub-grade keys, clamp negatives. An EMPTY dictionary is

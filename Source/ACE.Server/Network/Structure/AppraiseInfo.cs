@@ -1776,7 +1776,7 @@ namespace ACE.Server.Network.Structure
 
                 // Multi-strike balance (owner 2027-01-01): the damage line above is before the cut, so the weapon says it. Worded by the
                 // strike: some of these weapons thrust once at a low bar or with a shield, and that hit is not cut
-                if (!zcLocked && ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.GetHitShare(weapon, wsCfg) is double hitShare)
+                if (!zcLocked && ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.GetHitShareScript(weapon, wsCfg)?.HitShare is double hitShare && hitShare < 1.0)
                     effectDescriptions.Insert(1, $"- Double and triple strikes: each hit deals {(hitShare * 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}% damage at full power");
             }
 
