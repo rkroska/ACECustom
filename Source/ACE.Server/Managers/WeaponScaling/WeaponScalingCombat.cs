@@ -220,7 +220,7 @@ namespace ACE.Server.Managers.WeaponScaling
         /// Multi-strike balance (owner 2027-01-01). A double / triple strike waits for the power bar once but adds the melee
         /// augmentation and Blood Drinker flats on EVERY hit, so it pulls ahead of a single strike as those grow; the family k only
         /// reaches the weapon-grade part. This scales the WHOLE hit by the family's share at this bar (HitShareMod): the shorter the
-        /// wait, the smaller the lead, so the smaller the cut. Judged by the swing, not the weapon: a multi-strike weapon that thrusts once is not cut.
+        /// wait, the smaller the lead, so the shares are meant to rise toward an empty bar. Judged by the swing, not the weapon: a multi-strike weapon that thrusts once is not cut.
         /// </summary>
         /// <param name="weapon">The weapon that hit.</param>
         /// <param name="attackType">The attack type of this swing.</param>

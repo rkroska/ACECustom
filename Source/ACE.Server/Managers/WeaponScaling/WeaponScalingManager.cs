@@ -507,7 +507,8 @@ namespace ACE.Server.Managers.WeaponScaling
         public static double EvNormalization(double vEff) => 2.0 / (2.0 - 0.25 * vEff);
 
         /// <summary>The lowest hit share a multi-strike family can be given. The power bar itself already scales a hit by bar + 0.5;
-        /// below 0.6 the cut outgrows that and a full bar would hit softer than a shorter one.</summary>
+        /// below 0.6 the cut of a full-bar share alone outgrows that and a full bar would hit softer than a shorter one. Half and fast shares
+        /// far above the full one can still do that: they are the admin's choice.</summary>
         public const double MinHitShare = 0.6;
 
         /// <summary>The families a hit share works on: the only multi-strike keys WeaponScalingCombat.GetFamilyKey returns.</summary>

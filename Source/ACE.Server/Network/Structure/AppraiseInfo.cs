@@ -1776,8 +1776,11 @@ namespace ACE.Server.Network.Structure
 
                 // Multi-strike balance (owner 2027-01-01): the damage line above is before the cut, so the weapon says it. Worded by the
                 // strike: some of these weapons thrust once at a low bar or with a shield, and that hit is not cut
-                if (!zcLocked && ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.GetHitShareScript(weapon, wsCfg)?.HitShare is double hitShare && hitShare < 1.0)
-                    effectDescriptions.Insert(1, $"- Double and triple strikes: each hit deals {(hitShare * 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)}% damage at full power");
+                if (!zcLocked && ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.GetHitShareScript(weapon, wsCfg) is { } hitShares)
+                {
+                    string Share(float bar) => (ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.HitShareMod(hitShares, bar) * 100).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+                    effectDescriptions.Insert(1, $"- Double and triple strikes: each hit deals {Share(1.0f)}% damage at full power, {Share(0.5f)}% at half, {Share(0.0f)}% at none");
+                }
             }
 
             // "Properties: 2 of 5" right under Weapon Grade (owner 2026-10-04): the cards that use a slot and the tier's
