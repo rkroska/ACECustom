@@ -247,7 +247,8 @@ namespace ACE.Server.Managers.WeaponScaling
                 && script.HitShare.HasValue ? script : null;
 
         /// <summary>The lowest and highest share a weapon's double / triple strikes can get, for its examine text. Only the bars at which
-        /// it swings more than once count: some of these weapons thrust once below WorldObject.ThrustThreshold, and that hit is not cut.</summary>
+        /// it can strike more than once count, held alone, with a shield or in a pair: some of these weapons only thrust once below
+        /// WorldObject.ThrustThreshold, and that hit is not cut.</summary>
         /// <param name="weapon">The weapon.</param>
         /// <param name="script">Its family's row (GetHitShareScript).</param>
         /// <returns>The lowest and highest share, and whether the lowest is the full bar's.</returns>
@@ -257,7 +258,10 @@ namespace ACE.Server.Managers.WeaponScaling
             float low = full, high = full;
             foreach (var bar in new[] { 0.5f, WorldObject.ThrustThreshold, 0.0f })
             {
-                if (!weapon.GetAttackType(MotionStance.SwordCombat, bar, false).IsMultiStrike())
+                var multiStrike = false;
+                foreach (var stance in new[] { MotionStance.SwordCombat, MotionStance.SwordShieldCombat, MotionStance.DualWieldCombat })
+                    multiStrike |= weapon.GetAttackType(stance, bar, false).IsMultiStrike();
+                if (!multiStrike)
                     continue;
                 var share = HitShareMod(script, bar);
                 low = Math.Min(low, share);

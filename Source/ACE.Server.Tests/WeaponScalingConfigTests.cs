@@ -78,6 +78,9 @@ namespace ACE.Server.Tests
 
         [DataTestMethod]
         [DataRow(AttackType.DoubleSlash | AttackType.DoubleThrust, 0.9f)]
+        [DataRow(AttackType.Thrust | AttackType.DoubleSlash | AttackType.DoubleThrust, 0.9f)]   // alone it thrusts once at a low bar, in a pair twice
+        [DataRow(AttackType.DoubleThrust, 0.9f)]                        // alone it always thrusts once, with a shield or in a pair twice
+        [DataRow(AttackType.Thrust | AttackType.DoubleThrust, 0.834f)]
         [DataRow(AttackType.Thrust | AttackType.DoubleSlash, 0.834f)]   // thrusts once below a third of the bar: that hit is not cut
         [DataRow(AttackType.Thrust | AttackType.TripleSlash, 0.834f)]
         public void HitShareRange_CountsOnlyTheBarsThatStrikeTwice(AttackType attackType, float highest)
