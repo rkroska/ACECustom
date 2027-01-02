@@ -145,7 +145,7 @@ namespace ACE.Server.Command.Handlers
         [CommandHandler("weaponscale", AccessLevel.Developer, CommandHandlerFlag.None, 0,
             "Weapon Scaling config (plugin fallback).",
             "show | enable on|off | tier <t> cap|minwield|minwieldcreature|minwieldlife|minwieldskillcharm <n> | tier add <t> [cap] [minwield] | tier remove <t> | "
-            + "script <name> kmin|kmax <v> | script add <name> [kmin] [kmax] | script remove <name> | "
+            + "script <name> kmin|kmax <v> | script sword_ms|dagger_ms hitshare <0.1-1> | script add <name> [kmin] [kmax] | script remove <name> | "
             + "kc min|max <v> | smooth caster|launcher on|off | sync on|off | reset | reload")]
         public static void HandleWeaponScale(Session session, params string[] parameters)
         {
@@ -165,6 +165,7 @@ namespace ACE.Server.Command.Handlers
                 Msg("  /weaponscale script <name> kmin <v> | kmax <v> | variance <v>   per-loot-script k range + Scheme C family variance");
                 Msg("  /weaponscale script <name> ladder <anchorS> | ladder clear   seed/drop the 16-rung grade ladder (+18 pct per grade)");
                 Msg("  /weaponscale script <name> grade <S|A+|A|A-|..|F-> <k>   author ONE rung");
+                Msg("  /weaponscale script sword_ms|dagger_ms hitshare <0.1-1>   damage share of each multi-strike hit at full power (1 = no cut)");
                 Msg("  /weaponscale ladder <name>       print a family's 16 rungs with step pct");
                 Msg("  /weaponscale script add <name> [kmin] [kmax] | script remove <name>");
                 Msg("  /weaponscale kc min <v> | kc max <v>   crit-channel coefficient range");
@@ -214,7 +215,8 @@ namespace ACE.Server.Command.Handlers
                             + (s.Value.HasLadder
                                 ? $"S {s.Value.Grades[WeaponScalingManager.SubGradeBands[0].Grade]:0.####} .. "
                                   + $"F- {s.Value.Grades[WeaponScalingManager.SubGradeBands[WeaponScalingManager.SubGradeBands.Length - 1].Grade]:0.####}"
-                                : "(lerp)"));
+                                : "(lerp)")
+                            + (s.Value.HitShare is double share ? $" | hitshare {share:0.###}" : ""));
                     var gwTotal = Managers.WeaponScaling.WeaponScalingManager.GradeBands
                         .Sum(b => cfg.GradeWeights != null && cfg.GradeWeights.TryGetValue(b.Grade, out var w) && w > 0 ? w : 0);
                     sb.AppendLine("  grade | weight | drop pct");
@@ -444,6 +446,35 @@ namespace ACE.Server.Command.Handlers
                         });
                         Msg(gfound ? $"Script {gname} grade {band.Grade} k = {gk:0.####}."
                                    : $"Script {gname} not found (use script add).");
+                        return;
+                    }
+
+                    // Multi-strike balance (owner 2027-01-01): the share of its whole damage each double / triple strike hit keeps
+                    if (args.Length >= 3 && args[2].Equals("hitshare", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var hname = args[1];
+                        if (!hname.EndsWith("_ms", StringComparison.OrdinalIgnoreCase))
+                        {
+                            Msg("script hitshare: only for the multi-strike families sword_ms and dagger_ms.");
+                            return;
+                        }
+                        if (args.Length < 4 || !TryParseDouble(args[3], out var hv)
+                            || !(hv >= WeaponScalingManager.MinHitShare && hv <= 1.0))
+                        {
+                            Msg($"Usage: /weaponscale script {hname} hitshare <{WeaponScalingManager.MinHitShare:0.#}-1>   (1 = no cut)");
+                            return;
+                        }
+                        var hfound = false;
+                        double? was = null;
+                        WeaponScalingManager.Mutate(cfg =>
+                        {
+                            if (!cfg.Scripts.TryGetValue(hname, out var s)) return;
+                            hfound = true;
+                            was = s.HitShare;
+                            s.HitShare = hv;
+                        });
+                        Msg(hfound ? $"Script {hname} hitshare = {hv:0.###} (was {was ?? 1.0:0.###})."
+                                   : $"Script {hname} not found (use script add).");
                         return;
                     }
 

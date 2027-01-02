@@ -79,6 +79,12 @@ namespace ACE.Server.Managers.WeaponScaling
         // MOD band, retuned in the missile pass) and casters (inert).
         public Dictionary<string, double> Grades { get; set; }
 
+        /// <summary>Multi-strike families only: the share of its whole damage a double / triple strike hit keeps at a FULL power
+        /// bar, augmentations and crits included (owner 2027-01-01). The cut shrinks with the bar and is gone at an empty one
+        /// (WeaponScalingCombat.HitShareMod). Null = not set = no cut, and the store then holds no field for it.</summary>
+        [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+        public double? HitShare { get; set; }
+
         /// <summary>True when this family resolves off an authored ladder rather than the lerp.
         /// Gates BOTH k resolution and the variance sub-grade snap, so the two never disagree.</summary>
         [JsonIgnore]
@@ -492,6 +498,16 @@ namespace ACE.Server.Managers.WeaponScaling
         /// cap; see the plan's EV-normalization section before changing the constants.)</summary>
         public static double EvNormalization(double vEff) => 2.0 / (2.0 - 0.25 * vEff);
 
+        /// <summary>The lowest hit share a multi-strike family can be given.</summary>
+        public const double MinHitShare = 0.1;
+
+        /// <summary>A usable hit share: <see cref="MinHitShare"/> up to (not including) 1, or null (no cut) for 1 and above,
+        /// not set, or not a number.</summary>
+        /// <param name="share">The authored value.</param>
+        /// <returns>The value combat uses.</returns>
+        public static double? CleanHitShare(double? share)
+            => share is double v && v < 1.0 ? Math.Max(MinHitShare, v) : null;
+
         /// <summary>v_eff for a family variance + tighten at a given quality.</summary>
         public static double EffectiveVariance(double familyVariance, double tighten, int quality)
         {
@@ -691,6 +707,7 @@ namespace ACE.Server.Managers.WeaponScaling
                     if (s.KMax < s.KMin)
                         (s.KMin, s.KMax) = (s.KMax, s.KMin);
                     s.Variance = Math.Max(0, Math.Min(0.95, s.Variance));
+                    s.HitShare = CleanHitShare(s.HitShare);
 
                     // Grade ladder: rebuild with the case-insensitive comparer (JSON loses it),
                     // drop unknown sub-grade keys, clamp negatives. An EMPTY dictionary is

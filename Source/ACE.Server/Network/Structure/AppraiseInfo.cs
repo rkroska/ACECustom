@@ -1773,6 +1773,10 @@ namespace ACE.Server.Network.Structure
                 }
                 else
                     effectDescriptions.Insert(0, $"- Weapon Grade: {wsGrade}");
+
+                // Multi-strike balance (owner 2027-01-01): the damage line above is before the cut, so the weapon says it
+                if (!zcLocked && ACE.Server.Managers.WeaponScaling.WeaponScalingCombat.GetHitShare(weapon, wsCfg) is double hitShare)
+                    effectDescriptions.Insert(1, $"- Multi-Strike: each hit deals {hitShare * 100:0.#}% damage at full power");
             }
 
             // "Properties: 2 of 5" right under Weapon Grade (owner 2026-10-04): the cards that use a slot and the tier's

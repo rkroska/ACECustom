@@ -210,6 +210,9 @@ namespace ACE.Server.Entity
     public float BaseDamageRollMax = -1.0f;
         public float SchemeCRoll = -1.0f;
 
+        /// <summary>Multi-strike hit share on this hit (WeaponScalingCombat.MultiStrikeHitMod); 1 when it does not apply.</summary>
+        public float MultiStrikeHitMod = 1.0f;
+
         /// <summary>[PetTrace] session id shared by the attack and damage records of this one swing.</summary>
         public string TraceSession;
 
@@ -771,6 +774,14 @@ namespace ACE.Server.Entity
             // Improved Cleave charm damage share (owner 2026-10-14): set by the melee path only around a cleaved hit
             if (attacker is Creature cleaver && cleaver.PendingCleaveDamageScale is float cleaveScale)
                 Damage *= cleaveScale;
+
+            // Multi-strike balance (owner 2027-01-01): each hit of a player's double / triple strike keeps its family's share of the
+            // finished damage (zone lock: none, like the scaling flat above)
+            if (playerAttacker != null && !Managers.ZoneControl.ZoneControlManager.WeaponPowerSuppressed(Weapon, playerAttacker))
+            {
+                MultiStrikeHitMod = Managers.WeaponScaling.WeaponScalingCombat.MultiStrikeHitMod(Weapon, AttackType, playerAttacker.PowerLevel);
+                Damage *= MultiStrikeHitMod;
+            }
 
             // NEW: Apply enrage damage reduction to the final output damage if the defender is a mob and enraged
             if (defender.IsEnraged && !(defender is Player))
@@ -1431,6 +1442,9 @@ namespace ACE.Server.Entity
 
             if (DamageSource?.GetProperty(PropertyBool.IsSplitArrow) == true)
                 sb.AppendLine("splitArrow: multiplier applied to final Damage");
+
+            if (MultiStrikeHitMod != 1.0f)
+                sb.AppendLine($"multiStrike: hitMod={MultiStrikeHitMod:F4} (applied to final Damage)");
 
             sb.AppendLine(
                 $"final: prePetPhysicalMit={DebugDamagePrePetPhysicalMitigation:F4} petCritMult={DebugCombatPetCritDamageTakenMultiplier:F4} petPhysicalMult={DebugCombatPetPhysicalMitigationMultiplier:F4} Damage={Damage:F4} mitigated(from preArmor pipeline)={DamageMitigated:F4}");
